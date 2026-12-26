@@ -48,7 +48,7 @@ test('an auditor checks the log of transfers, but not what they sent', async ({ 
   await seen.getByRole('button', { name: 'As it should be' }).click();
   await seen.getByRole('button', { name: 'Change' }).click();
   await seen.getByRole('button', { name: 'Not right' }).click();
-  await kim.getByLabel('What you found').fill('Nobody asked for these minutes');
+  await kim.getByRole('dialog').getByLabel('What you found').fill('Nobody asked for these minutes');
   await kim.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
   await expect(seen).toContainText('Nobody asked for these minutes');
   // Other tests sent files too.
