@@ -22,6 +22,7 @@ use ocrs::{ImageSource, OcrEngine, OcrEngineParams};
 use regex::Regex;
 use sha2::{Digest, Sha256};
 
+use crate::cdr::tiff::look_at_pages;
 use crate::cdr::{detect_picture_format, PictureFormat};
 use crate::pdf_scans::{self, Scan};
 use crate::pdf_strips::strips;
@@ -39,7 +40,6 @@ const MAX_DECODE_BYTES: u64 = 512 * 1024 * 1024;
 /// Too small to hold a word that anyone could read.
 pub(crate) const MIN_WIDTH: u32 = 24;
 pub(crate) const MIN_HEIGHT: u32 = 8;
-const MAX_TIFF_PAGES: usize = 200;
 /// Results kept, because the marking and DLP checks each read the same file.
 const KEEP_RESULTS: usize = 256;
 
@@ -484,19 +484,21 @@ impl Reader {
 
     fn read_tiff(&self, bytes: &[u8]) -> PictureText {
         let mut all = PictureText::default();
-        let (starts, complete) = tiff_pages(bytes);
-        if !complete {
-            all.unread = Some("its pages could not all be found".to_string());
-        }
-        // The decoder only reads the first page, so point the header at each in turn.
-        let mut file = bytes.to_vec();
-        for start in starts {
+        let read = look_at_pages(bytes, |page| {
             if out_of_time() {
                 all.add(PictureText::unread(OUT_OF_TIME));
-                break;
+                return false;
             }
-            file[4..8].copy_from_slice(&start);
-            all.add(self.read_still(&file, PictureFormat::Tiff));
+            all.add(match page.in_grey() {
+                Ok(picture) => self.read(&picture),
+                Err(reason) => PictureText::unread(format!("a page could not be read: {reason}")),
+            });
+            true
+        });
+        if let Err(reason) = read {
+            all.add(PictureText::unread(format!(
+                "a picture could not be opened: {reason}"
+            )));
         }
         all
     }
@@ -697,35 +699,6 @@ pub(crate) fn to_grey(picture: DynamicImage) -> GrayImage {
         let [shade, alpha] = picture.get_pixel(x, y).0.map(u32::from);
         Luma([((shade * alpha + behind * (255 - alpha)) / 255) as u8])
     })
-}
-
-/// Where each page of a TIFF starts, as its header would give it, and whether the last was found.
-pub(crate) fn tiff_pages(bytes: &[u8]) -> (Vec<[u8; 4]>, bool) {
-    let big_endian = bytes.starts_with(b"MM");
-    let u16_at = |at: usize| {
-        let raw = bytes.get(at..at + 2)?.try_into().ok()?;
-        Some(if big_endian {
-            u16::from_be_bytes(raw)
-        } else {
-            u16::from_le_bytes(raw)
-        })
-    };
-    let start_at = |at: usize| -> Option<[u8; 4]> { bytes.get(at..at + 4)?.try_into().ok() };
-    let mut starts: Vec<[u8; 4]> = Vec::new();
-    let mut next = start_at(4);
-    while let Some(start) = next.filter(|start| *start != [0; 4]) {
-        if starts.len() >= MAX_TIFF_PAGES || starts.contains(&start) {
-            return (starts, false);
-        }
-        starts.push(start);
-        let at = if big_endian {
-            u32::from_be_bytes(start)
-        } else {
-            u32::from_le_bytes(start)
-        } as usize;
-        next = u16_at(at).and_then(|entries| start_at(at + 2 + usize::from(entries) * 12));
-    }
-    (starts, next.is_some())
 }
 
 /// Pictures that a PDF draws from within a page, rather than keeping as objects of their own.

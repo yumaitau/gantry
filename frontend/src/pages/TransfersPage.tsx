@@ -2788,15 +2788,18 @@ export function TransfersPage() {
       {/* Active Tab Panel */}
       <div>
         {activeTab === 'quarantine' && (
-          <QuarantineQueueTab
-            policies={policies}
-            items={quarantineItems}
-            loading={loadingQuarantine}
-            selectedId={selectedQuarantineId}
-            onSelectId={setSelectedQuarantineId}
-            onRefresh={loadQuarantine}
-            onLoadOlder={olderFrom === null ? undefined : loadOlderQuarantine}
-          />
+          <div className="space-y-4">
+            <RunningChecks onDone={loadQuarantine} />
+            <QuarantineQueueTab
+              policies={policies}
+              items={quarantineItems}
+              loading={loadingQuarantine}
+              selectedId={selectedQuarantineId}
+              onSelectId={setSelectedQuarantineId}
+              onRefresh={loadQuarantine}
+              onLoadOlder={olderFrom === null ? undefined : loadOlderQuarantine}
+            />
+          </div>
         )}
         {(activeTab === 'send' || activeTab === 'policies') && (
           <DirectionalTransferTab

@@ -303,7 +303,34 @@ pub(crate) fn protect_image(
             inspect_and_strip_webp(bytes, policy, started, &mut collector)
         }
         SupportedImageFormat::Tiff => {
-            inspect_and_strip_tiff(bytes, policy, started, &mut collector)
+            let cleaned = super::tiff::clean(bytes, policy, started, &mut collector);
+            let outcome = match &cleaned {
+                None => CdrOutcome::Disallowed,
+                Some(_) if collector.modified => CdrOutcome::Sanitised,
+                Some(_) => CdrOutcome::Clean,
+            };
+            let (size, sha256) = match &cleaned {
+                Some(cleaned) => (cleaned.len(), sha256_hex(cleaned)),
+                None => (0, String::new()),
+            };
+            let report = collector.into_report(
+                outcome,
+                policy,
+                "image-cdr",
+                file_type,
+                original_filename,
+                safe_name.to_string(),
+                format.mime().to_string(),
+                bytes.len(),
+                size,
+                original_sha256,
+                sha256,
+                detection_method,
+                started,
+                Vec::new(),
+                None,
+            );
+            return (report, cleaned);
         }
         SupportedImageFormat::Ico => inspect_and_strip_ico(bytes, policy, &mut collector),
         SupportedImageFormat::Pnm => inspect_and_strip_pnm(bytes, policy, &mut collector),
@@ -769,13 +796,8 @@ fn encode_clean_image(
                 image::ExtendedColorType::Rgba8,
             )
         }
-        SupportedImageFormat::Tiff => {
-            if dyn_img.color().has_alpha() {
-                dyn_img.into_rgba8().write_to(&mut out, ImageFormat::Tiff)
-            } else {
-                dyn_img.into_rgb8().write_to(&mut out, ImageFormat::Tiff)
-            }
-        }
+        // `tiff` writes these, page by page.
+        SupportedImageFormat::Tiff => return Err("unsupported format".to_string()),
         SupportedImageFormat::Ico => {
             let rgba = dyn_img.into_rgba8();
             if rgba.width() > 256 || rgba.height() > 256 {
@@ -811,287 +833,6 @@ fn encode_clean_image(
 // ----------------------------------------------------------------------------
 // Format-specific structural parsers (metadata + trailing polyglot detection)
 // ----------------------------------------------------------------------------
-
-/// Inspect a TIFF container's IFD chain for metadata tags (EXIF, GPS, XMP, IPTC, ICC,
-/// Software/Artist/ImageDescription/DateTime) and unreferenced trailing polyglot payloads.
-fn inspect_and_strip_tiff(
-    bytes: &[u8],
-    policy: &CdrPolicy,
-    started: Instant,
-    collector: &mut ReportCollector,
-) -> Option<Vec<u8>> {
-    if bytes.len() < 8 {
-        collector.record_issue(
-            4004,
-            "IMG-CORRUPT",
-            "image.structure",
-            "image/tiff",
-            "Truncated TIFF header (< 8 bytes)",
-            "high",
-            ProcessingResultCode::Rejected,
-        );
-        return None;
-    }
-
-    let little_endian = match &bytes[..4] {
-        b"II\x2A\x00" => true,
-        b"MM\x00\x2A" => false,
-        _ => {
-            collector.record_issue(
-                4004,
-                "IMG-CORRUPT",
-                "image.structure",
-                "image/tiff",
-                "Invalid TIFF byte-order magic header",
-                "high",
-                ProcessingResultCode::Rejected,
-            );
-            return None;
-        }
-    };
-
-    let read_u16 = |off: usize| -> Option<u16> {
-        let s: [u8; 2] = bytes.get(off..off + 2)?.try_into().ok()?;
-        Some(if little_endian {
-            u16::from_le_bytes(s)
-        } else {
-            u16::from_be_bytes(s)
-        })
-    };
-    let read_u32 = |off: usize| -> Option<u32> {
-        let s: [u8; 4] = bytes.get(off..off + 4)?.try_into().ok()?;
-        Some(if little_endian {
-            u32::from_le_bytes(s)
-        } else {
-            u32::from_be_bytes(s)
-        })
-    };
-
-    let mut ifd_offset = read_u32(4).unwrap_or(0) as usize;
-    let mut visited_ifds: BTreeSet<usize> = BTreeSet::new();
-    let mut highest_referenced_end: usize = 8;
-    let mut meta_tags_found: u32 = 0;
-    let mut total_entries: usize = 0;
-    let mut page_count: u32 = 0;
-
-    while ifd_offset != 0 {
-        if is_timed_out(started, policy) {
-            collector.record_issue(
-                9005,
-                "SYS-TIMEOUT",
-                "sys.limits",
-                "image/tiff",
-                format!(
-                    "TIFF inspection exceeded {}s timeout",
-                    policy.sys.timeout_secs
-                ),
-                "high",
-                ProcessingResultCode::TimeoutExceeded,
-            );
-            return None;
-        }
-        if !visited_ifds.insert(ifd_offset) || visited_ifds.len() > 64 {
-            collector.record_issue(
-                4004,
-                "IMG-CORRUPT",
-                "image.structure",
-                "image/tiff",
-                "Cyclic or excessive TIFF IFD chain rejected",
-                "high",
-                ProcessingResultCode::Rejected,
-            );
-            return None;
-        }
-        let Some(entry_count) = read_u16(ifd_offset) else {
-            collector.record_issue(
-                4004,
-                "IMG-CORRUPT",
-                "image.structure",
-                "image/tiff",
-                "TIFF IFD offset points past EOF",
-                "high",
-                ProcessingResultCode::Rejected,
-            );
-            return None;
-        };
-        let entries_start = ifd_offset + 2;
-        let ifd_end = entries_start
-            .saturating_add((entry_count as usize).saturating_mul(12))
-            .saturating_add(4);
-        if ifd_end > bytes.len() {
-            collector.record_issue(
-                4004,
-                "IMG-CORRUPT",
-                "image.structure",
-                "image/tiff",
-                "TIFF IFD table truncated past EOF",
-                "high",
-                ProcessingResultCode::Rejected,
-            );
-            return None;
-        }
-        highest_referenced_end = highest_referenced_end.max(ifd_end);
-        total_entries = total_entries.saturating_add(entry_count as usize);
-        if total_entries > policy.sys.max_object_count {
-            collector.record_issue(
-                9004,
-                "SYS-OBJLIMIT",
-                "sys.limits",
-                "image/tiff",
-                "TIFF IFD tag count exceeded policy limit",
-                "high",
-                ProcessingResultCode::StructuralLimitExceeded,
-            );
-            return None;
-        }
-
-        let mut is_thumbnail = false;
-        let mut strip_offsets: Vec<usize> = Vec::new();
-        let mut strip_counts: Vec<usize> = Vec::new();
-        for i in 0..(entry_count as usize) {
-            let eoff = entries_start + i * 12;
-            let tag = read_u16(eoff).unwrap_or(0);
-            let field_type = read_u16(eoff + 2).unwrap_or(0);
-            let count = read_u32(eoff + 4).unwrap_or(0) as usize;
-            let val_or_off = read_u32(eoff + 8).unwrap_or(0) as usize;
-
-            let unit_size: usize = match field_type {
-                1 | 2 | 6 | 7 => 1,
-                3 | 8 => 2,
-                4 | 9 | 11 => 4,
-                5 | 10 | 12 => 8,
-                _ => 1,
-            };
-            let byte_len = count.saturating_mul(unit_size);
-            if byte_len > 4 {
-                highest_referenced_end =
-                    highest_referenced_end.max(val_or_off.saturating_add(byte_len));
-            }
-            // Track strip/tile payload extents so trailing polyglot blobs beyond pixel strips are caught.
-            if tag == 273 || tag == 324 {
-                if count == 1 {
-                    strip_offsets.push(val_or_off);
-                } else if byte_len <= 16_384 {
-                    for k in 0..count {
-                        let off_pos = val_or_off.saturating_add(k * unit_size);
-                        if unit_size == 4 {
-                            if let Some(v) = read_u32(off_pos) {
-                                strip_offsets.push(v as usize);
-                            }
-                        } else if unit_size == 2 {
-                            if let Some(v) = read_u16(off_pos) {
-                                strip_offsets.push(v as usize);
-                            }
-                        }
-                    }
-                }
-            } else if tag == 279 || tag == 325 {
-                if count == 1 {
-                    strip_counts.push(val_or_off);
-                } else if byte_len <= 16_384 {
-                    for k in 0..count {
-                        let off_pos = val_or_off.saturating_add(k * unit_size);
-                        if unit_size == 4 {
-                            if let Some(v) = read_u32(off_pos) {
-                                strip_counts.push(v as usize);
-                            }
-                        } else if unit_size == 2 {
-                            if let Some(v) = read_u16(off_pos) {
-                                strip_counts.push(v as usize);
-                            }
-                        }
-                    }
-                }
-            }
-
-            // NewSubfileType bit 0 marks a reduced-size copy of another page.
-            if tag == 254 {
-                let flags = if little_endian || unit_size == 4 {
-                    val_or_off
-                } else {
-                    val_or_off >> 16
-                };
-                is_thumbnail = flags & 1 == 1;
-            }
-
-            // Sensitive metadata / non-pixel TIFF tags:
-            // 270 ImageDescription, 271 Make, 272 Model, 305 Software, 306 DateTime,
-            // 315 Artist, 316 HostComputer, 700 XMP, 33432 Copyright, 33723 IPTC,
-            // 34377 Photoshop, 34665 ExifIFD, 34675 ICCProfile, 34853 GPSInfoIFD
-            if matches!(
-                tag,
-                270 | 271
-                    | 272
-                    | 305
-                    | 306
-                    | 315
-                    | 316
-                    | 700
-                    | 33432
-                    | 33723
-                    | 34377
-                    | 34665
-                    | 34675
-                    | 34853
-            ) {
-                meta_tags_found = meta_tags_found.saturating_add(1);
-            }
-        }
-        for (off, cnt) in strip_offsets.iter().zip(strip_counts.iter()) {
-            highest_referenced_end = highest_referenced_end.max(off.saturating_add(*cnt));
-        }
-
-        if !is_thumbnail {
-            page_count += 1;
-        }
-        ifd_offset = read_u32(ifd_end - 4).unwrap_or(0) as usize;
-    }
-
-    // Re-encoding keeps the first page only. Refuse, rather than hand back a scanned document with
-    // its other pages missing.
-    if page_count > 1 {
-        collector.record_issue(
-            4005,
-            "IMG-MULTIPAGE",
-            "image.structure",
-            "image/tiff",
-            format!("TIFF has {page_count} pages, which cannot be rebuilt without losing all but the first; convert it to PDF"),
-            "low",
-            ProcessingResultCode::BlockedByCdr,
-        );
-        return None;
-    }
-
-    collector.object_count = total_entries.max(1);
-
-    if meta_tags_found > 0 {
-        collector.apply_count(
-            policy.image.metadata,
-            4001,
-            "IMG-META",
-            "image.metadata",
-            "image/tiff/ifd",
-            "Stripped TIFF metadata tags (EXIF/GPS/XMP/IPTC/ICC/Software) via full pixel re-encode",
-            "low",
-            meta_tags_found,
-        );
-    }
-
-    if highest_referenced_end < bytes.len() {
-        let trailing = bytes.len() - highest_referenced_end;
-        collector.apply(
-            policy.image.trailing_data,
-            4002,
-            "IMG-TRAILING",
-            "image.trailing_data",
-            "image/tiff/eof",
-            format!("Stripped {trailing} unreferenced trailing bytes after TIFF payload"),
-            "high",
-        );
-    }
-
-    None
-}
 
 fn inspect_and_strip_jpeg(
     bytes: &[u8],

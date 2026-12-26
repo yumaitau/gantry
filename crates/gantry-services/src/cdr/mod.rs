@@ -17,6 +17,7 @@ mod ooxml;
 pub(crate) use ooxml::decode_xml_bytes;
 mod pdf;
 mod text_encoding;
+pub(crate) mod tiff;
 pub mod watermark;
 mod xml_json;
 

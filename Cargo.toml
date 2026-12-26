@@ -103,6 +103,9 @@ rqrr = { path = "vendor/rqrr" }
 hayro-ccitt = "0.6"
 hayro-jbig2 = { version = "0.5", default-features = false, features = ["std"] }
 hayro-jpeg2000 = { version = "0.6", default-features = false, features = ["std"] }
+# The numbers of maps and scans, which `image` turns into the colours of a picture.
+tiff = "0.11"
+half = "2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp", "webp", "tiff", "ico", "pnm", "tga", "qoi"] }
 
 # Static embedding & HTTP

@@ -43,9 +43,12 @@ test('a file that takes long to check is followed, also after a reload', async (
 
   await page.reload();
   await expect(running.getByText(name)).toBeVisible();
+
+  // The list of files shows it too, and has the file as soon as the check ends.
+  await page.getByRole('tab', { name: /^Quarantine/ }).click();
+  await expect(running.getByText(name)).toBeVisible();
   isDone = true;
   await expect(running).toHaveCount(0, { timeout: 15_000 });
-  await page.getByRole('tab', { name: /^Quarantine/ }).click();
   await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
 
   // Without a reload, the outcome is there as soon as there is one.

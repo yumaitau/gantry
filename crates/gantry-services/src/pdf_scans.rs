@@ -32,6 +32,24 @@ pub(crate) struct Page {
 }
 
 impl Page {
+    /// A page from rows that each start at a byte, in which 1 is white.
+    pub(crate) fn new(width: u32, height: u32, rows: Vec<u8>) -> Self {
+        Self {
+            width,
+            height,
+            rows,
+            is_cut_short: false,
+        }
+    }
+
+    pub(crate) fn rows(&self) -> &[u8] {
+        &self.rows
+    }
+
+    pub(crate) fn into_rows(self) -> Vec<u8> {
+        self.rows
+    }
+
     fn row_bytes(width: u32) -> usize {
         width.div_ceil(8) as usize
     }
@@ -66,7 +84,7 @@ impl Page {
 
     /// The page as fax data of group 4, which every viewer reads. `None` if that would not be the
     /// same page.
-    fn to_fax(&self) -> Option<Vec<u8>> {
+    pub(crate) fn to_fax(&self) -> Option<Vec<u8>> {
         let width = u16::try_from(self.width).ok()?;
         let mut encoder = fax::encoder::Encoder::new(fax::VecWriter::new());
         for row in 0..self.height {

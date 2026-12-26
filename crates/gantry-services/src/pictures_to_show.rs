@@ -4,6 +4,7 @@
 //! Each is opened here and drawn again from its pixels, so what a browser gets is never the file that
 //! somebody sent.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io::{Cursor, Read};
 use std::time::{Duration, Instant};
@@ -16,6 +17,7 @@ use image::codecs::webp::WebPDecoder;
 use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, ImageReader};
 use sha2::{Digest, Sha256};
 
+use crate::cdr::tiff::look_at_pages;
 use crate::cdr::{extract_mime_parts, PictureFormat};
 use crate::data_uri::data_uris;
 use crate::drawings::read_drawing;
@@ -25,8 +27,8 @@ use crate::outlook::{self, Content, Message};
 use crate::pdf_strips::strips;
 use crate::pdf_text::pdf_shown_text;
 use crate::picture_text::{
-    decode_limits, joined_strips, pdf_picture, picture_format, stored_pictures, tiff_pages,
-    MIN_HEIGHT, MIN_WIDTH,
+    decode_limits, joined_strips, pdf_picture, picture_format, stored_pictures, MIN_HEIGHT,
+    MIN_WIDTH,
 };
 
 /// The longer side of a picture that is shown. A page of A4 can be read at that size.
@@ -37,6 +39,7 @@ const MOST_BYTES: usize = 12 << 20;
 const LARGE: usize = 200_000;
 const MOST_UNPACKED: usize = 256 << 20;
 const MOST_FRAMES: usize = 4;
+const MOST_PAGES: usize = 200;
 const MOST_PIXELS: u64 = 60_000_000;
 const MOST_NESTED: usize = 4;
 const TIME: Duration = Duration::from_secs(20);
@@ -249,13 +252,16 @@ impl PicturesToShow {
     }
 }
 
+fn small(picture: &DynamicImage) -> Cow<'_, DynamicImage> {
+    match picture.width().max(picture.height()) > LONGEST_SIDE {
+        true => Cow::Owned(picture.thumbnail(LONGEST_SIDE, LONGEST_SIDE)),
+        false => Cow::Borrowed(picture),
+    }
+}
+
 /// The picture as a new file, small enough to look at.
 fn drawn_again(picture: &DynamicImage) -> Option<(&'static str, Vec<u8>)> {
-    let is_large = picture.width().max(picture.height()) > LONGEST_SIDE;
-    let picture = match is_large {
-        true => &picture.thumbnail(LONGEST_SIDE, LONGEST_SIDE),
-        false => picture,
-    };
+    let picture = small(picture);
     let picture = match (picture.color().has_alpha(), picture.color().has_color()) {
         (true, _) => DynamicImage::ImageRgba8(picture.to_rgba8()),
         (false, true) => DynamicImage::ImageRgb8(picture.to_rgb8()),
@@ -277,14 +283,20 @@ fn drawn_again(picture: &DynamicImage) -> Option<(&'static str, Vec<u8>)> {
 /// that is all.
 fn opened(file: &[u8], format: PictureFormat) -> (Vec<DynamicImage>, bool) {
     if format == PictureFormat::Tiff {
-        let (starts, mut is_complete) = tiff_pages(file);
-        let (mut file, mut pages) = (file.to_vec(), Vec::new());
-        for start in starts {
-            file[4..8].copy_from_slice(&start);
-            let page = still(&file, format);
+        let (mut pages, mut is_complete) = (Vec::new(), true);
+        let read = look_at_pages(file, |page| {
+            if pages.len() >= MOST_PAGES {
+                is_complete = false;
+                return false;
+            }
+            // One with layers that can be seen through needs another decoder.
+            let picture = still(&[&file[..4], &page.start(), &file[8..]].concat(), format);
+            let page = picture.or_else(|| page.picture().ok());
             is_complete &= page.is_some();
-            pages.extend(page);
-        }
+            pages.extend(page.map(|page| small(&page).into_owned()));
+            true
+        });
+        is_complete &= read.is_ok();
         return (pages, is_complete);
     }
     // This also checks the size, which the decoders of animations do not.

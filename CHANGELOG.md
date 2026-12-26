@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Maps, aerial photos, and scans with many pages can be transferred as TIFF files.** A TIFF with more than one page was blocked, and so were those with JPEG photos or with measurements in decimals. Gantry now writes every page again with the same numbers, whether it is a fax, a scan, a photo, or a map. A map keeps its position, its reference system, and the scale of its numbers. Descriptions, names, thumbnails, and everything unknown go. Text and QR codes are read on every kind of page. See [Maps and scans](docs/MAPS_AND_SCANS.md).
 - **A file that takes minutes to check is no longer lost on the way.** The console held one request open until a file was checked, and many proxies cut that off after a minute. It now sends the file and then asks for the result. You can leave the page meanwhile, and come back. Programs can do the same with the header `Prefer: respond-async`. A check also goes on to the end if the connection drops.
 - **PDFs of office scanners are cleaned instead of blocked.** Many scanners store pages as JBIG2 or JPEG 2000. Attackers have used the decoders for these in PDF viewers to take over phones and computers, so Gantry refused such files. It now opens the pages with decoders that are written in memory-safe Rust, in its sandbox, and writes them again: black and white pages dot for dot as fax data, and colour ones as JPEG. Text and QR codes on such pages are checked too. If part of a page is damaged, the report says so.
 - **Archives with up to 1,000 files are cleaned by the built-in policies** of new installations, instead of 64. Existing ones keep their setting, **Most files in an archive**.
@@ -159,6 +160,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Profiles and connectors can no longer name a policy that does not exist,** and a profile or policy that a connector uses cannot be deleted. A DLP policy that is turned off is reported as skipped, not as passed.
 
 ### Fixed
+- **A cleaned map is no longer wrong without saying so.** Height data and other TIFF files with 16 bits per number were turned into 8-bit colour pictures and lost their position, and the report said that they were clean.
+- **Quarantine shows files that are still being checked,** and lists them as soon as they are done.
 - **Presentations with videos over 25 MB are scanned and released.** The malware scan passed over larger parts of a file, which held it. It now looks at parts as large as the largest file that Gantry takes.
 - **Cleaning a large file is no longer cut off after 30 seconds.** Unless a CDR policy says otherwise, a file gets one more second for each MB. Requests may take up to 275 seconds, so a proxy in front of Gantry has to wait as long.
 - **Files are still cleaned while Gantry is being upgraded.** Once its program file was replaced, everything that is opened in the sandbox was held until the restart, because the sandbox could not start (Linux).

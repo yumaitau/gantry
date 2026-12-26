@@ -747,7 +747,7 @@ The catalogue gives each finding a permanent numeric ID. The "Scores as" column 
 | 4001 | `IMG-METADATA` | image.metadata | medium | Image metadata (EXIF, XMP, IPTC, comments, or ancillary chunks) | None; CDR-2 if it was blocked |
 | 4002 | `IMG-TRAILING` | image.trailing_data | high | Trailing polyglot data appended after image EOF or IEND marker | CDR-1; none if it is only zeros |
 | 4003 | `IMG-REENCODE` | image.structure | low | Image pixel buffer decoded and cleanly re-encoded | None; CDR-2 if it was blocked |
-| 4004 | `IMG-DIMLIMIT` | image.structure | high | A picture is over 52 megapixels or 16,384 pixels on a side, or its pixels take more than 200 MiB | CDR-1 |
+| 4004 | `IMG-DIMLIMIT` | image.structure | high | A picture other than a TIFF is over 52 megapixels or 16,384 pixels on a side, or its pixels take more than 200 MiB | CDR-1 |
 | 4005 | `IMG-QRCODE` | image.qr_codes | medium | QR code in a picture, or drawn on a page | None |
 | 5001 | `ARCH-ZIPSLIP-NORM` | archive.unsafe_entry_paths | high | Unsafe archive entry path (Zip Slip) normalised | CDR-1 |
 | 5002 | `ARCH-ZIPSLIP-DENY` | archive.unsafe_entry_paths | high | Unsafe archive entry path (Zip Slip) disallowed | CDR-1 |

@@ -184,3 +184,10 @@ path = "fuzz_targets/scans.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "tiffs"
+path = "fuzz_targets/tiffs.rs"
+test = false
+doc = false
+bench = false
