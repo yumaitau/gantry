@@ -4759,6 +4759,7 @@ pub async fn mfa_enroll(
     ok_no_store(json!({
         "secret_b32": secret_b32,
         "otpauth_uri": otpauth_uri,
+        "qr_code": enterprise_auth::qr_code_rows(&otpauth_uri),
         "recovery_codes": recovery_codes,
     }))
 }

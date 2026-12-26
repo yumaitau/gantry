@@ -580,7 +580,7 @@ fn transfer_share_and_identity_paths() -> Value {
             "post": {
                 "tags": ["Authentication & Users"],
                 "summary": "Start RFC 6238 TOTP MFA enrollment (Cache-Control: no-store; 409 if already enabled)",
-                "responses": { "200": { "description": "secret_b32, otpauth_uri, and 8 single-use recovery codes" }, "409": { "description": "MFA already enabled" } }
+                "responses": { "200": { "description": "secret_b32, otpauth_uri, the rows of a QR code with it, and 8 single-use recovery codes" }, "409": { "description": "MFA already enabled" } }
             }
         },
         "/api/v4/auth/mfa/verify": {

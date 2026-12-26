@@ -285,6 +285,22 @@ fn percent_encode(input: &str) -> String {
     out
 }
 
+/// The rows of a QR code, in which `1` is dark. The console draws it, so that the secret never is in
+/// the address of a picture.
+pub fn qr_code_rows(text: &str) -> Vec<String> {
+    let Ok(code) = qrcode::QrCode::new(text) else {
+        return Vec::new();
+    };
+    let dots: Vec<char> = code
+        .to_colors()
+        .iter()
+        .map(|dot| dot.select('1', '0'))
+        .collect();
+    dots.chunks(code.width())
+        .map(|row| row.iter().collect())
+        .collect()
+}
+
 /// Build an RFC/Google-Authenticator-compatible `otpauth://totp/...` enrollment URI
 /// with properly percent-encoded issuer and account name.
 pub fn build_otpauth_uri(issuer: &str, username: &str, secret_b32: &str) -> String {
@@ -1578,6 +1594,20 @@ mod tests {
             verify_totp(&generated, &code, 1_700_000_000, 1),
             Some(1_700_000_000 / 30)
         );
+    }
+
+    #[test]
+    fn an_app_can_scan_the_code() {
+        let uri = build_otpauth_uri("Gantry", "alice@example.com", "GEZDGNBVGY3TQOJQ");
+        let rows = qr_code_rows(&uri);
+        let side = rows.len() as u32 + 8;
+        // As the console draws it, with eight pixels for each dot
+        let picture = image::GrayImage::from_fn(side * 8, side * 8, |x, y| {
+            let row = (y / 8).checked_sub(4).and_then(|y| rows.get(y as usize));
+            let dot = row.and_then(|row| row.as_bytes().get((x / 8).checked_sub(4)? as usize));
+            image::Luma([if dot == Some(&b'1') { 0 } else { 255 }])
+        });
+        assert_eq!(gantry_services::qr_codes::in_picture(&picture).texts, [uri]);
     }
 
     #[test]

@@ -24,7 +24,7 @@ People who use single sign-on change their password at their identity provider. 
 After your password, Gantry asks for a code from an app on your phone.
 
 1. Click **Set up**, enter **Your password**, and click **Continue**.
-2. Add the key to your authenticator app. Copy the key, or the address below it (`otpauth://…`).
+2. Scan the QR code with your authenticator app, or enter the key next to it.
 3. Click **Copy all** and keep the 8 recovery codes. Each works once if you lose the app, and Gantry shows them only now.
 4. Enter a code from the app, and click **Turn on**.
 

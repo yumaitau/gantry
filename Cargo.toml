@@ -96,6 +96,8 @@ unicode-security = "0.1.3"
 ocrs = { version = "0.14", default-features = false, features = ["onnx"] }
 rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
 fax = "0.2.7"
+# Writes QR codes, for the setup of two-factor authentication.
+qrcode = { version = "0.14", default-features = false }
 # Reads QR codes. No decoder in C, and no `unsafe`.
 # A copy with a limit on the work for one picture, see its README.
 rqrr = { path = "vendor/rqrr" }

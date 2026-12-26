@@ -1357,7 +1357,7 @@ export const PAGES: DocPage[] = [
           { title: 'Click Set up, enter Your password, and click Continue', body: '' },
           {
             title: 'Add the key to your authenticator app',
-            body: 'Copy the key, or the address below it (`otpauth://…`).',
+            body: 'Scan the QR code with the app, or enter the key next to it.',
           },
           {
             title: 'Click Copy all and keep the 8 recovery codes',

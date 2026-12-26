@@ -1245,6 +1245,7 @@ dependencies = [
  "lzma-rs",
  "md-5",
  "mime_guess",
+ "qrcode",
  "rand 0.10.5",
  "regex",
  "reqwest",

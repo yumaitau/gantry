@@ -6,6 +6,7 @@ import { useToast } from '../context/ToastContext';
 import { copyTextToClipboard } from '../lib/clipboard';
 import { asBoolean, asNullableString, asNumber, asRecord, asString, asStringArray } from '../lib/records';
 import { Field } from './Field';
+import { QrCode } from './QrCode';
 import { StatusDot } from './StatusDot';
 
 interface MfaStatus {
@@ -21,7 +22,7 @@ interface MfaStatus {
 
 interface MfaEnrollResponse {
   secret: string;
-  otpauth_uri: string;
+  qr_code: string[];
   recovery_codes: string[];
 }
 
@@ -101,7 +102,7 @@ export function SecondFactor() {
       const o = asRecord(raw);
       const enrolled: MfaEnrollResponse = {
         secret: asString(o.secret_b32, asString(o.secret, asString(o.base32_secret, ''))),
-        otpauth_uri: asString(o.otpauth_uri, asString(o.uri, '')),
+        qr_code: asStringArray(o.qr_code),
         recovery_codes: asStringArray(o.recovery_codes),
       };
       setEnrollment(enrolled);
@@ -323,18 +324,19 @@ export function SecondFactor() {
             </form>
           )}
 
-          {/* Enrollment Material (Base32 Secret, otpauth:// URI, Recovery Codes) */}
+          {/* Enrollment Material (QR code, Base32 Secret, Recovery Codes) */}
           {enrollment && (
             <div className="p-4 rounded-[var(--radius-sm)] border border-[var(--color-teal-rule)] bg-[var(--color-teal-soft)] space-y-3">
               <div className="text-xs font-semibold text-[var(--color-ink)]">
-                Add this key to your authenticator app
+                Scan this with your authenticator app
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-2.5 border-t border-[var(--color-teal-rule)]">
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-start gap-4 pt-2.5 border-t border-[var(--color-teal-rule)]">
+                <QrCode rows={enrollment.qr_code} label="QR code for your authenticator app" />
+                <div className="min-w-[220px] flex-1 space-y-1">
+                  <div className="flex items-center gap-2">
                     <span className="text-[11px] font-medium text-[var(--color-muted)]">
-                      Key
+                      Or enter this key
                     </span>
                     <button
                       type="button"
@@ -351,29 +353,6 @@ export function SecondFactor() {
                   </div>
                   <div className="font-mono text-xs font-semibold text-[var(--color-ink)] break-all">
                     {enrollment.secret || '—'}
-                  </div>
-                </div>
-
-                <div className="space-y-1 lg:border-l lg:border-[var(--color-teal-rule)] lg:pl-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-medium text-[var(--color-muted)]">
-                      The same as an address
-                    </span>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        if (await copyTextToClipboard(enrollment.otpauth_uri)) {
-                          toast.success('Copied');
-                        }
-                      }}
-                      className="g-btn-ghost h-6 px-2 text-[11px]"
-                    >
-                      <Copy className="w-3 h-3" strokeWidth={1.75} />
-                      Copy
-                    </button>
-                  </div>
-                  <div className="font-mono text-[11px] text-[var(--color-ink-2)] break-all">
-                    {enrollment.otpauth_uri || '—'}
                   </div>
                 </div>
               </div>

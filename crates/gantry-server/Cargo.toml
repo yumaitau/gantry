@@ -24,6 +24,7 @@ default = []
 fips = ["gantry-store/fips"]
 
 [dependencies]
+qrcode.workspace = true
 gantry-markings = { workspace = true }
 gantry-models = { workspace = true }
 gantry-identify = { workspace = true }
