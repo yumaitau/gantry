@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-use crate::cdr::{extract_mime_parts, largest_file, recording_notes, MimePartKind};
+use crate::cdr::{extract_mime_parts, largest_file, recording_notes, table_text, MimePartKind};
 use crate::data_uri::data_uris;
 use crate::drawings::read_drawing;
 use crate::embedded::rtf_objects;
@@ -1961,6 +1961,17 @@ fn looks_like_pdf(bytes: &[u8], file_type: &str, filename: &str) -> bool {
     find_pdf_header(bytes).is_some()
 }
 
+/// What could be text in a file that is not text.
+fn binary_text(bytes: &[u8]) -> String {
+    let notes = recording_notes(bytes);
+    let read = notes.as_deref().unwrap_or(bytes);
+    let printable = extract_printable_runs(read, MAX_ZIP_TOTAL_BYTES);
+    match table_text(bytes) {
+        Some(cells) => [cells, printable].join("\n"),
+        None => printable,
+    }
+}
+
 fn is_text_format(bytes: &[u8], file_type: &str, filename: &str) -> bool {
     if bytes.starts_with(&[0xFF, 0xFE])
         || bytes.starts_with(&[0xFE, 0xFF])
@@ -3541,9 +3552,7 @@ fn scan_zip_member_bytes(
         scan_displayed_text(name, &text, &spans, policy, custom_rules, collector);
         scan_data_uris(name, &text, nesting, policy, custom_rules, collector);
     } else {
-        let notes = recording_notes(buf);
-        let read = notes.as_deref().unwrap_or(buf);
-        let mut printable = extract_printable_runs(read, MAX_ZIP_TOTAL_BYTES);
+        let mut printable = binary_text(buf);
         if xlsb::is_workbook_part(name) {
             // The records come first, because they keep each value apart from its neighbours. The
             // rest catches text in records that are not read here.
@@ -3777,9 +3786,7 @@ pub fn scan_bytes_dlp(
     }
 
     // 4. Generic binary fallback: inspect printable ASCII runs (read-only)
-    let notes = recording_notes(bytes);
-    let read = notes.as_deref().unwrap_or(bytes);
-    let printable = extract_printable_runs(read, MAX_ZIP_TOTAL_BYTES);
+    let printable = binary_text(bytes);
     if !printable.is_empty() {
         let (spans, cap_hit) = scan_text_spans(&printable, "", policy, &custom_rules);
         if cap_hit {
@@ -4284,7 +4291,7 @@ pub fn redact_bytes_dlp(
     }
 
     // 4. Generic binary fallback (inline redaction unsupported; fail closed on Redact or Block)
-    let printable = extract_printable_runs(bytes, MAX_ZIP_TOTAL_BYTES);
+    let printable = binary_text(bytes);
     if !printable.is_empty() {
         let (spans, cap_hit) = scan_text_spans(&printable, "", policy, &custom_rules);
         if cap_hit {

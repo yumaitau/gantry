@@ -572,7 +572,87 @@ fn places(word: &str) -> Vec<(String, Vec<u8>)> {
     }
     all.extend(qr_codes(word));
     all.extend(invisible_characters(word));
+    all.extend(maps(word));
     all
+}
+
+/// Maps, whose tables have no gap between two cells, and TIFF files with notes.
+fn maps(word: &str) -> Vec<(String, Vec<u8>)> {
+    // A number with 3 digits, a text of 19 letters, and a day
+    let table = |mark: char| {
+        let columns = [(b"ID\0", b'N', 3u8), (b"SAY", b'C', 19), (b"DAY", b'D', 8)];
+        let row = format!("{mark}123{word:<19}20260101");
+        let mut out = vec![3, 126, 1, 1, 1, 0, 0, 0];
+        out.extend((32 + 3 * 32 + 1u16).to_le_bytes());
+        out.extend((row.len() as u16).to_le_bytes());
+        out.resize(32, 0);
+        for (name, kind, length) in columns {
+            let mut column = [0; 32];
+            column[..3].copy_from_slice(name);
+            column[11] = kind;
+            column[16] = length;
+            out.extend(column);
+        }
+        out.push(0x0D);
+        out.extend(row.as_bytes());
+        out.push(0x1A);
+        out
+    };
+    let place = |inside: &str| {
+        format!(
+            "<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Placemark>{inside}</Placemark></kml>"
+        )
+    };
+    // One dot, and a note in a tag
+    let picture = |tag: u16| {
+        let entries: [(u16, u16, u32, u32); 8] = [
+            (256, 3, 1, 1),
+            (257, 3, 1, 1),
+            (258, 3, 1, 8),
+            (262, 3, 1, 1),
+            (tag, 2, word.len() as u32 + 1, 112),
+            (273, 4, 1, 110),
+            (277, 3, 1, 1),
+            (279, 4, 1, 1),
+        ];
+        let mut out = b"II*\0\x08\0\0\0\x08\0".to_vec();
+        let mut entries = entries.to_vec();
+        entries.sort();
+        for (tag, kind, count, value) in entries {
+            out.extend(tag.to_le_bytes());
+            out.extend(kind.to_le_bytes());
+            out.extend(count.to_le_bytes());
+            out.extend(value.to_le_bytes());
+        }
+        out.resize(112, 0);
+        out.extend(word.as_bytes());
+        out.push(0);
+        out
+    };
+    vec![
+        ("a.dbf: a cell".to_string(), table(' ')),
+        ("a.dbf: a deleted row".to_string(), table('*')),
+        (
+            "a.zip: a cell".to_string(),
+            zip("", &[("a.dbf", &table(' '))]),
+        ),
+        (
+            "a.kml: a name".to_string(),
+            place(&format!("<name>{word}</name>")).into_bytes(),
+        ),
+        (
+            "a.kml: a text".to_string(),
+            place(&format!(
+                "<description><![CDATA[<b>x</b>{word}]]></description>"
+            ))
+            .into_bytes(),
+        ),
+        ("a.tif: a description".to_string(), picture(270)),
+        (
+            "a.tif: a name of a reference system".to_string(),
+            picture(34737),
+        ),
+    ]
 }
 
 /// `word` with characters in it that nobody sees, and spelled with such characters.

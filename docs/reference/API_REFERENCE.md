@@ -966,6 +966,7 @@ curl -fsS -X POST https://gantry.example/api/v4/user/jsmith \
 **Response** (no-store): `api_response`:
 - `secret_b32` (string)
 - `otpauth_uri`: `otpauth://totp/Gantry:<pct-username>?secret=<secret>&issuer=Gantry&algorithm=SHA1&digits=6&period=30`
+- `qr_code`: string[], the rows of a QR code that says `otpauth_uri`, in which `1` is dark and `0` is light. A reader needs four light dots around it.
 - `recovery_codes`: string[8], shown once only
 
 **Errors** (in order of evaluation)
@@ -4927,6 +4928,9 @@ Reserved ranges: 1001–1029 PDF; 2001–2029 OOXML; 3001–3019 HTML/SVG; 4001�
 | 7205 | MEDIA-REBUILT | media.structure | low |
 | 7206 | MEDIA-EXTERNAL | media.structure | high |
 | 7207 | MEDIA-CUT | media.structure | low |
+| 7301 | MAP-MALFORMED | map.structure | high |
+| 7302 | MAP-HIDDEN | map.structure | medium |
+| 7303 | MAP-DELETED | map.hidden_data | medium |
 | 9001 | SYS-TOOLARGE | sys.limits | high |
 | 9002 | SYS-ZEROBYTES | sys.limits | medium |
 | 9003 | SYS-STREAMBOMB | sys.limits | high |

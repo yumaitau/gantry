@@ -11,12 +11,14 @@ mod kml;
 mod markdown;
 mod media;
 pub use media::recording_notes;
+pub use shapefile::table_text;
 mod model;
 mod odf;
 mod ole2;
 mod ooxml;
 pub(crate) use ooxml::decode_xml_bytes;
 mod pdf;
+mod shapefile;
 mod text_encoding;
 pub(crate) mod tiff;
 pub mod watermark;
@@ -757,6 +759,8 @@ const ROUTINE_REMOVALS: &[&str] = &[
     "IMG-EXIF",
     "IMG-METADATA",
     "IMG-REENCODE",
+    "MAP-DELETED",
+    "MAP-HIDDEN",
     "ODF-META",
     "ODF-SETTINGS",
     "OLE2-META",
@@ -1512,6 +1516,31 @@ fn clean_with_matching_engine(
         return media::protect_media(
             bytes,
             media,
+            file_type,
+            filename,
+            &safe_name,
+            &original_sha256,
+            policy,
+            started,
+        );
+    }
+
+    if let Some(kind) = shapefile::kind_of(bytes, &lower_name) {
+        if is_active_non_zip_ext(&lower_name) {
+            return reject_polyglot(
+                bytes,
+                file_type,
+                filename,
+                &safe_name,
+                &original_sha256,
+                policy,
+                started,
+                "Rejected mismatched file name: the content is a part of a map",
+            );
+        }
+        return shapefile::protect(
+            bytes,
+            kind,
             file_type,
             filename,
             &safe_name,

@@ -35,6 +35,17 @@ const PLAIN_TEXT: &[&str] = &[
     "vtt",
     "yaml",
     "yml",
+    // What goes with a map: its reference system, its alphabet, and where a picture belongs on it
+    "prj",
+    "qpj",
+    "cpg",
+    "wld",
+    "tfw",
+    "tifw",
+    "jgw",
+    "jpgw",
+    "pgw",
+    "pngw",
 ];
 
 const JSON: &[&str] = &["json", "geojson", "jsonld", "har", "webmanifest"];

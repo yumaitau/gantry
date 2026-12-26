@@ -127,6 +127,10 @@ fn allowed_type_prefixes_for_ext(ext: &str) -> Option<&'static [&'static str]> {
         "bmp" => Some(&["image/bmp"]),
         "webp" => Some(&["image/webp"]),
 
+        // Maps
+        "shp" | "shx" => Some(&["map/shapefile"]),
+        "dbf" => Some(&["db/dbase"]),
+
         // Archives
         "zip" => Some(&["archive/zip"]),
         "gz" | "tgz" => Some(&["archive/gzip"]),

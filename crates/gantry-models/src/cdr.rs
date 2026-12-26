@@ -546,6 +546,27 @@ const CDR_CATALOGUE: &[CdrCatalogueEntry] = &[
     },
     // Engine / System (9001..=9019)
     CdrCatalogueEntry {
+        id: 7301,
+        code: "MAP-MALFORMED",
+        category: "map.structure",
+        risk_level: "high",
+        description: "Shapefile whose counts do not fit its contents",
+    },
+    CdrCatalogueEntry {
+        id: 7302,
+        code: "MAP-HIDDEN",
+        category: "map.structure",
+        risk_level: "medium",
+        description: "Data in a shapefile that belongs to no shape and no row",
+    },
+    CdrCatalogueEntry {
+        id: 7303,
+        code: "MAP-DELETED",
+        category: "map.hidden_data",
+        risk_level: "medium",
+        description: "Contents of deleted rows in the table of a map",
+    },
+    CdrCatalogueEntry {
         id: 9001,
         code: "SYS-TOOLARGE",
         category: "sys.limits",

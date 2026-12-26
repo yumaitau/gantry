@@ -782,6 +782,9 @@ The catalogue gives each finding a permanent numeric ID. The "Scores as" column 
 | 7205 | `MEDIA-REBUILT` | media.structure | low | Recording or picture written again with nothing but its pictures and sound | None |
 | 7206 | `MEDIA-EXTERNAL` | media.structure | high | Recording that opens another file | CDR-1 (fallback) |
 | 7207 | `MEDIA-CUT` | media.structure | low | Part of a recording or picture that is cut away, and still in the file | None |
+| 7301 | `MAP-MALFORMED` | map.structure | high | A shapefile whose counts do not fit its contents | CDR-1 |
+| 7302 | `MAP-HIDDEN` | map.structure | medium | Data in a shapefile that belongs to no shape and no row | None |
+| 7303 | `MAP-DELETED` | map.hidden_data | medium | Contents of deleted rows in the table of a map | None |
 | 9001 | `SYS-TOOLARGE` | sys.limits | high | Input file exceeds maximum permitted byte size | CDR-1 (fallback) |
 | 9002 | `SYS-ZEROBYTES` | sys.limits | medium | Input file is zero bytes | CDR-1 (fallback) |
 | 9003 | `SYS-STREAMBOMB` | sys.limits | high | Decompression stream bomb or expansion ratio limit exceeded | CDR-1 (fallback) |

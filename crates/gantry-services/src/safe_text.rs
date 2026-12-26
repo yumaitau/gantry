@@ -157,6 +157,10 @@ impl SafeText {
         if kind.starts_with("document/email") {
             return self.read_mail(file, nesting);
         }
+        if let Some(cells) = crate::cdr::table_text(file) {
+            self.part("", &cells);
+            return Ok(());
+        }
         let is_wide = file.starts_with(&[0xFF, 0xFE]) || file.starts_with(&[0xFE, 0xFF]);
         if file.contains(&0) && !is_wide {
             return Err("Gantry cannot read text in this kind of file".to_string());

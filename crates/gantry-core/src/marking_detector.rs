@@ -19,7 +19,7 @@ use std::sync::OnceLock;
 
 use gantry_markings::ClassificationEngine;
 use gantry_models::DirectionalPolicy;
-use gantry_services::cdr::recording_notes;
+use gantry_services::cdr::{recording_notes, table_text};
 use gantry_services::data_uri::data_uris;
 use gantry_services::drawings::read_drawing;
 use gantry_services::office_text::{
@@ -312,6 +312,13 @@ fn inspect(
             segments.push(ExtractedSegment {
                 source: segments[i].source.clone(),
                 text,
+            });
+        }
+        // Zeros are taken out next, and keep the words of many formats apart.
+        if segments[i].text.contains('\0') {
+            segments.push(ExtractedSegment {
+                source: segments[i].source.clone(),
+                text: segments[i].text.replace('\0', " "),
             });
         }
         if let Some(text) = without_invisible_characters(&segments[i].text) {
@@ -841,6 +848,10 @@ fn extract_any_file(
         // The pictures and the sound have no letters, and there is a lot of them.
         push_raw_text(&notes, filename, depth, false, segments, warnings);
         return;
+    }
+    // What is around the rows is read below.
+    if let Some(cells) = is_alone.then(|| table_text(bytes)).flatten() {
+        push_raw_text(cells.as_bytes(), filename, depth, false, segments, warnings);
     }
     if let Some(pdf) = preceded.pdf {
         extract_pdf_segments(

@@ -502,7 +502,30 @@ pub fn identify_binary(data: &[u8]) -> Option<TypeMatch> {
         }
     }
 
-    // 12. SQLite, LNK, EVTX, Minidump
+    // 12. SQLite, dBASE, shapefiles, LNK, EVTX, Minidump
+    if data.len() >= 100 && data[..4] == [0, 0, 0x27, 0x0A] && data[28..32] == [0xE8, 3, 0, 0] {
+        // The first shape has the number 1, and an index starts with where that is.
+        let is_index = data.get(100..104) == Some(&[0, 0, 0, 50]);
+        return Some(match is_index {
+            true => TypeMatch::new(
+                "map/shapefile/index",
+                "application/x-esri-shape",
+                "ESRI shapefile index",
+            ),
+            false => TypeMatch::new(
+                "map/shapefile",
+                "application/x-esri-shape",
+                "ESRI shapefile",
+            ),
+        });
+    }
+    if is_dbase(data) {
+        return Some(TypeMatch::new(
+            "db/dbase",
+            "application/dbase",
+            "dBASE III table",
+        ));
+    }
     if data.len() >= 16 && &data[..16] == b"SQLite format 3\0" {
         return Some(TypeMatch::new(
             "db/sqlite",
@@ -1276,4 +1299,24 @@ fn contains_utf16le(haystack: &[u8], ascii: &str) -> bool {
         needle.push(0);
     }
     contains_bytes(haystack, &needle)
+}
+
+/// Whether this is a table of dBASE III. A single byte says so, but its header has to fit its columns.
+fn is_dbase(data: &[u8]) -> bool {
+    if data.len() < 65 || data[0] != 0x03 {
+        return false;
+    }
+    let start = usize::from(u16::from_le_bytes([data[8], data[9]]));
+    let row = usize::from(u16::from_le_bytes([data[10], data[11]]));
+    let columns = data.get(32..start).map(|list| list.as_chunks::<32>().0);
+    let columns = columns.unwrap_or_default().iter();
+    let mut sum = 1;
+    for column in columns.take_while(|column| column[0] != 0x0D) {
+        if !matches!(column[11], b'C' | b'N' | b'F' | b'D' | b'L') {
+            return false;
+        }
+        let more = if column[11] == b'C' { column[17] } else { 0 };
+        sum += usize::from(u16::from_le_bytes([column[16], more]));
+    }
+    sum > 1 && sum == row
 }
