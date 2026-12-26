@@ -143,8 +143,8 @@ impl Source<'_> {
     fn numbers(&self, entry: &Entry) -> Vec<f64> {
         match entry.kind {
             12 => {
-                let parts = entry.value.chunks_exact(8);
-                parts.map(|b| self.f64_of(b)).collect()
+                let parts = entry.value.as_chunks::<8>().0;
+                parts.iter().map(|b| self.f64_of(b)).collect()
             }
             _ => Vec::new(),
         }
@@ -197,7 +197,7 @@ fn directories(source: &Source, most_entries: usize) -> Result<(Vec<Directory>, 
             reason: "It has too many entries".to_string(),
         })?;
         let mut entries = Vec::with_capacity(count);
-        for entry in table[..count * 12].chunks_exact(12) {
+        for entry in table[..count * 12].as_chunks::<12>().0 {
             let (tag, kind) = (source.u16_of(entry), source.u16_of(&entry[2..]));
             let count = source.u32_of(&entry[4..]) as usize;
             let length = count
@@ -497,7 +497,7 @@ fn zlib(data: &[u8]) -> Result<Vec<u8>, String> {
 
 /// The colours that a camera or scanner stores as brightness and two differences.
 fn to_rgb(dots: &mut [u8]) {
-    for dot in dots.chunks_exact_mut(3) {
+    for dot in dots.as_chunks_mut::<3>().0 {
         let (y, cb, cr) = (
             f32::from(dot[0]),
             f32::from(dot[1]) - 128.0,
@@ -1078,7 +1078,7 @@ fn meaning_of(source: &Source, directory: &Directory, samples: usize) -> Vec<Fie
     if let [version, revision, minor, _, keys @ ..] = &keys[..] {
         let geo_numbers = numbers(GEO_NUMBERS);
         // A key has its value next to it, or says where that is among the numbers. Names are text.
-        let kept = keys.chunks_exact(4).filter(|key| match key[1] {
+        let kept = keys.as_chunks::<4>().0.iter().filter(|key| match key[1] {
             0 => key[2] == 1,
             GEO_NUMBERS => usize::from(key[2]) + usize::from(key[3]) <= geo_numbers.len(),
             _ => false,
@@ -1086,7 +1086,11 @@ fn meaning_of(source: &Source, directory: &Directory, samples: usize) -> Vec<Fie
         let kept: Vec<u16> = kept.flatten().copied().collect();
         if !kept.is_empty() {
             let mut all = vec![*version, *revision, *minor, (kept.len() / 4) as u16];
-            let uses_numbers = kept.chunks_exact(4).any(|key| key[1] == GEO_NUMBERS);
+            let uses_numbers = kept
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|key| key[1] == GEO_NUMBERS);
             all.extend(kept);
             fields.push(Field {
                 tag: GEO_KEYS,
