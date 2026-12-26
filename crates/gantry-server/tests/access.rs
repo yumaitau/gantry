@@ -42,6 +42,8 @@ async fn only_public_routes_answer_without_signing_in() {
         "/api/v4/auth/oidc/{id}/authorize",
         "/api/v4/auth/login",
         "/api/v4/auth/logout",
+        // Asks for the code in the link of a station
+        "/api/v4/station/open",
     ];
     let server = Server::new();
     for (path, method) in routes() {
@@ -439,6 +441,7 @@ async fn a_password_from_somebody_else_must_be_replaced_first() {
         let is_open = path == "/api/v4/user/whoami" && method == "get"
             || path.starts_with("/api/v4/public/")
             || path.starts_with("/api/v4/auth/")
+            || path == "/api/v4/station/open"
             || !path.starts_with("/api/v4/")
             || path.ends_with("openapi.json");
         if !is_open {
