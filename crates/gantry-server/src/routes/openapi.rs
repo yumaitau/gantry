@@ -441,6 +441,13 @@ fn transfer_share_and_identity_paths() -> Value {
                 "responses": { "200": { "description": "Connector sweep summary (`processed`, `released`, `quarantined`, `results`)" } }
             }
         },
+        "/api/v4/transfer/signers/read": {
+            "post": {
+                "tags": ["Cross-Domain Transfers & Shares"],
+                "summary": "Say what is in certificates, before a transfer policy trusts them (admin)",
+                "responses": { "200": { "description": "`name`, `issuer`, `is_authority`, `good_until`, `sha256`, and `pem` of each" }, "400": { "description": "There is no certificate in it, or one cannot be read" } }
+            }
+        },
         "/api/v4/log-check": {
             "get": {
                 "tags": ["Log Checks"],

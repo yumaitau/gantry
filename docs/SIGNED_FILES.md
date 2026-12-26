@@ -1,0 +1,50 @@
+# Signed files
+
+People sign PDF files and mails so that others can tell who wrote them, and that nobody changed them on the way. Cleaning writes a file again, and no signature survives that. So Gantry checks signatures **before** it cleans a file, and keeps what it found: in the transfer, in its signed receipt, and in the audit log. The Information Security Manual asks gateways for that check (ISM-0677).
+
+## What Gantry finds out
+
+Under **Transfers**, each transfer lists the signatures of the file and of the files in it, such as the attachments of a mail or the files in an archive.
+
+| It says | What that means | What happens |
+| --- | --- | --- |
+| **Nothing was changed since** | The file is as it was when it was signed. | It goes on as usual. |
+| **Something was added after that** | What was signed is unchanged. PDF programs add to the end of a file, for example a second signature or a filled in form. | It goes on as usual. |
+| **It does not fit** | The file was changed after it was signed, or somebody made the signature up. | The file is held (`signature_broken`), with every policy. |
+| **Gantry could not check it** | It was made with a method that can be forged (SHA-1, MD5, or RSA keys under 2,048 bits), or with one that Gantry does not know. | It goes on as usual, but does not count as signed. |
+
+That a file fits its signature does not say who signed it. Everybody can make a certificate with the name of a minister in it. So Gantry writes "By somebody who calls themselves …" until a policy says whom it trusts.
+
+## Say whose signatures count
+
+Open **Transfers**, **Policies**, and a policy. Under **Signatures**, click **Add certificate**, and choose a file (`.pem`, `.crt`, `.cer`, or `.der`):
+
+- **The certificate of an authority**, such as the root of your department or of a partner. Everybody counts whose certificate it made, also through another authority in between, if that one is in the signature.
+- **The certificate of one person or organisation.** Only that one counts.
+
+**Only signed files may go through** then holds everything else (`signature_missing`). In an archive, every file has to be signed. The attachments of a signed mail are a part of what was signed. A PDF counts only if the last signature covers all of it.
+
+A certificate counts while it is valid, by the clock of Gantry, and only if it is made for signatures: those of web servers are not, even from the same authority. In a mail, it has to be for the address that the mail says it is from.
+
+In the API, these are the fields `trusted_signers` (PEM text) and `require_signature` of a [transfer policy](reference/API_REFERENCE.md#101-policies-transfer-submission-quarantine-and-external-shares).
+
+## Signed mails
+
+A mail that was signed with S/MIME gets through as an ordinary mail: with the same text and attachments, cleaned, and without the signature (`smime.p7s`), which would not fit any more. That is so in transfers and in the [mail gateway](ADMIN_GUIDE.md). Some programs put the whole mail into the signature (`smime.p7m`). Gantry opens these too.
+
+Mails that are encrypted with S/MIME cannot be opened, and are held.
+
+## What receivers get
+
+They cannot check the signature themselves, because the cleaned file has none. They can check the receipt of Gantry: `GET /api/v4/transfer/quarantine/{id}/receipt` has `source_signatures`, and Gantry signs the whole receipt.
+
+If a contract has to keep its signature, keep the signed file where it was made, and send the cleaned one for reading.
+
+## What it does not do
+
+- **Office files:** Gantry finds their signatures and says so, but does not check them.
+- **OpenPGP** signatures and those in programs are not checked.
+- **Revoked certificates:** Gantry does not ask the authority whether a certificate was taken back. If one was stolen, remove it from the policy, or the authority that made it.
+- **The time of a signature** is what the clock of the signer said. Gantry does not check time stamps, so a file does not count as signed any more when the certificate has run out.
+- **A locked PDF** that Gantry opens with a password is another file after that, so its signature is not listed.
+- Whoever changes a signed file can also take the signature out. Then it is an unsigned file like any other. Only a policy that asks for signatures stops that.

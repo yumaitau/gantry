@@ -41,7 +41,7 @@ The list has those that wait for a decision first, then the newest. **All**, **P
 
 Each entry says from where to where the file goes, its marking, who sent it, and, while it waits, why it is held and when it expires. Released ones have **Download**.
 
-A click shows the transfer on the right, or below on a narrow screen: the submitter, direction, domains, marking, policy, profile, ID, SHA-256, purpose, how long it is kept, and **Why it is held**.
+A click shows the transfer on the right, or below on a narrow screen: the submitter, direction, domains, marking, policy, profile, ID, SHA-256, purpose, how long it is kept, who signed the file before it came ([Signed files](../../SIGNED_FILES.md)), and **Why it is held**.
 
 | Why it is held | Code in the API |
 | --- | --- |
@@ -61,6 +61,8 @@ A click shows the transfer on the right, or below on a narrow screen: the submit
 | Has a word on the list | `dirty_word_match` |
 | Has a caveat that is not allowed | `caveat_blocked` |
 | A kind of file that is not allowed | `kind_not_allowed` |
+| Does not fit its signature | `signature_broken` |
+| Not signed by somebody whom the policy trusts | `signature_missing` |
 | Data does not fit its schema | `structured_data_invalid` |
 
 Only administrators see which word of the policy a file matched.
@@ -157,6 +159,7 @@ A new policy starts as a copy of another one (**Start with the settings of**). I
 | **Approval** | Whether files that go down or up need it, how many people have to approve (`required_approvals`, 1 to 10), whether they have to look at the content first (`require_look_before_approval`), and whether administrators may release files against the policy (`allow_urgent_override`) |
 | **What has to be true of a file** | It was cleaned (`require_cdr_before_release`), it has no sensitive data (`require_dlp_clean`), and it is not marked too high (`enforce_content_marking_match`) |
 | **Kinds of files** | **Only some kinds may go through** (`allowed_kinds`). See [Kinds of files](#kinds-of-files). |
+| **Signatures** | **Certificates that this policy trusts** (`trusted_signers`), and **Only signed files may go through** (`require_signature`). See [Signed files](../../SIGNED_FILES.md). |
 | **What holds a file for review** | **Words and phrases** (`dirty_words`), **Caveats** (`blocked_caveats`), and what happens with **Files that Purview encrypted** (`rms_encrypted_policy`) |
 | **Security labels** | Which marking a label of Microsoft Purview or STANAG 4774 stands for (`mip_label_map`). See [Security labels](../../SECURITY_LABELS.md). |
 | **Locked files** | Passwords to try (`decryption_passwords`), at most 32 |

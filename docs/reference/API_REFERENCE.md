@@ -560,6 +560,7 @@ All of them but `/submit` take one file at a time, and refuse a request that has
 | 210 | POST | `/api/v4/log-check/{id}/look` | Auditor or admin | Log checks |
 | 211 | POST | `/api/v4/log-check/{id}/finish` | Auditor or admin | Log checks |
 | 212 | GET | `/api/v4/log-check/{id}/report` | Auditor or admin | Log checks |
+| 213 | POST | `/api/v4/transfer/signers/read` | Admin | Transfers and quarantine |
 
 ---
 
@@ -4932,6 +4933,7 @@ Reserved ranges: 1001–1029 PDF; 2001–2029 OOXML; 3001–3019 HTML/SVG; 4001�
 | 6012 | ODF-MALFORMED | odf.structure | high |
 | 6013 | CDR-WATERMARK | cdr.watermark | low |
 | 6014 | EML-TNEF | email.structure | low |
+| 6019 | EML-SIGNATURE | email.digital_signatures | low |
 | 7001 | TEXT-AI-ORDERS | text.hidden_ai_instructions | high |
 | 7101 | MODEL-PICKLE | model.pickles | high |
 | 7102 | MODEL-TEMPLATE | model.chat_templates | high |
@@ -5133,6 +5135,8 @@ Source: `crates/gantry-server/src/routes/transfers.rs`, with models in `crates/g
 | `dirty_words` | string[] | `[]` | Redacted (emptied) for non-effective-admin callers on list. |
 | `blocked_caveats` | string[] | `[]` | For example `AUSTEO`, `AGAO`, `REL TO`. Redacted for non-admins on list. |
 | `allowed_kinds` | enum[] | `[]` | [Kinds of files](console/transfers.md#kinds-of-files) that may go through. All may if there is none. |
+| `require_signature` | bool | `false` | Whether only files may go through that somebody signed whom the policy trusts. Needs `trusted_signers`. See [Signed files](../SIGNED_FILES.md). |
+| `trusted_signers` | string | `""` | Certificates in PEM format, of authorities or of the signers themselves |
 | `mip_label_map` | object (string → string) | `{}` | Maps a security label to a marking: one of Microsoft Purview by its ID or name, or one of STANAG 4774 by its policy and level, such as `NATO RESTRICTED`. A marking that does not exist is a 400. |
 | `rms_encrypted_policy` | string | `"hold"` | `"hold"` or `"block"`; anything else is a 400. |
 | `decryption_passwords` | string[] | `[]` | Passwords tried on encrypted ZIP/PDF files. Redacted for non-admins on list. |
@@ -5165,13 +5169,14 @@ Preset values that differ from the serde defaults:
 | `classification` | string | `"TLP:CLEAR"` | Normalised declared source classification. Lifted to the stored classification if the same SHA-256 already exists in the file registry. |
 | `target_classification` | string | `"TLP:CLEAR"` | Normalised. Defaults to `classification`. |
 | `highest_detected_marking` | string \| null | `null` | Highest protective marking or MIP label found inside the file. |
+| `signatures` | array | left out | Who signed the file, or files in it, before it came: `{ place, signer, issuer, emails, signed_at, state, is_trusted, problem }`. `state` is `fits`, `added_to`, `broken`, or `not_checked`. `signer` counts only with `is_trusted`: everybody can write any name into a certificate. See [Signed files](../SIGNED_FILES.md). |
 | `direction` | enum | `low_to_high` | `one_way_low_to_high`, `bi_directional`, `low_to_high`, `high_to_low`, `lateral`, `external_ingress`, `external_egress`. |
 | `policy_name` | string | `""` | Governing directional policy. |
 | `profile_name` | string | `""` | Gatekeeper profile. |
 | `submitter` | string | required | Username, or `external:<entity_name>` for share uploads. |
 | `sponsor` | string \| null | `null` | For share uploads, the share creator. Separation of duties is also enforced against this user. |
 | `status` | enum | `pending_review` | `pending_review`, `approved_released`, `rejected`, `remediated`, `expired`. |
-| `reasons` | enum[] | `[]` | `high_to_low_release`, `threat_score_exceeded`, `dlp_violation`, `cdr_disallowed`, `encrypted_archive`, `unsupported_file_type`, `type_mismatch`, `cve_gate_blocked`, `directional_blocked`, `manual_hold`, `marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `structured_data_invalid`. |
+| `reasons` | enum[] | `[]` | `high_to_low_release`, `threat_score_exceeded`, `dlp_violation`, `cdr_disallowed`, `encrypted_archive`, `unsupported_file_type`, `type_mismatch`, `cve_gate_blocked`, `directional_blocked`, `manual_hold`, `marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `signature_broken`, `signature_missing`, `structured_data_invalid`. |
 | `reason_details` | string[] | `[]` | Free-text detail. |
 | `urgent` | bool | `false` | |
 | `urgent_justification` | string \| null | `null` | |
@@ -5255,6 +5260,13 @@ Preset values that differ from the serde defaults:
 - 415 or 400 for a bad JSON body
 
 **Behaviour notes:** Audit action `directional_policy.save`, result `success`. The audit details include `is_builtin`, the domains, the direction flags, `require_human_approval_high_to_low`, `required_approvals`, `require_cdr_before_release` and `require_dlp_clean`. Changes take effect for later approvals and downloads, because both re-evaluate against the live policy.
+
+#### `POST /api/v4/transfer/signers/read`
+**Auth:** `AdminUser`.
+**Purpose:** Say what is in certificates, before `trusted_signers` of a policy gets them.
+**Body:** `{ "certificates": string }`, one or more in PEM format.
+**Response:** `{ name, issuer, is_authority, good_until, sha256, pem }[]`. With `is_authority`, everybody is trusted whose certificate comes from it.
+**Errors:** `400` if there is no certificate in it, or one cannot be read.
 
 #### `DELETE /api/v4/transfer/policy/{name}`
 **Auth:** `AdminUser`.
@@ -5424,7 +5436,7 @@ The item is held when any of these is true:
 - **Persistence.** The original bytes, the decrypted plaintext (if any) and the CDR output (if any) are all written to the filestore, keyed by SHA-256. This happens whatever the outcome.
 - **Passwords tried by CDR.** The submitter's password plus the policy's `decryption_passwords`, trimmed, non-empty, at most 256 characters each, first 8 only.
 - **Directional evaluation** uses `max(declared classification, highest detected marking)` as the source.
-- **Audit.** Action `transfer.submit`, result = item status. Details: `filename`, `sha256`, `clean_sha256`, `direction`, `classification`, `target_classification`, `highest_detected_marking`, `policy_name`, `profile_name`, `sponsor`, `urgent`, `reasons`. Files that come through a connector or are held from a share have the same entry, with `connector` or `share`.
+- **Audit.** Action `transfer.submit`, result = item status. Details: `filename`, `sha256`, `clean_sha256`, `direction`, `classification`, `target_classification`, `highest_detected_marking`, `policy_name`, `profile_name`, `sponsor`, `urgent`, `reasons`, `signatures`. Files that come through a connector or are held from a share have the same entry, with `connector` or `share`.
 - **SIEM sink events.** `transfer_submit`, plus a CDR report event when CDR ran.
 - **Callback.** Sent only if `callback_url` is set **and** `direction` is not `high_to_low`.
   - Payload: `{event:"transfer.submitted", transfer_id, status, released, direction, updated_at}`.
@@ -5553,7 +5565,7 @@ When the end was sent, the reviewer counts as having looked at this file. If the
 5. If the live evaluation disallows the transfer, or `reasons` contains `directional_blocked`, approval needs an effective override (effective admin + `urgent_override` + policy allows it).
 6. Approval also needs an effective override when:
    - there is no `clean_sha256` and either an active hazard is present or `require_cdr_before_release` is set, **or**
-   - a content-policy hazard is present (`marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `structured_data_invalid`).
+   - a content-policy hazard is present (`marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `signature_broken`, `signature_missing`, `structured_data_invalid`).
 7. A reviewer cannot approve the same item twice.
 8. The required count is the larger of the item's and the live policy's `required_approvals`. The status becomes `approved_released` only when the distinct approvals including this one reach that count; otherwise it stays `pending_review`.
 
@@ -6135,6 +6147,7 @@ All fields default (`#[serde(default)]`).
 | `submitter` | string | |
 | `approvers` | string[] | Distinct `approve` reviewers, case-insensitive deduplication. |
 | `verdicts` | JSON | The item's `gatekeeper_summary`. |
+| `source_signatures` | array | Who signed the file before it was cleaned, as in the item. Left out if there is none. |
 | `cdr_applied` | bool | Default `false`. |
 | `urgent_override` | bool | Default `false`. |
 | `issued_at` | RFC 3339 | |
@@ -6240,7 +6253,7 @@ curl -sS -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
 - `submitter`, `source_domain`, `target_domain`, `classification`, `target_classification`, `highest_detected_marking`
 - `direction`: `one_way_low_to_high`, `bi_directional`, `low_to_high`, `high_to_low`, `lateral`, `external_ingress` or `external_egress`
 - `policy_name`, `profile_name`
-- `reasons`: snake_case `QuarantineReason` values: `high_to_low_release`, `threat_score_exceeded`, `dlp_violation`, `cdr_disallowed`, `encrypted_archive`, `unsupported_file_type`, `type_mismatch`, `cve_gate_blocked`, `directional_blocked`, `manual_hold`, `marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `structured_data_invalid`
+- `reasons`: snake_case `QuarantineReason` values: `high_to_low_release`, `threat_score_exceeded`, `dlp_violation`, `cdr_disallowed`, `encrypted_archive`, `unsupported_file_type`, `type_mismatch`, `cve_gate_blocked`, `directional_blocked`, `manual_hold`, `marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `signature_broken`, `signature_missing`, `structured_data_invalid`
 - `reason_details`
 - `remediation_steps`: deduplicated fixed strings per reason from `gantry_core::remediation_steps_for_reasons`. If there are no reasons: `"No remediation required; transfer passed all automated checks."`
 - `required_approvals` (clamped 1..=10)

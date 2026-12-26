@@ -770,6 +770,7 @@ The catalogue gives each finding a permanent numeric ID. The "Scores as" column 
 | 6012 | `ODF-MALFORMED` | odf.structure | high | Malformed OpenDocument archive or Zip Slip path rejected | CDR-1 (fallback) |
 | 6013 | `CDR-WATERMARK` | cdr.watermark | low | Sanitization provenance watermark applied to reconstructed artifact | CDR-1 (fallback); this code is never emitted |
 | 6014 | `EML-TNEF` | email.structure | low | A `winmail.dat`, which only Outlook can open, was written as an ordinary mail (`.eml`) | None |
+| 6019 | `EML-SIGNATURE` | email.digital_signatures | low | The S/MIME signature of a mail was taken out, because it does not fit the cleaned mail | None |
 | 7001 | `TEXT-AI-ORDERS` | text.hidden_ai_instructions | high | Instructions for an AI in text that nobody sees | CDR-1 (fallback) |
 | 7101 | `MODEL-PICKLE` | model.pickles | high | AI model in a format that can run code when it is opened | CDR-1 (fallback); none if nothing in it is unknown |
 | 7102 | `MODEL-TEMPLATE` | model.chat_templates | high | Chat template of a language model that runs code or works against the user | CDR-1 (fallback) |

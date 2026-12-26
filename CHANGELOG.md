@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Signatures of PDF files and mails are checked** before cleaning removes them (ISM-0677). A file that does not fit its signature is held. Each transfer and its receipt say who signed, and a transfer policy can let only files through that are signed by people whom it trusts. See [Signed files](docs/SIGNED_FILES.md).
+- **Signed mails get through.** Every mail with an S/MIME signature was held, because nothing could clean the signature. It is now checked and taken out, and the mail arrives as an ordinary one.
 - **Gantry leads auditors through the monthly look at the log of transfers.** The ISM asks for it (ISM-1294, ISM-0660, and ISM-1523). Under **Transfers**, **Log checks**, Gantry compares every transfer with the audit log and the rules, and shows what does not fit, exceptions, changes to the rules, and a sample. Nobody can judge their own transfers, and the result is a signed report. See [Checking the log of transfers](docs/LOG_CHECKS.md).
 - **A transfer policy can let only some kinds of files through,** such as PDF files, documents, and pictures. The content counts, and not the name, and every file in an archive, a mail, or a document has to be of an allowed kind too. The mail gateway and the ICAP gateway follow it as well. The ISM asks for such a filter (ISM-0649).
 - **Settings for the December 2026 release of the ISM:** `GANTRY_DISABLE_UNUSED_DAYS` turns off accounts that nobody uses, `GANTRY_SIGN_IN_NOTICE` shows a text before people sign in, `GANTRY_TLS_MIN_VERSION` turns away TLS 1.2, and `GANTRY_PASSWORD_MIN_CHARS` asks for longer passwords.
@@ -182,6 +184,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Profiles and connectors can no longer name a policy that does not exist,** and a profile or policy that a connector uses cannot be deleted. A DLP policy that is turned off is reported as skipped, not as passed.
 
 ### Fixed
+- **The kinds of files that a policy allows also count in forwarded mails.** Attachments of a mail in a mail were not looked at.
 - **Files that a connector or a share brought in, and that were held, are in the audit log under their own number.** Before, a held file of a connector had no entry until somebody decided about it.
 - **A web page that is cut off within a comment for Outlook no longer stops the cleaner.** The page was held, but with an error instead of a reason.
 - **Text in scans is no longer taken for a QR code that cannot be read.** In 500 pages of plain text, 15 were, and a policy that paints over QR codes covered a part of the text.
