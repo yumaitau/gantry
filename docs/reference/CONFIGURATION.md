@@ -271,7 +271,7 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 | `--max-file-mib` | `GANTRY_MAX_FILE_MIB` | MiB, 1 to 2048 | `100` | Largest file that is taken. |
 | `--look-back-days` | `GANTRY_LOOK_BACK_DAYS` | Days | `365` | Remember this long which files went out, to tell people if one turns out to be malicious. `0` remembers nothing. |
 | `--ocr-models` | `GANTRY_OCR_MODELS` | Folder | Unset (`/usr/share/gantry/ocr` in the container) | Read the text in pictures and scanned pages, using the models in this folder. |
-| `--ocr-seconds` | `GANTRY_OCR_SECONDS` | Seconds | `30` | Time allowed for the pictures in one file. |
+| `--ocr-seconds` | `GANTRY_OCR_SECONDS` | Seconds | `30` | Time allowed for the pictures in one file while somebody waits for it. |
 | `--ism-password-policy` | `GANTRY_ISM_PASSWORD_POLICY` | Flag / `true`, `false` | `false` | Enforce ISM-0421 password complexity on user passwords. |
 
 ### `--cors-origins` / `GANTRY_CORS_ORIGINS`
@@ -352,7 +352,8 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 - Covers JPEG, PNG, GIF, BMP, WebP, TIFF, ICO, PNM, and QOI files, and those inside archives, email, RTF, and Office files, old and new. In PDF files it covers JPEG, JPEG 2000, fax (CCITT), JBIG2, and uncompressed or Flate pictures.
 - It reads English letters. Handwriting, very small or faint text, and PICT drawings are not covered.
 - Drawings in EMF and WMF format, which charts and diagrams pasted from other programs often are, have their text read whether or not this is on, and the pictures in them if it is. Text that a drawing writes by the number of each glyph is not covered, because the font is not in the file.
-- A page takes about a second or two of processor time. `--ocr-seconds` limits each file, and a file with pictures left unread is held for review. Raise it if you transfer long scanned documents.
+- A page takes about a second or two of processor time. `--ocr-seconds` limits each file, and a file with pictures left unread is held for review.
+- Files that nobody waits for with an open connection get 40 times as long, which is 20 minutes unless you change `--ocr-seconds`. These are the files that people send in the console, those that programs send with the header `Prefer: respond-async`, and those of scheduled connectors. That is enough for a scan of several hundred pages. Between two pages, other files go first.
 - ICAP uploads get at most 10 seconds, whatever `--ocr-seconds` is, because the proxy is waiting. If pictures are left unread, the upload is blocked, since ICAP has no review queue.
 - Every frame of an animation is read, so a long one can run out of time.
 - The `ProactiveDlp` analysis service does not read pictures when the parser sandbox is on, and its report does not say so. The checks on transfers, email, and ICAP uploads do.

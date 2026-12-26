@@ -9,6 +9,7 @@ use gantry_models::{
 };
 use gantry_services::cdr::{apply_image_watermark, apply_pdf_watermark, protect_bytes};
 use gantry_services::dlp::{redact_bytes_dlp, scan_bytes_dlp, DlpAction, DlpPolicy, DlpReport};
+use gantry_services::picture_text::on_own_thread;
 use gantry_services::sbom_vuln::{assess_bytes_sbom_vuln, OfflineVulnDb, SbomVulnReport};
 use gantry_services::threat_feeds::check_true_file_type;
 
@@ -103,7 +104,7 @@ where
     let mut state = {
         let (bytes, filename) = (bytes.to_vec(), filename.to_string());
         let (profile, dlp_policy) = (profile.clone(), dlp_policy.clone());
-        tokio::task::spawn_blocking(move || {
+        on_own_thread(move || {
             evaluate_stages_1_to_3(&bytes, &filename, threat_score, &profile, &dlp_policy)
         })
         .await

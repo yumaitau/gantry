@@ -31,6 +31,7 @@ use gantry_models::{
     TransferQuarantineItem, User,
 };
 use gantry_services::dlp::DlpPolicy;
+use gantry_services::picture_text::{on_own_thread, without_hurry};
 use gantry_services::safe_name;
 use gantry_store::{
     hash_password, verify_password, BlobStore, Datastore, IdempotencyRecord, OidcStateFull,
@@ -550,7 +551,7 @@ async fn inspect_and_decrypt_off_thread(
     ContentInspectionReport,
 )> {
     let markings = state.markings().clone();
-    tokio::task::spawn_blocking(move || {
+    on_own_thread(move || {
         let decrypt_outcome = attempt_controlled_decryption(
             &bytes,
             &filename,
@@ -606,7 +607,7 @@ async fn inspect_rebuilt(
     let declared = declared_classification.to_string();
     let target = target_classification.to_string();
     let markings = state.markings().clone();
-    tokio::task::spawn_blocking(move || {
+    on_own_thread(move || {
         inspect_rebuilt_file(
             &mut report,
             &rebuilt,
@@ -1427,14 +1428,14 @@ pub async fn submit_transfer(
         returns_file: !answers_at_once,
     };
     // It goes on to the end even if the connection drops. The transfer is in the list then.
-    let check = |sent| tokio::spawn(check_and_send(state, caller, sent));
+    let check = check_and_send(state, caller, sent);
     let failed = |_| ApiError::Internal("Checking the file failed".to_string());
     if !answers_at_once {
-        return check(sent).await.map_err(failed)?;
+        return tokio::spawn(check).await.map_err(failed)?;
     }
 
     let id = checks.start(&owner, &name)?;
-    let check = check(sent);
+    let check = tokio::spawn(without_hurry(check));
     tokio::spawn({
         let id = id.clone();
         async move {

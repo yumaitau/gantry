@@ -900,7 +900,7 @@ impl<'a> Parts<'a> {
             return Err("A page has more parts than it needs".to_string());
         }
         let size = (width.min(page.width - at.0), height.min(page.height - at.1));
-        let rows = match &mut self.kind {
+        let mut rows = match &mut self.kind {
             PartKind::Fax {
                 kind,
                 offsets,
@@ -929,9 +929,11 @@ impl<'a> Parts<'a> {
                 little_endian(part)
             }
         };
-        if rows.len() < page.row_bytes(size.0) * size.1 as usize {
+        let length = page.row_bytes(size.0) * size.1 as usize;
+        if rows.len() < length {
             return Err("A page is cut short".to_string());
         }
+        rows.truncate(length);
         Ok(Part { at, size, rows })
     }
 }
@@ -1278,7 +1280,6 @@ impl Job<'_> {
             let mut part = parts.read(number)?;
             self.charge(&part)?;
             let row_bytes = page.row_bytes(part.size.0);
-            part.rows.truncate(row_bytes * part.size.1 as usize);
             if page.photometric == 6 && page.samples_in_part() == 3 {
                 to_rgb(&mut part.rows);
             }
@@ -1557,7 +1558,7 @@ fn rewrite(
             "IMG-META",
             "image.metadata",
             "image/tiff/ifd",
-            "Stripped TIFF metadata tags (EXIF/GPS/XMP/IPTC/ICC/Software) via full pixel re-encode",
+            "Notes: descriptions, names, programs, dates, places, and colour profiles",
             "low",
             notes as u32,
         );

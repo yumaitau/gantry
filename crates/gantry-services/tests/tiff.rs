@@ -187,6 +187,17 @@ fn a_fax_that_is_cut_short_is_refused() {
     assert!(clean.is_none());
 }
 
+/// The length in the directory is not what the decoder gets. A fuzzer found this one.
+#[test]
+fn a_page_with_more_rows_than_it_says_does_no_harm() {
+    let file = include_bytes!("fixtures/tiffs/more_rows.tif");
+    let mut shown = PicturesToShow::new(1);
+    shown.add_from(file, "map.tif");
+    if let (_, Some(clean)) = clean_with(file, &CdrPolicy::default()) {
+        cleaned(&clean);
+    }
+}
+
 fn with_code() -> GrayImage {
     let code = include_bytes!("fixtures/tiffs/code.png");
     image::load_from_memory(code).unwrap().into_luma8()

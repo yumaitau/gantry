@@ -7,6 +7,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use gantry_core::is_connector_due;
 use gantry_models::TransferConnector;
+use gantry_services::picture_text::without_hurry;
 use tokio::sync::watch;
 use tokio::task::{JoinError, JoinHandle, JoinSet};
 use tracing::{info, warn};
@@ -186,7 +187,8 @@ async fn run_scheduled(state: &AppState, conn: &TransferConnector) -> Result<(),
         sponsor: None,
         scheduled: true,
     };
-    sweep_connector(state, &conn.id, &run).await.map(|_| ())
+    let sweep = sweep_connector(state, &conn.id, &run);
+    without_hurry(sweep).await.map(|_| ())
 }
 
 #[cfg(test)]

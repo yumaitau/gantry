@@ -19,6 +19,7 @@ pub mod icap_av;
 mod lockfiles;
 pub mod mde;
 pub mod metadefender_core;
+mod misread_markings;
 mod model_inspector;
 pub mod net_guard;
 mod office_pictures;
