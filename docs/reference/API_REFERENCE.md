@@ -5126,6 +5126,7 @@ Source: `crates/gantry-server/src/routes/transfers.rs`, with models in `crates/g
 | `require_look_before_approval` | bool | `false` | Reviewers can approve a file only after they looked at all of its content (`GET /api/v4/transfer/quarantine/{id}/content`). When they did is recorded as `looked_at` in their decision. |
 | `dirty_words` | string[] | `[]` | Redacted (emptied) for non-effective-admin callers on list. |
 | `blocked_caveats` | string[] | `[]` | For example `AUSTEO`, `AGAO`, `REL TO`. Redacted for non-admins on list. |
+| `allowed_kinds` | enum[] | `[]` | [Kinds of files](console/transfers.md#kinds-of-files) that may go through. All may if there is none. |
 | `mip_label_map` | object (string → string) | `{}` | Maps a security label to a marking: one of Microsoft Purview by its ID or name, or one of STANAG 4774 by its policy and level, such as `NATO RESTRICTED`. A marking that does not exist is a 400. |
 | `rms_encrypted_policy` | string | `"hold"` | `"hold"` or `"block"`; anything else is a 400. |
 | `decryption_passwords` | string[] | `[]` | Passwords tried on encrypted ZIP/PDF files. Redacted for non-admins on list. |
@@ -5164,7 +5165,7 @@ Preset values that differ from the serde defaults:
 | `submitter` | string | required | Username, or `external:<entity_name>` for share uploads. |
 | `sponsor` | string \| null | `null` | For share uploads, the share creator. Separation of duties is also enforced against this user. |
 | `status` | enum | `pending_review` | `pending_review`, `approved_released`, `rejected`, `remediated`, `expired`. |
-| `reasons` | enum[] | `[]` | `high_to_low_release`, `threat_score_exceeded`, `dlp_violation`, `cdr_disallowed`, `encrypted_archive`, `unsupported_file_type`, `type_mismatch`, `cve_gate_blocked`, `directional_blocked`, `manual_hold`, `marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `structured_data_invalid`. |
+| `reasons` | enum[] | `[]` | `high_to_low_release`, `threat_score_exceeded`, `dlp_violation`, `cdr_disallowed`, `encrypted_archive`, `unsupported_file_type`, `type_mismatch`, `cve_gate_blocked`, `directional_blocked`, `manual_hold`, `marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `structured_data_invalid`. |
 | `reason_details` | string[] | `[]` | Free-text detail. |
 | `urgent` | bool | `false` | |
 | `urgent_justification` | string \| null | `null` | |
@@ -5546,7 +5547,7 @@ When the end was sent, the reviewer counts as having looked at this file. If the
 5. If the live evaluation disallows the transfer, or `reasons` contains `directional_blocked`, approval needs an effective override (effective admin + `urgent_override` + policy allows it).
 6. Approval also needs an effective override when:
    - there is no `clean_sha256` and either an active hazard is present or `require_cdr_before_release` is set, **or**
-   - a content-policy hazard is present (`marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `structured_data_invalid`).
+   - a content-policy hazard is present (`marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `structured_data_invalid`).
 7. A reviewer cannot approve the same item twice.
 8. The required count is the larger of the item's and the live policy's `required_approvals`. The status becomes `approved_released` only when the distinct approvals including this one reach that count; otherwise it stays `pending_review`.
 
@@ -6233,7 +6234,7 @@ curl -sS -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
 - `submitter`, `source_domain`, `target_domain`, `classification`, `target_classification`, `highest_detected_marking`
 - `direction`: `one_way_low_to_high`, `bi_directional`, `low_to_high`, `high_to_low`, `lateral`, `external_ingress` or `external_egress`
 - `policy_name`, `profile_name`
-- `reasons`: snake_case `QuarantineReason` values: `high_to_low_release`, `threat_score_exceeded`, `dlp_violation`, `cdr_disallowed`, `encrypted_archive`, `unsupported_file_type`, `type_mismatch`, `cve_gate_blocked`, `directional_blocked`, `manual_hold`, `marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `structured_data_invalid`
+- `reasons`: snake_case `QuarantineReason` values: `high_to_low_release`, `threat_score_exceeded`, `dlp_violation`, `cdr_disallowed`, `encrypted_archive`, `unsupported_file_type`, `type_mismatch`, `cve_gate_blocked`, `directional_blocked`, `manual_hold`, `marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `structured_data_invalid`
 - `reason_details`
 - `remediation_steps`: deduplicated fixed strings per reason from `gantry_core::remediation_steps_for_reasons`. If there are no reasons: `"No remediation required; transfer passed all automated checks."`
 - `required_approvals` (clamped 1..=10)

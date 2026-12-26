@@ -42,6 +42,8 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use zip::ZipArchive;
 
+use crate::file_kinds;
+
 /// The most text read from one document.
 const MAX_EXTRACTED_TEXT_BYTES: usize = 32 * 1024 * 1024;
 /// The most of a file that is read as it stands.
@@ -111,6 +113,9 @@ pub struct ContentInspectionReport {
     pub detected_caveats: Vec<String>,
     pub dirty_word_hits: Vec<KeywordHit>,
     pub blocked_caveat_hits: Vec<KeywordHit>,
+    /// Whether the file, or one in it, is of a kind that the policy does not let through.
+    #[serde(default)]
+    pub has_kind_not_allowed: bool,
     pub exceeds_declared_classification: bool,
     pub exceeds_target_classification: bool,
     pub mip_exceeds_target_classification: bool,
@@ -139,6 +144,7 @@ impl ContentInspectionReport {
         join(&mut self.dirty_word_hits, other.dirty_word_hits);
         join(&mut self.blocked_caveat_hits, other.blocked_caveat_hits);
         join(&mut self.hold_reasons, other.hold_reasons);
+        self.has_kind_not_allowed |= other.has_kind_not_allowed;
         self.rms_protected |= other.rms_protected;
         self.rms_reason = self.rms_reason.take().or(other.rms_reason);
         self.exceeds_declared_classification |= other.exceeds_declared_classification;
@@ -164,7 +170,7 @@ pub fn inspect_file_markings_and_keywords(
     policy: &DirectionalPolicy,
     markings: &ClassificationEngine,
 ) -> ContentInspectionReport {
-    inspect(
+    let mut report = inspect(
         bytes,
         filename,
         declared_classification,
@@ -172,7 +178,11 @@ pub fn inspect_file_markings_and_keywords(
         policy,
         markings,
         true,
-    )
+    );
+    let reasons = file_kinds::why_not(filename, bytes, &policy.allowed_kinds, &policy.name);
+    report.has_kind_not_allowed = !reasons.is_empty();
+    report.hold_reasons.extend(reasons);
+    report
 }
 
 /// Inspect the file that rebuilding `original` produced, and add what is found to the report about
@@ -188,14 +198,16 @@ pub fn inspect_rebuilt_file(
     policy: &DirectionalPolicy,
     markings: &ClassificationEngine,
 ) {
+    // The kinds of files were looked at in the original. Gantry adds a list and notes to archives.
     let inspect = || {
-        inspect_file_markings_and_keywords(
+        inspect(
             rebuilt,
             filename,
             declared_classification,
             target_classification,
             policy,
             markings,
+            true,
         )
     };
     // Reading pictures takes long, and they were read in the original if that was the same format.

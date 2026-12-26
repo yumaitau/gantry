@@ -58,6 +58,7 @@ A click shows the transfer on the right, or below on a narrow screen: the submit
 | Protected by rights management | `rms_protected` |
 | Has a word on the list | `dirty_word_match` |
 | Has a caveat that is not allowed | `caveat_blocked` |
+| A kind of file that is not allowed | `kind_not_allowed` |
 | Data does not fit its schema | `structured_data_invalid` |
 
 Only administrators see which word of the policy a file matched.
@@ -153,9 +154,38 @@ A new policy starts as a copy of another one (**Start with the settings of**). I
 | **Which way files may go** | Higher, lower, or the same classification (`allow_low_to_high`, `allow_high_to_low`, `allow_lateral`), and the **Highest classification of the destination** (`max_target_classification`) |
 | **Approval** | Whether files that go down or up need it, how many people have to approve (`required_approvals`, 1 to 10), whether they have to look at the content first (`require_look_before_approval`), and whether administrators may release files against the policy (`allow_urgent_override`) |
 | **What has to be true of a file** | It was cleaned (`require_cdr_before_release`), it has no sensitive data (`require_dlp_clean`), and it is not marked too high (`enforce_content_marking_match`) |
+| **Kinds of files** | **Only some kinds may go through** (`allowed_kinds`). See [Kinds of files](#kinds-of-files). |
 | **What holds a file for review** | **Words and phrases** (`dirty_words`), **Caveats** (`blocked_caveats`), and what happens with **Files that Purview encrypted** (`rms_encrypted_policy`) |
 | **Security labels** | Which marking a label of Microsoft Purview or STANAG 4774 stands for (`mip_label_map`). See [Security labels](../../SECURITY_LABELS.md). |
 | **Locked files** | Passwords to try (`decryption_passwords`), at most 32 |
+
+#### Kinds of files
+
+Without a choice, every kind that Gantry can clean goes through. With one, a file has to be of an allowed kind, and so does every file in it: in an archive, in an archive in that one, as an attachment of a mail or a PDF, or embedded in an Office document.
+
+| Kind | Name in the API | What it has |
+| --- | --- | --- |
+| PDF | `pdf` | |
+| Documents | `documents` | Word, RTF, OpenDocument, EPUB |
+| Spreadsheets | `spreadsheets` | Excel, OpenDocument, CSV |
+| Presentations | `presentations` | PowerPoint, OpenDocument |
+| Plain text | `text` | Also Markdown |
+| Pictures | `pictures` | |
+| Video and sound | `recordings` | |
+| Mail, calendars, and contacts | `email` | |
+| Web pages | `web_pages` | The text of a mail is none. |
+| Data | `data` | XML, JSON, databases |
+| Maps | `maps` | Shapefiles, GeoPackage, KML, GPX, GeoJSON |
+| Drawings and CAD models | `drawings` | DXF, IFC, STEP, Visio |
+| AI models | `ai_models` | |
+| Archives | `archives` | Needed for every ZIP, 7z, or TAR file. What is in it has to be allowed as well. |
+| Programs and scripts | `programs` | |
+| Everything else | `other` | Files that Gantry does not know |
+
+- The content says what kind a file is. A script that is called `notes.txt` is a script.
+- A file of another kind is held, also if cleaning would take it out of an archive. Only an administrator can release it, as an exception, and only if the policy allows that.
+- If Gantry cannot list everything in a file, such as in a RAR archive, the file is held.
+- Transfers, shares, drives, connectors, diode bundles, the mail gateway, and ICAP uploads with a policy all follow the list.
 
 Directions, the highest classification, and more approvals also count for transfers that are waiting. Words, caveats, labels, and passwords count only for new ones. If a change makes the policy weaker, Gantry lists what is lost and asks first.
 

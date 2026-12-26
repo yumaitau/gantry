@@ -18,6 +18,7 @@ const REASONS: Record<string, string> = {
   dirty_word_match: 'Has a word on the list',
   caveat_blocked: 'Has a caveat that is not allowed',
   structured_data_invalid: 'Data does not fit its schema',
+  kind_not_allowed: 'A kind of file that is not allowed',
 };
 
 const words = (code: string) => REASONS[code] ?? inWords(code);

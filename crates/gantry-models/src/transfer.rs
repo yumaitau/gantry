@@ -600,6 +600,9 @@ pub struct DirectionalPolicy {
     /// Caveat tokens (e.g. `AUSTEO`, `AGAO`, `REL`) blocked or held on transfers under this policy.
     #[serde(default)]
     pub blocked_caveats: Vec<String>,
+    /// Kinds of files that may go through (ISM-0649). Without any, all kinds may.
+    #[serde(default)]
+    pub allowed_kinds: Vec<FileKind>,
     /// Map of Microsoft Purview (MIP) sensitivity label GUIDs or label names to PSPF/TLP levels.
     #[serde(default)]
     pub mip_label_map: BTreeMap<String, String>,
@@ -650,6 +653,7 @@ impl DirectionalPolicy {
             require_look_before_approval: false,
             dirty_words: Vec::new(),
             blocked_caveats: Vec::new(),
+            allowed_kinds: Vec::new(),
             mip_label_map: BTreeMap::new(),
             rms_encrypted_policy: default_rms_policy(),
             decryption_passwords: Vec::new(),
@@ -685,6 +689,7 @@ impl DirectionalPolicy {
                 "AGAO".to_string(),
                 "REL TO".to_string(),
             ],
+            allowed_kinds: Vec::new(),
             mip_label_map: BTreeMap::new(),
             rms_encrypted_policy: default_rms_policy(),
             decryption_passwords: Vec::new(),
@@ -720,6 +725,7 @@ impl DirectionalPolicy {
                 "AGAO".to_string(),
                 "REL TO".to_string(),
             ],
+            allowed_kinds: Vec::new(),
             mip_label_map: BTreeMap::new(),
             rms_encrypted_policy: default_rms_policy(),
             decryption_passwords: Vec::new(),
@@ -805,6 +811,7 @@ pub enum QuarantineReason {
     DirtyWordMatch,
     CaveatBlocked,
     StructuredDataInvalid,
+    KindNotAllowed,
 }
 
 impl QuarantineReason {
@@ -827,7 +834,57 @@ impl QuarantineReason {
             QuarantineReason::DirtyWordMatch => "dirty_word_match",
             QuarantineReason::CaveatBlocked => "caveat_blocked",
             QuarantineReason::StructuredDataInvalid => "structured_data_invalid",
+            QuarantineReason::KindNotAllowed => "kind_not_allowed",
         }
+    }
+}
+
+/// What people call a file, whatever its format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileKind {
+    Pdf,
+    Documents,
+    Spreadsheets,
+    Presentations,
+    Text,
+    Pictures,
+    Recordings,
+    /// Mail, calendars, and contacts
+    Email,
+    WebPages,
+    /// XML, JSON, and databases
+    Data,
+    Maps,
+    /// Drawings and CAD models
+    Drawings,
+    AiModels,
+    Archives,
+    /// Programs and scripts
+    Programs,
+    Other,
+}
+
+impl fmt::Display for FileKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            FileKind::Pdf => "PDF files",
+            FileKind::Documents => "documents",
+            FileKind::Spreadsheets => "spreadsheets",
+            FileKind::Presentations => "presentations",
+            FileKind::Text => "plain text",
+            FileKind::Pictures => "pictures",
+            FileKind::Recordings => "video and sound",
+            FileKind::Email => "mail, calendars, and contacts",
+            FileKind::WebPages => "web pages",
+            FileKind::Data => "data files",
+            FileKind::Maps => "maps",
+            FileKind::Drawings => "drawings and CAD models",
+            FileKind::AiModels => "AI models",
+            FileKind::Archives => "archives",
+            FileKind::Programs => "programs and scripts",
+            FileKind::Other => "files of other kinds",
+        })
     }
 }
 

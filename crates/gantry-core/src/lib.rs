@@ -10,6 +10,7 @@ pub mod directional;
 pub mod dispatcher;
 pub mod drive_list;
 pub mod error;
+mod file_kinds;
 pub mod gatekeeper;
 pub mod housekeeping;
 pub mod ingester;

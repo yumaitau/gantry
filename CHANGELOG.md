@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **A transfer policy can let only some kinds of files through,** such as PDF files, documents, and pictures. The content counts, and not the name, and every file in an archive, a mail, or a document has to be of an allowed kind too. The mail gateway and the ICAP gateway follow it as well. The ISM asks for such a filter (ISM-0649).
 - **Settings for the December 2026 release of the ISM:** `GANTRY_DISABLE_UNUSED_DAYS` turns off accounts that nobody uses, `GANTRY_SIGN_IN_NOTICE` shows a text before people sign in, `GANTRY_TLS_MIN_VERSION` turns away TLS 1.2, and `GANTRY_PASSWORD_MIN_CHARS` asks for longer passwords.
 - **The [ISM matrix](docs/ISM_CONTROLS_MATRIX.md) is new.** It has 85 controls in the words of ASD, and says for each what Gantry does, what it does not, and what is up to you. The old one had wrong numbers. `scripts/check-ism-matrix.py` finds out what ASD has changed.
 - **GeoPackage maps are cleaned.** They are the usual format of QGIS, and every one was held. Gantry writes every row, shape, and picture to a new file, and leaves out deleted rows, styles and projects that can run Python, rules, and notes about who made the map. See [Maps and scans](docs/MAPS_AND_SCANS.md#geopackage).

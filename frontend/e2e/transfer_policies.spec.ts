@@ -40,6 +40,41 @@ test('a word that a policy names holds a file', async ({ page }) => {
   await expect(page.getByRole('button', { name: `Edit ${name}` })).toHaveCount(0);
 });
 
+test('a policy lets only the chosen kinds of files through', async ({ page }) => {
+  const name = `e2e-kinds-${Date.now()}`;
+  await page.getByRole('button', { name: 'New policy' }).click();
+  await dialog(page).getByLabel('Name', { exact: true }).fill(name);
+  await dialog(page).getByLabel('Start with the settings of').selectOption('external-exchange');
+  await dialog(page).getByLabel('Only some kinds may go through').check();
+  await dialog(page).getByRole('button', { name: 'Create policy' }).click();
+  await expect(page.getByText('Choose at least one kind of files')).toBeVisible();
+  await dialog(page).getByLabel('PDF', { exact: true }).check();
+  await dialog(page).getByLabel('Pictures', { exact: true }).check();
+  await dialog(page).getByRole('button', { name: 'Create policy' }).click();
+  await expect(dialog(page)).toHaveCount(0);
+
+  await page.getByRole('tab', { name: 'Send a file' }).click();
+  await page.getByRole('combobox', { name: 'Transfer policy' }).selectOption(name);
+  await page.getByLabel('Why the file is needed').fill('Browser test');
+  await page.getByRole('button', { name: 'Paste text' }).click();
+  await page.getByLabel('Text to transfer').fill('Hello');
+  await page.getByRole('button', { name: 'Send file' }).click();
+  await expect(page.getByText('A kind of file that is not allowed')).toBeVisible();
+  await expect(page.getByText(`Policy '${name}' does not let plain text through`)).toBeVisible();
+
+  // More kinds make the policy weaker, so it asks.
+  await page.getByRole('tab', { name: 'Policies' }).click();
+  await page.getByRole('button', { name: `Edit ${name}` }).click();
+  await expect(dialog(page).getByLabel('Pictures', { exact: true })).toBeChecked();
+  await dialog(page).getByLabel('Plain text', { exact: true }).check();
+  await dialog(page).getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('More kinds of files may go through: Plain text.')).toBeVisible();
+  await dialog(page).last().getByRole('button', { name: 'Cancel' }).click();
+  await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: `Delete ${name}` }).click();
+  await dialog(page).getByRole('button', { name: 'Delete policy' }).click();
+});
+
 test('a built-in policy can be changed and reset', async ({ page }) => {
   await page.getByRole('button', { name: 'Edit bidirectional-controlled' }).click();
   await dialog(page).getByLabel('People who have to approve').fill('2');

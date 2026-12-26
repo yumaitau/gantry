@@ -292,6 +292,7 @@ export const PAGES: DocPage[] = [
             { cells: ['Protected by rights management', '`rms_protected`'] },
             { cells: ['Has a word on the list', '`dirty_word_match`'] },
             { cells: ['Has a caveat that is not allowed', '`caveat_blocked`'] },
+            { cells: ['A kind of file that is not allowed', '`kind_not_allowed`'] },
             { cells: ['Data does not fit its schema', '`structured_data_invalid`'] },
           ],
         },
@@ -529,6 +530,12 @@ export const PAGES: DocPage[] = [
               cells: [
                 '**What has to be true of a file**',
                 'It was cleaned (`require_cdr_before_release`), it has no sensitive data (`require_dlp_clean`), and it is not marked too high (`enforce_content_marking_match`)',
+              ],
+            },
+            {
+              cells: [
+                '**Kinds of files**',
+                'Which kinds may go through (`allowed_kinds`), such as PDF, documents, or pictures. Without a choice, all may. The content counts, and not the name, and every file in an archive, a mail, or a document has to be of an allowed kind too.',
               ],
             },
             {

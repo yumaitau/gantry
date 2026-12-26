@@ -4,7 +4,7 @@ import { Plus, X } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { useToast } from '../context/ToastContext';
 import { linesOf } from '../lib/records';
-import { ONE_WAY_POLICY, readTransferPolicy } from '../lib/transferPolicy';
+import { FILE_KINDS, ONE_WAY_POLICY, readTransferPolicy } from '../lib/transferPolicy';
 import type { TransferPolicy } from '../lib/transferPolicy';
 import { useConfirm } from '../hooks/useConfirm';
 import { CheckField, Field, FormError, Section } from './Field';
@@ -42,6 +42,10 @@ function weakened(before: TransferPolicy, after: TransferPolicy): string[] {
   if (off('require_cdr_before_release')) lost.push('Files are released without being cleaned.');
   if (off('require_dlp_clean')) lost.push('Files with sensitive data are no longer held.');
   if (off('enforce_content_marking_match')) lost.push('Files that are marked too high are no longer held.');
+  const isAllowed = (kind: string) => before.allowed_kinds.length === 0 || before.allowed_kinds.includes(kind);
+  if (after.allowed_kinds.length === 0 && before.allowed_kinds.length > 0) lost.push('All kinds of files may go through.');
+  const added = FILE_KINDS.filter(([kind]) => after.allowed_kinds.includes(kind) && !isAllowed(kind));
+  if (added.length > 0) lost.push(`More kinds of files may go through: ${added.map(([, label]) => label).join(', ')}.`);
   return lost;
 }
 
@@ -74,6 +78,7 @@ export function TransferPolicyDialog({
   const [copied, setCopied] = useState(policies[0]?.name ?? '');
   const [words, setWords] = useState(draft.dirty_words.join('\n'));
   const [caveats, setCaveats] = useState(draft.blocked_caveats.join('\n'));
+  const [onlySome, setOnlySome] = useState(draft.allowed_kinds.length > 0);
   const [passwords, setPasswords] = useState(draft.decryption_passwords.join('\n'));
   const [showPasswords, setShowPasswords] = useState(false);
   const [labels, setLabels] = useState<Label[]>(() => toLabels(draft.mip_label_map));
@@ -119,6 +124,7 @@ export function TransferPolicyDialog({
     setDraft((before) => ({ ...source, name: before.name, description: before.description }));
     setWords(source.dirty_words.join('\n'));
     setCaveats(source.blocked_caveats.join('\n'));
+    setOnlySome(source.allowed_kinds.length > 0);
     setLabels(toLabels(source.mip_label_map));
   };
 
@@ -133,6 +139,10 @@ export function TransferPolicyDialog({
     const name = draft.name.trim().toLowerCase();
     setError(null);
     setWrongLabel(null);
+    if (onlySome && draft.allowed_kinds.length === 0) {
+      setError('Choose at least one kind of files that may go through, or let all of them.');
+      return;
+    }
     if (!policy && policies.some((p) => p.name === name)) {
       setError(`There is a policy called ${name} already.`);
       return;
@@ -164,6 +174,7 @@ export function TransferPolicyDialog({
       name,
       dirty_words: linesOf(words),
       blocked_caveats: linesOf(caveats),
+      allowed_kinds: onlySome ? draft.allowed_kinds : [],
       decryption_passwords: linesOf(passwords),
       mip_label_map: Object.fromEntries(used.map((l) => [l.label, l.marking])),
     };
@@ -387,6 +398,39 @@ export function TransferPolicyDialog({
               checked={draft.enforce_content_marking_match}
               onChange={(v) => set('enforce_content_marking_match', v)}
             />
+          </Section>
+
+          <Section title="Kinds of files">
+            <CheckField
+              label="Only some kinds may go through"
+              hint="Gantry goes by the content, and not by the name. Every file in an archive, a mail, or a document has to be of an allowed kind too. Others are held, and only an administrator can release them, if that is allowed under Approval."
+              checked={onlySome}
+              onChange={(v) => {
+                setIsChanged(true);
+                setOnlySome(v);
+              }}
+            />
+            {onlySome && (
+              <fieldset className="pl-6 grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-2">
+                <legend className="sr-only">Kinds that may go through</legend>
+                {FILE_KINDS.map(([kind, label, examples]) => (
+                  <CheckField
+                    key={kind}
+                    label={label}
+                    hint={examples}
+                    checked={draft.allowed_kinds.includes(kind)}
+                    onChange={(isAllowed) =>
+                      set(
+                        'allowed_kinds',
+                        isAllowed
+                          ? [...draft.allowed_kinds, kind]
+                          : draft.allowed_kinds.filter((other) => other !== kind)
+                      )
+                    }
+                  />
+                ))}
+              </fieldset>
+            )}
           </Section>
 
           <Section title="What holds a file for review">

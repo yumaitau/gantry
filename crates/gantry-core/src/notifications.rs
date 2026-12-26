@@ -107,6 +107,9 @@ pub fn remediation_steps_for_reasons(reasons: &[QuarantineReason]) -> Vec<String
             QuarantineReason::StructuredDataInvalid => {
                 "The XML, JSON, or CSV payload failed structured schema validation (disallowed element, missing field, or size limit). Fix schema errors and re-submit."
             }
+            QuarantineReason::KindNotAllowed => {
+                "The policy lets only some kinds of files through, and this file is of another kind or has one in it. Send the content in an allowed kind, or leave that file out of the archive."
+            }
             QuarantineReason::ManualHold => {
                 "Held for routine human approval. An authorised reviewer will inspect and release or reject this transfer."
             }

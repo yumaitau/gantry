@@ -498,6 +498,7 @@ fn quarantine_item_has_active_hazard(item: &TransferQuarantineItem) -> bool {
                 | QuarantineReason::DirtyWordMatch
                 | QuarantineReason::CaveatBlocked
                 | QuarantineReason::StructuredDataInvalid
+                | QuarantineReason::KindNotAllowed
         )
     })
 }
@@ -514,6 +515,7 @@ fn quarantine_item_has_content_policy_hazard(item: &TransferQuarantineItem) -> b
                 | QuarantineReason::DirtyWordMatch
                 | QuarantineReason::CaveatBlocked
                 | QuarantineReason::StructuredDataInvalid
+                | QuarantineReason::KindNotAllowed
         )
     })
 }
@@ -649,6 +651,9 @@ pub(crate) fn apply_content_reasons(
     }
     if !content_report.blocked_caveat_hits.is_empty() {
         push_unique_reason(reasons, QuarantineReason::CaveatBlocked);
+    }
+    if content_report.has_kind_not_allowed {
+        push_unique_reason(reasons, QuarantineReason::KindNotAllowed);
     }
     for msg in &content_report.hold_reasons {
         reason_details.push(msg.clone());

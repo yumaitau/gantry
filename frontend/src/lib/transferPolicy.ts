@@ -23,6 +23,8 @@ export interface TransferPolicy {
   /** Only administrators get these three. */
   dirty_words: string[];
   blocked_caveats: string[];
+  /** Kinds of files that may go through. All may if there is none. */
+  allowed_kinds: string[];
   decryption_passwords: string[];
   /** A Purview or STANAG 4774 label, by name or ID, and the marking that it stands for. */
   mip_label_map: Record<string, string>;
@@ -55,6 +57,7 @@ export function readTransferPolicy(raw: unknown): TransferPolicy {
     require_look_before_approval: asBoolean(o.require_look_before_approval, false),
     dirty_words: asStringArray(o.dirty_words),
     blocked_caveats: asStringArray(o.blocked_caveats),
+    allowed_kinds: asStringArray(o.allowed_kinds),
     decryption_passwords: asStringArray(o.decryption_passwords),
     mip_label_map: Object.fromEntries(labels.map(([label, marking]) => [label, asString(marking)])),
     rms_encrypted_policy: o.rms_encrypted_policy === 'block' ? 'block' : 'hold',
@@ -65,3 +68,23 @@ export interface GatekeeperProfileOption {
   name: string;
   description?: string;
 }
+
+/** The kinds of files that a policy can let through: the name in the API, what people call it, and examples. */
+export const FILE_KINDS: ReadonlyArray<readonly [string, string, string?]> = [
+  ['pdf', 'PDF'],
+  ['documents', 'Documents', 'Word, RTF, OpenDocument, EPUB'],
+  ['spreadsheets', 'Spreadsheets', 'Excel, OpenDocument, CSV'],
+  ['presentations', 'Presentations'],
+  ['text', 'Plain text'],
+  ['pictures', 'Pictures'],
+  ['recordings', 'Video and sound'],
+  ['email', 'Mail, calendars, and contacts'],
+  ['web_pages', 'Web pages'],
+  ['data', 'Data', 'XML, JSON, databases'],
+  ['maps', 'Maps', 'Shapefiles, GeoPackage, KML, GeoJSON'],
+  ['drawings', 'Drawings and CAD models', 'DXF, IFC, STEP, Visio'],
+  ['ai_models', 'AI models'],
+  ['archives', 'Archives', 'ZIP, 7z, TAR'],
+  ['programs', 'Programs and scripts'],
+  ['other', 'Everything else'],
+];
