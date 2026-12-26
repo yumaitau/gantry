@@ -482,6 +482,8 @@ A new YARA signature only looks at new files. **Hunt** runs a rule over the file
 
 Under **Drives**, somebody at a computer with Chrome or Edge can have every file on a USB drive checked, and copy the released ones to another drive with a signed list. Make a transfer policy for it, and prepare a computer that is used for nothing else. [Files from USB drives](DRIVES.md) says what a browser can see and what it cannot.
 
+For visitors without an account, make a computer at the gate a **station**, under **Drives**, **Stations**. See [A station for visitors](DRIVES.md#a-station-for-visitors).
+
 ### Scanning storage in the cloud
 
 Gantry can also scan the files in S3 buckets and Azure containers where they are, find malware and files that are marked too high for the store, and write the verdict on each as a tag. Open **Storage** and click **Add store**. [Scanning files where they are stored](STORAGE_SCANNING.md) has the permissions to set up in the cloud, and policies that let people read only clean files.

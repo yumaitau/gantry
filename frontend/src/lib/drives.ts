@@ -284,6 +284,36 @@ export async function writeList(
   return list.folder;
 }
 
+/** Whether the drive that `files` came from is still where it was. */
+async function isStillIn(from: FileSystemDirectoryHandle, id: string, files: DriveFile[]): Promise<boolean> {
+  const MOST = 50;
+  try {
+    const lists = await from.getDirectoryHandle('_gantry');
+    // The clean copies have the same names, and the list of this import next to them.
+    for await (const [name] of lists as unknown as Entries) if (name.startsWith(id)) return false;
+  } catch {
+    // There is no list.
+  }
+  for (const file of files.slice(0, MOST)) {
+    const known = await fileAt(from, file.path).catch(() => null);
+    if (known?.size === file.size) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether `to` is on the drive that `from` was read from. That they are in the same place does not say
+ * so: with one USB port, the next drive is where the last one was.
+ */
+export async function isDriveOf(
+  from: FileSystemDirectoryHandle,
+  to: FileSystemDirectoryHandle,
+  { id, files }: { id: string; files: DriveFile[] }
+): Promise<boolean> {
+  const isSamePlace = (await from.isSameEntry(to)) || (await from.resolve(to)) || (await to.resolve(from));
+  return Boolean(isSamePlace) && isStillIn(from, id, files);
+}
+
 /**
  * How many files and folders at the top of a drive are on no list that Gantry put there. Whoever gets
  * the drive could take them for checked ones.

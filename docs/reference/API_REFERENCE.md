@@ -545,6 +545,14 @@ All of them but `/submit` take one file at a time, and refuse a request that has
 | 195 | POST | `/api/v4/drive/{id}/list` | User | Drives |
 | 196 | GET | `/api/v4/transfer/checks` | User | Transfers and quarantine |
 | 197 | GET | `/api/v4/transfer/checks/{id}` | User (only who sent the file) | Transfers and quarantine |
+| 198 | GET | `/api/v4/station` | Admin | Stations |
+| 199 | POST | `/api/v4/station` | Admin | Stations |
+| 200 | PUT | `/api/v4/station/{id}` | Admin | Stations |
+| 201 | DELETE | `/api/v4/station/{id}` | Admin | Stations |
+| 202 | POST | `/api/v4/station/{id}/link` | Admin | Stations |
+| 203 | POST | `/api/v4/station/open` | Public, with a code | Stations |
+| 204 | GET | `/api/v4/station/this` | Station | Stations |
+| 205 | POST | `/api/v4/station/visit` | Station | Stations |
 
 ---
 
@@ -6535,7 +6543,7 @@ curl -sS -X POST "https://gantry.example/api/v4/look-back/ask" \
 
 Imports from USB drives, cards, and discs. [Files from USB drives](../DRIVES.md) explains the whole way. The console reads the drive and sends each file with `POST /api/v4/transfer/submit`; these endpoints keep the record, and sign the list for the other drive. Everybody sees their own imports, and approvers, auditors, and administrators see all, within their clearance. Any other ID gives `404 "Import '<id>' not found"`.
 
-A `DriveImport` has `id` (`di-` and 16 hex characters), `label`, `reason`, `username`, `policy_name`, `profile_name`, `source_domain`, `target_domain`, `classification`, `target_classification`, `started_at`, `copied_at` (or `null`), and `counts`: `files`, `released`, `held`, `rejected`, `left_out`, `not_checked`, `gone`, and `copied`.
+A `DriveImport` has `id` (`di-` and 16 hex characters), `label`, `reason`, `username`, `policy_name`, `profile_name`, `source_domain`, `target_domain`, `classification`, `target_classification`, `started_at`, `copied_at` (or `null`), and `counts`: `files`, `released`, `held`, `rejected`, `left_out`, `not_checked`, `gone`, and `copied`. One that was made at a [station](#stations) also has `visitor`: `name`, `organisation`, `host`, and `station`.
 
 A `DriveFile` has `path`, `size`, `transfer_id` (or `null`), `why`, `copy_to` (where its copy belongs on the other drive), `copied_at`, `copied_sha256`, and `state`: `released`, `held`, `rejected`, `left_out`, `not_checked`, or `gone`. The state is that of the transfer now.
 
@@ -6567,6 +6575,47 @@ A `DriveFile` has `path`, `size`, `transfer_id` (or `null`), `why`, `copy_to` (w
 
 #### `GET /api/v4/drive/public-key`
 **Auth:** `CallerAuth`. **Response:** `key_id` and `public_key_pem`, for `gantry --check-drive`.
+
+### Stations
+
+Computers at which people without an account check the drives that they bring. [A station for visitors](../DRIVES.md#a-station-for-visitors) explains the whole way.
+
+A `Station` has `id` (from its name, such as `main-gate`), `name`, `greeting`, `goodbye` (where to get a clean drive), `policy_name`, `profile_name`, `source_domain`, `target_domain`, `classification`, `target_classification`, `created_by`, and `created_at`.
+
+The computer of a station has a session cookie of its own, whose user is `station:<id>`. With it, only these requests are allowed, and all others give `403`: `GET /api/v4/user/whoami`, `GET /api/v4/station/this`, `POST /api/v4/station/visit`, `POST /api/v4/transfer/submit`, `GET /api/v4/transfer/checks/{id}`, `GET /api/v4/transfer/quarantine/{id}/download`, `GET /api/v4/drive/{id}`, and `POST` to `/api/v4/drive/{id}/files` and `/list`. Imports are open to it for 12 hours. Files that it sends follow the policy, the profile, and the markings of the station, whatever the request says.
+
+#### `GET /api/v4/station`
+**Auth:** `AdminUser`. **Response:** each `Station` with `is_open` (a computer is signed in as it), `last_used_at`, and `link_expires_at` (or `null` if no link waits to be opened).
+
+#### `POST /api/v4/station`
+**Auth:** `AdminUser`.
+**Purpose:** Sets up a station. Audit action `station.create`.
+**Body:** `name` and `policy` are needed. `greeting`, `goodbye`, `profile`, the domains, `classification`, and `target_classification` are optional, with the same defaults as for `POST /api/v4/drive`.
+**Response:** `station`, `code`, and `expires_at`. The link for the computer is `/station#<code>`. The code is not shown again, works once, and expires after 24 hours.
+**Errors:** `409` if there is a station with this name, if there are 500 already, or if Gantry runs with `--no-auth`.
+
+#### `PUT /api/v4/station/{id}`
+**Auth:** `AdminUser`. **Body:** as above. **Response:** the `Station`. It applies from the next visitor on. Audit action `station.change`.
+
+#### `POST /api/v4/station/{id}/link`
+**Auth:** `AdminUser`. **Response:** as for a new station. A code that nobody used yet stops working. Audit action `station.link`.
+
+#### `DELETE /api/v4/station/{id}`
+**Auth:** `AdminUser`. Signs its computer out, and forgets the station. The imports of its visitors stay. Audit action `station.delete`.
+
+#### `POST /api/v4/station/open`
+**Auth:** none. **Body:** `{ "code" }`.
+**Purpose:** Makes the browser that sends it the station, for up to 400 days, and signs out the one that was it before. Audit action `station.open`, also for codes that do not work.
+**Errors:** `401` for a code that was used, is too old, or never existed; `429` after too many attempts.
+
+#### `GET /api/v4/station/this`
+**Auth:** a station. **Response:** its `name`, `greeting`, `goodbye`, and `classification`.
+
+#### `POST /api/v4/station/visit`
+**Auth:** a station.
+**Purpose:** Starts the import of a visitor. Audit action `drive.start`.
+**Body:** `name`, `organisation`, `reason`, and optionally `host`, whom they visit.
+**Response:** a `DriveImport`, and `qr_code`: the rows of a QR code with its ID, in which `1` is dark.
 
 ### Hunt
 

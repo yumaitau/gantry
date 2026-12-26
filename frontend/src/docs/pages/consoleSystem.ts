@@ -76,7 +76,12 @@ export const PAGES: DocPage[] = [
               actionLabel: 'Open',
               actionTo: '/transfers',
             },
-            { cells: ['`/drives` (optional `?id=<import_id>`)', 'Drives', 'Signed in'], actionLabel: 'Open', actionTo: '/drives' },
+            {
+              cells: ['`/drives` (optional `?id=<import_id>` or `?tab=stations`)', 'Drives', 'Signed in, Stations for administrators'],
+              actionLabel: 'Open',
+              actionTo: '/drives',
+            },
+            { cells: ['`/station#<code>`', 'Make this computer a station for visitors', 'Anyone with the link'] },
             { cells: ['`/submit`', 'Submit', 'Signed in'], actionLabel: 'Open', actionTo: '/submit' },
             {
               cells: ['`/submissions` (optional `?q=…&verdict=…`)', 'Submissions', 'Signed in'],

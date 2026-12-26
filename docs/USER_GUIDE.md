@@ -17,6 +17,7 @@ This guide goes through everyday work in the Gantry console, step by step: getti
 | Look at earlier results | **Triage → Submissions** | `/submissions` |
 | Send a file to another system, approve one, or exchange files with somebody outside | **Clean & transfer → Transfers** | `/transfers` |
 | Bring files from a USB drive | **Clean & transfer → Drives** | `/drives` |
+| Let visitors check their own drives (administrators) | **Clean & transfer → Drives → Stations** | `/drives?tab=stations` |
 | Look for sensitive data or known vulnerabilities in a file | **Clean & transfer → Gatekeeper** | `/gatekeeper` |
 | Work through what was found | **Triage → Alerts** | `/alerts` |
 | Look up a hash, a name, or an address | The field at the top of every page | `/search` |

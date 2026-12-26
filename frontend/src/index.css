@@ -269,6 +269,16 @@
     background-color: var(--verdict-critical-rule);
   }
 
+  /* A station is used standing up, by people who see it for the first time, often with a finger. */
+  .g-station .g-btn-primary,
+  .g-station .g-btn-secondary {
+    height: 3.25rem;
+    padding: 0 1.5rem;
+    gap: 0.625rem;
+    font-size: 1.0625rem;
+    border-radius: var(--radius-md);
+  }
+
   /* Inputs — crisp white/paper-2 wells with hairline border (Stripe/Tailscale style) */
   .g-input {
     width: 100%;
@@ -289,6 +299,13 @@
   }
   .g-input:focus {
     border-color: var(--color-focus);
+  }
+
+  .g-station .g-input {
+    border-color: var(--color-muted);
+    height: 3rem;
+    padding: 0 0.875rem;
+    font-size: 1.0625rem;
   }
 
   .g-textarea {
@@ -332,6 +349,16 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* Not in a layer, so that it comes before the sizes that shared components choose for the console. */
+.g-station label {
+  margin-bottom: 0.5rem;
+  font-size: 1rem;
+}
+.g-station p[role="alert"] {
+  padding: 0.875rem 1rem;
+  font-size: 1rem;
 }
 
 @media print {

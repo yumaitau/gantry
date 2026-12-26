@@ -14,6 +14,9 @@ import { GatekeeperPage } from './pages/GatekeeperPage';
 import { HeuristicsPage } from './pages/HeuristicsPage';
 import { DriveWorkProvider } from './context/DriveWorkContext';
 import { DrivesPage } from './pages/DrivesPage';
+import { OpenStationPage } from './pages/OpenStationPage';
+import { StationClosedPage, StationPage } from './pages/StationPage';
+import { wasStation } from './lib/station';
 import { HuntPage } from './pages/HuntPage';
 import { ListsPage } from './pages/ListsPage';
 import { LoginPage } from './pages/LoginPage';
@@ -120,11 +123,21 @@ function AuthGate() {
   }
 
   if (status === 'unauthenticated') {
+    if (wasStation()) return <StationClosedPage />;
     return <LoginPage />;
   }
 
   if (user?.password_change_due) {
     return <NewPasswordPage />;
+  }
+
+  // The computer of a station has one page, whatever the address says.
+  if (user?.roles.includes('station')) {
+    return (
+      <ErrorBoundary>
+        <StationPage />
+      </ErrorBoundary>
+    );
   }
 
   return (
@@ -183,6 +196,7 @@ export function App() {
                   <Route path="/docs" element={docsElement} />
                   <Route path="/docs/:slug" element={docsElement} />
                   <Route path="/share/:token" element={<PublicSharePage />} />
+                  <Route path="/station" element={<OpenStationPage />} />
                   <Route path="*" element={<AuthGate />} />
                 </Routes>
               </DriveWorkProvider>

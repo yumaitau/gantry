@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::auth::{AdminUser, CallerAuth, SESSION_COOKIE_NAME};
+use crate::enterprise_auth::qr_code_rows;
 use crate::error::{ApiError, ApiResult};
 use crate::policies;
 use crate::request::Json;
@@ -233,6 +234,24 @@ fn needs_sign_in(state: &AppState) -> ApiResult<()> {
     }
 }
 
+/// Two stations with one name could be taken for each other.
+fn is_free(state: &AppState, station: &Station) -> ApiResult<()> {
+    let name = station.name.to_lowercase();
+    let is_other = |other: &Station| other.id != station.id && other.name.to_lowercase() == name;
+    match state
+        .db()
+        .stations()?
+        .iter()
+        .any(|(other, _)| is_other(other))
+    {
+        true => Err(ApiError::Conflict(format!(
+            "There is a station called \"{}\" already",
+            station.name
+        ))),
+        false => Ok(()),
+    }
+}
+
 /// `POST /api/v4/station`: set up a station, and get the code for its computer.
 pub async fn create(
     State(state): State<AppState>,
@@ -245,6 +264,7 @@ pub async fn create(
         let reason = format!("There can be up to {MOST_STATIONS} stations");
         return Err(ApiError::Conflict(reason));
     }
+    is_free(&state, &station)?;
     let wanted = id_from(&station.name);
     let ids = (2..=MOST_STATIONS + 1).map(|n| format!("{wanted}-{n}"));
     for id in std::iter::once(wanted.clone()).chain(ids) {
@@ -282,6 +302,7 @@ pub async fn change(
         created_at: before.created_at,
         ..settings.read(&state, &admin)?
     };
+    is_free(&state, &station)?;
     state.db().append_audit_log(
         &admin.username,
         "station.change",
@@ -417,13 +438,22 @@ pub struct Visit {
     pub reason: String,
 }
 
+/// The import of a visitor, with what goes on their receipt.
+#[derive(Debug, Serialize)]
+pub struct VisitStarted {
+    #[serde(flatten)]
+    pub started: ImportInShort,
+    /// The rows of a QR code with the ID of the import, in which `1` is dark.
+    pub qr_code: Vec<String>,
+}
+
 /// `POST /api/v4/station/visit`: somebody brings a drive to this station. What happens to its files is
 /// up to the station, and not to them.
 pub async fn visit(
     State(state): State<AppState>,
     caller: CallerAuth,
     Json(visit): Json<Visit>,
-) -> ApiResult<ApiJson<ImportInShort>> {
+) -> ApiResult<ApiJson<VisitStarted>> {
     let station = this_station(&state, &caller)?;
     policies::directional_policy(state.db(), &station.policy_name)?;
     let visitor = Visitor {
@@ -458,9 +488,12 @@ pub async fn visit(
         serde_json::to_value(&import)?,
     )?;
     state.db().add_drive_import(&import)?;
-    ok(ImportInShort {
-        import,
-        counts: DriveCounts::default(),
+    ok(VisitStarted {
+        qr_code: qr_code_rows(&import.id),
+        started: ImportInShort {
+            import,
+            counts: DriveCounts::default(),
+        },
     })
 }
 

@@ -39,7 +39,8 @@ All routes from `App.tsx:132-186`.
 | `/clean` (optional `?policy=<name>`) | Clean file | signed in | [clean-file.md](clean-file.md) |
 | `/gatekeeper` (optional `?tab=<tab>`) | Gatekeeper | signed in | [gatekeeper.md](gatekeeper.md) |
 | `/transfers` (optional `?tab=<tab>` or `?id=<transfer_id>`) | Transfers | signed in | [transfers.md](transfers.md) |
-| `/drives` (optional `?id=<import_id>`) | Drives | signed in | [drives.md](drives.md) |
+| `/drives` (optional `?id=<import_id>` or `?tab=stations`) | Drives | signed in; **Stations** for administrators | [drives.md](drives.md) |
+| `/station#<code>` | Make this computer a station for visitors | anyone with the link | [drives.md](drives.md#stations) |
 | `/submit` | Submit | signed in | [submit.md](submit.md) |
 | `/submissions` (optional `?q=…&verdict=…`) | Submissions | signed in | [submissions.md](submissions.md) |
 | `/storage` | Storage | signed in | [storage.md](storage.md) |

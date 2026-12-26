@@ -10,6 +10,7 @@ import {
   copyFile,
   each,
   filesIn,
+  isDriveOf,
   noteFiles,
   pickFolder,
   unlistedOn,
@@ -58,7 +59,8 @@ interface DriveWorkState {
   open: (id: string) => Promise<void>;
   check: (started: DriveImport, from: Source) => Promise<void>;
   goOn: (drive: DriveImportAndFiles) => Promise<void>;
-  copy: (drive: DriveImportAndFiles, files: DriveFile[]) => Promise<void>;
+  /** `isStrict` refuses a drive that is not empty, instead of asking. */
+  copy: (drive: DriveImportAndFiles, files: DriveFile[], isStrict?: boolean) => Promise<void>;
   stop: () => void;
 }
 
@@ -182,18 +184,22 @@ export function DriveWorkProvider({ children }: { children: ReactNode }) {
   );
 
   const copy = useCallback(
-    async (drive: DriveImportAndFiles, files: DriveFile[]) => {
+    async (drive: DriveImportAndFiles, files: DriveFile[], isStrict = false) => {
       const { id, label } = drive;
       const refuse = (text: string) => setProblem({ id, text });
       try {
         const to = await pickFolder('gantry-to', 'readwrite');
         if (!to) return;
         const from = source.current?.id === id ? source.current.folder : null;
-        if (from && ((await from.isSameEntry(to)) || (await from.resolve(to)) || (await to.resolve(from)))) {
+        if (from && (await isDriveOf(from, to, drive))) {
           refuse('That is the drive that the files came from. Choose the other one.');
           return;
         }
         const unlisted = await unlistedOn(to);
+        if (unlisted > 0 && isStrict) {
+          refuse('This drive is not empty. Use an empty one, and ask a staff member if you do not have any.');
+          return;
+        }
         if (unlisted > 0) {
           const isSure = await confirm({
             title: 'This drive is not empty',

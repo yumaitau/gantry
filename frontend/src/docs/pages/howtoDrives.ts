@@ -63,6 +63,29 @@ export const PAGES: DocPage[] = [
         ],
       },
       {
+        id: 'stations',
+        heading: 'Let visitors do it themselves',
+        paragraphs: [
+          'A station is a computer at a gate or a reception. Visitors without an account check their drive there, and take the cleaned files along on a clean one. The computer can do nothing else in Gantry.',
+        ],
+        steps: [
+          {
+            title: 'Set it up',
+            body: 'As an administrator, click `Set up a station`. Give it the name of the place, and choose the policy and the highest marking that visitors may bring.',
+            actionLabel: 'Open Stations',
+            actionTo: '/drives?tab=stations',
+          },
+          {
+            title: 'Open the link on its computer',
+            body: 'Use Chrome or Edge. The link works once, for 24 hours. Do not use the kiosk mode of Edge, which forgets the station when it is closed.',
+          },
+          {
+            title: 'Try it with two drives',
+            body: 'Do this before the first visitor comes. Visitors get a receipt with a number. Type it in the search field of Drives to find their check.',
+          },
+        ],
+      },
+      {
         id: 'verify',
         heading: 'Check the drive on another computer',
         paragraphs: [

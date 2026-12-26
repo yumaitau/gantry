@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Visitors can check their own USB drives, without an account.** An administrator makes a computer at a gate or a reception a **station**. It leads visitors through the check in plain words, puts the cleaned files on a clean drive of yours, and gives them a receipt with a number. The computer can do nothing else in Gantry, and forgets each visitor. See [A station for visitors](docs/DRIVES.md#a-station-for-visitors).
+- **Imports from drives can be found** by a name, a place, or the number on a receipt.
 - **Mails with a `winmail.dat` get through, and everybody can open them.** Outlook packs the text and the attachments of some mails in one such file, and Gantry held every mail that had one. It now writes an ordinary mail in its place, with each attachment checked and cleaned.
 - **Two-factor authentication is set up by scanning a QR code.** Before, people had to type the key into their app.
 - **Shapefiles are cleaned.** Most agencies exchange maps as shapefiles, and Gantry put a note in the place of each of their parts. It now writes every shape and every row again with the same numbers. Rows that somebody deleted are still in such a file, and are emptied. See [Maps and scans](docs/MAPS_AND_SCANS.md#shapefiles).
@@ -72,6 +74,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The audit log can be sent to a SIEM.** Tick **Also send the audit log** when adding a sink, or set `GANTRY_SIEM_AUDIT_EVENTS=true` for those set up through the environment. File names stay in Gantry. Each entry has its hash, so the copy shows if Gantry's own log is altered.
 
 ### Changed
+- **Dates in the console are written as in Australia,** such as 27 Dec 2026.
 - **The console is simpler.** It says things in plain words, shows less at once, and has each setting where people look for it: two-factor authentication on **Account**, single sign-on on **Users**, and sending, policies, shares, and watched folders in tabs of their own under **Transfers**. **Status** has tabs for health, connections, and the audit log. The results of a file show the services that found something and name the others in one line. Tabs and filters are part of the address, so a link or a reload shows the same.
 - **Submissions from the console raise an alert only if something is found.** Every file raised one before, unless the submitter turned that off. **Raise an alert even if nothing is found** does it for one submission. The API is unchanged.
 

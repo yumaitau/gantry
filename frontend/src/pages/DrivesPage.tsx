@@ -5,6 +5,8 @@ import { AlertTriangle, CheckCircle2, ChevronRight, Loader2, Usb } from 'lucide-
 import { apiRequest } from '../api/client';
 import type { DriveFile, DriveFileState, DriveImport, DriveImportAndFiles } from '../api/types';
 import { Field, FormError } from '../components/Field';
+import { Stations } from '../components/Stations';
+import { Tabs } from '../components/Tabs';
 import { useAuth } from '../context/AuthContext';
 import { useDriveWork } from '../context/DriveWorkContext';
 import type { Copied, DriveWork, Source } from '../context/DriveWorkContext';
@@ -34,7 +36,9 @@ const ORDER = Object.keys(STATES) as DriveFileState[];
 
 export function DrivesPage() {
   const { work, current, copied, problem, open, check, goOn, copy, stop } = useDriveWork();
+  const { user } = useAuth();
   const [search, setSearch] = useSearchParams();
+  const showsStations = Boolean(user?.is_admin) && search.get('tab') === 'stations';
   const id = search.get('id');
   const [imports, setImports] = useState<DriveImport[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -80,8 +84,20 @@ export function DrivesPage() {
       <div>
         <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-[var(--color-ink)] leading-tight">Drives</h1>
       </div>
+      {user?.is_admin && (
+        <Tabs
+          label="Drives"
+          tabs={[
+            { id: 'check', label: 'Check a drive' },
+            { id: 'stations', label: 'Stations' },
+          ]}
+          selected={showsStations ? 'stations' : 'check'}
+          onSelect={(tab) => setSearch(tab === 'stations' ? { tab } : {})}
+        />
+      )}
+      {showsStations && <Stations />}
 
-      {!id && (
+      {!id && !showsStations && (
         <CheckForm
           onStart={(started, from) => {
             setSearch({ id: started.id });
@@ -128,7 +144,7 @@ export function DrivesPage() {
           </button>
         </div>
       )}
-      {imports && imports.length > 0 && (
+      {!showsStations && imports && imports.length > 0 && (
         <Earlier imports={imports} current={id} onOpen={(which) => setSearch({ id: which })} />
       )}
     </div>
@@ -353,10 +369,13 @@ function Import({
             className="text-[11px] text-[var(--color-muted)] [overflow-wrap:anywhere]"
             title={formatTimestamp(drive.started_at)}
           >
-            {drive.source_domain} → {drive.target_domain}, {drive.classification} → {drive.target_classification}. Started by{' '}
-            {drive.username} {formatRelativeTime(drive.started_at)}
+            {drive.source_domain} → {drive.target_domain}, {drive.classification} → {drive.target_classification}. Started{' '}
+            {drive.visitor ? `at ${drive.visitor.station}` : `by ${drive.username}`} {formatRelativeTime(drive.started_at)}
           </p>
-          <p className="text-[11px] text-[var(--color-muted)] [overflow-wrap:anywhere]">{drive.reason}</p>
+          <p className="text-[11px] text-[var(--color-muted)] [overflow-wrap:anywhere]">
+            {drive.visitor?.host && `Visits ${drive.visitor.host}. `}
+            {drive.reason}
+          </p>
         </div>
         {!work && (
           <button type="button" onClick={onLeave} className="g-btn-secondary h-8">
@@ -404,8 +423,8 @@ function Import({
             )}
             {counts.held > 0 && (
               <p>
-                {files(counts.held)} {counts.held === 1 ? 'waits' : 'wait'} for a reviewer. Come back to this import to
-                copy {counts.held === 1 ? 'it' : 'them'} after the release.{' '}
+                {files(counts.held)} {counts.held === 1 ? 'waits' : 'wait'} for a reviewer.{' '}
+                {isOwn && `Come back to this import to copy ${counts.held === 1 ? 'it' : 'them'} after the release. `}
                 {isReviewer && (
                   <Link to="/transfers" className="font-medium text-[var(--color-accent)] underline">
                     Open the quarantine
@@ -586,6 +605,19 @@ function Earlier({
   onOpen: (id: string) => void;
 }) {
   const { user } = useAuth();
+  const [wanted, setWanted] = useState('');
+  const words = wanted.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = imports.filter(({ id, label, reason, username, visitor }) => {
+    const all = [id, label, reason, username, visitor?.station, visitor?.host].join(' ').toLowerCase();
+    return words.every((word) => all.includes(word));
+  });
+  // Scanners type the number of a receipt and press Enter. The import may be too old for this list.
+  const find = (e: FormEvent) => {
+    e.preventDefault();
+    const [first, second] = shown;
+    if (/^di-[0-9a-f]{16}$/.test(words.join(' '))) onOpen(words[0]);
+    else if (words.length > 0 && first && !second) onOpen(first.id);
+  };
   const inShort = ({ counts }: DriveImport) =>
     [
       files(counts.files),
@@ -601,9 +633,24 @@ function Earlier({
         <h2 id="earlier" className="text-[13px] font-semibold text-[var(--color-ink)]">
           Earlier imports
         </h2>
+        <form role="search" onSubmit={find}>
+          <input
+            type="search"
+            aria-label="Find an import"
+            placeholder="Name, place, or receipt number"
+            value={wanted}
+            onChange={(e) => setWanted(e.target.value)}
+            className="g-input h-8 w-64 max-w-full text-xs"
+          />
+        </form>
       </div>
+      {shown.length === 0 && (
+        <p role="status" className="p-6 text-center text-xs text-[var(--color-muted)]">
+          No import in this list matches. To open an older one, enter its whole number, which starts with di-.
+        </p>
+      )}
       <ul className="divide-y divide-[var(--color-rule)]">
-        {imports.map((drive) => (
+        {shown.map((drive) => (
           <li key={drive.id}>
             <button
               type="button"
@@ -617,7 +664,9 @@ function Earlier({
                 </span>
                 <span className="block text-[11px] text-[var(--color-muted)]">
                   {formatRelativeTime(drive.started_at)}
-                  {drive.username !== user?.username && `, by ${drive.username}`}
+                  {drive.visitor
+                    ? `, at ${drive.visitor.station}`
+                    : drive.username !== user?.username && `, by ${drive.username}`}
                 </span>
               </span>
               <span className="text-xs text-right text-[var(--color-muted)] tabular-nums">{inShort(drive)}</span>

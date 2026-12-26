@@ -1274,7 +1274,41 @@ export interface DriveImport {
   target_classification: string;
   started_at: string;
   copied_at: string | null;
+  /** Who came with the drive, if that was at a station. */
+  visitor?: Visitor;
   counts: Record<'files' | 'copied' | DriveFileState, number>;
+}
+
+/** Somebody without an account who brought a drive. */
+export interface Visitor {
+  name: string;
+  organisation: string;
+  host: string;
+  station: string;
+}
+
+/** What the computer of a station shows. */
+export interface ThisStation {
+  name: string;
+  greeting: string;
+  goodbye: string;
+  classification: string;
+}
+
+/** A computer at which people without an account check the drives that they bring. */
+export interface Station extends ThisStation {
+  id: string;
+  policy_name: string;
+  profile_name: string;
+  source_domain: string;
+  target_domain: string;
+  target_classification: string;
+  created_by: string;
+  created_at: string;
+  is_open: boolean;
+  last_used_at: string | null;
+  /** Until when a link that nobody opened yet works. */
+  link_expires_at: string | null;
 }
 
 export interface DriveImportAndFiles extends DriveImport {

@@ -292,6 +292,16 @@ async fn only_administrators_set_up_stations_and_nobody_gets_the_name_of_one() {
     let mut twin = settings();
     twin["policy"] = json!("no-such-policy");
     assert_eq!(call(&server, &ada, "post", "station", twin).await.0, 404);
-    let twin = done(&server, &ada, "post", "station", settings()).await;
+    let mut twin = settings();
+    twin["name"] = json!("MAIN gate");
+    let (status, reply) = call(&server, &ada, "post", "station", twin.clone()).await;
+    assert_eq!(
+        (status, reply.as_str().unwrap().contains("already")),
+        (409, true)
+    );
+    twin["name"] = json!("Main gate (old)");
+    done(&server, &ada, "post", "station", twin.clone()).await;
+    twin["name"] = json!("Main-gate");
+    let twin = done(&server, &ada, "post", "station", twin).await;
     assert_eq!(twin["station"]["id"], "main-gate-2");
 }

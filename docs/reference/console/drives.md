@@ -1,6 +1,6 @@
 # Drives
 
-> Route: `/drives` (optional `?id=<import_id>`) · Source: `frontend/src/pages/DrivesPage.tsx`, `frontend/src/context/DriveWorkContext.tsx`, `frontend/src/lib/drives.ts`
+> Route: `/drives` (optional `?id=<import_id>` or `?tab=stations`) · Source: `frontend/src/pages/DrivesPage.tsx`, `frontend/src/components/Stations.tsx`, `frontend/src/pages/StationPage.tsx`, `frontend/src/context/DriveWorkContext.tsx`, `frontend/src/lib/drives.ts`
 
 ## Purpose and access
 
@@ -33,4 +33,23 @@ The page needs the File System Access API of Chrome and Edge, and a secure addre
 | **Copy all … to a new drive** | Files were copied before |
 | **Stop** | While files are checked or copied. What is done stays, and copied files get their list. |
 
-The page refuses the drive that the files came from, as long as it knows that one. If the other drive has files that are on no list, it asks first.
+The page refuses the drive that the files came from, also if the computer gives the other drive the same letter. If the other drive has files that are on no list, it asks first.
+
+The search field next to **Earlier imports** looks for a name, a place, a reason, or a number in the newest 200 imports. A whole number, such as the one on the receipt of a visitor, opens its import with Enter, however old it is. A scanner that types what it reads does the same.
+
+## Stations
+
+Administrators have a second tab, **Stations**, for the computers at which visitors check their drives without an account. [A station for visitors](../../DRIVES.md#a-station-for-visitors) explains how to set one up and how to prepare its computer.
+
+| Field | What it does |
+| --- | --- |
+| **Name, which visitors see** | Also on the receipt. No two stations can have the same. |
+| **Text on the first page** | For example, whom to ask for help |
+| **Where to get a clean drive** | Shown at the start, and when the drives are swapped |
+| **Transfer policy**, **Gatekeeper profile**, **From**, **To** | What happens to the files |
+| **Highest marking that visitors may bring** | The files are sent with it, and visitors are told |
+| **Marking where the files go** | As for other imports |
+
+Each station is **Connected**, **Link not opened yet**, or **Not connected**. Changes apply from the next visitor on. **New link** is for another computer, and **Remove** signs the computer out at once. Imports from a station show the visitor, their organisation, and whom they visited.
+
+`/station#<code>` is where the link leads. On the computer of a station, every address shows the station. If the station was removed or opened elsewhere, the computer says that it is closed, and has a link to the ordinary sign-in.
