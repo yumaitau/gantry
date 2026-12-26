@@ -34,7 +34,7 @@ impl<S: Send + Sync> FromRequestParts<S> for MaybeClientIp {
     }
 }
 
-fn attach_no_store_headers(resp: &mut Response) {
+pub(super) fn attach_no_store_headers(resp: &mut Response) {
     let headers = resp.headers_mut();
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert(PRAGMA, HeaderValue::from_static("no-cache"));
@@ -86,7 +86,7 @@ pub struct LoginRequest {
 const DUMMY_ARGON2_HASH: &str =
     "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHlzYWx0eXNhbHR5cw$aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
-fn request_is_https(headers: &HeaderMap, state: &AppState) -> bool {
+pub(super) fn request_is_https(headers: &HeaderMap, state: &AppState) -> bool {
     if state.cookie_secure {
         return true;
     }

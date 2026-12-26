@@ -1,0 +1,297 @@
+//! A station lets people without an account check a drive, and lets them do nothing else.
+
+#[path = "support/server.rs"]
+mod server;
+
+use axum::body::{to_bytes, Body};
+use axum::http::{header, Request};
+use serde_json::{json, Value};
+use server::Server;
+use tower::ServiceExt;
+
+async fn call(server: &Server, who: &str, method: &str, path: &str, body: Value) -> (u16, Value) {
+    let (status, reply) = server
+        .call(who, method, &format!("/api/v4/{path}"), &body)
+        .await;
+    let reply: Value = serde_json::from_str(&reply).unwrap_or(Value::Null);
+    let said = match status {
+        200 => "api_response",
+        _ => "api_error_message",
+    };
+    (status, reply[said].clone())
+}
+
+async fn done(server: &Server, who: &str, method: &str, path: &str, body: Value) -> Value {
+    let (status, reply) = call(server, who, method, path, body).await;
+    assert_eq!(status, 200, "{path}: {reply}");
+    reply
+}
+
+/// Use the code of a station. Returns the status and the cookie.
+async fn open(server: &Server, code: &str) -> (u16, String) {
+    let request = Request::post("/api/v4/station/open")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({ "code": code }).to_string()))
+        .unwrap();
+    let reply = server.app.clone().oneshot(request).await.unwrap();
+    let cookie = reply.headers().get(header::SET_COOKIE);
+    let cookie = cookie.map(|cookie| cookie.to_str().unwrap().to_string());
+    let status = reply.status().as_u16();
+    to_bytes(reply.into_body(), 1 << 20).await.unwrap();
+    let cookie = cookie.unwrap_or_default();
+    assert!(
+        cookie.is_empty() || cookie.contains("; HttpOnly; SameSite=Lax"),
+        "{cookie}"
+    );
+    (status, cookie.split(';').next().unwrap().to_string())
+}
+
+fn settings() -> Value {
+    json!({
+        "name": "Main gate", "greeting": "Welcome", "goodbye": "Give the drive to reception",
+        "policy": "from-visitors", "source_domain": "Visitors", "target_domain": "Site office",
+        "classification": "TLP:CLEAR", "target_classification": "TLP:GREEN",
+    })
+}
+
+/// Ada, who set up a station, and the cookie of its computer.
+async fn ready() -> (Server, String, String) {
+    let server = Server::new();
+    let ada = server.person("ada", true);
+    let policy = json!({
+        "name": "from-visitors", "allow_low_to_high": true, "allow_lateral": true,
+        "max_target_classification": "TLP:RED", "dirty_words": ["falcon"],
+    });
+    done(
+        &server,
+        &ada,
+        "put",
+        "transfer/policy/from-visitors",
+        policy,
+    )
+    .await;
+    let made = done(&server, &ada, "post", "station", settings()).await;
+    assert_eq!(made["station"]["id"], "main-gate");
+    let (status, gate) = open(&server, made["code"].as_str().unwrap()).await;
+    assert_eq!(status, 200);
+    (server, ada, gate)
+}
+
+fn visit(name: &str) -> Value {
+    json!({
+        "name": name, "organisation": "Pump Works", "host": "Bob Lee", "reason": "Service report",
+    })
+}
+
+async fn send(server: &Server, who: &str, name: &str, content: &str, more: Value) -> Value {
+    let mut file = json!({ "filename": name, "content": content });
+    let more = more.as_object().unwrap().clone();
+    file.as_object_mut().unwrap().extend(more);
+    done(server, who, "post", "transfer/submit", file).await["transfer"].clone()
+}
+
+#[tokio::test]
+async fn a_visitor_checks_a_drive() {
+    let (server, ada, gate) = ready().await;
+    let this = done(&server, &gate, "get", "station/this", json!({})).await;
+    assert_eq!(this["name"], "Main gate");
+    assert_eq!(this["goodbye"], "Give the drive to reception");
+
+    let import = done(&server, &gate, "post", "station/visit", visit("Jo Citizen")).await;
+    let id = import["id"].as_str().unwrap();
+    assert_eq!(import["label"], "Drive of Jo Citizen, Pump Works");
+    assert_eq!(import["username"], "station:main-gate");
+    assert_eq!(import["policy_name"], "from-visitors");
+
+    // Whatever the computer asks for, the station has its rules.
+    let more = json!({
+        "policy": "external-exchange", "classification": "TLP:RED", "target_domain": "Elsewhere",
+        "callback_url": "https://t.example/", "urgent": true, "urgent_justification": "x",
+    });
+    let fine = send(&server, &gate, "a.html", "<p>A<script>x</script></p>", more).await;
+    let held = send(&server, &gate, "b.txt", "Project Falcon", json!({})).await;
+    assert_eq!(
+        [&fine["status"], &held["status"]],
+        ["approved_released", "pending_review"]
+    );
+    assert_eq!(fine["policy_name"], "from-visitors");
+    assert_eq!(fine["target_domain"], "Site office");
+    assert_eq!(fine["classification"], "TLP:CLEAR");
+    assert_eq!(fine["target_classification"], "TLP:GREEN");
+    assert!(
+        fine["callback_url"].is_null() && fine["is_urgent"] != true,
+        "{fine}"
+    );
+
+    let files = json!({ "files": [
+        { "path": "a.html", "size": 26, "transfer_id": fine["id"] },
+        { "path": "b.txt", "size": 14, "transfer_id": held["id"] },
+    ]});
+    done(&server, &gate, "post", &format!("drive/{id}/files"), files).await;
+    let whole = done(&server, &gate, "get", &format!("drive/{id}"), json!({})).await;
+    assert_eq!(
+        [&whole["counts"]["released"], &whole["counts"]["held"]],
+        [1, 1]
+    );
+    let copy = json!({ "files": [{ "path": "a.html", "sha256": fine["clean_sha256"] }] });
+    done(&server, &gate, "post", &format!("drive/{id}/list"), copy).await;
+    let download = format!(
+        "/api/v4/transfer/quarantine/{}/download",
+        fine["id"].as_str().unwrap()
+    );
+    assert_eq!(
+        server.call(&gate, "get", &download, &json!({})).await.0,
+        200
+    );
+
+    // Those who review see who it was, and the audit log has it.
+    let all = done(&server, &ada, "get", "drive", json!({})).await;
+    let visitor = json!({
+        "name": "Jo Citizen", "organisation": "Pump Works", "host": "Bob Lee", "station": "Main gate",
+    });
+    assert_eq!(all[0]["visitor"], visitor);
+    let used = done(&server, &ada, "get", "station", json!({})).await;
+    assert_eq!(used[0]["is_open"], true);
+    assert!(used[0]["last_used_at"].is_string() && used[0]["link_expires_at"].is_null());
+}
+
+/// Every request that Gantry knows, except for the few that a visitor needs.
+#[tokio::test]
+async fn a_station_can_do_nothing_else() {
+    let (server, ada, gate) = ready().await;
+    let import = done(&server, &gate, "post", "station/visit", visit("Jo Citizen")).await;
+    let id = import["id"].as_str().unwrap();
+    // The same requests without anybody signed in tell which ones are for everybody.
+    let spec = server
+        .call(&ada, "get", "/api/v4/openapi.json", &json!({}))
+        .await
+        .1;
+    let spec: Value = serde_json::from_str(&spec).unwrap();
+    let mut refused = 0;
+    let mut let_through = Vec::new();
+    for (path, methods) in spec["paths"].as_object().unwrap() {
+        for method in methods.as_object().unwrap().keys() {
+            let place = path.replace("{id}", id).replace(['{', '}'], "");
+            let (as_nobody, _) = server.call("", method, &place, &json!({})).await;
+            let (status, reply) = server.call(&gate, method, &place, &json!({})).await;
+            if status == 403 && reply.contains("A station can only") {
+                refused += 1;
+            // Some, such as those of workers, take no browser session at all.
+            } else if as_nobody == 401 && status != 401 {
+                let_through.push(format!("{method} {path}"));
+            }
+        }
+    }
+    let_through.sort();
+    let expected = [
+        "get /api/v4/drive/{id}",
+        "get /api/v4/station/this",
+        "get /api/v4/transfer/checks/{id}",
+        "get /api/v4/transfer/quarantine/{id}/download",
+        "get /api/v4/user/whoami",
+        "post /api/v4/drive/{id}/files",
+        "post /api/v4/drive/{id}/list",
+        "post /api/v4/station/visit",
+        "post /api/v4/transfer/submit",
+    ];
+    let unexpected: Vec<_> = let_through
+        .iter()
+        .filter(|one| !expected.contains(&one.as_str()))
+        .collect();
+    assert!(unexpected.is_empty(), "a station can also: {unexpected:#?}");
+    assert!(refused > 100, "{refused}");
+}
+
+#[tokio::test]
+async fn a_link_works_once_and_a_new_one_moves_the_station() {
+    let (server, ada, gate) = ready().await;
+    assert_eq!(open(&server, "0123456789").await.0, 401);
+    let new = done(&server, &ada, "post", "station/main-gate/link", json!({})).await;
+    let newer = done(&server, &ada, "post", "station/main-gate/link", json!({})).await;
+    // The computer at the gate goes on until another one takes over.
+    done(&server, &gate, "get", "station/this", json!({})).await;
+    assert_eq!(open(&server, new["code"].as_str().unwrap()).await.0, 401);
+    let (status, other) = open(&server, newer["code"].as_str().unwrap()).await;
+    assert_eq!(status, 200);
+    assert_eq!(open(&server, newer["code"].as_str().unwrap()).await.0, 401);
+    assert_eq!(
+        call(&server, &gate, "get", "station/this", json!({}))
+            .await
+            .0,
+        401
+    );
+
+    // Changes count from the next visitor on.
+    let mut changed = settings();
+    changed["name"] = json!("North gate");
+    changed["target_domain"] = json!("Workshop");
+    done(&server, &ada, "put", "station/main-gate", changed).await;
+    let import = done(&server, &other, "post", "station/visit", visit("Kim")).await;
+    assert_eq!(import["target_domain"], "Workshop");
+    assert_eq!(import["visitor"]["station"], "North gate");
+
+    done(&server, &ada, "delete", "station/main-gate", json!({})).await;
+    assert_eq!(
+        call(&server, &other, "get", "station/this", json!({}))
+            .await
+            .0,
+        401
+    );
+    let all = done(&server, &ada, "get", "drive", json!({})).await;
+    assert_eq!(all[0]["visitor"]["name"], "Kim");
+}
+
+#[tokio::test]
+async fn a_station_waits_for_days_and_forgets_its_visitors() {
+    let (server, ada, gate) = ready().await;
+    let id = done(&server, &gate, "post", "station/visit", visit("Jo")).await["id"].clone();
+    let id = id.as_str().unwrap();
+    let conn = rusqlite::Connection::open(server.database()).unwrap();
+    let days_ago = (chrono::Utc::now() - chrono::Duration::days(3)).to_rfc3339();
+    conn.execute(
+        "UPDATE sessions SET last_active_at = ?1, created_at = ?1",
+        [&days_ago],
+    )
+    .unwrap();
+    let old = "UPDATE drive_imports SET data = json_set(data, '$.started_at', ?1)";
+    conn.execute(old, [&days_ago]).unwrap();
+    done(&server, &gate, "get", "station/this", json!({})).await;
+    let (status, _) = call(&server, &gate, "get", &format!("drive/{id}"), json!({})).await;
+    assert_eq!(status, 404);
+    // A person is signed out after that time.
+    assert_eq!(call(&server, &ada, "get", "drive", json!({})).await.0, 401);
+}
+
+#[tokio::test]
+async fn only_administrators_set_up_stations_and_nobody_gets_the_name_of_one() {
+    let (server, ada, _) = ready().await;
+    let bob = server.person("bob", false);
+    for (method, path) in [
+        ("get", "station"),
+        ("post", "station"),
+        ("put", "station/main-gate"),
+        ("post", "station/main-gate/link"),
+        ("delete", "station/main-gate"),
+        ("get", "station/this"),
+        ("post", "station/visit"),
+    ] {
+        let body = match (method, path) {
+            (_, "station/visit") => visit("Bob"),
+            ("get" | "delete", _) => json!({}),
+            _ => settings(),
+        };
+        let (status, _) = call(&server, &bob, method, path, body).await;
+        assert_eq!(status, 403, "{method} {path}");
+    }
+    let user = json!({ "name": "x", "password": "correct horse battery staple" });
+    let (status, reply) = call(&server, &ada, "post", "user/Station:main-gate", user).await;
+    assert_eq!(
+        (status, reply.as_str().unwrap().contains("for stations")),
+        (400, true)
+    );
+    let mut twin = settings();
+    twin["policy"] = json!("no-such-policy");
+    assert_eq!(call(&server, &ada, "post", "station", twin).await.0, 404);
+    let twin = done(&server, &ada, "post", "station", settings()).await;
+    assert_eq!(twin["station"]["id"], "main-gate-2");
+}

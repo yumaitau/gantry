@@ -4,7 +4,7 @@ use axum::extract::{Path, State};
 use axum::http::{header::COOKIE, HeaderMap};
 use chrono::Utc;
 use gantry_markings::ClassificationEngine;
-use gantry_models::{User, UserSettings};
+use gantry_models::{User, UserSettings, STATION_PREFIX};
 use gantry_store::{hash_password, verify_password, StoreError};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -165,6 +165,11 @@ pub async fn save_user(
     let uname = username.trim();
     if uname.is_empty() {
         return Err(ApiError::BadRequest("Username cannot be empty".to_string()));
+    }
+    if uname.to_ascii_lowercase().starts_with(STATION_PREFIX) {
+        return Err(ApiError::BadRequest(format!(
+            "Names that start with `{STATION_PREFIX}` are for stations"
+        )));
     }
     if uname.len() > MAX_USERNAME_BYTES {
         return Err(ApiError::BadRequest(format!(

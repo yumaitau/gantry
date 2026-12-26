@@ -38,7 +38,9 @@ pub use common::{
     SearchResult, Stats, Verdict, API_SERVER_VERSION, DEFAULT_CLASSIFICATION,
 };
 pub use detection::{Heuristic, Signature, SignatureStatus};
-pub use drives::{DriveCounts, DriveFile, DriveFileState, DriveImport};
+pub use drives::{
+    DriveCounts, DriveFile, DriveFileState, DriveImport, Station, Visitor, STATION_PREFIX,
+};
 pub use events::{LiveEvent, SubmissionEvent};
 pub use file::{FileInfo, UriInfo};
 pub use gatekeeper::{

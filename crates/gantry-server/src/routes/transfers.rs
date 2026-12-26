@@ -45,7 +45,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::transfer_checks;
+use super::{stations, transfer_checks};
 use crate::audit_detail::with_changes;
 use crate::auth::{extract_session_cookie, AdminUser, AuthUser, CallerAuth, SESSION_COOKIE_NAME};
 use crate::cdr_sandbox::protect_bytes_with_isolation;
@@ -1410,6 +1410,19 @@ pub async fn submit_transfer(
     let (settings, file) = Upload::<TransferSettings>::read(req, &state, OtherBody::JsonOrFile)
         .await?
         .one_file()?;
+    let settings = match stations::station_of(&state, &caller)? {
+        // Whoever is at a station does not choose the rules for their files.
+        Some(station) => TransferSettings {
+            policy: Some(station.policy_name),
+            profile: Some(station.profile_name),
+            source_domain: Some(station.source_domain),
+            target_domain: Some(station.target_domain),
+            classification: Some(station.classification),
+            target_classification: Some(station.target_classification),
+            ..TransferSettings::default()
+        },
+        None => settings,
+    };
     check_size(&state, &file.bytes)?;
     let password = match header_password {
         Some(password) => Some(password),

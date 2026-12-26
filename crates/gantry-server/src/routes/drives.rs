@@ -2,9 +2,11 @@
 //! was released to another drive. This keeps the record of it, and signs the list of what was copied.
 
 use axum::extract::{Path, State};
-use chrono::Utc;
+use chrono::{Duration, Utc};
 use gantry_core::drive_list::{self, AboutImport, ListedFile, SignedList, LISTS};
-use gantry_models::{DriveCounts, DriveFile, DriveFileState, DriveImport, QuarantineStatus};
+use gantry_models::{
+    DriveCounts, DriveFile, DriveFileState, DriveImport, QuarantineStatus, STATION_PREFIX,
+};
 use gantry_services::safe_name;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -60,7 +62,7 @@ pub struct WholeImport {
     pub files: Vec<DriveFile>,
 }
 
-fn text(name: &str, value: &str) -> ApiResult<String> {
+pub(super) fn text(name: &str, value: &str) -> ApiResult<String> {
     let value = value.trim();
     if value.is_empty() {
         return Err(ApiError::BadRequest(format!("`{name}` must not be empty")));
@@ -71,6 +73,10 @@ fn text(name: &str, value: &str) -> ApiResult<String> {
         )));
     }
     Ok(value.to_string())
+}
+
+pub(super) fn new_import_id() -> String {
+    format!("di-{}", &Uuid::new_v4().simple().to_string()[..16])
 }
 
 /// `POST /api/v4/drive`: somebody brings a drive.
@@ -98,7 +104,7 @@ pub async fn start_import(
         _ => Ok(usual.to_string()),
     };
     let import = DriveImport {
-        id: format!("di-{}", &Uuid::new_v4().simple().to_string()[..16]),
+        id: new_import_id(),
         label: text("label", &new.label)?,
         reason: text("reason", &new.reason)?,
         username: caller.user.username.clone(),
@@ -110,6 +116,7 @@ pub async fn start_import(
         target_classification,
         started_at: Utc::now(),
         copied_at: None,
+        visitor: None,
     };
     state.db().append_audit_log(
         &import.username,
@@ -138,7 +145,14 @@ fn import_of(state: &AppState, caller: &CallerAuth, id: &str) -> ApiResult<Drive
     }
 }
 
+/// For how long a station can see an import. The next visitors should not find those before them.
+const HOURS_AT_STATION: i64 = 12;
+
 fn can_see(state: &AppState, caller: &CallerAuth, import: &DriveImport) -> bool {
+    let is_station = caller.user.username.starts_with(STATION_PREFIX);
+    if is_station && Utc::now() - import.started_at > Duration::hours(HOURS_AT_STATION) {
+        return false;
+    }
     let is_cleared = [&import.classification, &import.target_classification]
         .iter()
         .all(|marking| state.ensure_accessible(&caller.user, marking).is_ok());

@@ -54,6 +54,11 @@ impl Server {
         format!("gantry_session={}", session.token)
     }
 
+    #[allow(dead_code)]
+    pub fn database(&self) -> std::path::PathBuf {
+        self._dir.path().join("gantry.db")
+    }
+
     pub async fn call(&self, who: &str, method: &str, path: &str, body: &Value) -> (u16, String) {
         let request = Request::builder()
             .method(method.to_uppercase().as_str())

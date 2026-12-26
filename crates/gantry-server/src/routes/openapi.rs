@@ -264,6 +264,66 @@ fn gatekeeper_and_transfer_paths() -> Value {
                 "responses": { "200": { "description": "The import" }, "400": { "description": "A text is missing or too long" } }
             }
         },
+        "/api/v4/station": {
+            "get": {
+                "tags": ["Cross-Domain Transfers & Shares"],
+                "summary": "List the stations at which visitors check their drives (Admin only)",
+                "responses": { "200": { "description": "The stations, and whether a computer is signed in as each" } }
+            },
+            "post": {
+                "tags": ["Cross-Domain Transfers & Shares"],
+                "summary": "Set up a station (Admin only)",
+                "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["name", "policy"], "properties": { "name": { "type": "string" }, "greeting": { "type": "string" }, "goodbye": { "type": "string" }, "policy": { "type": "string" }, "profile": { "type": "string" }, "source_domain": { "type": "string" }, "target_domain": { "type": "string" }, "classification": { "type": "string" }, "target_classification": { "type": "string" } } } } } },
+                "responses": { "200": { "description": "The station, and the code that opens it once within 24 hours" }, "409": { "description": "Gantry runs without sign-in" } }
+            }
+        },
+        "/api/v4/station/{id}": {
+            "put": {
+                "tags": ["Cross-Domain Transfers & Shares"],
+                "summary": "Change what a station does (Admin only)",
+                "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["name", "policy"], "properties": { "name": { "type": "string" }, "greeting": { "type": "string" }, "goodbye": { "type": "string" }, "policy": { "type": "string" }, "profile": { "type": "string" }, "source_domain": { "type": "string" }, "target_domain": { "type": "string" }, "classification": { "type": "string" }, "target_classification": { "type": "string" } } } } } },
+                "responses": { "200": { "description": "The station" }, "404": { "description": "Not found" } }
+            },
+            "delete": {
+                "tags": ["Cross-Domain Transfers & Shares"],
+                "summary": "Remove a station, and sign its computer out (Admin only)",
+                "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "Removed. The record of its visitors stays" }, "404": { "description": "Not found" } }
+            }
+        },
+        "/api/v4/station/{id}/link": {
+            "post": {
+                "tags": ["Cross-Domain Transfers & Shares"],
+                "summary": "Get a new code, to open the station on another computer (Admin only)",
+                "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "The station and the code" }, "404": { "description": "Not found" } }
+            }
+        },
+        "/api/v4/station/open": {
+            "post": {
+                "tags": ["Cross-Domain Transfers & Shares"],
+                "summary": "Make this computer the station that a code is for",
+                "security": [],
+                "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["code"], "properties": { "code": { "type": "string" } } } } } },
+                "responses": { "200": { "description": "The session of the station, in a cookie" }, "401": { "description": "The code was used before, or is too old" } }
+            }
+        },
+        "/api/v4/station/this": {
+            "get": {
+                "tags": ["Cross-Domain Transfers & Shares"],
+                "summary": "What the computer of a station shows (station only)",
+                "responses": { "200": { "description": "Its name and texts" }, "403": { "description": "The caller is no station" } }
+            }
+        },
+        "/api/v4/station/visit": {
+            "post": {
+                "tags": ["Cross-Domain Transfers & Shares"],
+                "summary": "Start the import of a visitor's drive (station only)",
+                "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["name", "organisation", "reason"], "properties": { "name": { "type": "string" }, "organisation": { "type": "string" }, "host": { "type": "string" }, "reason": { "type": "string" } } } } } },
+                "responses": { "200": { "description": "The import. The station decides on its policy and markings" }, "403": { "description": "The caller is no station" } }
+            }
+        },
         "/api/v4/drive/public-key": {
             "get": {
                 "tags": ["Cross-Domain Transfers & Shares"],

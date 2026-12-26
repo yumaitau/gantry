@@ -13,6 +13,7 @@ mod looks;
 pub mod query;
 mod query_dates;
 mod rekey;
+mod stations;
 mod storage_scans;
 
 use std::path::Path;
@@ -45,6 +46,7 @@ pub use query::{
     compile_ast, compile_query, compile_sort, parse_query, CompareOp, CompiledQuery, FieldDef,
     FieldType, QueryAst, SqlValue, TableSchema,
 };
+pub use stations::StationUse;
 pub use storage_scans::{StorageObjectCount, StorageObjectFilter, PUT_AWAY};
 
 pub use rekey::{change_master_key, sync_directory, write_private, DataDirLock, Rekeyed};

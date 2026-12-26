@@ -1410,6 +1410,7 @@ impl Datastore {
         conn.execute_batch(crate::hunts::TABLES)?;
         conn.execute_batch(crate::looks::TABLES)?;
         conn.execute_batch(crate::drives::TABLES)?;
+        conn.execute_batch(crate::stations::TABLES)?;
         migrate_access_lvl_columns(&mut conn)?;
         migrate_oidc_states_columns(&mut conn)?;
         migrate_sessions_last_active(&mut conn)?;
@@ -4609,8 +4610,10 @@ impl Datastore {
         // End it before looking it up. The other way round, two requests at the same moment could
         // both find it, and the one that did not delete it would be let in.
         conn.execute(
+            // A station waits for the next visitor, however long that takes.
             "DELETE FROM sessions
-             WHERE token = ?1 AND COALESCE(last_active_at, created_at) <= ?2",
+             WHERE token = ?1 AND COALESCE(last_active_at, created_at) <= ?2
+             AND username NOT LIKE 'station:%'",
             params![
                 &token_hash,
                 fmt_dt(now - ChronoDuration::seconds(idle_secs))

@@ -5,10 +5,11 @@ use axum::http::header::{AUTHORIZATION, COOKIE, UPGRADE};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method};
 use chrono::Utc;
-use gantry_models::{ApiKeyRecord, User, UserSettings};
+use gantry_models::{ApiKeyRecord, User, UserSettings, STATION_PREFIX};
 
 use crate::error::ApiError;
 use crate::icap_names::percent_decode;
+use crate::routes::stations;
 use crate::state::{AppState, SecondFactorFor};
 
 /// Name of the HTTP-only session cookie set by `POST /api/v4/auth/login/`.
@@ -285,6 +286,18 @@ impl FromRequestParts<AppState> for AuthUser {
                         )
                         .map_err(ApiError::from)?;
                     if let Some(session) = session {
+                        if let Some(id) = session.username.strip_prefix(STATION_PREFIX) {
+                            let Some(station) = state.db().get_station(id)? else {
+                                continue;
+                            };
+                            if !stations::may_send(&parts.method, parts.uri.path()) {
+                                return Err(ApiError::Forbidden(
+                                    "A station can only check the drives of visitors".to_string(),
+                                ));
+                            }
+                            let clearance = state.markings().restricted();
+                            return Ok(AuthUser(stations::as_user(&station, clearance)));
+                        }
                         if let Some(user) = state
                             .db()
                             .get_user(&session.username)

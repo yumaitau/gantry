@@ -20,6 +20,51 @@ pub struct DriveImport {
     pub started_at: DateTime<Utc>,
     /// When files were last copied to another drive.
     pub copied_at: Option<DateTime<Utc>>,
+    /// Who came with the drive, if that was at a station.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visitor: Option<Visitor>,
+}
+
+/// Somebody without an account who brought a drive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Visitor {
+    pub name: String,
+    pub organisation: String,
+    /// Whom they visit.
+    pub host: String,
+    /// The name of the station.
+    pub station: String,
+}
+
+/// A computer at which people without an account check the drives that they bring. It can do nothing
+/// else.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Station {
+    /// Made from the name when the station is set up, and never changed, because records name it.
+    pub id: String,
+    pub name: String,
+    /// What the first page says below its title.
+    pub greeting: String,
+    /// What to do once the files are checked.
+    pub goodbye: String,
+    pub policy_name: String,
+    pub profile_name: String,
+    pub source_domain: String,
+    pub target_domain: String,
+    pub classification: String,
+    pub target_classification: String,
+    pub created_by: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// What comes before the ID of a station where others have the name of an account.
+pub const STATION_PREFIX: &str = "station:";
+
+impl Station {
+    /// The name in records and sessions.
+    pub fn username(&self) -> String {
+        format!("{STATION_PREFIX}{}", self.id)
+    }
 }
 
 /// A file that was on the drive.

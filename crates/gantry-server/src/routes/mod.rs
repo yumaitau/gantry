@@ -16,6 +16,7 @@ pub mod safe_text;
 pub mod search;
 pub mod service;
 pub mod signature;
+pub mod stations;
 pub mod storage;
 pub mod submission;
 pub mod submit;
@@ -181,6 +182,18 @@ pub fn api_router() -> Router<AppState> {
             get(drives::list_imports).post(drives::start_import),
         )
         .route("/api/v4/drive/public-key", get(drives::public_key))
+        .route(
+            "/api/v4/station",
+            get(stations::list).post(stations::create),
+        )
+        .route("/api/v4/station/open", post(stations::open))
+        .route("/api/v4/station/this", get(stations::this))
+        .route("/api/v4/station/visit", post(stations::visit))
+        .route(
+            "/api/v4/station/{id}",
+            put(stations::change).delete(stations::delete),
+        )
+        .route("/api/v4/station/{id}/link", post(stations::link))
         .route("/api/v4/drive/{id}", get(drives::get_import))
         .route(
             "/api/v4/drive/{id}/files",
