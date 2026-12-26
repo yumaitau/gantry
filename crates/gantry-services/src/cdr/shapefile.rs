@@ -250,7 +250,7 @@ fn shapes(
         .clamp(HEADER, bytes.len());
     while at < end {
         number = number.checked_add(1).ok_or("It has too many shapes")?;
-        if number as usize % 4096 == 0 && is_timed_out(started, policy) {
+        if number % 4096 == 0 && is_timed_out(started, policy) {
             return Err(Problem::Slow);
         }
         let cut_short = || Problem::Damaged(format!("Shape {number} is cut short"));
@@ -428,7 +428,7 @@ fn table(
 
     let (mut deleted, mut controls) = (0usize, 0usize);
     for (number, row) in rows.chunks_exact(table.row_length).enumerate() {
-        if number % 4096 == 0 && is_timed_out(started, policy) {
+        if number.is_multiple_of(4096) && is_timed_out(started, policy) {
             return Err(Problem::Slow);
         }
         // The shapes go by the number of the row, so it stays, with nothing in it.

@@ -191,3 +191,10 @@ path = "fuzz_targets/tiffs.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "maps"
+path = "fuzz_targets/maps.rs"
+test = false
+doc = false
+bench = false

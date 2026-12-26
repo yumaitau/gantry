@@ -17,7 +17,7 @@ use image::codecs::webp::WebPDecoder;
 use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, ImageReader};
 use sha2::{Digest, Sha256};
 
-use crate::cdr::tiff::look_at_pages;
+use crate::cdr::tiff::Pages;
 use crate::cdr::{extract_mime_parts, PictureFormat};
 use crate::data_uri::data_uris;
 use crate::drawings::read_drawing;
@@ -283,20 +283,19 @@ fn drawn_again(picture: &DynamicImage) -> Option<(&'static str, Vec<u8>)> {
 /// that is all.
 fn opened(file: &[u8], format: PictureFormat) -> (Vec<DynamicImage>, bool) {
     if format == PictureFormat::Tiff {
-        let (mut pages, mut is_complete) = (Vec::new(), true);
-        let read = look_at_pages(file, |page| {
-            if pages.len() >= MOST_PAGES {
-                is_complete = false;
-                return false;
-            }
+        let Ok(found) = Pages::open(file) else {
+            return (Vec::new(), false);
+        };
+        let found = found.all();
+        let mut is_complete = found.len() <= MOST_PAGES;
+        let mut pages = Vec::new();
+        for page in found.iter().take(MOST_PAGES) {
             // One with layers that can be seen through needs another decoder.
             let picture = still(&[&file[..4], &page.start(), &file[8..]].concat(), format);
             let page = picture.or_else(|| page.picture().ok());
             is_complete &= page.is_some();
             pages.extend(page.map(|page| small(&page).into_owned()));
-            true
-        });
-        is_complete &= read.is_ok();
+        }
         return (pages, is_complete);
     }
     // This also checks the size, which the decoders of animations do not.

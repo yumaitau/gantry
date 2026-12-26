@@ -1472,26 +1472,35 @@ impl PageToSee<'_> {
     }
 }
 
-/// Call `look` for each page. It returns whether to go on.
-pub(crate) fn look_at_pages(
-    bytes: &[u8],
-    mut look: impl FnMut(&PageToSee) -> bool,
-) -> Result<(), String> {
-    let source = Source {
-        bytes,
-        is_little: bytes.starts_with(b"II"),
-    };
-    if !bytes.starts_with(b"II*\0") && !bytes.starts_with(b"MM\0*") {
-        return Err("it does not start like a TIFF file".to_string());
-    }
-    let (pages, _) = directories(&source, usize::MAX).map_err(|problem| problem.reason)?;
-    for directory in &pages {
-        let source = &source;
-        if !look(&PageToSee { source, directory }) {
-            break;
+/// The pages of a file, to look at.
+pub(crate) struct Pages<'a> {
+    source: Source<'a>,
+    directories: Vec<Directory>,
+}
+
+impl<'a> Pages<'a> {
+    pub(crate) fn open(bytes: &'a [u8]) -> Result<Self, String> {
+        let source = Source {
+            bytes,
+            is_little: bytes.starts_with(b"II"),
+        };
+        if !bytes.starts_with(b"II*\0") && !bytes.starts_with(b"MM\0*") {
+            return Err("it does not start like a TIFF file".to_string());
         }
+        let found = directories(&source, usize::MAX);
+        let (directories, _) = found.map_err(|problem| problem.reason)?;
+        Ok(Self {
+            source,
+            directories,
+        })
     }
-    Ok(())
+
+    pub(crate) fn all(&self) -> Vec<PageToSee<'_>> {
+        let source = &self.source;
+        let all = self.directories.iter();
+        all.map(|directory| PageToSee { source, directory })
+            .collect()
+    }
 }
 
 /// Clean a TIFF file. Returns `None` if that is not possible, and the reason is in the report then.

@@ -23,7 +23,7 @@ use ocrs::{ImageSource, OcrEngine, OcrEngineParams};
 use regex::Regex;
 use sha2::{Digest, Sha256};
 
-use crate::cdr::tiff::look_at_pages;
+use crate::cdr::tiff::Pages;
 use crate::cdr::{detect_picture_format, PictureFormat};
 use crate::misread_markings::corrected_lines;
 use crate::pdf_scans::{self, Scan};
@@ -86,9 +86,9 @@ impl PictureText {
     }
 }
 
-/// Limits how many pictures are read at once. A large one takes hundreds of megabytes to open, and
-/// reading it keeps every processor busy, so doing more at a time only runs out of memory. Whoever
-/// waits longest is next.
+/// Limits how many pictures are read at once, since a large one takes hundreds of megabytes to open.
+/// Every page takes a turn of its own, and who waits longest is next. So a long scan does not hold up
+/// the letter behind it.
 struct Turns {
     line: Mutex<Line>,
     moved: Condvar,
@@ -100,11 +100,7 @@ struct Line {
     last_number: u64,
 }
 
-struct Turn<'a> {
-    turns: &'a Turns,
-    /// Not while it waits to go on.
-    is_held: bool,
-}
+struct Turn<'a>(&'a Turns);
 
 impl Turns {
     fn new(at_once: usize) -> Self {
@@ -124,10 +120,7 @@ impl Turns {
 
     /// Wait for a turn until the current file runs out of time.
     fn wait(&self) -> Option<Turn<'_>> {
-        self.is_reached().then(|| Turn {
-            turns: self,
-            is_held: true,
-        })
+        self.is_reached().then(|| Turn(self))
     }
 
     fn is_reached(&self) -> bool {
@@ -151,33 +144,12 @@ impl Turns {
             line = waited.unwrap_or_else(|e| e.into_inner()).0;
         }
     }
-
-    fn give_back(&self) {
-        self.line().free += 1;
-        self.moved.notify_all();
-    }
-}
-
-impl Turn<'_> {
-    /// Between two pages of a file, let everybody go first who waits already, so that a long scan does
-    /// not hold up the letter behind it. Returns whether the file may go on.
-    fn pass_on(&mut self) -> bool {
-        if self.is_held && self.turns.line().waiting.is_empty() {
-            return true;
-        }
-        if std::mem::take(&mut self.is_held) {
-            self.turns.give_back();
-        }
-        self.is_held = self.turns.is_reached();
-        self.is_held
-    }
 }
 
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
-        if self.is_held {
-            self.turns.give_back();
-        }
+        self.0.line().free += 1;
+        self.0.moved.notify_all();
     }
 }
 
@@ -185,6 +157,7 @@ struct Reader {
     /// `None` when only the opening of pictures is being tested.
     engine: Option<OcrEngine>,
     turns: Turns,
+    at_once: usize,
     time_per_file: Duration,
     recent: Mutex<Recent>,
 }
@@ -199,7 +172,7 @@ static READER: OnceLock<Reader> = OnceLock::new();
 
 /// The one to use while reading words is off.
 static CODE_READER: LazyLock<Reader> =
-    LazyLock::new(|| Reader::new(None, Duration::from_secs(60), 2));
+    LazyLock::new(|| Reader::new(None, Duration::from_secs(60), 4));
 
 fn reader() -> &'static Reader {
     READER.get().unwrap_or_else(|| &CODE_READER)
@@ -231,7 +204,7 @@ pub fn enable_without_models(time_per_file: Duration) {
 
 fn start(engine: Option<OcrEngine>, time_per_file: Duration) {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    let at_once = (cores / 4).clamp(1, 4);
+    let at_once = (cores / 2).clamp(1, 8);
     let _ = READER.set(Reader::new(engine, time_per_file, at_once));
 }
 
@@ -367,12 +340,9 @@ pub fn read_picture(bytes: &[u8], name: &str) -> Option<PictureText> {
 fn read_format(bytes: &[u8], format: PictureFormat) -> PictureText {
     let reader = reader();
     let _timer = FileTimer::start();
-    let Some(mut turn) = reader.turns.wait() else {
-        return PictureText::unread(OUT_OF_TIME);
-    };
     let cursor = Cursor::new(bytes);
     match format {
-        PictureFormat::Tiff => reader.read_tiff(bytes, &mut turn),
+        PictureFormat::Tiff => reader.read_tiff(bytes),
         PictureFormat::Gif => reader.read_animation(bytes, format, GifDecoder::new(cursor)),
         PictureFormat::Png => match PngDecoder::with_limits(cursor, decode_limits()) {
             Ok(png) if png.is_apng().unwrap_or(false) => {
@@ -422,39 +392,33 @@ fn read_all_in_pdf(doc: &Document, inline: &InlinePictures) -> Option<PictureTex
     if inline.pictures.is_empty() && stored_pictures(doc).next().is_none() {
         return all;
     }
-    let mut turn = reader.turns.wait();
-    let mut may_go_on = || turn.as_mut().is_some_and(Turn::pass_on) && !out_of_time();
-    // Those that were read as part of a whole page, and need not be read again.
+    // Strips that are one page together are read as that, and then not again each by itself.
+    let strips: Vec<_> = strips(doc).into_iter().collect();
+    let pages = reader.side_by_side(&strips, |strips| {
+        joined_strips(doc, strips).map(|page| reader.read(&page))
+    });
     let mut joined = HashSet::new();
-    for strips in strips(doc) {
+    for (strips, page) in strips.iter().zip(pages) {
         // What is left is reported below.
-        if !may_go_on() {
-            break;
-        }
-        if let Some(page) = joined_strips(doc, &strips) {
-            all.get_or_insert_with(PictureText::default)
-                .add(reader.read(&page));
-            joined.extend(strips);
+        if let Some(Some(page)) = page {
+            all.get_or_insert_with(PictureText::default).add(page);
+            joined.extend(strips.iter().copied());
         }
     }
     let stored = stored_pictures(doc).filter(|(id, _)| !joined.contains(id));
     let pictures = stored.map(|(_, stream)| stream).chain(&inline.pictures);
     let pictures: Vec<_> = pictures.collect();
-    let may_go_on = Mutex::new(may_go_on);
-    let found = side_by_side(&pictures, reader.pages_at_once(), |stream| {
-        if !(may_go_on.lock().unwrap_or_else(|e| e.into_inner()))() {
-            return PictureText::unread(OUT_OF_TIME);
+    let found = reader.side_by_side(&pictures, |stream| match pdf_picture(doc, stream, false) {
+        Ok(Some((picture, unread))) => {
+            let mut found = reader.read(&picture);
+            found.unread = found.unread.or(unread);
+            found
         }
-        match pdf_picture(doc, stream, false) {
-            Ok(Some((picture, unread))) => {
-                let mut found = reader.read(&picture);
-                found.unread = found.unread.or(unread);
-                found
-            }
-            Ok(None) => PictureText::default(),
-            Err(reason) => PictureText::unread(reason),
-        }
+        Ok(None) => PictureText::default(),
+        Err(reason) => PictureText::unread(reason),
     });
+    let found = found.into_iter();
+    let found = found.map(|found| found.unwrap_or_else(|| PictureText::unread(OUT_OF_TIME)));
     for found in found {
         all.get_or_insert_with(PictureText::default).add(found);
     }
@@ -467,40 +431,7 @@ static PAGES_AT_ONCE: AtomicUsize = AtomicUsize::new(1);
 /// Look at several pages at once from now on. Not for sandboxed workers, which may not start threads.
 pub fn use_threads() {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    PAGES_AT_ONCE.store((cores / 2).clamp(1, 4), Ordering::Relaxed);
-}
-
-/// What `look` finds in each of the items, in their order. They share the time limit of the file.
-fn side_by_side<T: Sync, F: Send>(
-    items: &[T],
-    at_once: usize,
-    look: impl Fn(&T) -> F + Sync,
-) -> Vec<F> {
-    if at_once <= 1 || items.len() <= 1 {
-        return items.iter().map(look).collect();
-    }
-    let next = AtomicUsize::new(0);
-    let all = Mutex::new(Vec::with_capacity(items.len()));
-    let deadline = DEADLINE.get();
-    std::thread::scope(|scope| {
-        for _ in 0..at_once.min(items.len()) {
-            scope.spawn(|| {
-                DEADLINE.set(deadline);
-                loop {
-                    let number = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(item) = items.get(number) else {
-                        return;
-                    };
-                    let found = look(item);
-                    let mut all = all.lock().unwrap_or_else(|e| e.into_inner());
-                    all.push((number, found));
-                }
-            });
-        }
-    });
-    let mut all = all.into_inner().unwrap_or_else(|e| e.into_inner());
-    all.sort_by_key(|(number, _)| *number);
-    all.into_iter().map(|(_, found)| found).collect()
+    PAGES_AT_ONCE.store(cores, Ordering::Relaxed);
 }
 
 pub(crate) fn decode_limits() -> Limits {
@@ -510,12 +441,43 @@ pub(crate) fn decode_limits() -> Limits {
 }
 
 impl Reader {
-    /// Reading words keeps every processor busy with one page.
-    fn pages_at_once(&self) -> usize {
-        if self.engine.is_some() {
-            return 1;
+    /// What `look` finds in each of the items, in their order. They share the time limit of the file,
+    /// and those that it does not reach have nothing.
+    fn side_by_side<T: Sync, F: Send>(
+        &self,
+        items: &[T],
+        look: impl Fn(&T) -> F + Sync,
+    ) -> Vec<Option<F>> {
+        let look = |item: &T| {
+            let _turn = self.turns.wait()?;
+            Some(look(item))
+        };
+        let at_once = PAGES_AT_ONCE.load(Ordering::Relaxed).min(self.at_once);
+        if at_once <= 1 || items.len() <= 1 {
+            return items.iter().map(look).collect();
         }
-        PAGES_AT_ONCE.load(Ordering::Relaxed)
+        let next = AtomicUsize::new(0);
+        let all = Mutex::new(Vec::with_capacity(items.len()));
+        let deadline = DEADLINE.get();
+        std::thread::scope(|scope| {
+            for _ in 0..at_once.min(items.len()) {
+                scope.spawn(|| {
+                    DEADLINE.set(deadline);
+                    loop {
+                        let number = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(number) else {
+                            return;
+                        };
+                        let found = look(item);
+                        let mut all = all.lock().unwrap_or_else(|e| e.into_inner());
+                        all.push((number, found));
+                    }
+                });
+            }
+        });
+        let mut all = all.into_inner().unwrap_or_else(|e| e.into_inner());
+        all.sort_by_key(|(number, _)| *number);
+        all.into_iter().map(|(_, found)| found).collect()
     }
 
     /// A sandboxed worker may not open files, so nothing here may ask how many processors there are.
@@ -523,12 +485,16 @@ impl Reader {
         Self {
             engine,
             turns: Turns::new(at_once),
+            at_once,
             time_per_file,
             recent: Mutex::default(),
         }
     }
 
     fn read_still(&self, bytes: &[u8], format: PictureFormat) -> PictureText {
+        let Some(_turn) = self.turns.wait() else {
+            return PictureText::unread(OUT_OF_TIME);
+        };
         match decode(bytes, format) {
             Ok(picture) => self.read(&picture),
             Err(reason) => PictureText::unread(reason),
@@ -557,10 +523,10 @@ impl Reader {
             }
         };
         for frame in frames {
-            if out_of_time() {
+            let Some(_turn) = self.turns.wait() else {
                 all.add(PictureText::unread(OUT_OF_TIME));
                 break;
-            }
+            };
             match frame {
                 Ok(frame) => all.add(self.read(&to_grey(frame.into_buffer().into()))),
                 Err(e) => {
@@ -574,23 +540,20 @@ impl Reader {
         all
     }
 
-    fn read_tiff(&self, bytes: &[u8], turn: &mut Turn) -> PictureText {
-        let mut all = PictureText::default();
-        let read = look_at_pages(bytes, |page| {
-            if !turn.pass_on() || out_of_time() {
-                all.add(PictureText::unread(OUT_OF_TIME));
-                return false;
+    fn read_tiff(&self, bytes: &[u8]) -> PictureText {
+        let pages = match Pages::open(bytes) {
+            Ok(pages) => pages,
+            Err(reason) => {
+                return PictureText::unread(format!("a picture could not be opened: {reason}"))
             }
-            all.add(match page.in_grey() {
-                Ok(picture) => self.read(&picture),
-                Err(reason) => PictureText::unread(format!("a page could not be read: {reason}")),
-            });
-            true
+        };
+        let mut all = PictureText::default();
+        let found = self.side_by_side(&pages.all(), |page| match page.in_grey() {
+            Ok(picture) => self.read(&picture),
+            Err(reason) => PictureText::unread(format!("a page could not be read: {reason}")),
         });
-        if let Err(reason) = read {
-            all.add(PictureText::unread(format!(
-                "a picture could not be opened: {reason}"
-            )));
+        for page in found {
+            all.add(page.unwrap_or_else(|| PictureText::unread(OUT_OF_TIME)));
         }
         all
     }
@@ -1142,32 +1105,29 @@ mod tests {
     #[test]
     fn a_letter_does_not_wait_for_a_long_scan() {
         let turns = Arc::new(Turns::new(1));
-        let mut scan = turns.wait().unwrap();
-        assert!(scan.pass_on());
+        let page = turns.wait().unwrap();
         let read = Arc::new(Mutex::new(Vec::new()));
         let letter = std::thread::spawn({
             let (turns, read) = (turns.clone(), read.clone());
             move || {
-                let turn = turns.wait();
+                let _turn = turns.wait().unwrap();
                 read.lock().unwrap().push("letter");
-                turn.is_some()
             }
         });
         while turns.line().waiting.is_empty() {
             std::thread::yield_now();
         }
-        assert!(scan.pass_on());
+        drop(page);
+        let next = turns.wait().unwrap();
         read.lock().unwrap().push("next page of the scan");
-        assert!(letter.join().unwrap());
+        letter.join().unwrap();
         assert_eq!(*read.lock().unwrap(), ["letter", "next page of the scan"]);
 
         // One that runs out of time while it waits has no turn to give back.
-        drop(scan);
-        let other = turns.wait().unwrap();
         DEADLINE.set(Some(Instant::now()));
         assert!(turns.wait().is_none());
         DEADLINE.set(None);
-        drop(other);
+        drop(next);
         assert_eq!(turns.line().free, 1);
         assert!(turns.line().waiting.is_empty());
     }
