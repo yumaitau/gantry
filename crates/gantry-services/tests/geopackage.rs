@@ -62,7 +62,7 @@ fn clean(map: &[u8]) -> (CdrAnalysisReport, Option<Vec<u8>>) {
 fn cleaned(map: &[u8], expected: &[&str]) -> Vec<u8> {
     let (report, out) = clean(map);
     let codes: Vec<&str> = report
-        .remedy_items
+        .sanitisation_items
         .iter()
         .map(|i| i.code.as_str())
         .collect();

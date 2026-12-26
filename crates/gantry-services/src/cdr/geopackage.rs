@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-use gantry_models::{CdrOutcome, CdrPolicy};
+use gantry_models::{CdrOutcome, CdrPolicy, PolicyAction};
 use rusqlite::types::{ToSqlOutput, ValueRef};
 use rusqlite::{Connection, ToSql, MAIN_DB};
 
@@ -283,10 +283,12 @@ pub(super) fn cleaned(
     collector.object_count = rows;
     if database.has_free_pages() {
         let what = "Pages that were given up, in which deleted rows still are";
-        collector.record_remedy(
+        let (code, category) = ("MAP-DELETED", "map.hidden_data");
+        collector.apply(
+            PolicyAction::Sanitise,
             7303,
-            "MAP-DELETED",
-            "map.hidden_data",
+            code,
+            category,
             "map",
             what,
             "medium",
@@ -327,8 +329,8 @@ pub(super) fn cleaned(
         ),
     ] {
         if count > 0 {
-            let what = format!("{what} ({count})");
-            collector.record_remedy(id, code, category, "map", what, risk);
+            let always = PolicyAction::Sanitise;
+            collector.apply_count(always, id, code, category, "map", what, risk, count);
         }
     }
     clean

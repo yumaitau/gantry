@@ -398,6 +398,7 @@ impl Writer<'_, '_> {
         // The title and the author, in drawings of AutoCAD 2000 to 2002
         let is_about = kind == "XRECORD" && object.first(1) == Some(b"DWGPROPS COOKIE");
         let mut has_data = false;
+        let mut names: HashSet<Vec<u8>> = HashSet::new();
         // Small pictures of a block, or of an object for programs that do not know it
         let mut is_picture = kind == "BLOCK_RECORD";
         let mut pairs = object.pairs.iter().peekable();
@@ -420,6 +421,18 @@ impl Writer<'_, '_> {
                     pairs.next();
                     continue;
                 }
+                // Programs name an entry after its file, with the way to it. Names have to differ.
+                let settled = changed(pair.value, |text| self.cleaning.loaded(text));
+                let mut name = settled.unwrap_or_else(|| pair.value.to_vec());
+                let short = name.clone();
+                for n in 2.. {
+                    if names.insert(name.trim_ascii().to_ascii_uppercase()) {
+                        break;
+                    }
+                    name = [&short, format!(" ({n})").as_bytes()].concat();
+                }
+                self.checked(kind, pair.code, &name)?;
+                continue;
             }
             if is_about
                 && meaning_of(pair.code) == Some(Meaning::Text)

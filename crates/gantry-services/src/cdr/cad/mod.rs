@@ -8,7 +8,7 @@ mod step;
 use std::collections::BTreeSet;
 use std::time::Instant;
 
-use gantry_models::{CdrAnalysisReport, CdrOutcome, CdrPolicy, ProcessingResultCode};
+use gantry_models::{CdrAnalysisReport, CdrOutcome, CdrPolicy, PolicyAction, ProcessingResultCode};
 
 use super::html_svg::{describe_remote, remote_host};
 use super::{is_timed_out, sha256_hex, ReportCollector};
@@ -86,12 +86,15 @@ impl Cleaning<'_> {
 
     /// The same for the name of a file that is loaded as soon as somebody opens this one.
     fn loaded(&mut self, address: &str) -> Option<String> {
-        let Some(host) = remote_host(address).filter(|_| !is_on_a_disk(address)) else {
+        // `Level 1: walls` is a name, and not an address.
+        let start = address.trim_start();
+        let is_far = start.contains("://") || start.starts_with("//") || start.starts_with("\\\\");
+        let Some(host) = remote_host(address).filter(|_| is_far) else {
             return self.without_way(address);
         };
         self.hosts.insert(host);
         self.remote = self.remote.saturating_add(1);
-        let is_kept = self.policy.html_svg.remote_content == gantry_models::PolicyAction::Allow;
+        let is_kept = self.policy.html_svg.remote_content == PolicyAction::Allow;
         (!is_kept).then(|| last_part(address))
     }
 
@@ -157,8 +160,8 @@ impl Cleaning<'_> {
             ),
         ] {
             if count > 0 {
-                let what = format!("{what} ({count})");
-                collector.record_remedy(id, code, category, "drawing", what, risk);
+                let always = PolicyAction::Sanitise;
+                collector.apply_count(always, id, code, category, "drawing", what, risk, count);
             }
         }
     }

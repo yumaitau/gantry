@@ -66,48 +66,162 @@ pub(super) fn without_active_markup(text: &str) -> (String, u32) {
 /// Make links of the pictures that load from the internet, so that they only do for somebody who
 /// follows one. Returns how many there were, and adds where they lead to `hosts`.
 pub(super) fn without_remote_pictures(text: &str, hosts: &mut BTreeSet<String>) -> (String, u32) {
-    static PATTERNS: OnceLock<[Regex; 2]> = OnceLock::new();
-    let [definition, picture] = PATTERNS.get_or_init(|| {
-        [
-            r"(?m)^[ >]{0,20}\[([^\[\]\n]{1,999})\]:\s{0,20}<?([^\s<>]+)",
-            // `![text](address)`, `![text][name]`, and `![name]`
-            r"!\[((?:[^\[\]]|\[[^\[\]]*\]){0,999})\](?:\(\s{0,20}<?([^\s<>)]+)|\[([^\[\]\n]{0,999})\])?",
-        ]
-        .map(|pattern| Regex::new(pattern).expect("static regex"))
+    let mut count = 0u32;
+    let mut cleaned = String::with_capacity(text.len());
+    let mut copied = 0;
+    for (start, host) in remote_pictures(text) {
+        // Without it, a second one in front would do the same.
+        let signs = text[copied..start].trim_end_matches('!').len();
+        cleaned.push_str(&text[copied..copied + signs]);
+        let said = &text[start + 1..];
+        copied = start + 1;
+        if let Some(rest) = said.strip_prefix('[') {
+            let gap = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+            if rest[gap..].starts_with(']') {
+                cleaned.push_str("[picture");
+                copied += 1 + gap;
+            }
+        }
+        hosts.insert(host);
+        count = count.saturating_add(1);
+    }
+    cleaned.push_str(&text[copied..]);
+    let (cleaned, in_tags) = without_remote_attributes(&cleaned, hosts);
+    (cleaned, count.saturating_add(in_tags))
+}
+
+/// Where a link or picture leads, if that is the internet. What a backslash is for depends on the
+/// program that shows the text.
+fn host_of(address: &str) -> Option<String> {
+    remote_host(address).or_else(|| remote_host(&address.replace('\\', "")))
+}
+
+/// The `!` of each picture that loads from the internet, and from where.
+///
+/// `![text](address)`, `![text][name]`, and `![name]` are pictures. The text can have brackets, and
+/// more pictures, in it.
+fn remote_pictures(text: &str) -> Vec<(usize, String)> {
+    static DEFINITION: OnceLock<Regex> = OnceLock::new();
+    let definition = DEFINITION.get_or_init(|| {
+        Regex::new(r"(?m)^[ >]{0,20}\[([^\[\]\n]{1,999})\]:\s{0,20}<?([^\s<>]+)")
+            .expect("static regex")
     });
     // Names are the same in capitals, and with any gaps.
     let named = |name: &str| {
         let words: Vec<String> = name.split_whitespace().map(str::to_lowercase).collect();
         words.join(" ")
     };
-    let host_of =
-        |address: &str| remote_host(address).or_else(|| remote_host(&address.replace('\\', "")));
     let defined = definition.captures_iter(text);
     let defined = defined.filter_map(|found| Some((named(&found[1]), host_of(&found[2])?)));
     let defined: HashMap<String, String> = defined.collect();
 
-    let mut count = 0u32;
-    let cleaned = picture.replace_all(text, |found: &Captures<'_>| {
-        let shown = &found[1];
-        let host = match (found.get(2), found.get(3)) {
-            (Some(address), _) => host_of(address.as_str()),
-            (_, Some(name)) if !name.as_str().trim().is_empty() => {
-                defined.get(&named(name.as_str())).cloned()
+    // The address behind a text that ends here, if it is on the internet.
+    let host_behind = |end: usize| -> Option<String> {
+        let rest = text[end + 1..].strip_prefix('(')?.trim_start();
+        let rest = rest.strip_prefix('<').unwrap_or(rest);
+        // The host is at the start, after whatever stands for its first letters.
+        let mut may_be_far = false;
+        let mut end = 0;
+        for byte in rest.as_bytes().iter().take(2_100) {
+            match byte {
+                b' ' | b'\t' | b'\r' | b'\n' | b'<' | b'>' | b')' => break,
+                b':' | b'&' | b'/' | b'\\' => may_be_far = true,
+                _ => {}
             }
-            _ => defined.get(&named(shown)).cloned(),
-        };
-        let Some(host) = host else {
-            return found[0].to_string();
-        };
-        hosts.insert(host);
-        count = count.saturating_add(1);
-        match shown.trim().is_empty() {
-            true => found[0].replacen(&format!("![{shown}]"), "[picture]", 1),
-            false => found[0][1..].to_string(),
+            end += 1;
         }
-    });
-    let (cleaned, in_tags) = without_remote_attributes(&cleaned, hosts);
-    (cleaned, count.saturating_add(in_tags))
+        let address = &rest[..floor(rest, end)];
+        may_be_far.then(|| host_of(address)).flatten()
+    };
+    // The same for a text that has the name of an address, or is one.
+    let host_named = |said: &str, end: usize| -> Option<String> {
+        if defined.is_empty() {
+            return None;
+        }
+        let rest = text[end + 1..].strip_prefix('[');
+        let rest = rest.map(|rest| &rest[..floor(rest, 1_000)]);
+        let name = rest.and_then(|rest| rest.split(['[', ']', '\n']).next());
+        let name = name.map(named).filter(|name| !name.is_empty());
+        let said = || named(&said[..floor(said, 1_000)]);
+        defined.get(&name.unwrap_or_else(said)).cloned()
+    };
+
+    let bytes = text.as_bytes();
+    let mut found = Vec::new();
+    // Pictures of which nobody can say where they end: a bracket in code, in a tag, or behind a
+    // backslash is one for some programs, and for others not.
+    let mut unclear: Vec<usize> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    let mut last_host: Option<String> = None;
+    let mut specials = 0usize;
+    let mut specials_at: HashMap<usize, usize> = HashMap::new();
+    let mut backslashes = 0usize;
+    let settle = |unclear: &mut Vec<usize>, host: &mut Option<String>, found: &mut Vec<_>| {
+        if let Some(host) = host.take().or_else(|| defined.values().next().cloned()) {
+            found.extend(unclear.iter().map(|start| (*start, host.clone())));
+        }
+        unclear.clear();
+    };
+    for (at, byte) in bytes.iter().enumerate() {
+        let is_escaped = backslashes % 2 == 1;
+        backslashes = if *byte == b'\\' { backslashes + 1 } else { 0 };
+        match byte {
+            b'\\' | b'`' | b'<' => specials += 1,
+            // An empty line ends a text.
+            b'\n' => {
+                let next = &bytes[at + 1..];
+                let gap = next
+                    .iter()
+                    .take_while(|b| matches!(b, b' ' | b'\t' | b'\r'))
+                    .count();
+                if matches!(next.get(gap), None | Some(b'\n')) {
+                    let is_picture = |start: &usize| *start > 0 && bytes[start - 1] == b'!';
+                    let ambiguous = |start: &usize| specials_at.get(start) != Some(&specials);
+                    let left = open.drain(..).filter(is_picture).filter(ambiguous);
+                    unclear.extend(left.map(|start| start - 1));
+                    settle(&mut unclear, &mut last_host, &mut found);
+                    specials_at.clear();
+                }
+            }
+            b'[' if !is_escaped => {
+                open.push(at);
+                specials_at.insert(at, specials);
+            }
+            b']' => {
+                let behind = host_behind(at);
+                if behind.is_some() {
+                    last_host.clone_from(&behind);
+                }
+                let Some(start) = open.pop_if(|_| !is_escaped) else {
+                    continue;
+                };
+                let is_plain = specials_at.remove(&start) == Some(specials);
+                let host = behind.or_else(|| host_named(&text[start + 1..at], at));
+                if start == 0 || bytes[start - 1] != b'!' {
+                    continue;
+                }
+                let is_word = {
+                    let before = bytes[..start - 1].iter().rev();
+                    before.take_while(|b| **b == b'\\').count() % 2 == 1
+                };
+                match host {
+                    _ if is_word => {}
+                    Some(host) => found.push((start - 1, host)),
+                    None if !is_plain => unclear.push(start - 1),
+                    None => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    let is_picture = |start: &usize| *start > 0 && bytes[start - 1] == b'!';
+    let ambiguous = |start: &usize| specials_at.get(start) != Some(&specials);
+    let left = open.iter().copied().filter(is_picture).filter(ambiguous);
+    unclear.extend(left.map(|start| start - 1));
+    settle(&mut unclear, &mut last_host, &mut found);
+    found.sort();
+    found.dedup_by_key(|(start, _)| *start);
+    found
 }
 
 /// Scripts written on one line go altogether. Of others only the tags are changed, because a guide
@@ -293,6 +407,54 @@ mod tests {
         ] {
             assert_eq!(without_active_markup(text), (text.to_string(), 0));
         }
+    }
+
+    /// Found by a fuzzer. As a link, the outer picture shows the inner one.
+    #[test]
+    fn a_picture_in_what_another_one_says_is_found() {
+        let text = "![a ![b ![c](https://t.example/c.png)](https://t.example/b.png)](https://t.example/a.png)";
+        let mut hosts = BTreeSet::new();
+        let (cleaned, count) = without_remote_pictures(text, &mut hosts);
+        assert!(!cleaned.contains("!["), "{cleaned}");
+        assert_eq!(count, 3);
+        assert_eq!(without_remote_pictures(&cleaned, &mut hosts).1, 0);
+
+        for (text, is_remote) in [
+            ("![a [b [c](d)](e)](https://t.example/a)", true),
+            ("![a `]`](https://t.example/a)", true),
+            ("![a `[`](https://t.example/a)", true),
+            ("![a`](x.png)`](https://t.example/a)", true),
+            (r"![a \](x.png)](https://t.example/a)", true),
+            ("![a <b c=\"]\">](https://t.example/a)", true),
+            ("!![a](https://t.example/a)", true),
+            ("!![](https://t.example/a)", true),
+            ("![a\nb](https://t.example/a)", true),
+            ("![a][ b  C ]\n\n[B c]: https://t.example/a", true),
+            ("![a`]`][b]\n\n[b]: https://t.example/a", true),
+            (r"\![a](https://t.example/a)", false),
+            (
+                "![logo](logo.png) See `this` and [that](https://t.example/a).",
+                false,
+            ),
+            ("![a](x.png)\n\n`]` [b](https://t.example/a)", false),
+            ("a[1] and !b[2] (https://t.example/a)", false),
+        ] {
+            let (cleaned, count) = without_remote_pictures(text, &mut hosts);
+            assert_eq!(count > 0, is_remote, "{text}: {cleaned}");
+            assert_eq!(cleaned != text, is_remote, "{text}: {cleaned}");
+            let again = without_remote_pictures(&cleaned, &mut hosts);
+            assert_eq!(again, (cleaned, 0), "{text}");
+        }
+
+        let deep = format!(
+            "{}x{}",
+            "![".repeat(50_000),
+            "](https://t.example/a)".repeat(50_000)
+        );
+        let started = std::time::Instant::now();
+        let (cleaned, _) = without_remote_pictures(&deep, &mut hosts);
+        assert_eq!(without_remote_pictures(&cleaned, &mut hosts).1, 0);
+        assert!(started.elapsed().as_secs() < 20);
     }
 
     #[test]

@@ -14,8 +14,10 @@ fn clean(file: &[u8], name: &str) -> (CdrAnalysisReport, Option<Vec<u8>>) {
 }
 
 fn codes(report: &CdrAnalysisReport) -> Vec<&str> {
-    let items = report.remedy_items.iter().chain(&report.sanitisation_items);
-    items.map(|item| item.code.as_str()).collect()
+    let items = report.sanitisation_items.iter();
+    let mut codes: Vec<&str> = items.map(|item| item.code.as_str()).collect();
+    codes.sort();
+    codes
 }
 
 /// The cleaned file, in which nothing more is found.
@@ -86,10 +88,10 @@ fn a_model_does_not_say_who_made_it_and_loads_nothing() {
         &file,
         "a.ifc",
         &[
-            "CAD-HIDDEN",
-            "CAD-METADATA",
-            "CAD-LINKS",
             "CAD-EMBEDDED",
+            "CAD-HIDDEN",
+            "CAD-LINKS",
+            "CAD-METADATA",
             "IMG-TRAILING",
             "REMOTE-CONTENT",
         ],
@@ -283,11 +285,11 @@ fn a_drawing_loads_nothing_and_runs_nothing() {
         file.as_bytes(),
         "a.dxf",
         &[
-            "CAD-HIDDEN",
-            "CAD-METADATA",
-            "CAD-LINKS",
             "CAD-EMBEDDED",
+            "CAD-HIDDEN",
+            "CAD-LINKS",
             "CAD-MACROS",
+            "CAD-METADATA",
             "REMOTE-CONTENT",
         ],
     );
@@ -314,6 +316,32 @@ fn a_drawing_loads_nothing_and_runs_nothing() {
     ];
     let settings = [(9, "$LASTSAVEDBY"), (1, ""), (9, "$INSUNITS"), (70, "6")];
     assert_eq!(out, dxf(&settings, &kept, &kept_objects));
+}
+
+/// Two pictures with one name in different folders are still two.
+#[test]
+fn entries_named_after_files_keep_names_of_their_own() {
+    let list = |names: [&'static str; 4]| {
+        let entries = names.map(|name| [(3, name), (350, "40")]);
+        let start = [(0, "DICTIONARY"), (5, "C")];
+        dxf(&[], &[], &[&start[..], &entries.concat()].concat())
+    };
+    let file = list([
+        r"C:\Users\jo\site.png",
+        r"\\server\share\SITE.png",
+        "https://tracker.example/site.png?id=7",
+        "site.png (2)",
+    ]);
+    let out = cleaned(file.as_bytes(), "a.dxf", &["CAD-LINKS", "REMOTE-CONTENT"]);
+    let left = [
+        "site.png",
+        "SITE.png (2)",
+        "site.png (3)",
+        "site.png (2) (2)",
+    ];
+    assert_eq!(out, list(left));
+    let file = list(["Level 1: walls", "Level 1:200", "a/b", "ACAD_GROUP"]);
+    assert_eq!(cleaned(file.as_bytes(), "a.dxf", &[]), file);
 }
 
 #[test]
