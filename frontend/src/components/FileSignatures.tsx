@@ -6,14 +6,20 @@ import { formatTimestamp } from '../lib/format';
 const FOUND: Record<FileSignature['state'], string> = {
   fits: 'Nothing was changed since.',
   added_to: 'Something was added after that. What was signed is unchanged.',
-  broken: 'The file was changed after that.',
-  not_checked: 'Gantry could not compare it with the file.',
+  broken: 'It does not fit. The file was changed after it was signed, or the signature is not real.',
+  not_checked: 'Gantry could not check it.',
 };
 
 function look({ state, is_trusted }: FileSignature) {
   if (state === 'broken') return { Icon: AlertTriangle, color: 'text-[var(--verdict-critical)]' };
   if (state === 'fits' && is_trusted) return { Icon: CheckCircle2, color: 'text-[var(--verdict-safe)]' };
   return { Icon: CircleHelp, color: 'text-[var(--color-muted)]' };
+}
+
+function name({ signer, state, is_trusted }: FileSignature) {
+  if (is_trusted) return signer;
+  if (state === 'broken' || state === 'not_checked') return `Supposed to be by ${signer}`;
+  return `By somebody who calls themselves ${signer}`;
 }
 
 /** Who signed a file, and the files in it, before it came. */
@@ -30,7 +36,7 @@ export function FileSignatures({ signatures, filename }: { signatures: FileSigna
               <Icon className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${color}`} strokeWidth={1.75} aria-hidden />
               <div className="min-w-0">
                 <p className="text-[var(--color-ink)]">
-                  {signature.is_trusted ? signature.signer : `Somebody who calls themselves ${signature.signer}`}
+                  {name(signature)}
                   {signature.signed_at && (
                     <span className="text-[var(--color-muted)]">, {formatTimestamp(signature.signed_at)}</span>
                   )}
@@ -41,9 +47,8 @@ export function FileSignatures({ signatures, filename }: { signatures: FileSigna
                 <p className={signature.state === 'broken' ? `font-medium ${color}` : 'text-[var(--color-ink-2)]'}>
                   {FOUND[signature.state]}
                 </p>
-                {signature.problem ? (
-                  <p className="text-[var(--color-ink-2)]">{signature.problem}.</p>
-                ) : (
+                {signature.problem && <p className="text-[var(--color-ink-2)]">{signature.problem}.</p>}
+                {signature.is_trusted && (
                   <p className="text-[11px] text-[var(--color-muted)]">Certificate by {signature.issuer}</p>
                 )}
               </div>

@@ -1,5 +1,4 @@
-//! What a transfer policy says about signatures: a file that was changed after somebody signed it is
-//! held, and a policy can let only signed files through (ISM-0677).
+//! What a transfer policy says about signatures: a file that does not fit its signature is held, and a policy can let only signed files through (ISM-0677).
 
 use chrono::{DateTime, Utc};
 use gantry_models::{DirectionalPolicy, FileKind, FileSignature, SignatureState};
@@ -36,16 +35,19 @@ pub(crate) fn look_at(
         let is_good = |one: &FileSignature| one.is_trusted && one.state == SignatureState::Fits;
         let covered = found.iter().any(is_good) || file.within.is_some_and(|n| is_covered[n]);
         is_covered.push(covered);
-        // What is in an archive counts, and not the archive.
-        if policy.require_signature && !covered && file.kind != FileKind::Archives {
+        // What is in an archive counts, and not the archive. A file that does not fit its signature
+        // is named for that.
+        let is_broken = |one: &FileSignature| one.state == SignatureState::Broken;
+        let is_named = found.iter().any(is_broken) || file.kind == FileKind::Archives;
+        if policy.require_signature && !covered && !is_named {
             let why = found.iter().find_map(|one| one.problem.clone());
             let why = why.map_or(String::new(), |why| format!(" ({why})"));
             out.unsigned.push(format!("'{}'{why}", file.place));
         }
         for one in found {
-            if one.state == SignatureState::Broken {
+            if is_broken(&one) {
                 out.broken
-                    .push(format!("'{}', signed by {}", one.place, one.signer));
+                    .push(format!("'{}', signature of {}", one.place, one.signer));
             }
             if out.found.len() < MOST {
                 out.found.push(one);
@@ -70,10 +72,10 @@ impl Signatures {
             reasons
         };
         let mut reasons = named(&self.broken, &|file| {
-            format!("Changed after it was signed: {file}")
+            format!("Changed after it was signed, or the signature is not real: {file}")
         });
         reasons.extend(named(&self.unsigned, &|file| {
-            format!("Policy '{policy}' lets only files through that somebody signed whom it trusts. Not signed like that: {file}")
+            format!("Policy '{policy}' lets only files through that are signed by somebody whom it trusts. This one is not: {file}")
         }));
         reasons
     }
@@ -143,7 +145,7 @@ mod tests {
         let mut changed = SIGNED.to_vec();
         changed[at] = b'9';
         let found = looked_at("a.zip", &zip(&[("b.pdf", &changed)]), false);
-        let reason = "Changed after it was signed: 'a.zip → b.pdf', signed by Jane Citizen (Example Department)";
+        let reason = "Changed after it was signed, or the signature is not real: 'a.zip → b.pdf', signature of Jane Citizen (Example Department)";
         assert_eq!(found.reasons("p"), [reason]);
         assert_eq!(found.found.len(), 1);
     }

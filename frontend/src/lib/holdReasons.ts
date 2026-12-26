@@ -19,7 +19,7 @@ const REASONS: Record<string, string> = {
   caveat_blocked: 'Has a caveat that is not allowed',
   structured_data_invalid: 'Data does not fit its schema',
   kind_not_allowed: 'A kind of file that is not allowed',
-  signature_broken: 'Changed after it was signed',
+  signature_broken: 'Does not fit its signature',
   signature_missing: 'Not signed by somebody whom the policy trusts',
 };
 

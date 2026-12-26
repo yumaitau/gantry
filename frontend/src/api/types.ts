@@ -1334,7 +1334,7 @@ export interface FileSignature {
   emails?: string[];
   signed_at: string | null;
   state: 'fits' | 'added_to' | 'broken' | 'not_checked';
-  /** Whether a certificate that the policy trusts vouches for the signer. */
+  /** Whether the signature is real, and a certificate that the policy trusts vouches for the signer. */
   is_trusted: boolean;
   problem?: string;
 }

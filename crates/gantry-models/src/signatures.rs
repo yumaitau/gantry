@@ -11,7 +11,7 @@ pub enum SignatureState {
     Fits,
     /// What was signed is unchanged, and something was added after it, such as another signature.
     AddedTo,
-    /// Somebody changed the file after it was signed.
+    /// It does not fit: somebody changed the file after it was signed, or made the signature up.
     Broken,
     /// Gantry cannot tell. `problem` says why.
     NotChecked,
@@ -22,8 +22,8 @@ pub enum SignatureState {
 pub struct FileSignature {
     /// The file, and the archives and mails that it is in
     pub place: String,
-    /// The name in the certificate. Everybody can write any name into one, so this says who signed only
-    /// if `is_trusted`.
+    /// The name in the certificate. Everybody can write any name into one, or take that of somebody else, so
+    /// this says who signed only if `is_trusted`.
     pub signer: String,
     /// Who made the certificate
     pub issuer: String,
@@ -33,7 +33,8 @@ pub struct FileSignature {
     /// The time that the signer's computer had
     pub signed_at: Option<DateTime<Utc>>,
     pub state: SignatureState,
-    /// Whether a certificate that the transfer policy trusts vouches for the signer
+    /// Whether the signature is real, and a certificate that the transfer policy trusts vouches for the
+    /// signer
     pub is_trusted: bool,
     /// Why it was not checked, or why the signer is not trusted
     #[serde(default, skip_serializing_if = "Option::is_none")]

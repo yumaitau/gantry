@@ -457,8 +457,8 @@ export function TransferPolicyDialog({
 
           <Section title="Signatures">
             <p className="text-[11px] text-[var(--color-muted)]">
-              Gantry checks the signatures of PDF files and S/MIME mails, and holds a file that was changed after
-              somebody signed it. Cleaning removes signatures, so the transfer and its receipt say who signed.
+              Gantry checks the signatures of PDF files and S/MIME mails, and holds a file that does not fit its
+              signature. Cleaning removes signatures, so the transfer and its receipt say who signed.
             </p>
             <TrustedSigners
               signers={signers}

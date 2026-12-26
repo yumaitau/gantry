@@ -56,6 +56,6 @@ test('a policy trusts signers, and a transfer says who signed the file', async (
   changed[signed.indexOf('12,000')] = '9'.charCodeAt(0);
   const bad = await send(page, name, 'plan.pdf', changed);
   await page.goto(`/transfers?id=${bad}`);
-  await expect(details).toContainText('The file was changed after that.');
-  await expect(details).toContainText('Changed after it was signed');
+  await expect(details).toContainText('Supposed to be by Jane Citizen');
+  await expect(details).toContainText('It does not fit.');
 });

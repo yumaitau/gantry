@@ -1,5 +1,7 @@
 //! Signatures of files that OpenSSL signed. Poppler's `pdfsig` agrees about the PDF files.
 
+use std::io::{Cursor, Write};
+
 use chrono::{DateTime, Duration, Utc};
 use gantry_models::{CdrPolicy, FileSignature, SignatureState};
 use gantry_services::cdr::extract_mime_parts;
@@ -63,7 +65,8 @@ fn a_pdf_that_was_changed_does_not_fit() {
         replaced(signed, "/Contents <", "/Contentz <"),
     ] {
         let found = read(&changed, CA);
-        assert!(found.iter().all(|one| one.state == Broken), "{found:?}");
+        let is_nothing = |one: &FileSignature| one.state == Broken && !one.is_trusted;
+        assert!(found.iter().all(is_nothing), "{found:?}");
     }
     let mut longer = signed.to_vec();
     longer.extend_from_slice(b"\n5 0 obj\n<< /Type /Font >>\nendobj\n");
@@ -185,6 +188,28 @@ fn a_signed_mail_in_another_one_loses_its_signature_too() {
     let out = String::from_utf8(out.unwrap_or_else(|| panic!("{report:?}"))).unwrap();
     assert!(!out.contains("pkcs7"), "{out}");
     assert!(out.contains("See below") && out.contains("The plan is attached."));
+}
+
+#[test]
+fn a_signature_in_an_office_file_is_found_and_not_checked() {
+    let base64: String = JANE.lines().filter(|line| !line.starts_with('-')).collect();
+    let xml = format!(
+        "<?xml version=\"1.0\"?><Signature xmlns=\"http://www.w3.org/2000/09/xmldsig#\"><KeyInfo>\
+         <X509Data><X509Certificate>{base64}</X509Certificate></X509Data></KeyInfo></Signature>"
+    );
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    for (name, text) in [
+        ("word/document.xml", "<w/>"),
+        ("_xmlsignatures/sig1.xml", &xml),
+    ] {
+        out.start_file(name, options).unwrap();
+        out.write_all(text.as_bytes()).unwrap();
+    }
+    let found = one(&out.finish().unwrap().into_inner(), CA);
+    assert_eq!((found.state, found.is_trusted), (NotChecked, false));
+    assert_eq!(found.signer, "Jane Citizen (Example Department)");
+    assert!(found.problem.unwrap().contains("does not check them"));
 }
 
 #[test]

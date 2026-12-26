@@ -4,6 +4,7 @@
 
 mod certificate;
 mod cms;
+mod office;
 mod pdf;
 mod tlv;
 
@@ -13,6 +14,7 @@ use gantry_models::{FileSignature, SignatureState};
 pub use certificate::{Trusted, TrustedSigner};
 
 use crate::cdr::signed_parts;
+use certificate::Certificate;
 use cms::{Checked, Signed};
 
 /// In one file, without those in it.
@@ -39,7 +41,13 @@ pub fn signatures_of(
 ) -> Vec<FileSignature> {
     let about = |checked: Checked, others: &[&[u8]]| {
         let certificate = checked.certificate.as_ref();
-        let doubt = certificate.and_then(|it| trusted.problem_with(it, others, now));
+        // Anybody can put the certificate of somebody else next to a signature that is none.
+        let is_real = matches!(
+            checked.state,
+            SignatureState::Fits | SignatureState::AddedTo
+        );
+        let certificate_of_signer = certificate.filter(|_| is_real);
+        let doubt = certificate_of_signer.and_then(|it| trusted.problem_with(it, others, now));
         FileSignature {
             place: place.to_string(),
             signer: certificate.map_or(UNKNOWN.to_string(), |it| it.owner()),
@@ -47,7 +55,7 @@ pub fn signatures_of(
             emails: certificate.map_or(Vec::new(), |it| it.emails()),
             signed_at: checked.signed_at,
             state: checked.state,
-            is_trusted: certificate.is_some() && doubt.is_none(),
+            is_trusted: certificate_of_signer.is_some() && doubt.is_none(),
             problem: checked.problem.map(str::to_string).or(doubt),
         }
     };
@@ -80,6 +88,15 @@ pub fn signatures_of(
             }
             found.push(about(checked, &signed.certificates));
         }
+    }
+    for der in office::certificates(file) {
+        let checked = Checked {
+            certificate: Certificate::read(&der),
+            signed_at: None,
+            state: SignatureState::NotChecked,
+            problem: Some("Gantry finds signatures in Office files, but does not check them"),
+        };
+        found.push(about(checked, &[]));
     }
     for part in signed_parts(file) {
         let Some(signed) = Signed::read(&part.signature) else {

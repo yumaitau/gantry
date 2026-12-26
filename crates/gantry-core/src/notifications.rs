@@ -111,7 +111,7 @@ pub fn remediation_steps_for_reasons(reasons: &[QuarantineReason]) -> Vec<String
                 "The policy lets only some kinds of files through, and this file is of another kind or has one in it. Send the content in an allowed kind, or leave that file out of the archive."
             }
             QuarantineReason::SignatureBroken => {
-                "Somebody changed this file after it was signed. Ask the signer for the file, and send it as you got it."
+                "The signature does not fit this file: it was changed after it was signed, or the signature is not real. Ask the signer for the file, and send it as you got it."
             }
             QuarantineReason::SignatureMissing => {
                 "The policy lets only files through that somebody signed whom it trusts. Have the file signed, and send it as it is after that."

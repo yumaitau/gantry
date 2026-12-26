@@ -200,6 +200,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "signatures"
+path = "fuzz_targets/signatures.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "winmail"
 path = "fuzz_targets/winmail.rs"
 test = false
