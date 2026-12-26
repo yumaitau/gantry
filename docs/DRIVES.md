@@ -40,7 +40,7 @@ Gantry puts a signed list on the drive each time it copies files, in a folder su
 | --- | --- |
 | `SHA256SUMS` | The hash of each file, as `sha256sum` writes it |
 | `SHA256SUMS.sig` | The Ed25519 signature of that list |
-| `import.json` | The import, its label and marking, and the transfer of each file. It does not say who brought the drive, from where, or why. |
+| `import.json` | The import, its label and marking, and the transfer of each file. It does not say who brought the drive, from where, or why. For a visitor, the label is the name of the station. |
 
 First get the public key of your Gantry, once and over a way that you trust, not from the drive:
 
@@ -85,19 +85,22 @@ Make a transfer policy for stations alone. Then it can hold more for a reviewer 
 3. The station checks the files, and says which can go in, which are held back, and which are not allowed. It does not say what was found, so nobody can use it to try what gets through. The staff see that in the transfers.
 4. They take out their drive, put in an empty one of yours, and get the cleaned files on it, with the signed list. The station refuses a drive that is not empty, and the one that they brought.
 
+Gantry does not know who somebody at a station is, and takes the name that they type. A reviewer could send a file there, and release it with their own account. If that matters, choose a policy that needs two approvals, or have somebody at the station who looks at a pass.
+
 At the end there is a receipt to print or to photograph, with a number and a QR code of it. If files are held back, a reviewer looks at them under **Transfers**. Nobody at the station can fetch them afterwards: open the transfer and pass the file on. To find the whole visit, type the number, the visitor, or the station in the search field next to **Earlier imports** under **Drives**, or scan the QR code there.
 
 After three minutes without a touch, the station forgets who was there and starts again. While somebody fetches a clean drive, it waits for ten.
 
 ### Prepare the computer
 
-A station is signed in to Gantry as itself. It can start a visit, send files, ask what became of them, and fetch what was released. It cannot read other visits, transfers, or settings, and has no password or API key. **Remove** signs it out at once.
+A station is signed in to Gantry as itself. It can start a visit, send files, ask what became of them, and fetch what was released. It cannot read earlier visits, other transfers, or settings, and has no password or API key. The visitors share its session, so it sees only the visit that is going on, also if somebody has the number of another one. **Remove** signs it out at once.
 
 Gantry cannot lock the computer that it is shown on. Besides what is under [What this does not do](#what-this-does-not-do):
 
 - Use an account of the operating system without administrator rights, which starts the browser by itself. Allow only the address of Gantry, with the browser policies `URLBlocklist` and `URLAllowlist`.
 - Start Chrome in full screen with `chrome --kiosk https://gantry.example/`. **Do not use the kiosk mode of Edge.** It is always an [InPrivate session](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-configure-kiosk-mode), so the computer is not a station any more after the browser was closed. The same goes for every setting that deletes cookies.
 - Visitors choose their drive in a window of the operating system, which also shows other folders. Keep nothing on the computer that they should not see.
+- Turn off the developer tools (`DeveloperToolsAvailability` set to `2`), so that nobody can copy the session of the station.
 - Try the whole way with two drives on that computer before the first visitor comes. Policies such as `DefaultFileSystemReadGuardSetting` can stop pages from reading folders.
 
 ## The record

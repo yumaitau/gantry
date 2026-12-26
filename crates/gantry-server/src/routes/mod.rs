@@ -189,6 +189,7 @@ pub fn api_router() -> Router<AppState> {
         .route("/api/v4/station/open", post(stations::open))
         .route("/api/v4/station/this", get(stations::this))
         .route("/api/v4/station/visit", post(stations::visit))
+        .route("/api/v4/station/visit/over", post(stations::visit_over))
         .route(
             "/api/v4/station/{id}",
             put(stations::change).delete(stations::delete),

@@ -8,7 +8,8 @@ use axum::http::{HeaderMap, HeaderValue, Method};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Duration, Utc};
 use gantry_models::{
-    DriveCounts, DriveImport, Station, User, UserSettings, Visitor, STATION_PREFIX,
+    DriveCounts, DriveImport, Station, TransferQuarantineItem, User, UserSettings, Visitor,
+    STATION_PREFIX,
 };
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -42,7 +43,7 @@ pub(crate) fn may_send(method: &Method, path: &str) -> bool {
         .collect();
     match (method, &parts[..]) {
         (&Method::GET, ["user", "whoami"] | ["station", "this"]) => true,
-        (&Method::POST, ["station", "visit"]) => true,
+        (&Method::POST, ["station", "visit"] | ["station", "visit", "over"]) => true,
         // `public-key` is not an import, and nobody at a station needs it.
         (&Method::GET, ["drive", id]) => id.starts_with("di-"),
         (&Method::POST, ["drive", id, "files" | "list"]) => id.starts_with("di-"),
@@ -84,6 +85,38 @@ pub(crate) fn station_of(state: &AppState, caller: &CallerAuth) -> ApiResult<Opt
     // One that was removed a moment ago does not become an ordinary person.
     let gone = || ApiError::Unauthorized("This station was removed".to_string());
     Ok(Some(state.db().get_station(id)?.ok_or_else(gone)?))
+}
+
+/// For how long a visit can last.
+const VISIT_HOURS: i64 = 12;
+
+/// The import of the visitor who is at the station now. All visitors use the same session, so a station
+/// sees nothing but this, whatever number somebody has from the receipt of another one.
+pub(crate) fn visit_now(state: &AppState, station: &Station) -> ApiResult<Option<DriveImport>> {
+    let Some(id) = state.db().station_visit(&station.id)? else {
+        return Ok(None);
+    };
+    let import = state.db().get_drive_import(&id)?;
+    let is_now = |import: &DriveImport| {
+        import.username == station.username()
+            && Utc::now() - import.started_at < Duration::hours(VISIT_HOURS)
+    };
+    Ok(import.filter(is_now))
+}
+
+/// Whether a transfer is of the visitor who is at the station now, if the caller is a station.
+pub(crate) fn is_of_visit(
+    state: &AppState,
+    caller: &CallerAuth,
+    item: &TransferQuarantineItem,
+) -> ApiResult<bool> {
+    let Some(station) = station_of(state, caller)? else {
+        return Ok(true);
+    };
+    let visit = visit_now(state, &station)?;
+    Ok(visit.is_some_and(|visit| {
+        item.submitter == station.username() && item.created_at >= visit.started_at
+    }))
 }
 
 fn this_station(state: &AppState, caller: &CallerAuth) -> ApiResult<Station> {
@@ -266,7 +299,7 @@ pub async fn create(
     }
     is_free(&state, &station)?;
     let wanted = id_from(&station.name);
-    let ids = (2..=MOST_STATIONS + 1).map(|n| format!("{wanted}-{n}"));
+    let ids = (2..).map(|n| format!("{wanted}-{n}"));
     for id in std::iter::once(wanted.clone()).chain(ids) {
         station.id = id;
         if state.db().add_station(&station)? {
@@ -488,6 +521,10 @@ pub async fn visit(
         serde_json::to_value(&import)?,
     )?;
     state.db().add_drive_import(&import)?;
+    // Whoever was here before is gone.
+    state
+        .db()
+        .set_station_visit(&station.id, Some(&import.id))?;
     ok(VisitStarted {
         qr_code: qr_code_rows(&import.id),
         started: ImportInShort {
@@ -495,6 +532,16 @@ pub async fn visit(
             counts: DriveCounts::default(),
         },
     })
+}
+
+/// `POST /api/v4/station/visit/over`: the visitor has left. The station cannot see their files any more.
+pub async fn visit_over(
+    State(state): State<AppState>,
+    caller: CallerAuth,
+) -> ApiResult<ApiJson<serde_json::Value>> {
+    let station = this_station(&state, &caller)?;
+    state.db().set_station_visit(&station.id, None)?;
+    ok(json!({ "success": true }))
 }
 
 #[cfg(test)]

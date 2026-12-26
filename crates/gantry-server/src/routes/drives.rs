@@ -2,11 +2,9 @@
 //! was released to another drive. This keeps the record of it, and signs the list of what was copied.
 
 use axum::extract::{Path, State};
-use chrono::{Duration, Utc};
+use chrono::Utc;
 use gantry_core::drive_list::{self, AboutImport, ListedFile, SignedList, LISTS};
-use gantry_models::{
-    DriveCounts, DriveFile, DriveFileState, DriveImport, QuarantineStatus, STATION_PREFIX,
-};
+use gantry_models::{DriveCounts, DriveFile, DriveFileState, DriveImport, QuarantineStatus};
 use gantry_services::safe_name;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -17,6 +15,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::policies;
 use crate::request::{Json, Query};
 use crate::response::{ok, ApiJson};
+use crate::routes::stations;
 use crate::routes::transfers::{authorise_release_blob, caller_can_approve, caller_can_audit};
 use crate::state::AppState;
 
@@ -145,12 +144,15 @@ fn import_of(state: &AppState, caller: &CallerAuth, id: &str) -> ApiResult<Drive
     }
 }
 
-/// For how long a station can see an import. The next visitors should not find those before them.
-const HOURS_AT_STATION: i64 = 12;
-
 fn can_see(state: &AppState, caller: &CallerAuth, import: &DriveImport) -> bool {
-    let is_station = caller.user.username.starts_with(STATION_PREFIX);
-    if is_station && Utc::now() - import.started_at > Duration::hours(HOURS_AT_STATION) {
+    // The next visitor at a station does not see those before them.
+    let is_present = match stations::station_of(state, caller) {
+        Ok(None) => true,
+        Ok(Some(station)) => stations::visit_now(state, &station)
+            .is_ok_and(|visit| visit.is_some_and(|visit| visit.id == import.id)),
+        Err(_) => false,
+    };
+    if !is_present {
         return false;
     }
     let is_cleared = [&import.classification, &import.target_classification]
@@ -295,6 +297,9 @@ fn note_file(
             let transfer = transfer.filter(|item| of_caller(&item.submitter));
             let missing = || ApiError::NotFound(format!("Transfer '{id}' not found"));
             let transfer = transfer.ok_or_else(missing)?;
+            if !stations::is_of_visit(state, caller, &transfer)? {
+                return Err(missing());
+            }
             if transfer.policy_name != import.policy_name {
                 return Err(ApiError::BadRequest(format!(
                     "Transfer '{id}' does not follow the policy '{}' of this import",
@@ -411,7 +416,11 @@ pub async fn sign_list(
     listed.sort_by(|a, b| a.path.cmp(&b.path));
     let about = AboutImport {
         import: import.id.clone(),
-        label: import.label.clone(),
+        // The drive leaves the building, and the label of a visitor's import has their name.
+        label: match &import.visitor {
+            Some(visitor) => format!("Checked at {}", visitor.station),
+            None => import.label.clone(),
+        },
         classification: import.target_classification.clone(),
         made_at: Utc::now(),
         key_id: state.signing_key.key_id().to_string(),

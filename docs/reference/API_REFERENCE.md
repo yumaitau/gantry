@@ -553,6 +553,7 @@ All of them but `/submit` take one file at a time, and refuse a request that has
 | 203 | POST | `/api/v4/station/open` | Public, with a code | Stations |
 | 204 | GET | `/api/v4/station/this` | Station | Stations |
 | 205 | POST | `/api/v4/station/visit` | Station | Stations |
+| 206 | POST | `/api/v4/station/visit/over` | Station | Stations |
 
 ---
 
@@ -6582,7 +6583,7 @@ Computers at which people without an account check the drives that they bring. [
 
 A `Station` has `id` (from its name, such as `main-gate`), `name`, `greeting`, `goodbye` (where to get a clean drive), `policy_name`, `profile_name`, `source_domain`, `target_domain`, `classification`, `target_classification`, `created_by`, and `created_at`.
 
-The computer of a station has a session cookie of its own, whose user is `station:<id>`. With it, only these requests are allowed, and all others give `403`: `GET /api/v4/user/whoami`, `GET /api/v4/station/this`, `POST /api/v4/station/visit`, `POST /api/v4/transfer/submit`, `GET /api/v4/transfer/checks/{id}`, `GET /api/v4/transfer/quarantine/{id}/download`, `GET /api/v4/drive/{id}`, and `POST` to `/api/v4/drive/{id}/files` and `/list`. Imports are open to it for 12 hours. Files that it sends follow the policy, the profile, and the markings of the station, whatever the request says.
+The computer of a station has a session cookie of its own, whose user is `station:<id>`. With it, only these requests are allowed, and all others give `403`: `GET /api/v4/user/whoami`, `GET /api/v4/station/this`, `POST /api/v4/station/visit`, `POST /api/v4/station/visit/over`, `POST /api/v4/transfer/submit`, `GET /api/v4/transfer/checks/{id}`, `GET /api/v4/transfer/quarantine/{id}/download`, `GET /api/v4/drive/{id}`, and `POST` to `/api/v4/drive/{id}/files` and `/list`. It sees the import and the transfers of the visit that is going on, for up to 12 hours, and nothing of earlier ones. The replies to `POST /api/v4/transfer/submit` have only `id` and `status` of the transfer, and `released`, so that nobody can try out what gets through. Files that it sends follow the policy, the profile, and the markings of the station, whatever the request says.
 
 #### `GET /api/v4/station`
 **Auth:** `AdminUser`. **Response:** each `Station` with `is_open` (a computer is signed in as it), `last_used_at`, and `link_expires_at` (or `null` if no link waits to be opened).
@@ -6615,7 +6616,11 @@ The computer of a station has a session cookie of its own, whose user is `statio
 **Auth:** a station.
 **Purpose:** Starts the import of a visitor. Audit action `drive.start`.
 **Body:** `name`, `organisation`, `reason`, and optionally `host`, whom they visit.
-**Response:** a `DriveImport`, and `qr_code`: the rows of a QR code with its ID, in which `1` is dark.
+**Response:** a `DriveImport`, and `qr_code`: the rows of a QR code with its ID, in which `1` is dark. The visit before is over.
+
+#### `POST /api/v4/station/visit/over`
+**Auth:** a station.
+**Purpose:** Says that the visitor has left. The station does not see their import and transfers any more. The console sends it each time that it starts again.
 
 ### Hunt
 

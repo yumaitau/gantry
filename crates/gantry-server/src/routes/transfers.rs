@@ -1410,7 +1410,14 @@ pub async fn submit_transfer(
     let (settings, file) = Upload::<TransferSettings>::read(req, &state, OtherBody::JsonOrFile)
         .await?
         .one_file()?;
-    let settings = match stations::station_of(&state, &caller)? {
+    let station = stations::station_of(&state, &caller)?;
+    if let Some(station) = &station {
+        if stations::visit_now(&state, station)?.is_none() {
+            return Err(ApiError::Forbidden("Nobody is at this station".to_string()));
+        }
+    }
+    let is_station = station.is_some();
+    let settings = match station {
         // Whoever is at a station does not choose the rules for their files.
         Some(station) => TransferSettings {
             policy: Some(station.policy_name),
@@ -1439,6 +1446,7 @@ pub async fn submit_transfer(
         password,
         idempotency_key,
         returns_file: !answers_at_once,
+        says_why: !is_station,
     };
     // It goes on to the end even if the connection drops. The transfer is in the list then.
     let check = check_and_send(state, caller, sent);
@@ -1472,6 +1480,8 @@ struct SentFile {
     idempotency_key: Option<String>,
     /// Whether the reply has the file that is released.
     returns_file: bool,
+    /// Whether the reply says what was found. Visitors could use that to try what gets through.
+    says_why: bool,
 }
 
 async fn check_and_send(
@@ -1487,6 +1497,7 @@ async fn check_and_send(
         password: file_password,
         idempotency_key,
         returns_file,
+        says_why,
     } = sent;
     let TransferSettings {
         policy: policy_name,
@@ -1963,17 +1974,24 @@ async fn check_and_send(
     } else {
         redact_content_report_for_non_admin(&content_report)
     };
-    let cached_response_data = json!({
-        "transfer": item,
-        "directional": dir_eval,
-        "gatekeeper": gk_eval.decision,
-        "content_inspection": visible_report,
-        "decryption": decrypt_outcome,
-        "remediation_steps": remediation_steps,
-        "released": released,
-        "clean_base64": Value::Null,
-        "idempotent_replay": false,
-    });
+    let cached_response_data = match says_why {
+        true => json!({
+            "transfer": item,
+            "directional": dir_eval,
+            "gatekeeper": gk_eval.decision,
+            "content_inspection": visible_report,
+            "decryption": decrypt_outcome,
+            "remediation_steps": remediation_steps,
+            "released": released,
+            "clean_base64": Value::Null,
+            "idempotent_replay": false,
+        }),
+        false => json!({
+            "transfer": { "id": item.id, "status": item.status },
+            "released": released,
+            "idempotent_replay": false,
+        }),
+    };
     let mut live_response_data = cached_response_data.clone();
     if let Value::Object(ref mut map) = live_response_data {
         map.insert(
@@ -2544,7 +2562,9 @@ pub async fn download_quarantine(
         .ok_or_else(|| ApiError::NotFound(format!("Transfer '{trimmed}' not found")))?;
 
     // X-2f9762d686: Enforce RBAC and clearance BEFORE inspecting or disclosing status or expiry.
-    if !caller_can_view_quarantine_item(&caller, &item) {
+    if !caller_can_view_quarantine_item(&caller, &item)
+        || !stations::is_of_visit(&state, &caller, &item)?
+    {
         return Err(ApiError::Forbidden(
             "Insufficient permissions to download this transfer".to_string(),
         ));

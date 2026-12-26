@@ -12,7 +12,9 @@ CREATE TABLE IF NOT EXISTS stations (
     id TEXT PRIMARY KEY,
     data TEXT NOT NULL,
     code_hash TEXT,
-    code_expires_at TEXT
+    code_expires_at TEXT,
+    visit TEXT,
+    is_removed INTEGER NOT NULL DEFAULT 0
 );
 ";
 
@@ -38,7 +40,7 @@ impl Datastore {
     /// Change what a station does. Returns whether there is one.
     pub fn change_station(&self, station: &Station) -> StoreResult<bool> {
         let changed = self.conn()?.execute(
-            "UPDATE stations SET data = ?2 WHERE id = ?1",
+            "UPDATE stations SET data = ?2 WHERE id = ?1 AND is_removed = 0",
             params![station.id, serde_json::to_string(station)?],
         )?;
         Ok(changed > 0)
@@ -46,7 +48,7 @@ impl Datastore {
 
     pub fn get_station(&self, id: &str) -> StoreResult<Option<Station>> {
         let conn = self.conn()?;
-        let sql = "SELECT data FROM stations WHERE id = ?1";
+        let sql = "SELECT data FROM stations WHERE id = ?1 AND is_removed = 0";
         let data: Option<String> = conn.query_row(sql, [id], |row| row.get(0)).optional()?;
         Ok(data.map(|data| serde_json::from_str(&data)).transpose()?)
     }
@@ -57,6 +59,7 @@ impl Datastore {
             "SELECT s.data, s.code_expires_at, MAX(COALESCE(o.last_active_at, o.created_at)), COUNT(o.token)
              FROM stations s
              LEFT JOIN sessions o ON o.username = ?1 || s.id AND o.expires_at > ?2
+             WHERE s.is_removed = 0
              GROUP BY s.id ORDER BY s.id",
         )?;
         let now = Utc::now();
@@ -82,11 +85,14 @@ impl Datastore {
         Ok(all)
     }
 
-    /// Remove a station, and sign its computer out.
+    /// Remove a station, and sign its computer out. Its ID stays taken: another station with it would
+    /// be taken for this one in the records, and could go on with what it did.
     pub fn delete_station(&self, station: &Station) -> StoreResult<bool> {
-        let deleted = self
-            .conn()?
-            .execute("DELETE FROM stations WHERE id = ?1", [&station.id])?;
+        let deleted = self.conn()?.execute(
+            "UPDATE stations SET is_removed = 1, code_hash = NULL, code_expires_at = NULL, visit = NULL
+             WHERE id = ?1 AND is_removed = 0",
+            [&station.id],
+        )?;
         self.delete_user_sessions(&station.username())?;
         Ok(deleted > 0)
     }
@@ -99,7 +105,8 @@ impl Datastore {
         expires_at: DateTime<Utc>,
     ) -> StoreResult<bool> {
         let changed = self.conn()?.execute(
-            "UPDATE stations SET code_hash = ?2, code_expires_at = ?3 WHERE id = ?1",
+            "UPDATE stations SET code_hash = ?2, code_expires_at = ?3
+             WHERE id = ?1 AND is_removed = 0",
             params![id, hash_api_key(code), fmt_dt(expires_at)],
         )?;
         Ok(changed > 0)
@@ -111,11 +118,27 @@ impl Datastore {
         let data: Option<String> = conn
             .query_row(
                 "UPDATE stations SET code_hash = NULL, code_expires_at = NULL
-                 WHERE code_hash = ?1 AND code_expires_at > ?2 RETURNING data",
+                 WHERE code_hash = ?1 AND code_expires_at > ?2 AND is_removed = 0 RETURNING data",
                 params![hash_api_key(code), fmt_dt(Utc::now())],
                 |row| row.get(0),
             )
             .optional()?;
         Ok(data.map(|data| serde_json::from_str(&data)).transpose()?)
+    }
+
+    /// Note whose drive is at a station now, or that nobody is there.
+    pub fn set_station_visit(&self, id: &str, import: Option<&str>) -> StoreResult<()> {
+        let sql = "UPDATE stations SET visit = ?2 WHERE id = ?1 AND is_removed = 0";
+        self.conn()?.execute(sql, params![id, import])?;
+        Ok(())
+    }
+
+    /// The import of whoever is at a station now.
+    pub fn station_visit(&self, id: &str) -> StoreResult<Option<String>> {
+        let conn = self.conn()?;
+        let sql = "SELECT visit FROM stations WHERE id = ?1 AND is_removed = 0";
+        let visit: Option<Option<String>> =
+            conn.query_row(sql, [id], |row| row.get(0)).optional()?;
+        Ok(visit.flatten())
     }
 }

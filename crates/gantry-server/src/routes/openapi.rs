@@ -324,6 +324,13 @@ fn gatekeeper_and_transfer_paths() -> Value {
                 "responses": { "200": { "description": "The import. The station decides on its policy and markings" }, "403": { "description": "The caller is no station" } }
             }
         },
+        "/api/v4/station/visit/over": {
+            "post": {
+                "tags": ["Cross-Domain Transfers & Shares"],
+                "summary": "Say that the visitor has left, so that the station does not see their files any more (station only)",
+                "responses": { "200": { "description": "Nobody is at the station" }, "403": { "description": "The caller is no station" } }
+            }
+        },
         "/api/v4/drive/public-key": {
             "get": {
                 "tags": ["Cross-Domain Transfers & Shares"],

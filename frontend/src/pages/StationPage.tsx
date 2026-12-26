@@ -23,7 +23,10 @@ const count = (n: number) => n.toLocaleString();
 const files = (n: number) => `${count(n)} ${n === 1 ? 'file' : 'files'}`;
 const messageOf = (err: unknown, otherwise: string) => (err instanceof Error ? err.message : otherwise);
 
-/** Loading the page again is the surest way to forget somebody, and the drive that they allowed. */
+/**
+ * Loading the page again is the surest way to forget somebody, and the drive that they allowed. It then
+ * tells Gantry that they have left.
+ */
 const startOver = () => window.location.replace('/');
 
 type VisitStarted = DriveImport & { qr_code: string[] };
@@ -42,7 +45,8 @@ export function StationPage() {
   useEffect(() => {
     let timer: number | undefined;
     const load = () =>
-      apiRequest<ThisStation>('/api/v4/station/this')
+      apiRequest('/api/v4/station/visit/over', { method: 'POST' })
+        .then(() => apiRequest<ThisStation>('/api/v4/station/this'))
         .then((found) => {
           setStation(found);
           setIsLost(false);

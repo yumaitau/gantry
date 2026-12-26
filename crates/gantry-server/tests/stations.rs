@@ -87,7 +87,14 @@ async fn send(server: &Server, who: &str, name: &str, content: &str, more: Value
     let mut file = json!({ "filename": name, "content": content });
     let more = more.as_object().unwrap().clone();
     file.as_object_mut().unwrap().extend(more);
-    done(server, who, "post", "transfer/submit", file).await["transfer"].clone()
+    done(server, who, "post", "transfer/submit", file).await
+}
+
+/// The transfer as those who review it see it.
+async fn transfer(server: &Server, ada: &str, sent: &Value) -> Value {
+    let id = sent["transfer"]["id"].as_str().unwrap();
+    let path = format!("transfer/quarantine/{id}");
+    done(server, ada, "get", &path, json!({})).await
 }
 
 #[tokio::test]
@@ -110,6 +117,16 @@ async fn a_visitor_checks_a_drive() {
     });
     let fine = send(&server, &gate, "a.html", "<p>A<script>x</script></p>", more).await;
     let held = send(&server, &gate, "b.txt", "Project Falcon", json!({})).await;
+    // The station does not learn why, or a visitor could try what gets through.
+    let mut said: Vec<&String> = held.as_object().unwrap().keys().collect();
+    said.sort();
+    assert_eq!(
+        said,
+        ["clean_base64", "idempotent_replay", "released", "transfer"]
+    );
+    assert_eq!(held["transfer"].as_object().unwrap().len(), 2, "{held}");
+    let fine = transfer(&server, &ada, &fine).await;
+    let held = transfer(&server, &ada, &held).await;
     assert_eq!(
         [&fine["status"], &held["status"]],
         ["approved_released", "pending_review"]
@@ -134,7 +151,10 @@ async fn a_visitor_checks_a_drive() {
         [1, 1]
     );
     let copy = json!({ "files": [{ "path": "a.html", "sha256": fine["clean_sha256"] }] });
-    done(&server, &gate, "post", &format!("drive/{id}/list"), copy).await;
+    let list = done(&server, &gate, "post", &format!("drive/{id}/list"), copy).await;
+    // The clean drive leaves the building.
+    assert!(!list.to_string().contains("Jo Citizen"), "{list}");
+    assert!(list["about"].to_string().contains("Checked at Main gate"));
     let download = format!(
         "/api/v4/transfer/quarantine/{}/download",
         fine["id"].as_str().unwrap()
@@ -153,6 +173,65 @@ async fn a_visitor_checks_a_drive() {
     let used = done(&server, &ada, "get", "station", json!({})).await;
     assert_eq!(used[0]["is_open"], true);
     assert!(used[0]["last_used_at"].is_string() && used[0]["link_expires_at"].is_null());
+}
+
+/// All visitors have the session of the station, and each has the number on their receipt.
+#[tokio::test]
+async fn a_visitor_cannot_see_those_before_them() {
+    let (server, ada, gate) = ready().await;
+    let nobody = json!({ "filename": "a.txt", "content": "A" });
+    let (status, _) = call(&server, &gate, "post", "transfer/submit", nobody).await;
+    assert_eq!(status, 403);
+
+    let jo = done(&server, &gate, "post", "station/visit", visit("Jo")).await;
+    let sent = send(&server, &gate, "a.txt", "What Jo brought", json!({})).await;
+    let file = |sent: &Value| json!({ "files": [{ "path": "a.txt", "size": 9, "transfer_id": sent["transfer"]["id"] }] });
+    let jo_id = jo["id"].as_str().unwrap();
+    let files = format!("drive/{jo_id}/files");
+    done(&server, &gate, "post", &files, file(&sent)).await;
+    let sees_jo = async || {
+        let id = sent["transfer"]["id"].as_str().unwrap();
+        let mut seen = Vec::new();
+        for (method, path, body) in [
+            ("get", format!("drive/{jo_id}"), json!({})),
+            ("post", files.clone(), file(&sent)),
+            (
+                "get",
+                format!("transfer/quarantine/{id}/download"),
+                json!({}),
+            ),
+        ] {
+            seen.push(
+                server
+                    .call(&gate, method, &format!("/api/v4/{path}"), &body)
+                    .await
+                    .0,
+            );
+        }
+        seen
+    };
+    assert_eq!(sees_jo().await, [200, 200, 200]);
+
+    let kim = done(&server, &gate, "post", "station/visit", visit("Kim")).await;
+    assert_eq!(sees_jo().await, [404, 404, 403]);
+    // Nor can Kim put a file of Jo on their own list.
+    let files = format!("drive/{}/files", kim["id"].as_str().unwrap());
+    let (status, _) = call(&server, &gate, "post", &files, file(&sent)).await;
+    assert_eq!(status, 404);
+    let sent = send(&server, &gate, "a.txt", "What Kim brought", json!({})).await;
+    done(&server, &gate, "post", &files, file(&sent)).await;
+
+    done(&server, &gate, "post", "station/visit/over", json!({})).await;
+    let (status, _) = call(&server, &gate, "post", &files, file(&sent)).await;
+    assert_eq!(status, 404);
+    assert_eq!(
+        done(&server, &ada, "get", "drive", json!({}))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
 }
 
 /// Every request that Gantry knows, except for the few that a visitor needs.
@@ -192,6 +271,7 @@ async fn a_station_can_do_nothing_else() {
         "post /api/v4/drive/{id}/files",
         "post /api/v4/drive/{id}/list",
         "post /api/v4/station/visit",
+        "post /api/v4/station/visit/over",
         "post /api/v4/transfer/submit",
     ];
     let unexpected: Vec<_> = let_through
@@ -239,6 +319,11 @@ async fn a_link_works_once_and_a_new_one_moves_the_station() {
     );
     let all = done(&server, &ada, "get", "drive", json!({})).await;
     assert_eq!(all[0]["visitor"]["name"], "Kim");
+    // Another one with the name is another station, in the records too.
+    let mut again = settings();
+    again["name"] = json!("Main gate");
+    let again = done(&server, &ada, "post", "station", again).await;
+    assert_eq!(again["station"]["id"], "main-gate-2");
 }
 
 #[tokio::test]
@@ -274,10 +359,11 @@ async fn only_administrators_set_up_stations_and_nobody_gets_the_name_of_one() {
         ("delete", "station/main-gate"),
         ("get", "station/this"),
         ("post", "station/visit"),
+        ("post", "station/visit/over"),
     ] {
         let body = match (method, path) {
             (_, "station/visit") => visit("Bob"),
-            ("get" | "delete", _) => json!({}),
+            ("get" | "delete", _) | (_, "station/visit/over") => json!({}),
             _ => settings(),
         };
         let (status, _) = call(&server, &bob, method, path, body).await;
