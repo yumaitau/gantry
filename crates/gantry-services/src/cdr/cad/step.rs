@@ -41,7 +41,8 @@ fn directive(rest: &str, page: &mut &'static Encoding) -> (String, usize) {
     let hex = |digits: usize| {
         let end = rest.find("\\X0\\")?;
         let code: String = rest[4..end].chars().filter(|c| !c.is_control()).collect();
-        let is_code = code.len() % digits == 0 && code.bytes().all(|b| b.is_ascii_hexdigit());
+        let is_code =
+            code.len().is_multiple_of(digits) && code.bytes().all(|b| b.is_ascii_hexdigit());
         if !is_code {
             return None;
         }
@@ -166,8 +167,8 @@ impl<'a> Reader<'a> {
             let rest = self.rest();
             let trimmed = rest.trim_start_matches(|c: char| c.is_ascii_whitespace());
             self.at += rest.len() - trimmed.len();
-            if trimmed.starts_with("/*") {
-                let end = trimmed[2..].find("*/");
+            if let Some(remark) = trimmed.strip_prefix("/*") {
+                let end = remark.find("*/");
                 let end = end.ok_or_else(|| self.damaged("A remark has no end"))?;
                 self.at += end + 4;
                 self.remarks = self.remarks.saturating_add(1);
@@ -586,7 +587,7 @@ fn records(
             return Err(reader.damaged(&format!("There are two records with the number {number}")));
         }
         cleaning.collector.object_count += 1;
-        if seen.len() % 4096 == 0 {
+        if seen.len().is_multiple_of(4096) {
             cleaning.in_time()?;
         }
         reader.expect(b'=')?;

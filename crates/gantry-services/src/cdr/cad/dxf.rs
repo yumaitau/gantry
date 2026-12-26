@@ -229,12 +229,12 @@ pub(super) fn cleaned(bytes: &[u8], cleaning: &mut Cleaning) -> Result<Vec<u8>, 
     };
     let mut objects = Objects::new(bytes)?;
     let mut section: Option<&str> = None;
-    let mut count = 0;
+    let mut count = 0_usize;
     loop {
         let object = objects.next()?;
         let object = object.ok_or_else(|| objects.pairs.damaged("The file is cut short"))?;
         count += 1;
-        if count % 4096 == 0 {
+        if count.is_multiple_of(4096) {
             writer.cleaning.in_time()?;
         }
         match (object.kind, section) {
@@ -456,8 +456,9 @@ impl Writer<'_, '_> {
         if object.kind != "ACDSRECORD" || !has_data {
             return self.object(object);
         }
-        let names = object.pairs.iter().filter(|pair| pair.code == 2);
-        let is_solid = names.map(|pair| pair.value.trim_ascii()).last() == Some(b"ASM_Data");
+        // What the data is comes right before it.
+        let name = object.pairs.iter().rfind(|pair| pair.code == 2);
+        let is_solid = name.is_some_and(|name| name.value.trim_ascii() == b"ASM_Data");
         if !is_solid {
             // A small picture of the drawing
             self.cleaning.hidden = self.cleaning.hidden.saturating_add(1);
