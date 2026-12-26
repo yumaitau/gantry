@@ -10,6 +10,8 @@ use gantry_models::{
 
 use sha2::{Digest, Sha256};
 
+use crate::tnef;
+
 use super::text_encoding::{cp1252_char, decode_utf16_strict};
 use super::{
     file_name, is_timed_out, make_item, percent_encoded, protect_bytes_with_depth,
@@ -579,6 +581,15 @@ fn walk_mime(
             "Content-Disposition",
             format!("attachment{}", name_param("filename", &name)),
         );
+        // RFC 2046 forbids base64 here, and some clients refuse to open it.
+        if media_type == "message/rfc822" {
+            set_or_replace_header(
+                &mut headers,
+                "Content-Transfer-Encoding",
+                "8bit".to_string(),
+            );
+            return Ok(Some(serialize_message(&headers, &new_body.bytes)));
+        }
     }
     set_or_replace_header(
         &mut headers,
@@ -1489,6 +1500,9 @@ const MAX_MIME_WALK_PARTS: usize = 256;
 /// Fails when any part cannot be decoded unambiguously, because a part that cannot be read can
 /// be neither scanned nor rebuilt.
 pub fn extract_mime_parts(raw: &[u8]) -> Result<Vec<MimePart>, &'static str> {
+    let unpacked = tnef::as_mail(raw).transpose();
+    let unpacked = unpacked.map_err(|_| "winmail.dat cannot be read")?;
+    let raw = unpacked.as_deref().unwrap_or(raw);
     let mut walker = MimeWalker {
         enclosed: false,
         parts: Vec::new(),
@@ -1555,7 +1569,12 @@ impl MimeWalker {
             Some(raw_cte) => parse_mime_header_params_strict(raw_cte, false)?.0,
             None => String::new(),
         };
-        let bytes = decode_transfer_encoding(body, &encoding)?;
+        let mut bytes = decode_transfer_encoding(body, &encoding)?;
+        // The text and the attachments of a mail in one file, which is a mail for everybody here.
+        let is_packed = tnef::is_tnef(&bytes);
+        if let Some(mail) = tnef::as_mail(&bytes) {
+            bytes = mail.map_err(|_| "winmail.dat cannot be read")?;
+        }
         let (disposition, cd_params) = match find_header(&headers, "content-disposition") {
             Some(raw_cd) => parse_mime_header_params_strict(raw_cd, false)?,
             None => (String::new(), Vec::new()),
@@ -1567,7 +1586,7 @@ impl MimeWalker {
         let given_name = declared_part_names(&ct_params, &cd_params)
             .iter()
             .find_map(|name| leaf_name(name));
-        let is_message = content_type == "message/rfc822";
+        let is_message = is_packed || content_type == "message/rfc822";
         let kind = if self.enclosed {
             MimePartKind::Enclosed
         } else if is_message {
@@ -2187,6 +2206,7 @@ fn process_mime_entity(
         (decoded_raw, false)
     };
 
+    let was_packed = tnef::is_tnef(&decoded);
     let ident = identify_bytes_with_name(&decoded, Some(&safe_att_name));
 
     // Preserve Gantry-generated plain-text CDR placeholders cleanly for Pass-2 idempotency
@@ -2339,6 +2359,18 @@ fn process_mime_entity(
 
             // RFC 2046 forbids base64 on message/rfc822, and some clients refuse to open it.
             if final_mime == "message/rfc822" {
+                if was_packed {
+                    set_or_replace_header(
+                        &mut kept_headers,
+                        "Content-Type",
+                        format!("message/rfc822{}", name_param("name", &final_att_name)),
+                    );
+                    set_or_replace_header(
+                        &mut kept_headers,
+                        "Content-Disposition",
+                        format!("attachment{}", name_param("filename", &final_att_name)),
+                    );
+                }
                 set_or_replace_header(
                     &mut kept_headers,
                     "Content-Transfer-Encoding",

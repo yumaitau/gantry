@@ -1614,6 +1614,7 @@ fn run_extract_blocking(data: &[u8], params: &ExtractParams) -> ServiceOutput {
     } else if let Some(objects) = crate::rtf_objects(data) {
         extract_rtf_objects(objects, params, &mut state, &mut out);
     } else if crate::cdr::looks_like_eml(data)
+        || crate::tnef::is_tnef(data)
         || params.file_name.to_ascii_lowercase().ends_with(".eml")
     {
         extract_email(data, params, &mut state, &mut out);

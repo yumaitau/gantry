@@ -142,6 +142,8 @@ fn what_is_not_a_map_is_refused() {
         assert_eq!(report.outcome, CdrOutcome::Disallowed, "{name}: {report:?}");
         assert!(out.is_none());
     }
+    // Only the start of one
+    assert!(clean(&SITES[..90], "sites.shp").1.is_none());
     // Under a name that opens something else
     assert!(clean(SITES, "sites.hta").1.is_none());
 }

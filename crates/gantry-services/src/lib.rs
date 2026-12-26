@@ -54,6 +54,7 @@ mod svg_squares;
 mod text_looks;
 pub mod threat_feeds;
 pub mod tip;
+pub mod tnef;
 mod versions;
 pub mod visible_text;
 mod xls;

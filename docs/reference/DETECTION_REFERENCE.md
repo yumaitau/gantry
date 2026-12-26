@@ -769,6 +769,7 @@ The catalogue gives each finding a permanent numeric ID. The "Scores as" column 
 | 6011 | `ODF-IMAGE` | odf.embedded_images | medium | OpenDocument embedded image pixel-re-encoded | None; CDR-2 if it was blocked |
 | 6012 | `ODF-MALFORMED` | odf.structure | high | Malformed OpenDocument archive or Zip Slip path rejected | CDR-1 (fallback) |
 | 6013 | `CDR-WATERMARK` | cdr.watermark | low | Sanitization provenance watermark applied to reconstructed artifact | CDR-1 (fallback); this code is never emitted |
+| 6014 | `EML-TNEF` | email.structure | low | A `winmail.dat`, which only Outlook can open, was written as an ordinary mail (`.eml`) | None |
 | 7001 | `TEXT-AI-ORDERS` | text.hidden_ai_instructions | high | Instructions for an AI in text that nobody sees | CDR-1 (fallback) |
 | 7101 | `MODEL-PICKLE` | model.pickles | high | AI model in a format that can run code when it is opened | CDR-1 (fallback); none if nothing in it is unknown |
 | 7102 | `MODEL-TEMPLATE` | model.chat_templates | high | Chat template of a language model that runs code or works against the user | CDR-1 (fallback) |
@@ -1063,7 +1064,7 @@ A releasability caveat that was not declared holds the file. So does a codeword,
 
 **Where Gantry looks:** file names, text, headers and footers, comments, notes, properties, bullets, hidden and deleted text, attachments, embedded files, and archives up to three levels deep. Pictures and scanned pages are read if the text recognition models are installed. The rebuilt file is inspected as well, because that is the one that is released.
 
-**What is held because it cannot be read:** encrypted files, encrypted messages in the text of an email or a file, damaged files, files over the limits (10,000 entries in an archive, 128 MiB unpacked, 32 MiB of text in a document, 128 MiB in a PDF), Office files that are not in UTF-8 or UTF-16, and these formats: RAR, CAB, ARJ, LHA, ACE, cpio, RPM, LZ4, `winmail.dat`, OneNote, Outlook data files, Access databases, compiled help, disk images, Git packs, and Parquet.
+**What is held because it cannot be read:** encrypted files, encrypted messages in the text of an email or a file, damaged files, files over the limits (10,000 entries in an archive, 128 MiB unpacked, 32 MiB of text in a document, 128 MiB in a PDF), Office files that are not in UTF-8 or UTF-16, and these formats: RAR, CAB, ARJ, LHA, ACE, cpio, RPM, LZ4, OneNote, Outlook data files, Access databases, compiled help, disk images, Git packs, and Parquet.
 
 **What it does not do:** Gantry looks for the words of a marking. It does not judge whether unmarked content is sensitive, and it does not calculate formulas or run scripts to see what they would show. Somebody who sets out to hide a marking may find a way, so use review by a second person for transfers from high to low.
 

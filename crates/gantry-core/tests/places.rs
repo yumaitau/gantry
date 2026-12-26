@@ -573,7 +573,38 @@ fn places(word: &str) -> Vec<(String, Vec<u8>)> {
     all.extend(qr_codes(word));
     all.extend(invisible_characters(word));
     all.extend(maps(word));
+    all.extend(packed_mail(word));
     all
+}
+
+/// The mail that Outlook packs in a `winmail.dat`.
+fn packed_mail(word: &str) -> Vec<(String, Vec<u8>)> {
+    let attribute = |level: u8, id: u32, data: &[u8]| {
+        let sum = data
+            .iter()
+            .fold(0u16, |sum, b| sum.wrapping_add(u16::from(*b)));
+        let mut out = vec![level];
+        out.extend(id.to_le_bytes());
+        out.extend((data.len() as u32).to_le_bytes());
+        out.extend(data);
+        out.extend(sum.to_le_bytes());
+        out
+    };
+    let file =
+        |attributes: &[Vec<u8>]| [&b"\x78\x9F\x3E\x22\x01\0"[..], &attributes.concat()].concat();
+    let start = attribute(2, 0x0006_9002, &[0; 14]);
+    let subject = file(&[attribute(1, 0x0001_8004, word.as_bytes())]);
+    let text = file(&[attribute(1, 0x0002_800C, word.as_bytes())]);
+    let inside = file(&[start, attribute(2, 0x0006_800F, word.as_bytes())]);
+    vec![
+        ("winmail.dat: its subject".to_string(), subject),
+        ("winmail.dat: its text".to_string(), text),
+        (
+            "a.zip: a file in a winmail.dat".to_string(),
+            zip("", &[("winmail.dat", &inside)]),
+        ),
+        ("winmail.dat: a file in it".to_string(), inside),
+    ]
 }
 
 /// Maps, whose tables have no gap between two cells, and TIFF files with notes.
@@ -904,7 +935,6 @@ fn a_file_that_cannot_be_opened_is_held() {
                 b"\x30\x82\x04\0\x06\x09\x2A\x86\x48\x86\xF7\x0D\x01\x07\x03\xA0",
             ),
         ),
-        ("winmail.dat", at(0, b"\x78\x9F\x3E\x22\x01\0")),
         ("Access", at(0, b"\0\x01\0\0Standard ACE DB\0")),
         ("disk image", at(32769, b"BEA01")),
         ("RPM", at(0, b"\xED\xAB\xEE\xDB\x03\0")),

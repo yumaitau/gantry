@@ -4915,6 +4915,7 @@ Reserved ranges: 1001–1029 PDF; 2001–2029 OOXML; 3001–3019 HTML/SVG; 4001�
 | 6011 | ODF-IMAGE | odf.embedded_images | medium |
 | 6012 | ODF-MALFORMED | odf.structure | high |
 | 6013 | CDR-WATERMARK | cdr.watermark | low |
+| 6014 | EML-TNEF | email.structure | low |
 | 7001 | TEXT-AI-ORDERS | text.hidden_ai_instructions | high |
 | 7101 | MODEL-PICKLE | model.pickles | high |
 | 7102 | MODEL-TEMPLATE | model.chat_templates | high |

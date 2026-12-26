@@ -450,6 +450,13 @@ const CDR_CATALOGUE: &[CdrCatalogueEntry] = &[
         risk_level: "low",
         description: "Sanitization provenance watermark applied to reconstructed artifact",
     },
+    CdrCatalogueEntry {
+        id: 6014,
+        code: "EML-TNEF",
+        category: "email.structure",
+        risk_level: "low",
+        description: "Outlook winmail.dat written as an ordinary mail",
+    },
     // Text of any file (7001..=7019)
     CdrCatalogueEntry {
         id: 7001,

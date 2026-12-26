@@ -502,6 +502,14 @@ pub fn identify_binary(data: &[u8]) -> Option<TypeMatch> {
         }
     }
 
+    if data.starts_with(b"\x78\x9F\x3E\x22") {
+        return Some(TypeMatch::new(
+            "document/email/tnef",
+            "application/ms-tnef",
+            "Outlook winmail.dat",
+        ));
+    }
+
     // 12. SQLite, dBASE, shapefiles, LNK, EVTX, Minidump
     if data.len() >= 100 && data[..4] == [0, 0, 0x27, 0x0A] && data[28..32] == [0xE8, 3, 0, 0] {
         // The first shape has the number 1, and an index starts with where that is.
@@ -759,12 +767,6 @@ pub fn identify_closed_container(data: &[u8]) -> Option<ClosedContainer> {
             "encrypted files",
         ),
         (0, b"\x03\xD9\xA2\x9A", ENCRYPTED, "password databases"),
-        (
-            0,
-            b"\x78\x9F\x3E\x22",
-            "archive/tnef",
-            "Outlook winmail.dat files",
-        ),
         (4, b"Standard ACE DB", "document/access", "Access databases"),
         (4, b"Standard Jet DB", "document/access", "Access databases"),
         (32769, b"BEA01", "archive/udf", DISK),

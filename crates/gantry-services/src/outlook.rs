@@ -299,7 +299,7 @@ fn time(ticks: u64) -> Option<DateTime<Utc>> {
     DateTime::from_timestamp(seconds, 0).filter(|_| ticks > 0)
 }
 
-fn encoding_of(page: u32) -> &'static Encoding {
+pub(crate) fn encoding_of(page: u32) -> &'static Encoding {
     let label = match page {
         437 | 850 | 20127 => "windows-1252",
         866 => "ibm866",

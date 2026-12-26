@@ -13,7 +13,10 @@ use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-use crate::cdr::{extract_mime_parts, largest_file, recording_notes, table_text, MimePartKind};
+use crate::cdr::{
+    decode_encoded_words, extract_mime_parts, largest_file, recording_notes, table_text,
+    MimePartKind,
+};
 use crate::data_uri::data_uris;
 use crate::drawings::read_drawing;
 use crate::embedded::rtf_objects;
@@ -35,6 +38,7 @@ use crate::sdk::{
     heuristic_def, param_def, section_heuristic, service_spec, GantryService, ResultBuilder,
     SectionBuilder, ServiceOutput, ServiceRequest,
 };
+use crate::tnef;
 use crate::visible_text::{
     displayed_text, message_in_invisible_characters, with_plain_letters,
     without_invisible_characters,
@@ -3252,6 +3256,7 @@ fn is_email(bytes: &[u8], filename: &str) -> bool {
     is_named
         || start.is_some_and(|start| start.eq_ignore_ascii_case(b"mime-version:"))
         || crate::cdr::looks_like_eml(bytes)
+        || tnef::is_tnef(bytes)
 }
 
 /// Scan the decoded parts of an email. Without `include_plain_text`, skip message text that can be
@@ -3273,6 +3278,13 @@ fn scan_email_parts(
         );
         return;
     };
+    // Its subject is nowhere as text.
+    if let Some(Ok(mail)) = tnef::as_mail(message) {
+        let end = mail.windows(4).position(|end| end == b"\r\n\r\n");
+        let head = String::from_utf8_lossy(&mail[..end.unwrap_or(mail.len())]);
+        let (spans, _) = scan_text_spans(&decode_encoded_words(&head), "", policy, custom_rules);
+        collector.record_spans(name, &spans);
+    }
     for part in &parts {
         // A forwarded message is covered by its own parts, which follow it.
         if part.kind == MimePartKind::Message
@@ -3612,6 +3624,19 @@ pub fn scan_bytes_dlp(
     let mut collector = FindingCollector::new(&policy.name);
     let enforcing = policy.is_enforcing();
 
+    if tnef::is_tnef(bytes) {
+        scan_email_parts(
+            "winmail.dat",
+            bytes,
+            0,
+            true,
+            policy,
+            &custom_rules,
+            &mut collector,
+        );
+        return collector.into_report();
+    }
+
     // 1. OOXML / ODF / generic ZIP archives (validated against multi-EOCD, duplicate CD, header mismatch)
     if is_zip_container(bytes, file_type) {
         match open_zip_validated(bytes) {
@@ -3827,6 +3852,25 @@ pub fn redact_bytes_dlp(
     let custom_rules = compile_custom_rules(policy);
     let mut collector = FindingCollector::new(&policy.name);
     let enforcing = policy.is_enforcing();
+
+    if tnef::is_tnef(bytes) {
+        scan_email_parts(
+            "winmail.dat",
+            bytes,
+            0,
+            true,
+            policy,
+            &custom_rules,
+            &mut collector,
+        );
+        if collector.has_redact_finding {
+            let reason = "winmail.dat cannot be redacted";
+            collector.record_inspection_failure("winmail.dat", reason, true);
+        }
+        let report = collector.into_report();
+        let out = (!report.blocked).then(|| bytes.to_vec());
+        return (report, out);
+    }
 
     // 1. OOXML / ODF / generic ZIP archives
     if is_zip_container(bytes, file_type) {

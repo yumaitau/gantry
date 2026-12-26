@@ -204,7 +204,9 @@ pub fn enable_without_models(time_per_file: Duration) {
 
 fn start(engine: Option<OcrEngine>, time_per_file: Duration) {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    let at_once = (cores / 2).clamp(1, 8);
+    // Reading one page keeps most processors busy, so more pages at a time are hardly faster, and make
+    // others wait longer for their turn.
+    let at_once = (cores / 4).clamp(1, 4);
     let _ = READER.set(Reader::new(engine, time_per_file, at_once));
 }
 

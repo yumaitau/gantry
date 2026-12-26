@@ -13,7 +13,8 @@ fuzz_target!(|data: &[u8]| {
     let kind = gantry_identify::identify_bytes_with_name(data, Some(name)).file_type;
     let _ = gantry_services::cdr::table_text(data);
     let (_, out) = protect_bytes(data, &kind, name, &policy);
-    let Some(out) = out else {
+    // A drawing with nothing to keep is empty.
+    let Some(out) = out.filter(|out| !out.is_empty()) else {
         return;
     };
     let kind = gantry_identify::identify_bytes_with_name(&out, Some(name)).file_type;

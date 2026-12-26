@@ -27,6 +27,7 @@ use gantry_services::office_text::{
 };
 use gantry_services::pdf_extras::{pdf_attachments, pdf_notes};
 use gantry_services::security_labels::{self, Category, SecurityLabel};
+use gantry_services::tnef;
 use gantry_services::xml_text::decode_xml_part;
 use gantry_services::{
     decode_encoded_words, displayed_text, extract_mime_parts, holds_encrypted_text,
@@ -749,6 +750,7 @@ fn holds_a_file(bytes: &[u8]) -> bool {
         || read_ole2(bytes, 0).is_some()
         || unpack_compressed(bytes, "", 0).is_some()
         || looks_like_eml(bytes)
+        || tnef::is_tnef(bytes)
         || preceded_document(bytes) != Preceded::default()
 }
 
@@ -792,6 +794,24 @@ fn extract_any_file(
     warnings: &mut Vec<String>,
     unpack_budget: &mut usize,
 ) {
+    if let Some(mail) = tnef::as_mail(bytes) {
+        match mail {
+            Ok(mail) => extract_any_file(
+                &mail,
+                "winmail.eml",
+                depth,
+                format_out,
+                segments,
+                mip_raw_props,
+                warnings,
+                unpack_budget,
+            ),
+            Err(reason) => warnings.push(format!(
+                "'{filename}' could not be read for marking inspection: {reason}"
+            )),
+        }
+        return;
+    }
     let lower_name = filename.to_ascii_lowercase();
     // This goes by the content first, because a picture can be given any name.
     let picture = picture_text::read_picture(bytes, filename);

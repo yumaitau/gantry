@@ -119,6 +119,7 @@ use crate::sdk::{
     heuristic_def, section_heuristic, service_spec, GantryService, ResultBuilder, SectionBuilder,
     ServiceOutput, ServiceRequest,
 };
+use crate::tnef;
 
 const SERVICE_NAME: &str = "CdrSanitizer";
 const SERVICE_VERSION: &str = "0.3.0";
@@ -1356,6 +1357,89 @@ fn as_converted(
     (report, Some(out))
 }
 
+/// Clean the mail that is in a `winmail.dat`, and write it as other programs do.
+#[allow(clippy::too_many_arguments)]
+fn protect_packed_mail(
+    bytes: &[u8],
+    mail: Result<Vec<u8>, String>,
+    file_type: &str,
+    filename: &str,
+    safe_name: &str,
+    original_sha256: String,
+    policy: &CdrPolicy,
+    depth: u32,
+    nested_archives: &mut usize,
+    started: Instant,
+) -> (CdrAnalysisReport, Option<Vec<u8>>) {
+    let stem = safe_name
+        .rsplit_once('.')
+        .map_or(safe_name, |(stem, _)| stem);
+    let name = format!("{stem}.eml");
+    let mail = match mail {
+        Ok(mail) => mail,
+        Err(reason) => {
+            let mut collector = ReportCollector::new();
+            collector.record_issue(
+                6004,
+                "EML-MALFORMED",
+                "email.structure",
+                safe_name,
+                reason,
+                "high",
+                ProcessingResultCode::Rejected,
+            );
+            let report = collector.into_report(
+                CdrOutcome::Disallowed,
+                policy,
+                "email-cdr",
+                file_type,
+                filename,
+                name,
+                "message/rfc822".to_string(),
+                bytes.len(),
+                0,
+                &original_sha256,
+                String::new(),
+                "signature match",
+                started,
+                Vec::new(),
+                None,
+            );
+            return (report, None);
+        }
+    };
+    let (mut report, out) = email::protect_eml(
+        &mail,
+        file_type,
+        filename,
+        &name,
+        &original_sha256,
+        policy,
+        depth,
+        nested_archives,
+        started,
+    );
+    report.original_size = bytes.len();
+    if out.is_some() && report.outcome == CdrOutcome::Clean {
+        report.outcome = CdrOutcome::Sanitised;
+        report.result_code = ProcessingResultCode::Sanitised.code();
+        report.result_label = ProcessingResultCode::Sanitised.label().to_string();
+    }
+    if out.is_some() {
+        report.remedy_items.push(make_item(
+            6014,
+            "EML-TNEF",
+            "email.structure",
+            &report.sanitized_filename,
+            "A mail that only Outlook can open was written as one that every mail program can",
+            "low",
+            "remedied",
+            1,
+        ));
+    }
+    (report, out)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn clean_with_matching_engine(
     bytes: &[u8],
@@ -1521,6 +1605,21 @@ fn clean_with_matching_engine(
             &safe_name,
             &original_sha256,
             policy,
+            started,
+        );
+    }
+
+    if let Some(mail) = tnef::as_mail(bytes) {
+        return protect_packed_mail(
+            bytes,
+            mail,
+            file_type,
+            filename,
+            &safe_name,
+            original_sha256,
+            policy,
+            depth,
+            nested_archives,
             started,
         );
     }

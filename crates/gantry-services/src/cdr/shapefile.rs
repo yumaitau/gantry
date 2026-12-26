@@ -35,7 +35,8 @@ fn f64_le(bytes: &[u8], at: usize) -> Option<f64> {
 }
 
 pub(super) fn kind_of(bytes: &[u8], lower_name: &str) -> Option<Kind> {
-    if i32_be(bytes, 0) == Some(CODE) && i32_le(bytes, 28) == Some(VERSION) {
+    let has_header = bytes.len() >= HEADER;
+    if has_header && i32_be(bytes, 0) == Some(CODE) && i32_le(bytes, 28) == Some(VERSION) {
         // The first shape has the number 1, and an index starts with where that is.
         let is_index = match i32_be(bytes, HEADER) {
             Some(first) => first == 50,
@@ -481,7 +482,8 @@ fn table(
     out.push(0x1A);
     collector.object_count = table.rows * table.columns.len();
     if deleted > 0 {
-        let what = format!("The contents of {deleted} deleted rows, which were still in the file");
+        let rows = if deleted == 1 { "row" } else { "rows" };
+        let what = format!("The contents of {deleted} deleted {rows} that were still in the file");
         collector.record_remedy(
             7303,
             "MAP-DELETED",
