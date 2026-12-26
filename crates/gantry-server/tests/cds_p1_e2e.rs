@@ -470,6 +470,7 @@ async fn priority1_cds_controls_markings_mip_keywords_decrypt_receipts_and_month
     //    when trusted_public_key_pem is omitted (server defaults to its own agency key).
     let attacker_key = gantry_core::AgencySigningKey::generate().unwrap();
     let forged_manifest = gantry_core::ReleaseReceiptManifest {
+        source_signatures: Vec::new(),
         schema_version: "1.0".to_string(),
         transfer_id: "tx-forged".to_string(),
         sequence_number: None,

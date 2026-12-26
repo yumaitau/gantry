@@ -6036,6 +6036,7 @@ pub async fn get_transfer_receipt(
     let urgent_override = item.approvals.iter().any(|a| a.urgent_override);
 
     let manifest = ReleaseReceiptManifest {
+        source_signatures: item.signatures.clone(),
         schema_version: "1.0".to_string(),
         transfer_id: item.id.clone(),
         sequence_number: None,
@@ -6595,6 +6596,7 @@ pub async fn package_diode_transfer(
     let seq = state.db().next_diode_send_sequence(&channel_id)?;
     let approvers = item.distinct_approvers();
     let manifest = ReleaseReceiptManifest {
+        source_signatures: item.signatures.clone(),
         schema_version: "1.0".to_string(),
         transfer_id: item.id.clone(),
         sequence_number: Some(seq),

@@ -821,6 +821,7 @@ mod tests {
         use sha2::{Digest, Sha256};
         let sha = hex::encode(Sha256::digest(bytes));
         ReleaseReceiptManifest {
+            source_signatures: Vec::new(),
             schema_version: "1.0".to_string(),
             transfer_id: "tx-diode-1".to_string(),
             sequence_number: None,

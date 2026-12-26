@@ -12,6 +12,7 @@ use chrono::{DateTime, Utc};
 use ed25519_dalek::pkcs8::spki::der::pem::LineEnding;
 use ed25519_dalek::pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use gantry_models::FileSignature;
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
 use rand::Rng;
@@ -212,6 +213,9 @@ pub struct ReleaseReceiptManifest {
     pub submitter: String,
     pub approvers: Vec<String>,
     pub verdicts: serde_json::Value,
+    /// Who signed the file before it was cleaned, which removed their signatures
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_signatures: Vec<FileSignature>,
     #[serde(default)]
     pub cdr_applied: bool,
     #[serde(default)]
@@ -327,6 +331,7 @@ mod tests {
         let out_sha = hex::encode(Sha256::digest(file_bytes));
 
         let manifest = ReleaseReceiptManifest {
+            source_signatures: Vec::new(),
             schema_version: "1.0".to_string(),
             transfer_id: "tx-001".to_string(),
             sequence_number: Some(42),

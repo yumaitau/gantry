@@ -96,6 +96,7 @@ pub(crate) fn with_arrival(mut detail: Value, item: &TransferQuarantineItem) -> 
         "profile_name": item.profile_name,
         "urgent": item.urgent,
         "reasons": item.reasons,
+        "signatures": item.signatures,
     });
     if let (Some(detail), Value::Object(facts)) = (detail.as_object_mut(), facts) {
         detail.extend(facts);

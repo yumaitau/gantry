@@ -537,6 +537,7 @@ fn marked_diode_bundle(
     body: &[u8],
 ) -> String {
     let manifest = ReleaseReceiptManifest {
+        source_signatures: Vec::new(),
         channel_id: None,
         schema_version: "1.0".to_string(),
         transfer_id: format!("tx-{seq}"),

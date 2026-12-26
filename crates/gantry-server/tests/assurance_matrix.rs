@@ -846,6 +846,7 @@ impl Gantry {
     fn diode_bundle(&self, sample: &Sample) -> Vec<u8> {
         let sha = hex::encode(Sha256::digest(&sample.bytes));
         let manifest = ReleaseReceiptManifest {
+            source_signatures: Vec::new(),
             channel_id: None,
             schema_version: "1.0".to_string(),
             transfer_id: format!("tx-{}", self.diode_sequence),

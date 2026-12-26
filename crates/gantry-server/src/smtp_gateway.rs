@@ -2016,6 +2016,74 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn signed_mail_is_delivered_without_its_signature_unless_that_does_not_fit() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = test_engine(dir.path());
+        let mut policy = DirectionalPolicy::preset_external_exchange();
+        policy.trusted_signers =
+            include_str!("../../gantry-services/tests/fixtures/signatures/ca.pem").to_string();
+        policy.require_signature = true;
+        engine.db().put_directional_policy(&policy).unwrap();
+        let (upstream, delivered) = start_mock_upstream_exchange().await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let config = SmtpGatewayConfig {
+            upstream: Some(MailServer::plain(upstream)),
+            cdr_sandbox: false,
+            ..Default::default()
+        };
+        tokio::spawn(serve_smtp_gateway(
+            listener,
+            engine.clone(),
+            Arc::new(SmtpGatewayMetrics::new()),
+            config,
+            std::future::pending(),
+        ));
+        let detached = include_str!("../../gantry-services/tests/fixtures/signatures/detached.eml");
+        let opaque = include_str!("../../gantry-services/tests/fixtures/signatures/opaque.eml");
+        // OpenSSL ends only the lines of what it signs as mails do.
+        let as_sent = |mail: &str| mail.replace("\r\n", "\n").replace('\n', "\r\n");
+        let (detached, opaque) = (&as_sent(detached), &as_sent(opaque));
+        let (from, to) = ("jane@example.gov.au", "b@agency.gov.au");
+        for (mail, who) in [(detached, "Jane Citizen"), (opaque, "Sam Hill")] {
+            let reply = send_raw_smtp(&addr, from, to, mail).await;
+            assert!(reply.starts_with("250"), "{reply}");
+            let sent = delivered.lock().await.pop().unwrap();
+            assert!(sent.contains("The plan is attached."), "{sent}");
+            assert!(
+                sent.contains("plan.csv") && !sent.contains("pkcs7"),
+                "{sent}"
+            );
+            let entries = engine
+                .db()
+                .list_audit_logs(1, 0, Some("smtp.gateway.forward"));
+            let detail = &entries.unwrap().0[0].detail;
+            let signature = &detail["signatures"][0];
+            assert!(signature["signer"].as_str().unwrap().starts_with(who));
+            assert_eq!(signature["is_trusted"], true);
+        }
+        for (mail, reason) in [
+            (
+                detached.replace("is attached", "was attached"),
+                QuarantineReason::SignatureBroken,
+            ),
+            (
+                "From: a@b.example\r\nTo: b@agency.gov.au\r\nSubject: x\r\n\r\nHello\r\n"
+                    .to_string(),
+                QuarantineReason::SignatureMissing,
+            ),
+        ] {
+            let reply = send_raw_smtp(&addr, from, to, &mail).await;
+            assert!(reply.starts_with("550 5.7.1"), "{reply}");
+            let id = reply.split("id=").nth(1).unwrap();
+            let id = id.split(')').next().unwrap();
+            let held = engine.db().get_quarantine_item(id).unwrap().unwrap();
+            assert!(held.reasons.contains(&reason), "{:?}", held.reason_details);
+        }
+        assert!(delivered.lock().await.is_empty());
+    }
+
+    #[tokio::test]
     async fn mail_is_checked_with_the_policies_that_the_profile_names() {
         let dir = tempfile::tempdir().unwrap();
         let engine = test_engine(dir.path());
