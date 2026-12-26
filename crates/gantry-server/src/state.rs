@@ -16,6 +16,7 @@ use crate::enterprise_auth::{ApiRateLimiter, OidcDiscoveryCache};
 use crate::error::ApiError;
 use crate::icap::{IcapMetrics, IcapStatus, IcapUploadPolicy};
 use crate::look_back::DEFAULT_LOOK_BACK_DAYS;
+use crate::routes::transfer_checks::TransferChecks;
 use crate::smtp_gateway::{SmtpGatewayConfig, SmtpGatewayMetrics, SmtpGatewayStatus};
 use crate::turns::Turns;
 
@@ -110,6 +111,7 @@ pub struct AppState {
     pub packing_semaphore: Arc<Semaphore>,
     pub storage_scans: Turns,
     pub hunts: Turns,
+    pub transfer_checks: TransferChecks,
     /// How long to remember which files went out.
     pub look_back_days: u32,
 }
@@ -171,6 +173,7 @@ impl AppState {
             packing_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_PACKING_JOBS)),
             storage_scans: Turns::default(),
             hunts: Turns::default(),
+            transfer_checks: TransferChecks::default(),
             look_back_days: DEFAULT_LOOK_BACK_DAYS,
         }
     }

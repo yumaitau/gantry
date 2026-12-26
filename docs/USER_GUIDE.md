@@ -211,7 +211,7 @@ On the tab **Threat feeds**, under **Look up an indicator**, choose the **Kind**
 4. Set the **Marking of the file** and the **Marking where it goes**. They decide whether the file goes up or down.
 5. Say **Why the file is needed**. It is required.
 6. Tick **Urgent** if somebody should look at it soon. It is then always held for a reviewer.
-7. Click **Send file**.
+7. Click **Send file**. Large files take a while. You can leave the page meanwhile: files that are still being checked are next to the form when you come back, and under **Quarantine** once they are done.
 
 If the file is locked, its password goes under **More options**.
 

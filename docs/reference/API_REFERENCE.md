@@ -543,6 +543,8 @@ All of them but `/submit` take one file at a time, and refuse a request that has
 | 193 | GET | `/api/v4/drive/{id}` | User | Drives |
 | 194 | POST | `/api/v4/drive/{id}/files` | User | Drives |
 | 195 | POST | `/api/v4/drive/{id}/list` | User | Drives |
+| 196 | GET | `/api/v4/transfer/checks` | User | Transfers and quarantine |
+| 197 | GET | `/api/v4/transfer/checks/{id}` | User (only who sent the file) | Transfers and quarantine |
 
 ---
 
@@ -5266,6 +5268,7 @@ Empty or whitespace-only values are ignored.
 | Name | Required | Notes |
 |---|---|---|
 | `Idempotency-Key` | no | Must be valid ASCII, at most 128 characters after trimming, with no control characters. Empty is treated as absent. |
+| `Prefer: respond-async` | no | Answers with `202` as soon as the file has arrived. See [Files that take long to check](#files-that-take-long-to-check). |
 | `X-Filename` / `X-File-Name` | no | Filename fallback. |
 | `X-File-Password` | no | Password for an encrypted ZIP or PDF. |
 | `Content-Type` | no | `multipart/form-data`, `application/json`, or anything else for a raw body. |
@@ -5313,8 +5316,19 @@ Multipart-only text field aliases: `name` (filename), `scan_threat` (run_scan), 
 | `decryption` | object | Tagged by `status`: `{"status":"not_encrypted"}` \| `{"status":"decrypted","format","password_source":"submitter"\|"policy_list","entries_decrypted"}` \| `{"status":"failed_closed","format","reason","remediation"}`. |
 | `remediation_steps` | string[] | Plain-language steps derived from `reasons`. |
 | `released` | bool | `true` only when nothing triggered a hold. |
-| `clean_base64` | string \| null | Base64 of the CDR output, or of the decrypted plaintext if there was no CDR output. Only set when `released` is `true`; otherwise `null`. Always `null` on an idempotent replay. |
+| `clean_base64` | string \| null | Base64 of the CDR output, or of the decrypted plaintext if there was no CDR output. Only set when `released` is `true`; otherwise `null`. Always `null` on an idempotent replay and in the result of a check. |
 | `idempotent_replay` | bool | `false` on a live response, `true` on a replay. |
+
+<a id="files-that-take-long-to-check"></a>
+**Files that take long to check.** A large file can take minutes, and many proxies cut off a request after 60 seconds. With `Prefer: respond-async`, the answer is `202` with the header `Location` and `{id, filename, state: "running", url}` once the file has arrived. Ask for that address every few seconds:
+
+| `GET /api/v4/transfer/checks/{id}` | Meaning |
+|---|---|
+| `state: "running"` | The file is being checked. `started_at` says since when. |
+| `state: "done"` | `result` has what this request answers otherwise, without `clean_base64`. Get a released file from `GET /api/v4/transfer/quarantine/{id}/download`. |
+| `state: "failed"` | `status_code` and `error` say why the file was refused, such as `404` for a policy that does not exist. |
+
+`GET /api/v4/transfer/checks` lists the caller's own as `{items}`, the newest first. Results can be asked for during one hour, and not after a restart of the server. The transfer itself stays in the list of transfers. One person can have 8 files checked at once, and all people together 32; more get `429`. Without the header, a check also goes on if the connection drops.
 
 **Item status:**
 - `rejected` when content inspection sets `block_recommended`.

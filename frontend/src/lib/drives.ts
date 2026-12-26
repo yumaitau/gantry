@@ -1,4 +1,5 @@
 import { ApiError, SIGN_IN_NEEDED_EVENT, apiRequest } from '../api/client';
+import { sendFile } from './sendFile';
 import type { DriveFile, DriveImport, SignedDriveList } from '../api/types';
 
 /** The part of the File System Access API that the types of TypeScript do not have. */
@@ -173,7 +174,7 @@ export async function checkFile(
       form.append('classification', drive.classification);
       form.append('target_classification', drive.target_classification);
       try {
-        return await apiRequest<{ transfer: { id: string } }>('/api/v4/transfer/submit', { method: 'POST', body: form });
+        return await sendFile<{ transfer: { id: string } }>(form);
       } catch (err) {
         // A drive that is gone looks like a network that is.
         if (err instanceof ApiError && err.statusCode === 0 && !(await canRead(root))) throw new DriveIsGone();

@@ -283,7 +283,7 @@ mod tests {
         assert_eq!(def.pdf.javascript, PolicyAction::Sanitise);
         assert!(def.archive.recursive_cdr);
         assert_eq!(def.archive.max_depth, 3);
-        assert_eq!(def.archive.max_files, 64);
+        assert_eq!(def.archive.max_files, 1000);
 
         let strict = CdrPolicy::preset_strict();
         assert_eq!(strict.ooxml.macros, PolicyAction::Disallow);

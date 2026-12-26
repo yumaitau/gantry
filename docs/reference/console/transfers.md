@@ -102,7 +102,7 @@ A download can be refused later for similar reasons: the transfer expired, or it
 4. Set **Marking of the file** and **Marking where it goes**.
 5. Say **Why the file is needed**. It is required.
 6. Tick **Urgent** if somebody should look at it soon. The file is then always held for a reviewer.
-7. Click **Send file**.
+7. Click **Send file**. Large files take a while. You can leave the page meanwhile: files that are still being checked are next to the form when you come back, and under **Quarantine** once they are done.
 
 **More options** has:
 
@@ -209,6 +209,7 @@ SFTP and SMB servers, S3, Azure Blob, and SharePoint are set up through the [API
 | POST | `/api/v4/transfer/quarantine/{id}/review` | The decisions |
 | GET | `/api/v4/transfer/quarantine/{id}/download` | **Download** |
 | POST | `/api/v4/transfer/submit` | **Send file** |
+| GET | `/api/v4/transfer/checks`, `/{id}` | Files that are still being checked |
 | GET, PUT, DELETE | `/api/v4/transfer/policy`, `/{name}` | Policies |
 | GET, POST, DELETE | `/api/v4/shares`, `/{id}` | External shares |
 | GET, PUT, DELETE | `/api/v4/transfer/connectors`, `/{id}` | Watched folders |

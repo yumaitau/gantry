@@ -21,6 +21,7 @@ pub mod submission;
 pub mod submit;
 pub mod system;
 pub mod tip;
+pub mod transfer_checks;
 pub mod transfers;
 pub mod user;
 pub mod worker;
@@ -165,6 +166,8 @@ pub fn api_router() -> Router<AppState> {
             "/api/v4/transfer/submit",
             post(transfers::submit_transfer).layer(DefaultBodyLimit::max(crate::upload_limit())),
         )
+        .route("/api/v4/transfer/checks", get(transfer_checks::list))
+        .route("/api/v4/transfer/checks/{id}", get(transfer_checks::get))
         .route(
             "/api/v4/transfer/quarantine",
             get(transfers::list_quarantine),

@@ -190,14 +190,37 @@ fn gatekeeper_and_transfer_paths() -> Value {
                 "responses": { "200": { "description": "Deletion result" }, "403": { "description": "Admin required" } }
             }
         },
+        "/api/v4/transfer/checks": {
+            "get": {
+                "tags": ["Cross-Domain Transfers & Shares"],
+                "summary": "The caller's files that are being checked, or were in the last hour",
+                "responses": { "200": { "description": "`items`: `id`, `filename`, `started_at`, `state`" } }
+            }
+        },
+        "/api/v4/transfer/checks/{id}": {
+            "get": {
+                "tags": ["Cross-Domain Transfers & Shares"],
+                "summary": "Whether a file is checked, and then the outcome of its transfer",
+                "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": {
+                    "200": { "description": "`state` is `running`, `done` with `result`, or `failed` with `status_code` and `error`" },
+                    "404": { "description": "No such check, or somebody else's" }
+                }
+            }
+        },
         "/api/v4/transfer/submit": {
             "post": {
                 "tags": ["Cross-Domain Transfers & Shares"],
                 "summary": "Submit a controlled cross-domain transfer with Idempotency-Key deduplication, Quarantine hold, and optional signed HMAC-SHA256 callback",
                 "parameters": [
-                    { "name": "Idempotency-Key", "in": "header", "required": false, "schema": { "type": "string", "maxLength": 128 }, "description": "Optional idempotency key (24h TTL)" }
+                    { "name": "Idempotency-Key", "in": "header", "required": false, "schema": { "type": "string", "maxLength": 128 }, "description": "Optional idempotency key (24h TTL)" },
+                    { "name": "Prefer", "in": "header", "required": false, "schema": { "type": "string", "enum": ["respond-async"] }, "description": "Answer once the file has arrived, and say where to ask for the result" }
                 ],
                 "responses": {
+                    "202": {
+                        "description": "With `Prefer: respond-async`: the file is being checked (`id`, `filename`, `state`, `url`)",
+                        "headers": { "Location": { "schema": { "type": "string" } } }
+                    },
                     "200": {
                         "description": "Transfer outcome (`transfer`, `directional`, `gatekeeper`, `released`, `clean_base64`, `idempotent_replay`)",
                         "headers": {

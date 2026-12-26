@@ -24,6 +24,8 @@ import { useToast } from '../context/ToastContext';
 import { classificationChoices } from '../lib/classification';
 import { bytesToSize, formatRelativeTime, formatTimestamp, inWords, truncateHash } from '../lib/format';
 import { holdReasons, STAGE_NAMES } from '../lib/holdReasons';
+import { sendFile } from '../lib/sendFile';
+import { RunningChecks } from '../components/RunningChecks';
 import { CheckField, Field } from '../components/Field';
 import { ReviewContent } from '../components/ReviewContent';
 import type { SeenContent } from '../components/ReviewContent';
@@ -416,27 +418,6 @@ function mergeQuarantineItems(
     (a, b) =>
       isDone(a) - isDone(b) || (b.created_at ?? '').localeCompare(a.created_at ?? '')
   );
-}
-
-function downloadBase64File(base64: string, filename: string): void {
-  try {
-    const binary = window.atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    const blob = new Blob([bytes], { type: 'application/octet-stream' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename || 'released-output.bin';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  } catch {
-    // Ignore malformed base64 payload gracefully
-  }
 }
 
 function generateIdempotencyKey(): string {
@@ -1334,6 +1315,8 @@ function DirectionalTransferTab({
   const [urgent, setUrgent] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
+  // When the file had arrived, and Gantry began to check it.
+  const [checkedSince, setCheckedSince] = useState<number | null>(null);
   const [outcome, setOutcome] = useState<TransferSubmitOutcome | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -1466,11 +1449,7 @@ function DirectionalTransferTab({
         headers['x-file-password'] = filePassword.trim();
       }
 
-      const raw = await apiRequest<unknown>('/api/v4/transfer/submit', {
-        method: 'POST',
-        body: fd,
-        headers,
-      });
+      const raw = await sendFile<unknown>(fd, { headers, onArrived: () => setCheckedSince(Date.now()) });
 
       const normalized = normalizeTransferSubmitOutcome(raw, {
         filename,
@@ -1489,17 +1468,18 @@ function DirectionalTransferTab({
         toast.success(`${filename} is released`);
       } else if (normalized.outcome === 'quarantined') {
         toast.info(
-          `Transfer "${filename}" placed in quarantine${normalized.quarantine_id ? ` (${normalized.quarantine_id})` : ''}.`
+          `${filename} is held for review`
         );
       } else {
-        toast.error(`Transfer "${filename}" was blocked by policy.`);
+        toast.error(`${filename} is blocked`);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Cross-domain transfer submission failed';
+      const msg = err instanceof Error ? err.message : 'The file could not be sent';
       setSubmitError(msg);
       toast.error(msg);
     } finally {
       setSubmitting(false);
+      setCheckedSince(null);
     }
   };
 
@@ -1908,12 +1888,13 @@ function DirectionalTransferTab({
 
             <div className="flex items-center justify-end gap-2 pt-1">
               <button type="submit" disabled={submitting} className="g-btn-primary">
-                {submitting ? 'Checking…' : 'Send file'}
+                {checkedSince ? 'Checking…' : submitting ? 'Sending…' : 'Send file'}
               </button>
             </div>
           </div>
         </form>
 
+        <RunningChecks since={checkedSince} />
         {outcome && (
         <section aria-label="Outcome" className="xl:col-span-5 g-surface overflow-hidden">
             <div className="p-4 space-y-4">
@@ -2009,15 +1990,15 @@ function DirectionalTransferTab({
                 </div>
               )}
 
-              {outcome.output_base64 && (
-                <button
-                  type="button"
-                  onClick={() => downloadBase64File(outcome.output_base64 ?? '', outcome.released_name)}
-                  className="g-btn-secondary"
+              {outcome.outcome === 'released' && (
+                <a
+                  href={`/api/v4/transfer/quarantine/${encodeURIComponent(outcome.transfer_id)}/download`}
+                  download={outcome.released_name}
+                  className="g-btn-secondary w-fit"
                 >
                   <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  Download cleaned file
-                </button>
+                  {outcome.sanitized ? 'Download cleaned file' : 'Download'}
+                </a>
               )}
             </div>
         </section>

@@ -641,6 +641,7 @@ export const PAGES: DocPage[] = [
             { cells: ['POST', '`/api/v4/transfer/quarantine/{id}/review`', 'The decisions'] },
             { cells: ['GET', '`/api/v4/transfer/quarantine/{id}/download`', '**Download**'] },
             { cells: ['POST', '`/api/v4/transfer/submit`', '**Send file**'] },
+            { cells: ['GET', '`/api/v4/transfer/checks`, `/{id}`', 'Files that are still being checked'] },
             { cells: ['GET, PUT, DELETE', '`/api/v4/transfer/policy`, `/{name}`', 'Policies'] },
             { cells: ['GET, POST, DELETE', '`/api/v4/shares`, `/{id}`', 'External shares'] },
             { cells: ['GET, PUT, DELETE', '`/api/v4/transfer/connectors`, `/{id}`', 'Watched folders'] },

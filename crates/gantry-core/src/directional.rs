@@ -1185,13 +1185,13 @@ mod tests {
         let no_cdr =
             evaluate_directional_transfer(&engine, &policy, "TLP:CLEAR", "TLP:GREEN", false, false);
         assert!(!no_cdr.allowed);
-        assert!(no_cdr.reasons.iter().any(|r| r.contains("CDR")));
+        assert!(no_cdr.reasons.iter().any(|r| r.contains("were cleaned")));
 
         // DLP violation fails closed
         let dlp_hit =
             evaluate_directional_transfer(&engine, &policy, "TLP:CLEAR", "TLP:GREEN", true, true);
         assert!(!dlp_hit.allowed);
-        assert!(dlp_hit.reasons.iter().any(|r| r.contains("DLP")));
+        assert!(dlp_hit.reasons.iter().any(|r| r.contains("sensitive data")));
 
         // Unparseable classification fails closed
         let invalid = evaluate_directional_transfer(

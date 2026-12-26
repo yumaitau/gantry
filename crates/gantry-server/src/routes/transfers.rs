@@ -9,7 +9,7 @@ use axum::http::header::{
     SET_COOKIE, VARY, X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
 use chrono::{Duration, Utc};
@@ -44,6 +44,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use super::transfer_checks;
 use crate::audit_detail::with_changes;
 use crate::auth::{extract_session_cookie, AdminUser, AuthUser, CallerAuth, SESSION_COOKIE_NAME};
 use crate::cdr_sandbox::protect_bytes_with_isolation;
@@ -1394,24 +1395,85 @@ struct TransferSettings {
 /// `POST /api/v4/transfer/submit` — Submit a controlled cross-domain transfer with optional
 /// `Idempotency-Key`, directional policy enforcement, Gatekeeper evaluation, quarantine hold,
 /// and HMAC-signed webhook callback delivery.
+///
+/// Checking a file can take minutes. With the header `Prefer: respond-async`, the answer comes as soon
+/// as the file has arrived, and says where to ask for the result.
 pub async fn submit_transfer(
     State(state): State<AppState>,
     caller: CallerAuth,
     req: Request,
 ) -> ApiResult<Response> {
-    let user = caller.user.clone();
     let idempotency_key = extract_idempotency_key(&req)?;
     let header_password = super::file_password_header(req.headers())?;
+    let answers_at_once = transfer_checks::answers_at_once(req.headers());
     let (settings, file) = Upload::<TransferSettings>::read(req, &state, OtherBody::JsonOrFile)
         .await?
         .one_file()?;
-    let bytes = file.bytes;
-    check_size(&state, &bytes)?;
-    let filename = file.name;
-    let file_password = match header_password {
+    check_size(&state, &file.bytes)?;
+    let password = match header_password {
         Some(password) => Some(password),
         None => super::file_password(settings.password.as_deref().unwrap_or_default())?,
     };
+    let name = file.name.as_deref().unwrap_or("transfer.bin");
+    let name = sanitize_metadata_filename(name, "transfer.bin");
+    let checks = state.transfer_checks.clone();
+    let owner = caller.user.username.clone();
+    let sent = SentFile {
+        settings,
+        bytes: file.bytes,
+        filename: name.clone(),
+        password,
+        idempotency_key,
+        returns_file: !answers_at_once,
+    };
+    // It goes on to the end even if the connection drops. The transfer is in the list then.
+    let check = |sent| tokio::spawn(check_and_send(state, caller, sent));
+    let failed = |_| ApiError::Internal("Checking the file failed".to_string());
+    if !answers_at_once {
+        return check(sent).await.map_err(failed)?;
+    }
+
+    let id = checks.start(&owner, &name)?;
+    let check = check(sent);
+    tokio::spawn({
+        let id = id.clone();
+        async move {
+            let reply = check.await.map_err(failed).and_then(|reply| reply);
+            checks.finish(&id, reply.into_response()).await;
+        }
+    });
+    let place = format!("/api/v4/transfer/checks/{id}");
+    let accepted = json!({ "id": id, "filename": name, "state": "running", "url": place });
+    let accepted = ApiEnvelope::with_status(StatusCode::ACCEPTED.as_u16(), accepted, "");
+    let headers = [(axum::http::header::LOCATION, place)];
+    Ok((StatusCode::ACCEPTED, headers, axum::Json(accepted)).into_response())
+}
+
+/// A file that somebody sent, and what is to happen to it.
+struct SentFile {
+    settings: TransferSettings,
+    bytes: Vec<u8>,
+    filename: String,
+    password: Option<String>,
+    idempotency_key: Option<String>,
+    /// Whether the reply has the file that is released.
+    returns_file: bool,
+}
+
+async fn check_and_send(
+    state: AppState,
+    caller: CallerAuth,
+    sent: SentFile,
+) -> ApiResult<Response> {
+    let user = caller.user.clone();
+    let SentFile {
+        settings,
+        bytes,
+        filename: final_filename,
+        password: file_password,
+        idempotency_key,
+        returns_file,
+    } = sent;
     let TransferSettings {
         policy: policy_name,
         profile: profile_name,
@@ -1428,10 +1490,6 @@ pub async fn submit_transfer(
         password: _,
     } = settings;
 
-    let final_filename = sanitize_metadata_filename(
-        filename.as_deref().unwrap_or("transfer.bin"),
-        "transfer.bin",
-    );
     let effective_policy_name = policy_name
         .unwrap_or_else(|| "one-way-low-to-high".to_string())
         .trim()
@@ -1827,7 +1885,7 @@ pub async fn submit_transfer(
         );
     }
 
-    let clean_base64 = if released {
+    let clean_base64 = if released && returns_file {
         gk_eval
             .output_bytes
             .as_ref()
