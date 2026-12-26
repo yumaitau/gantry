@@ -200,14 +200,14 @@ fn evaluate_stages_1_to_3(
             stages.push(GatekeeperStageOutcome {
                 stage: "true_type".to_string(),
                 status: "pass".to_string(),
-                detail: format!("Verified true file type '{}'", ident.file_type),
+                detail: format!("It is what its name says ({})", ident.file_type),
             });
         }
     } else {
         stages.push(GatekeeperStageOutcome {
             stage: "true_type".to_string(),
             status: "skipped".to_string(),
-            detail: "Disabled by profile".to_string(),
+            detail: "Not part of this profile".to_string(),
         });
     }
 
@@ -216,7 +216,7 @@ fn evaluate_stages_1_to_3(
     // ------------------------------------------------------------------------
     if threat_score >= profile.max_threat_score {
         let reason = format!(
-            "Threat score {threat_score} meets/exceeds profile threshold {}",
+            "The threat score is {threat_score}, and the profile stops files from {}",
             profile.max_threat_score
         );
         blocked_reasons.push(reason.clone());
@@ -242,7 +242,7 @@ fn evaluate_stages_1_to_3(
             stage: "malware_scan".to_string(),
             status: "pass".to_string(),
             detail: format!(
-                "Threat score {threat_score} below threshold {}",
+                "The threat score is {threat_score}. The profile stops files from {}",
                 profile.max_threat_score
             ),
         });
@@ -258,7 +258,7 @@ fn evaluate_stages_1_to_3(
         stages.push(GatekeeperStageOutcome {
             stage: "proactive_dlp".to_string(),
             status: "skipped".to_string(),
-            detail: "Disabled by profile".to_string(),
+            detail: "Not part of this profile".to_string(),
         });
     } else if !dlp_policy.enabled {
         stages.push(GatekeeperStageOutcome {
@@ -304,7 +304,7 @@ fn evaluate_stages_1_to_3(
             .any(|f| f.action_taken == DlpAction::Redact);
         if rep.blocked || (profile.dlp_mode == DlpGateMode::Block && rep.total_matches > 0) {
             let reason = format!(
-                "Proactive DLP blocked {} sensitive match(es) under policy '{}'",
+                "Sensitive data that policy '{1}' does not allow: {0} found",
                 rep.total_matches, effective_dlp.name
             );
             blocked_reasons.push(reason.clone());
@@ -325,7 +325,7 @@ fn evaluate_stages_1_to_3(
                 stage: "proactive_dlp".to_string(),
                 status: "redacted".to_string(),
                 detail: format!(
-                    "Redacted {} sensitive match(es) under policy '{}'",
+                    "{} blacked out under policy '{}'",
                     rep.total_matches, effective_dlp.name
                 ),
             });
@@ -336,7 +336,7 @@ fn evaluate_stages_1_to_3(
             // that cannot be redacted inline (e.g. PDF/binary) or when redaction returned None.
             let fail_action = fail_closed_action(profile);
             let reason = format!(
-                "Proactive DLP Redact mode could not redact {} sensitive match(es) in format '{}' under policy '{}' (fail-closed)",
+                "Sensitive data ({} found) that cannot be blacked out in this kind of file ({}), as policy '{}' asks",
                 rep.total_matches, ident.file_type, effective_dlp.name
             );
             blocked_reasons.push(reason.clone());
@@ -355,16 +355,13 @@ fn evaluate_stages_1_to_3(
             stages.push(GatekeeperStageOutcome {
                 stage: "proactive_dlp".to_string(),
                 status: "warn".to_string(),
-                detail: format!(
-                    "Detected {} sensitive match(es) (detect-only)",
-                    rep.total_matches
-                ),
+                detail: format!("{} found, which is only reported", rep.total_matches),
             });
         } else {
             stages.push(GatekeeperStageOutcome {
                 stage: "proactive_dlp".to_string(),
                 status: "pass".to_string(),
-                detail: "No DLP violations detected".to_string(),
+                detail: "Nothing found".to_string(),
             });
         }
         dlp_report = Some(rep);
@@ -429,11 +426,7 @@ fn finalize_stages_4_and_5(
 
             match rep.outcome {
                 CdrOutcome::Disallowed => {
-                    let reason = format!(
-                        "Deep CDR disallowed file ({} issue(s), result code {})",
-                        rep.issue_items.len(),
-                        rep.result_code
-                    );
+                    let reason = format!("The file was not cleaned: {}", problems(&rep));
                     state.blocked_reasons.push(reason.clone());
                     state.final_action =
                         escalate_action(state.final_action, GatekeeperAction::Block);
@@ -449,8 +442,8 @@ fn finalize_stages_4_and_5(
                     // unsupported. Clear working_bytes so raw unsanitized bytes are never released.
                     let fail_action = fail_closed_action(profile);
                     let reason = format!(
-                        "Deep CDR does not support format '{}' ({}, result code {}) — fail-closed",
-                        state.ident.file_type, rep.mime, rep.result_code
+                        "Gantry cannot clean this kind of file ({})",
+                        state.ident.file_type
                     );
                     state.blocked_reasons.push(reason.clone());
                     state.final_action = escalate_action(state.final_action, fail_action);
@@ -479,16 +472,15 @@ fn finalize_stages_4_and_5(
                         state.stages.push(GatekeeperStageOutcome {
                             stage: "deep_cdr".to_string(),
                             status: "sanitized".to_string(),
-                            detail: format!(
-                                "Engine '{}' sanitised {} item(s)",
-                                rep.engine,
-                                rep.sanitisation_items.len()
-                            ),
+                            detail: match rep.sanitisation_items.len() + rep.remedy_items.len() {
+                                1 => "One thing taken out or changed".to_string(),
+                                all => format!("{all} things taken out or changed"),
+                            },
                         });
                     } else {
                         let fail_action = fail_closed_action(profile);
                         let reason = format!(
-                            "Deep CDR engine '{}' reported Sanitised without clean output bytes (fail-closed)",
+                            "The file was not cleaned: '{}' returned no file",
                             rep.engine
                         );
                         state.blocked_reasons.push(reason.clone());
@@ -521,7 +513,7 @@ fn finalize_stages_4_and_5(
                     state.stages.push(GatekeeperStageOutcome {
                         stage: "deep_cdr".to_string(),
                         status: "pass".to_string(),
-                        detail: format!("Engine '{}' reported {:?}", rep.engine, rep.outcome),
+                        detail: "Nothing had to be taken out".to_string(),
                     });
                 }
             }
@@ -530,7 +522,7 @@ fn finalize_stages_4_and_5(
         Some(Err(err)) => {
             // Fail closed if the sandboxed CDR runner crashes, times out, or fails.
             let fail_action = fail_closed_action(profile);
-            let reason = format!("Deep CDR execution failed (fail-closed): {err}");
+            let reason = format!("The file could not be cleaned: {err}");
             state.blocked_reasons.push(reason.clone());
             state.final_action = escalate_action(state.final_action, fail_action);
             state.working_bytes = None;
@@ -544,7 +536,7 @@ fn finalize_stages_4_and_5(
             state.stages.push(GatekeeperStageOutcome {
                 stage: "deep_cdr".to_string(),
                 status: "skipped".to_string(),
-                detail: "Disabled by profile".to_string(),
+                detail: "Not part of this profile".to_string(),
             });
         }
     }
@@ -574,9 +566,7 @@ fn finalize_stages_4_and_5(
         if !blocking_cves.is_empty() {
             let fail_action = fail_closed_action(profile);
             let reason = format!(
-                "SBOM vulnerability gate ({}) blocked {} CVE(s): {}",
-                profile.cve_gate.as_str(),
-                blocking_cves.len(),
+                "Known vulnerabilities that the profile does not allow: {}",
                 blocking_cves.join(", ")
             );
             state.blocked_reasons.push(reason.clone());
@@ -596,8 +586,7 @@ fn finalize_stages_4_and_5(
             // encrypted, exceeds SBOM limits, or encounters a parse error while CVE blocking is active.
             let fail_action = fail_closed_action(profile);
             let reason = format!(
-                "SBOM vulnerability gate ({}) could not inspect archive completely (fail-closed): {archive_err}",
-                profile.cve_gate.as_str()
+                "The packages in the file could not all be checked for vulnerabilities: {archive_err}"
             );
             state.blocked_reasons.push(reason.clone());
             state.final_action = escalate_action(state.final_action, fail_action);
@@ -615,23 +604,14 @@ fn finalize_stages_4_and_5(
             state.stages.push(GatekeeperStageOutcome {
                 stage: "vuln_sbom".to_string(),
                 status: "pass".to_string(),
-                detail: format!(
-                    "Catalogued {} SBOM component(s), {} CVE(s) below '{}' gate",
-                    sbom_rep.components.len(),
-                    cve_count,
-                    profile.cve_gate.as_str()
-                ),
+                detail: packages_and_vulnerabilities(sbom_rep.components.len(), cve_count),
             });
         }
     } else {
         state.stages.push(GatekeeperStageOutcome {
             stage: "vuln_sbom".to_string(),
             status: "pass".to_string(),
-            detail: format!(
-                "Catalogued {} SBOM component(s), {} CVE(s) (gate off)",
-                sbom_rep.components.len(),
-                cve_count
-            ),
+            detail: packages_and_vulnerabilities(sbom_rep.components.len(), cve_count),
         });
     }
 
@@ -1056,6 +1036,31 @@ fn inspect_tar_integrity(bytes: &[u8]) -> Option<String> {
         return Some("TAR archive has trailing truncated block".to_string());
     }
     None
+}
+
+/// Why a file was not cleaned. More than the first few problems help nobody.
+fn problems(report: &CdrAnalysisReport) -> String {
+    const SHOWN: usize = 3;
+    let mut all: Vec<&str> = Vec::new();
+    for item in &report.issue_items {
+        if !all.contains(&item.description.as_str()) {
+            all.push(&item.description);
+        }
+    }
+    match all.len() {
+        0 => "its policy does not allow what is in it".to_string(),
+        count if count > SHOWN => {
+            format!("{}; and {} more", all[..SHOWN].join("; "), count - SHOWN)
+        }
+        _ => all.join("; "),
+    }
+}
+
+fn packages_and_vulnerabilities(packages: usize, vulnerabilities: usize) -> String {
+    match packages {
+        0 => "It lists no software packages".to_string(),
+        _ => format!("{packages} software packages, {vulnerabilities} known vulnerabilities"),
+    }
 }
 
 fn escalate_action(current: GatekeeperAction, next: GatekeeperAction) -> GatekeeperAction {

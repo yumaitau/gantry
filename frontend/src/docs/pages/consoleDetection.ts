@@ -436,7 +436,7 @@ export const PAGES: DocPage[] = [
                 '**Most files in an archive**',
                 '`archive.max_files`',
                 'An archive with more is not cleaned (1 to 5,000)',
-                '64',
+                '1,000',
               ],
             },
             {

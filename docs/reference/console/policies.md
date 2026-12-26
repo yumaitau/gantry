@@ -126,7 +126,7 @@ The values are the same in all three policies, unless the table says otherwise.
 | --- | --- | --- | --- |
 | **Clean files in archives** | `archive.recursive` | Every file in an archive is cleaned with this policy, and a new ZIP is made of them | On |
 | **Archives in archives** | `archive.max_depth` | How deep Gantry looks (1 to 16) | 3 |
-| **Most files in an archive** | `archive.max_files` | An archive with more is not cleaned (1 to 5,000) | 64 |
+| **Most files in an archive** | `archive.max_files` | An archive with more is not cleaned (1 to 5,000) | 1,000 |
 | **Largest size when unpacked (MB)** | `archive.max_uncompressed_bytes` | All files of an archive together (1 to 4,096) | 500 |
 | **Most archives inside** | `archive.max_nested_archives` | Counted at every depth (1 to 1,000) | 50 |
 | **Programs** | `archive.executables` | Programs, scripts, and installers in an archive | s / d / s |

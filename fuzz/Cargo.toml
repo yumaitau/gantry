@@ -177,3 +177,10 @@ path = "fuzz_targets/old_office.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "scans"
+path = "fuzz_targets/scans.rs"
+test = false
+doc = false
+bench = false

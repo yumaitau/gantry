@@ -5,6 +5,7 @@
 //! models. They are for English letters, and make mistakes: a clean result means that nothing was seen, not that nothing is
 //! there. What could not be read at all is reported in [`PictureText::unread`].
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Cursor;
@@ -22,6 +23,7 @@ use regex::Regex;
 use sha2::{Digest, Sha256};
 
 use crate::cdr::{detect_picture_format, PictureFormat};
+use crate::pdf_scans::{self, Scan};
 use crate::pdf_strips::strips;
 use crate::qr_codes::{self, QrCodes};
 
@@ -781,23 +783,30 @@ pub(crate) fn joined_strips(doc: &Document, strips: &[ObjectId]) -> Option<GrayI
     GrayImage::from_raw(width, height, rows)
 }
 
-/// Decode a picture in a PDF. Also returns why, if part of it is missing. Returns `None` if it is too
-/// small to hold any writing, unless it is a strip of something larger.
-pub(crate) fn pdf_picture(
-    doc: &Document,
-    stream: &lopdf::Stream,
-    is_strip: bool,
-) -> Result<Option<(GrayImage, Option<String>)>, String> {
-    let dict = &stream.dict;
+/// A picture of a PDF without the filters that only pack it.
+pub(crate) struct PackedPicture<'a> {
+    pub(crate) height: u32,
+    /// The format of the picture, unless it is stored as plain pixels.
+    pub(crate) codec: Option<Vec<u8>>,
+    pub(crate) params: Option<Object>,
+    pub(crate) data: Cow<'a, [u8]>,
+}
+
+fn size_of(doc: &Document, dict: &Dictionary) -> Result<(u32, u32), String> {
     let side = |name, short| {
         setting(doc, dict, name, short)
             .and_then(|n| u32::try_from(n.as_i64().ok()?).ok())
             .ok_or("a picture in the PDF does not give its size")
     };
-    let (width, height) = (side(b"Width", b"W")?, side(b"Height", b"H")?);
-    if !is_strip && (width.max(height) < MIN_WIDTH || width.min(height) < MIN_HEIGHT) {
-        return Ok(None);
-    }
+    Ok((side(b"Width", b"W")?, side(b"Height", b"H")?))
+}
+
+pub(crate) fn packed_picture<'a>(
+    doc: &Document,
+    stream: &'a lopdf::Stream,
+) -> Result<PackedPicture<'a>, String> {
+    let dict = &stream.dict;
+    let (width, height) = size_of(doc, dict)?;
     let pixels = u64::from(width) * u64::from(height);
     if pixels > MAX_PIXELS {
         return Err("a picture in the PDF is too large to read".to_string());
@@ -829,79 +838,60 @@ pub(crate) fn pdf_picture(
     let codec_params = codec.as_ref().and_then(|_| params.pop());
 
     let data = if filters.is_empty() {
-        std::borrow::Cow::Borrowed(stream.content.as_slice())
+        Cow::Borrowed(stream.content.as_slice())
     } else {
         // Room for four colours of two bytes each. Anything longer is not this picture.
         let longest = usize::try_from(pixels.saturating_mul(8).max(1 << 20)).unwrap_or(usize::MAX);
         let mut packed = Dictionary::new();
         packed.set("Filter", Object::Array(filters));
         packed.set("DecodeParms", Object::Array(params));
-        std::borrow::Cow::Owned(
+        Cow::Owned(
             lopdf::Stream::new(packed, stream.content.clone())
                 .decompressed_content_with_limit(longest)
                 .map_err(|e| format!("a picture in the PDF could not be unpacked: {e}"))?,
         )
     };
 
-    Ok(Some(match codec.as_deref() {
-        Some(b"DCTDecode" | b"DCT") => (decode(&data, PictureFormat::Jpeg)?, None),
-        Some(b"CCITTFaxDecode" | b"CCF") => {
-            let number = |key: &[u8]| {
-                let params = codec_params.as_ref()?.as_dict().ok()?;
-                params.get_deref(key, doc).ok()?.as_i64().ok()
-            };
-            let k = number(b"K").unwrap_or(0);
-            fax_picture(&data, k, number(b"Columns").unwrap_or(1728), height)?
-        }
-        Some(_) => {
-            return Err(
-                "a scan in the PDF uses a format that Gantry does not open (JBIG2 or JPEG 2000)"
-                    .to_string(),
-            )
-        }
-        None => (raw_pdf_picture(doc, dict, &data, width, height)?, None),
-    }))
+    Ok(PackedPicture {
+        height,
+        codec,
+        params: codec_params,
+        data,
+    })
 }
 
-/// Also returns why, if the end of the page is missing.
-fn fax_picture(
-    data: &[u8],
-    k: i64,
-    columns: i64,
-    height: u32,
-) -> Result<(GrayImage, Option<String>), String> {
-    let width = u16::try_from(columns)
-        .ok()
-        .filter(|width| *width > 0)
-        .ok_or("a fax page in the PDF has an unusual width")?;
-    let mut pixels: Vec<u8> = Vec::new();
-    let max_pixels = usize::from(width) * height as usize;
-    let mut add_line = |line: &[u16]| {
-        if pixels.len() < max_pixels {
-            pixels.extend(fax::decoder::pels(line, width).map(|color| match color {
-                fax::Color::Black => 0u8,
-                fax::Color::White => 255,
-            }));
+/// Decode a picture in a PDF. Also returns why, if part of it is missing. Returns `None` if it is too
+/// small to hold any writing, unless it is a strip of something larger.
+pub(crate) fn pdf_picture(
+    doc: &Document,
+    stream: &lopdf::Stream,
+    is_strip: bool,
+) -> Result<Option<(GrayImage, Option<String>)>, String> {
+    let (width, height) = size_of(doc, &stream.dict)?;
+    if !is_strip && (width.max(height) < MIN_WIDTH || width.min(height) < MIN_HEIGHT) {
+        return Ok(None);
+    }
+    let picture = packed_picture(doc, stream)?;
+    Ok(Some(match picture.codec.as_deref() {
+        None => {
+            let picture = raw_pdf_picture(doc, &stream.dict, &picture.data, width, height)?;
+            (picture, None)
         }
-    };
-    let ended_properly = if k < 0 {
-        let lines = u16::try_from(height).ok();
-        fax::decoder::decode_g4(data.iter().copied(), width, lines, &mut add_line)
-    } else {
-        fax::decoder::decode_g3(data.iter().copied(), &mut add_line)
-    }
-    .is_some();
-    let lines = pixels.len() / usize::from(width);
-    if lines == 0 {
-        return Err("a fax page in the PDF could not be read".to_string());
-    }
-    pixels.truncate(lines * usize::from(width));
-    let picture = GrayImage::from_raw(u32::from(width), lines as u32, pixels)
-        .ok_or("a fax page in the PDF could not be read")?;
-    // Senders may stop early when the rest of a page is blank, but they say so.
-    let is_cut_short = !ended_properly && lines < height as usize;
-    let unread = is_cut_short.then(|| "a fax page in the PDF is cut short".to_string());
-    Ok((picture, unread))
+        Some(b"DCTDecode" | b"DCT") => (decode(&picture.data, PictureFormat::Jpeg)?, None),
+        Some(_) => match pdf_scans::open(doc, &stream.dict, &picture, DEADLINE.get()) {
+            Some(Ok(Scan::Page(page))) => {
+                let cut = page.is_cut_short;
+                let unread = cut.then(|| "a scanned page in the PDF is cut short".to_string());
+                (page.to_grey(), unread)
+            }
+            Some(Ok(Scan::Colour(picture, cut))) => {
+                let unread = cut.then(|| "a scan in the PDF is damaged".to_string());
+                (to_grey(picture), unread)
+            }
+            Some(Err(reason)) => return Err(reason),
+            None => return Err("a picture in the PDF has an unknown format".to_string()),
+        },
+    }))
 }
 
 /// Pictures that are stored as plain pixels, in the colour spaces that scanners and Office use.
@@ -988,7 +978,7 @@ fn raw_pdf_picture(
     }))
 }
 
-fn channels_of(doc: &Document, space: &Object, depth: usize) -> Option<usize> {
+pub(crate) fn channels_of(doc: &Document, space: &Object, depth: usize) -> Option<usize> {
     let space = match space {
         Object::Reference(id) => doc.get_object(*id).ok()?,
         other => other,
@@ -1017,7 +1007,7 @@ fn channels_of(doc: &Document, space: &Object, depth: usize) -> Option<usize> {
 }
 
 /// The brightness of each colour in a palette, if `space` is one.
-fn indexed_shades(doc: &Document, space: &Object) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn indexed_shades(doc: &Document, space: &Object) -> Result<Option<Vec<u8>>, String> {
     /// 256 colours of up to 32 parts each.
     const MAX_PALETTE_BYTES: usize = 256 * 32;
     let resolved = |value: Option<&Object>| match value {

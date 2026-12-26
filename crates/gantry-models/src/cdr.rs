@@ -908,7 +908,7 @@ fn default_max_depth() -> u32 {
 }
 
 fn default_max_files() -> usize {
-    64
+    1000
 }
 
 fn default_max_uncompressed_bytes() -> u64 {
@@ -1148,7 +1148,7 @@ impl CdrPolicy {
             archive: ArchivePolicyRules {
                 recursive_cdr: true,
                 max_depth: 3,
-                max_files: 64,
+                max_files: default_max_files(),
                 on_disallowed_member: PolicyAction::Disallow,
                 strip_executables: PolicyAction::Disallow,
                 unsafe_entry_paths: PolicyAction::Disallow,
@@ -1226,7 +1226,7 @@ impl CdrPolicy {
             archive: ArchivePolicyRules {
                 recursive_cdr: true,
                 max_depth: 3,
-                max_files: 64,
+                max_files: default_max_files(),
                 on_disallowed_member: PolicyAction::Sanitise,
                 strip_executables: PolicyAction::Sanitise,
                 unsafe_entry_paths: PolicyAction::Sanitise,

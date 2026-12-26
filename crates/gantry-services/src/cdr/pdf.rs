@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use flate2::read::{DeflateDecoder, ZlibDecoder};
 use gantry_models::{CdrAnalysisReport, CdrOutcome, CdrPolicy, PolicyAction, ProcessingResultCode};
 use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream};
 
+use crate::pdf_scans;
 use crate::pdf_text::pdf_shown_text;
 use crate::picture_text::{pdf_picture, read_pdf_pictures};
 use crate::qr_codes;
@@ -1270,6 +1271,27 @@ fn protect_pdf_lopdf(
         ));
     }
 
+    // The formats of scanners are opened here, and not by whoever gets the file.
+    let mut unopened = BTreeMap::new();
+    if policy.pdf.embedded_images == PolicyAction::Allow {
+        let until = started + Duration::from_secs(policy.sys.timeout_secs);
+        for (id, result) in pdf_scans::rewrite(doc, until) {
+            match result {
+                Ok(done) => collector.record_remedy(
+                    1009,
+                    "PDF-IMAGE",
+                    "pdf.embedded_images",
+                    format!("pdf/obj/{}_{}", id.0, id.1),
+                    done,
+                    "medium",
+                ),
+                Err(reason) => {
+                    unopened.insert(id, reason);
+                }
+            }
+        }
+    }
+
     // Evaluate and sanitize/re-encode embedded image XObjects (`1009`, fixes X-59969f0193)
     let mut strip_images = false;
     for &img_id in &image_obj_ids {
@@ -1337,17 +1359,23 @@ fn protect_pdf_lopdf(
                 _ => continue,
             };
 
-            // Reject high-risk / undecodable PDF image filters (JBIG2Decode, JPXDecode, Crypt)
-            if filters
-                .iter()
-                .any(|f| matches!(f.as_slice(), b"JBIG2Decode" | b"JPXDecode" | b"Crypt"))
-            {
+            // What could not be opened here is not for others to open.
+            let is_other =
+                |f: &Vec<u8>| matches!(f.as_slice(), b"JBIG2Decode" | b"JPXDecode" | b"Crypt");
+            let reason = match unopened.remove(&img_id) {
+                Some(reason) => Some(reason),
+                None => filters
+                    .iter()
+                    .any(is_other)
+                    .then(|| "its format is unknown".to_string()),
+            };
+            if let Some(reason) = reason {
                 collector.record_issue(
                     1009,
                     "PDF-IMAGE",
                     "pdf.embedded_images",
                     img_loc,
-                    "Blocked high-risk embedded PDF image XObject filter (JBIG2Decode/JPXDecode/Crypt)",
+                    format!("Blocked a picture that could not be opened: {reason}"),
                     "high",
                     ProcessingResultCode::BlockedByCdr,
                 );

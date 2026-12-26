@@ -29,6 +29,7 @@ pub mod outbound_proxy;
 mod outlook;
 mod page_text;
 pub mod pdf_extras;
+mod pdf_scans;
 mod pdf_seen;
 mod pdf_squares;
 mod pdf_strings;

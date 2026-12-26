@@ -99,6 +99,10 @@ fax = "0.2.7"
 # Reads QR codes. No decoder in C, and no `unsafe`.
 # A copy with a limit on the work for one picture, see its README.
 rqrr = { path = "vendor/rqrr" }
+# Without their faster parts, which are not all safe Rust.
+hayro-ccitt = "0.6"
+hayro-jbig2 = { version = "0.5", default-features = false, features = ["std"] }
+hayro-jpeg2000 = { version = "0.6", default-features = false, features = ["std"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp", "webp", "tiff", "ico", "pnm", "tga", "qoi"] }
 
 # Static embedding & HTTP

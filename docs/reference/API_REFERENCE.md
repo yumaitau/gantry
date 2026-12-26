@@ -4766,7 +4766,7 @@ There are 43 switches. Preset values:
 | `media.other_tracks` | sanitise | sanitise | sanitise |
 | `archive.recursive_cdr` (bool) | true | true | true |
 | `archive.max_depth` (u32) | 3 | 3 | 3 |
-| `archive.max_files` (usize) | 64 | 64 | 64 |
+| `archive.max_files` (usize) | 1000 | 1000 | 1000 |
 | `archive.on_disallowed_member` | sanitise | disallow | sanitise |
 | `archive.strip_executables` | sanitise | disallow | sanitise |
 | `archive.unsafe_entry_paths` | sanitise | disallow | sanitise |

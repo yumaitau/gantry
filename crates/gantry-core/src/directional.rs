@@ -783,14 +783,14 @@ pub fn evaluate_directional_transfer(
 
     if gate.blocked_by_cdr {
         reasons.push(format!(
-            "Policy '{}' requires CDR sanitization or clean verification before release",
+            "Policy '{}' releases only files that were cleaned",
             policy.name
         ));
     }
 
     if gate.blocked_by_dlp {
         reasons.push(format!(
-            "Policy '{}' requires DLP-clean content before release",
+            "Policy '{}' releases only files that were checked in full and have no sensitive data",
             policy.name
         ));
     }
