@@ -786,6 +786,12 @@ The catalogue gives each finding a permanent numeric ID. The "Scores as" column 
 | 7301 | `MAP-MALFORMED` | map.structure | high | A shapefile whose counts do not fit its contents | CDR-1 |
 | 7302 | `MAP-HIDDEN` | map.structure | medium | Data in a shapefile that belongs to no shape and no row | None |
 | 7303 | `MAP-DELETED` | map.hidden_data | medium | Contents of deleted rows in the table of a map | None |
+| 7401 | `CAD-MALFORMED` | cad.structure | high | Drawing or CAD model that cannot be read from start to end | CDR-1 (fallback) |
+| 7402 | `CAD-HIDDEN` | cad.hidden_data | low | Remarks and other data in a drawing or CAD model that programs do not show | None |
+| 7403 | `CAD-METADATA` | cad.metadata | low | Who made a drawing or CAD model, where, and with which program | None |
+| 7404 | `CAD-LINKS` | cad.external_links | medium | Folders and servers in the names of other files, and addresses that start a program | None |
+| 7405 | `CAD-EMBEDDED` | cad.embedded_files | high | Files and data of other programs in a drawing or CAD model | CDR-1 (fallback) |
+| 7406 | `CAD-MACROS` | cad.macros | critical | Macros in a drawing | CDR-1 (fallback) |
 | 9001 | `SYS-TOOLARGE` | sys.limits | high | Input file exceeds maximum permitted byte size | CDR-1 (fallback) |
 | 9002 | `SYS-ZEROBYTES` | sys.limits | medium | Input file is zero bytes | CDR-1 (fallback) |
 | 9003 | `SYS-STREAMBOMB` | sys.limits | high | Decompression stream bomb or expansion ratio limit exceeded | CDR-1 (fallback) |

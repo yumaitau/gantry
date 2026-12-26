@@ -4941,6 +4941,12 @@ Reserved ranges: 1001–1029 PDF; 2001–2029 OOXML; 3001–3019 HTML/SVG; 4001�
 | 7301 | MAP-MALFORMED | map.structure | high |
 | 7302 | MAP-HIDDEN | map.structure | medium |
 | 7303 | MAP-DELETED | map.hidden_data | medium |
+| 7401 | CAD-MALFORMED | cad.structure | high |
+| 7402 | CAD-HIDDEN | cad.hidden_data | low |
+| 7403 | CAD-METADATA | cad.metadata | low |
+| 7404 | CAD-LINKS | cad.external_links | medium |
+| 7405 | CAD-EMBEDDED | cad.embedded_files | high |
+| 7406 | CAD-MACROS | cad.macros | critical |
 | 9001 | SYS-TOOLARGE | sys.limits | high |
 | 9002 | SYS-ZEROBYTES | sys.limits | medium |
 | 9003 | SYS-STREAMBOMB | sys.limits | high |

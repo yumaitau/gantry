@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Building models (IFC), STEP files, and DXF drawings are cleaned.** Engineers and builders send these, and every one was held. Gantry now writes each object again with the same numbers. Macros, files of other programs, remarks, and names of authors go, and so do the folders and servers in the names of other files, which would send a reader's Windows account to them. See [Drawings and CAD models](docs/DRAWINGS_AND_MODELS.md).
 - **Visitors can check their own USB drives, without an account.** An administrator makes a computer at a gate or a reception a **station**. It leads visitors through the check in plain words, puts the cleaned files on a clean drive of yours, and gives them a receipt with a number. The computer can do nothing else in Gantry, and forgets each visitor. See [A station for visitors](docs/DRIVES.md#a-station-for-visitors).
 - **Imports from drives can be found** by a name, a place, or the number on a receipt.
 - **Mails with a `winmail.dat` get through, and everybody can open them.** Outlook packs the text and the attachments of some mails in one such file, and Gantry held every mail that had one. It now writes an ordinary mail in its place, with each attachment checked and cleaned.
@@ -79,6 +80,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Submissions from the console raise an alert only if something is found.** Every file raised one before, unless the submitter turned that off. **Raise an alert even if nothing is found** does it for one submission. The API is unchanged.
 
 ### Security
+- **Markings and card numbers in drawings and CAD models are found** also where the file breaks a line within a word, writes letters as numbers, or puts codes for fonts between them.
 - **Markings in binary files are found if zeros keep them apart from other words.** The check removed the zeros, and `Jo\0SECRET` became one word. Notes in pictures and tables of maps are such places.
 - **Comments that old programs read as a part of a web page are cleaned like the page.** A script or a picture from the internet within `<!--[if IE]>` or `<!--[if mso]>` was not seen. Outlook and the Internet Explorer mode of Edge read those.
 - **A cleaned file no longer tells its sender that somebody opened it.** Web pages, SVG drawings, HTML emails, Markdown, and EPUB books kept pictures and sound that load from the internet, among them tracking pixels, and the report called them clean. KML and KMZ maps could load other maps every few seconds, with the place somebody looks at, and run scripts in their texts. All of that is now taken out, as it was from Office and OpenDocument files already. In Markdown, a picture becomes a link. The report says where it would have come from (`REMOTE-CONTENT`). The new setting **Content from the internet** of a CDR policy keeps it, as `permissive` does. Web pages that a browser loads through the ICAP gateway are not affected. Newsletters lose their pictures.

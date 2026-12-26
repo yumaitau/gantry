@@ -131,6 +131,11 @@ fn allowed_type_prefixes_for_ext(ext: &str) -> Option<&'static [&'static str]> {
         "shp" | "shx" => Some(&["map/shapefile"]),
         "dbf" => Some(&["db/dbase"]),
 
+        // Drawings and models of engineers
+        "dxf" => Some(&["cad/dxf"]),
+        "ifc" => Some(&["cad/ifc"]),
+        "stp" | "step" => Some(&["cad/step"]),
+
         // Archives
         "zip" => Some(&["archive/zip"]),
         "gz" | "tgz" => Some(&["archive/gzip"]),

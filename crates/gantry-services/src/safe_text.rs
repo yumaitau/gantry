@@ -175,6 +175,8 @@ impl SafeText {
             || is_page(&text)
         {
             self.read_page(&text);
+        } else if let Some(texts) = crate::cdr::cad_text(&text) {
+            self.part("", &texts);
         } else {
             self.part("", &text);
         }

@@ -256,6 +256,9 @@ fn english_lookalike(c: char) -> Option<char> {
 /// The text a reader sees in a web page, HTML email, RTF document, or JSON file, or `None` if
 /// `source` is plain text already. Some of `source` is left out, so search that as well.
 pub fn displayed_text(source: &str) -> Option<String> {
+    if let Some(texts) = crate::cdr::cad_text(source) {
+        return Some(texts);
+    }
     if source.trim_start().starts_with("{\\rtf") {
         let mut all = rtf_text(source, false);
         let shown = rtf_text(source, true);

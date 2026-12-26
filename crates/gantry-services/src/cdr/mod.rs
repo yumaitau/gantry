@@ -1,5 +1,6 @@
 mod archive;
 mod archive_ext;
+mod cad;
 mod calendar_text;
 mod csv_rtf;
 mod email;
@@ -10,6 +11,7 @@ mod image;
 mod kml;
 mod markdown;
 mod media;
+pub(crate) use cad::cad_text;
 pub use media::recording_notes;
 pub use shapefile::table_text;
 mod model;
@@ -760,6 +762,9 @@ const ROUTINE_REMOVALS: &[&str] = &[
     "IMG-EXIF",
     "IMG-METADATA",
     "IMG-REENCODE",
+    "CAD-HIDDEN",
+    "CAD-LINKS",
+    "CAD-METADATA",
     "MAP-DELETED",
     "MAP-HIDDEN",
     "ODF-META",
@@ -1638,6 +1643,31 @@ fn clean_with_matching_engine(
             );
         }
         return shapefile::protect(
+            bytes,
+            kind,
+            file_type,
+            filename,
+            &safe_name,
+            &original_sha256,
+            policy,
+            started,
+        );
+    }
+
+    if let Some(kind) = cad::kind_of(bytes) {
+        if is_active_non_zip_ext(&lower_name) {
+            return reject_polyglot(
+                bytes,
+                file_type,
+                filename,
+                &safe_name,
+                &original_sha256,
+                policy,
+                started,
+                "Rejected mismatched file name: the content is a drawing or a CAD model",
+            );
+        }
+        return cad::protect(
             bytes,
             kind,
             file_type,

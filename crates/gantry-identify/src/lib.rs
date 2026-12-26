@@ -1,3 +1,4 @@
+mod cad;
 pub mod digests;
 pub mod magic;
 mod models;
@@ -11,6 +12,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use cad::{is_dxf, is_step};
 pub use digests::{
     compute_digests, compute_entropy, compute_entropy_profile, dotdump_preview, FileDigests,
 };

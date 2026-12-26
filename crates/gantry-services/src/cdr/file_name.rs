@@ -379,6 +379,8 @@ pub fn engine_suits_name(engine: &str, mime: &str, filename: &str) -> bool {
             "xliff", "xlf", "xmp",
         ],
         "json-cdr" => JSON,
+        "cad-cdr" if mime == "image/vnd.dxf" => &["dxf"],
+        "cad-cdr" => &["ifc", "step", "stp", "p21", "spf"],
         // An empty attachment or archive member holds nothing to run.
         "empty-file" => return true,
         _ => return every_reading(filename, |ext| !RUNS_OR_OPENS_PAGE.contains(&ext)),

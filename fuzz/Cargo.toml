@@ -198,3 +198,10 @@ path = "fuzz_targets/maps.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "winmail"
+path = "fuzz_targets/winmail.rs"
+test = false
+doc = false
+bench = false

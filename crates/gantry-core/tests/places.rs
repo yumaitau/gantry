@@ -660,12 +660,72 @@ fn maps(word: &str) -> Vec<(String, Vec<u8>)> {
         out.push(0);
         out
     };
+    let (start, end) = word.split_at(word.len() / 2);
+    let codes: String = word.chars().map(|c| format!("{:04X}", c as u32)).collect();
+    let model = |text: &str| {
+        format!(
+            "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\n\
+             FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCLABEL('{text}');\nENDSEC;\nEND-ISO-10303-21;\n"
+        )
+        .into_bytes()
+    };
+    let drawing = |values: &[(&str, &str, &str)]| {
+        let mut out = "0\nSECTION\n2\nENTITIES\n".to_string();
+        for (kind, code, value) in values {
+            if !kind.is_empty() {
+                out.push_str(&format!("0\n{kind}\n"));
+            }
+            out.push_str(&format!("{code}\n{value}\n"));
+        }
+        out.push_str("0\nENDSEC\n0\nEOF\n");
+        out.into_bytes()
+    };
     vec![
         ("a.dbf: a cell".to_string(), table(' ')),
         ("a.dbf: a deleted row".to_string(), table('*')),
         (
             "a.zip: a cell".to_string(),
             zip("", &[("a.dbf", &table(' '))]),
+        ),
+        ("a.ifc: a text".to_string(), model(word)),
+        (
+            "a.ifc: a text over two lines".to_string(),
+            model(&format!("{start}\n{end}")),
+        ),
+        (
+            "a.stp: letters as numbers".to_string(),
+            model(&format!("\\X2\\{codes}\\X0\\")),
+        ),
+        (
+            "a.ifc: a remark".to_string(),
+            model(&format!("a'); /* {word} */ #2=IFCLABEL('b")),
+        ),
+        ("a.dxf: a text".to_string(), drawing(&[("TEXT", "1", word)])),
+        (
+            "a.dxf: a text with codes".to_string(),
+            drawing(&[("TEXT", "1", &format!("%%u{start}%%u{end}"))]),
+        ),
+        (
+            "a.dxf: a text in two fonts".to_string(),
+            drawing(&[("MTEXT", "1", &format!("{{\\fArial|b1;{start}}}\\C1;{end}"))]),
+        ),
+        (
+            "a.dxf: a long text in pieces".to_string(),
+            drawing(&[("MTEXT", "3", start), ("", "1", end)]),
+        ),
+        (
+            "a.dxf: a layer".to_string(),
+            drawing(&[("LINE", "8", word)]),
+        ),
+        (
+            "a.zip: a text with codes in a drawing".to_string(),
+            zip(
+                "",
+                &[(
+                    "a.dxf",
+                    &drawing(&[("TEXT", "1", &format!("{start}%%o{end}"))]),
+                )],
+            ),
         ),
         (
             "a.kml: a name".to_string(),

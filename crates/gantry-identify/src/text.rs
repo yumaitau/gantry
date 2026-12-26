@@ -402,6 +402,9 @@ fn detect_nul_tolerant_markup(data: &[u8]) -> Option<TypeMatch> {
 
 /// Identify textual & script formats (JSON, SVG, HTML, XML, YARA, PowerShell, Python, Shell, Batch, VBS, JS, C, Email, Plain).
 pub fn identify_text(data: &[u8], filename: Option<&str>) -> TypeMatch {
+    if let Some(found) = crate::cad::identify_cad(data) {
+        return found;
+    }
     let utf16_endian = detect_utf16_endian(data);
     if utf16_endian.is_none() && !is_likely_text(data) {
         if let Some(markup) = detect_nul_tolerant_markup(data) {

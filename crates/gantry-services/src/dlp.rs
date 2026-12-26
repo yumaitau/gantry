@@ -1988,6 +1988,7 @@ fn is_text_format(bytes: &[u8], file_type: &str, filename: &str) -> bool {
     let ft = file_type.to_ascii_lowercase();
     if ft.starts_with("text/")
         || ft.starts_with("code/")
+        || ft.starts_with("cad/")
         || ft == "document/xml"
         || ft == "document/html"
         || ft == "image/svg"
