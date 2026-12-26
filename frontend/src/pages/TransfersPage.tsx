@@ -19,17 +19,20 @@ import {
 } from 'lucide-react';
 import { Tabs } from '../components/Tabs';
 import { apiRequest } from '../api/client';
+import type { LogChecks as LogChecksOverview } from '../api/types';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { classificationChoices } from '../lib/classification';
 import { bytesToSize, formatRelativeTime, formatTimestamp, inWords, truncateHash } from '../lib/format';
 import { holdReasons, STAGE_NAMES } from '../lib/holdReasons';
+import { hasRole } from '../lib/roles';
 import { sendFile } from '../lib/sendFile';
 import { RunningChecks } from '../components/RunningChecks';
 import { CheckField, Field } from '../components/Field';
 import { ReviewContent } from '../components/ReviewContent';
 import type { SeenContent } from '../components/ReviewContent';
 import { SecretInput } from '../components/SecretInput';
+import { LogChecks } from '../components/LogChecks';
 import { TransferPolicyDialog } from '../components/TransferPolicyDialog';
 import { useConfirm } from '../hooks/useConfirm';
 import { useUrlValue } from '../hooks/useUrlValue';
@@ -2586,6 +2589,7 @@ async function loadLinkedTransfer(id: string): Promise<unknown[]> {
 export function TransfersPage() {
   const { user } = useAuth();
   const isAdmin = Boolean(user?.is_admin);
+  const isAuditor = isAdmin || hasRole(user?.roles, 'auditor');
 
   const { options: classificationOptions, unrestricted: defaultClassification } = useMemo(
     () => classificationChoices(user?.classification_definition),
@@ -2597,6 +2601,9 @@ export function TransfersPage() {
   // Another page can link to a transfer, which may be too old for the list.
   const linkedId = searchParams.get('id');
   const [selectedQuarantineId, setSelectedQuarantineId] = useState<string | null>(linkedId);
+  useEffect(() => {
+    if (linkedId) setSelectedQuarantineId(linkedId);
+  }, [linkedId]);
 
   const [quarantineItems, setQuarantineItems] = useState<TransferQuarantineItem[]>([]);
   const [loadingQuarantine, setLoadingQuarantine] = useState(false);
@@ -2730,6 +2737,19 @@ export function TransfersPage() {
     void loadGatekeeperProfiles();
   }, [loadQuarantine, loadPolicies, loadShares, loadGatekeeperProfiles]);
 
+  const [checkState, setCheckState] = useState('');
+  const loadCheckDue = useCallback(() => {
+    if (!isAuditor) return;
+    apiRequest<LogChecksOverview>('/api/v4/log-check').then(
+      ({ checks, not_checked: waiting }) => {
+        const isGoing = checks.some((check) => !check.done_at);
+        setCheckState(isGoing ? ' (not finished)' : waiting?.is_due ? ' (due)' : '');
+      },
+      () => undefined
+    );
+  }, [isAuditor]);
+  useEffect(loadCheckDue, [loadCheckDue]);
+
   const pendingReviewCount = useMemo(
     () => quarantineItems.filter((item) => item.status === 'pending_review').length,
     [quarantineItems]
@@ -2747,6 +2767,7 @@ export function TransfersPage() {
     { id: 'shares', label: 'External shares' },
     // The server answers these questions for administrators only.
     ...(isAdmin ? [{ id: 'folders', label: 'Watched folders' }] : []),
+    ...(isAuditor ? [{ id: 'log', label: `Log checks${checkState}` }] : []),
   ];
   const activeTab = tabs.some((tab) => tab.id === wantedTab) ? wantedTab : 'quarantine';
 
@@ -2824,6 +2845,7 @@ export function TransfersPage() {
             onLoadMoreShares={shares.length < shareTotal ? loadMoreShares : undefined}
           />
         )}
+        {activeTab === 'log' && <LogChecks onChanged={loadCheckDue} />}
         {activeTab === 'folders' && (
           <WatchedFolders
             policies={policies}

@@ -39,6 +39,7 @@ use tokio_rustls::TlsAcceptor;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
+use crate::audit_detail::with_arrival;
 use crate::cdr_sandbox::protect_bytes_with_isolation;
 use crate::look_back::{note_copy, note_passage};
 use crate::policies;
@@ -1165,11 +1166,7 @@ async fn quarantine_smtp_message(
         "smtp.gateway.quarantine",
         &qid,
         item.status.as_str(),
-        json!({
-            "filename": filename,
-            "recipients": recipients,
-            "reasons": item.reasons,
-        }),
+        with_arrival(json!({ "recipients": recipients }), &item),
     );
     Ok(qid)
 }

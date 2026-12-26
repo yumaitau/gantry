@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use gantry_models::TransferQuarantineItem;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
@@ -25,6 +26,8 @@ const LEFT_OUT: &[&str] = &[
     "hit_count",
     "stats",
 ];
+/// Stands for a value that is not recorded.
+pub(crate) const HIDDEN: &str = "[hidden]";
 /// That these changed is recorded, but not what they are.
 const SECRET: &[&str] = &[
     "secret",
@@ -77,13 +80,36 @@ pub(crate) fn with_changes<T: Serialize>(
     detail
 }
 
+/// Add to `detail` what a transfer was when it came into the record. The checks of the log compare
+/// the record with it, so every transfer needs such an entry.
+pub(crate) fn with_arrival(mut detail: Value, item: &TransferQuarantineItem) -> Value {
+    let facts = json!({
+        "filename": item.filename,
+        "sha256": item.sha256,
+        "clean_sha256": item.clean_sha256,
+        "sponsor": item.sponsor,
+        "direction": item.direction,
+        "classification": item.classification,
+        "target_classification": item.target_classification,
+        "highest_detected_marking": item.highest_detected_marking,
+        "policy_name": item.policy_name,
+        "profile_name": item.profile_name,
+        "urgent": item.urgent,
+        "reasons": item.reasons,
+    });
+    if let (Some(detail), Value::Object(facts)) = (detail.as_object_mut(), facts) {
+        detail.extend(facts);
+    }
+    detail
+}
+
 fn shown(path: &str, value: Option<&Value>) -> Value {
     let Some(value) = value.filter(|v| !v.is_null()) else {
         return Value::Null;
     };
     let name = path.rsplit('.').next().unwrap_or(path).to_ascii_lowercase();
     if SECRET.iter().any(|secret| name.contains(secret)) {
-        return json!("[hidden]");
+        return json!(HIDDEN);
     }
     let text = match value {
         Value::String(text) => text.clone(),

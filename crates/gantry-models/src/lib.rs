@@ -54,7 +54,9 @@ pub use lists::{
     BadlistEntry, ListEntryType, ListFileInfo, ListHashes, ListSource, SafelistEntry,
     SignatureEntry, TagEntry,
 };
-pub use log_checks::{CheckedTransfer, LogCheck, LogCheckScope, RuleChange};
+pub use log_checks::{
+    CheckedTransfer, LogCheck, LogCheckScope, LoggedTransfer, RuleChange, TransferFacts,
+};
 pub use look_back::{
     ContainedFile, LookBackFinding, LookBackReason, LookBackReview, Passage, Received, Receiver,
 };

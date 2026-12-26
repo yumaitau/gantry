@@ -1,0 +1,48 @@
+# Checking the log of transfers
+
+Somebody has to look at what went through a gateway, and not only when something has happened. The Information Security Manual asks for that every month: for a part of the log, and on SECRET and TOP SECRET systems for all of it (ISM-1294 and ISM-0660). Every three months, a sample has to be compared with the rules (ISM-1523).
+
+Under **Transfers**, **Log checks**, Gantry does the part that a computer can do, and leads people through the rest.
+
+## A check
+
+1. An auditor or administrator clicks **Start the check**. It is about all transfers since the last check, so that no day is left out.
+2. Gantry compares each of them with the audit log.
+3. People look at those that stand out, and at some that chance picks: one in ten, at least 10, and at most 100. They can also choose to look at all of them.
+4. For each transfer, somebody says whether it went as it should. Whoever sent it, set up its share or connector, or decided about it cannot say so. Somebody else has to.
+5. When all are looked at, one of them finishes the check, and writes down what was wrong and what happens about it. Nothing in it can be changed after that.
+
+The tab says **due** if there are transfers that nobody checked for 31 days.
+
+## What Gantry compares
+
+| Gantry looks for | Because |
+| --- | --- |
+| An audit log that was changed, or entries that could not be written | Nothing else in the check counts then. Each entry has the hash of the one before. |
+| A released file that the audit log does not know | Somebody could have put it into the database. |
+| Another file, another cleaned file, or other markings than in the audit log | The record was changed afterwards. |
+| Decisions that the audit log does not have | An approval was added to the record. |
+| A held file that left with too few approvals | The rules were not followed. |
+| Somebody who approved their own transfer | The same |
+| A file that is marked higher than where it went | The same, unless an administrator made an exception |
+
+An exception by an administrator (**Urgent override**) is allowed, but always has to be looked at. The check also lists every change to transfer, cleaning, and DLP policies and to Gatekeeper profiles in that time, and who made it.
+
+## The report
+
+**Signed report** gives two files: the check as JSON, with every transfer that was looked at, by whom, and what they said, and its Ed25519 signature with the public key. Keep both for an assessment. To check the signature later:
+
+```bash
+jq -r .public_key_pem lc-0123456789ab.signature.json > gantry.pem
+jq -r .signature_b64 lc-0123456789ab.signature.json | base64 -d > check.sig
+openssl pkeyutl -verify -pubin -inkey gantry.pem -rawin -in lc-0123456789ab.json -sigfile check.sig
+```
+
+Compare the public key with one that you got from your Gantry in another way, for example with `GET /api/v4/drive/public-key`.
+
+## What it does not do
+
+- It finds changes to the record by comparing it with the audit log. Somebody who can write to both, and who works out the hashes of all later entries again, is not found. Send the audit log to another system (**System → Status → Connections**), which that person cannot change.
+- It does not know whether a transfer made sense. That is what people look for: does this person send such files, to there, at that time?
+- Mail that went through the mail gateway without being held, and files that the ICAP gateway let through, are no transfers. They are under **Look back** and in the audit log.
+- It is no replacement for reading the audit log when something has happened.

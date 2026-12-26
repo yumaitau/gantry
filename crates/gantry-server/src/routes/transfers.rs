@@ -46,7 +46,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::{stations, transfer_checks};
-use crate::audit_detail::with_changes;
+use crate::audit_detail::{with_arrival, with_changes};
 use crate::auth::{extract_session_cookie, AdminUser, AuthUser, CallerAuth, SESSION_COOKIE_NAME};
 use crate::cdr_sandbox::protect_bytes_with_isolation;
 use crate::client_ip::ClientIp;
@@ -1888,20 +1888,7 @@ async fn check_and_send(
         "transfer.submit",
         &item.id,
         item.status.as_str(),
-        json!({
-            "filename": item.filename,
-            "sha256": item.sha256,
-            "clean_sha256": item.clean_sha256,
-            "direction": item.direction,
-            "classification": item.classification,
-            "target_classification": item.target_classification,
-            "highest_detected_marking": item.highest_detected_marking,
-            "policy_name": item.policy_name,
-            "profile_name": item.profile_name,
-            "urgent": item.urgent,
-            "reasons": item.reasons,
-            "malware_scan": scan.audit_summary(),
-        }),
+        with_arrival(json!({ "malware_scan": scan.audit_summary() }), &item),
     );
 
     // Council C2: Hold callbacks on HighToLow transfers until a human reviewer makes a decision,
@@ -3408,6 +3395,13 @@ async fn receive_share_upload(
         };
         note_contents(&state, &q_item.sha256, &scan);
         state.db().put_quarantine_item(&q_item)?;
+        let _ = state.db().append_audit_log(
+            &external_actor,
+            "transfer.submit",
+            &q_item.id,
+            q_item.status.as_str(),
+            with_arrival(json!({ "share": share.id }), &q_item),
+        );
         quarantine_id = Some(q_item.id);
     }
 
@@ -4478,14 +4472,10 @@ async fn sweep_connector_locked(
                 "transfer.submit",
                 &rel_item.id,
                 rel_item.status.as_str(),
-                json!({
-                    "connector": conn.id,
-                    "filename": rel_item.filename,
-                    "sha256": rel_item.sha256,
-                    "clean_sha256": rel_item.clean_sha256,
-                    "direction": rel_item.direction,
-                    "output_file": out_name,
-                }),
+                with_arrival(
+                    json!({ "connector": conn.id, "output_file": out_name }),
+                    &rel_item,
+                ),
             );
             released_now += 1;
             file_results.push(json!({
@@ -4588,6 +4578,13 @@ async fn sweep_connector_locked(
                 }));
                 continue;
             }
+            let _ = state.db().append_audit_log(
+                &connector_actor,
+                "transfer.submit",
+                &q_item.id,
+                q_item.status.as_str(),
+                with_arrival(json!({ "connector": conn.id }), &q_item),
+            );
 
             quarantined_now += 1;
             file_results.push(json!({

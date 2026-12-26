@@ -3,6 +3,8 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::transfer::{ApprovalDecision, QuarantineReason, QuarantineStatus};
+
 /// Which transfers a person looks at. Gantry compares all of them with the audit log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -12,10 +14,44 @@ pub enum LogCheckScope {
     All,
 }
 
+/// A transfer as it was when the check began, so that the check says later what somebody judged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransferFacts {
+    pub filename: String,
+    pub sha256: String,
+    pub clean_sha256: Option<String>,
+    pub submitter: String,
+    /// Who set up the share or the connector that it came through
+    pub sponsor: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub status: QuarantineStatus,
+    pub policy_name: String,
+    pub source_domain: String,
+    pub target_domain: String,
+    pub classification: String,
+    pub target_classification: String,
+    pub highest_detected_marking: Option<String>,
+    pub reasons: Vec<QuarantineReason>,
+    pub approvals: Vec<ApprovalDecision>,
+}
+
+/// What the audit log says about a transfer whose record is gone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoggedTransfer {
+    /// Who sent it, who set up its share or connector, and who decided about it
+    pub people: Vec<String>,
+    /// Those of the file and of its destination
+    pub markings: Vec<String>,
+}
+
 /// A transfer that somebody has to look at.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckedTransfer {
     pub id: String,
+    /// `None` if only the audit log has it.
+    pub transfer: Option<TransferFacts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logged: Option<LoggedTransfer>,
     /// What does not fit together. The transfer should not have gone like this.
     #[serde(default)]
     pub problems: Vec<String>,
@@ -41,6 +77,9 @@ pub struct RuleChange {
     /// The action in the audit log, such as `directional_policy.save`
     pub action: String,
     pub name: String,
+    /// Each setting that is another one now, with both values
+    #[serde(default)]
+    pub changes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,10 +114,15 @@ impl LogCheck {
         self.items.iter().filter(is_left).count()
     }
 
-    /// Transfers in which something does not fit, or that somebody found wrong.
-    pub fn wrong(&self) -> usize {
-        let is_wrong =
-            |item: &&CheckedTransfer| !item.problems.is_empty() || item.is_right == Some(false);
+    /// Transfers that somebody found wrong.
+    pub fn not_right(&self) -> usize {
+        let is_wrong = |item: &&CheckedTransfer| item.is_right == Some(false);
         self.items.iter().filter(is_wrong).count()
+    }
+
+    /// Transfers that do not fit the audit log or the rules, whatever people said about them.
+    pub fn misfits(&self) -> usize {
+        let is_one = |item: &&CheckedTransfer| !item.problems.is_empty();
+        self.items.iter().filter(is_one).count()
     }
 }

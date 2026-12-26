@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react';
+
 /** A row of tabs. The arrow keys move between them. */
 export function Tabs<Id extends string>({
   label,
@@ -13,8 +15,20 @@ export function Tabs<Id extends string>({
   onSelect: (id: Id) => void;
   className?: string;
 }) {
+  const row = useRef<HTMLDivElement>(null);
+  // On a narrow screen the row scrolls, and the selected tab can be outside of it.
+  useEffect(() => {
+    const tab = row.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (row.current && tab) {
+      const { left, right } = row.current.getBoundingClientRect();
+      const at = tab.getBoundingClientRect();
+      if (at.left < left) row.current.scrollLeft -= left - at.left;
+      if (at.right > right) row.current.scrollLeft += at.right - right;
+    }
+  }, [selected]);
   return (
     <div
+      ref={row}
       role="tablist"
       aria-label={label}
       onKeyDown={(e) => {

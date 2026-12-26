@@ -17,6 +17,9 @@ CREATE TABLE IF NOT EXISTS log_checks (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_log_checks_open ON log_checks(done_at IS NULL) WHERE done_at IS NULL;
 ";
 
+/// With these in the audit log, a transfer comes into the record under its own number.
+pub const ARRIVALS: [&str; 2] = ["transfer.submit", "smtp.gateway.quarantine"];
+
 impl Datastore {
     /// Start a check. Returns whether that was possible: there is only one at a time.
     pub fn add_log_check(&self, check: &LogCheck) -> StoreResult<bool> {
@@ -72,10 +75,28 @@ impl Datastore {
         Ok(Some(Ok(check)))
     }
 
-    /// When the first transfer came, for the first check.
+    /// When the first transfer came, for the first check. The audit log counts too: the record of that
+    /// transfer can be gone.
     pub fn first_transfer_at(&self) -> StoreResult<Option<DateTime<Utc>>> {
-        let sql = "SELECT MIN(created_at) FROM transfer_quarantine";
-        let first: Option<String> = self.conn()?.query_row(sql, [], |row| row.get(0))?;
+        let sql = "SELECT MIN(at) FROM (
+            SELECT MIN(created_at) AS at FROM transfer_quarantine
+            UNION ALL SELECT MIN(ts) FROM audit_log WHERE action IN (?1, ?2))";
+        let first: Option<String> = self.conn()?.query_row(sql, ARRIVALS, |row| row.get(0))?;
         first.map(|at| parse_dt(&at)).transpose()
+    }
+
+    /// How many transfers arrived after `from`, up to and with `to`, and are not in the record any more.
+    pub fn transfers_without_record(
+        &self,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+    ) -> StoreResult<usize> {
+        let sql = "SELECT COUNT(DISTINCT target) FROM audit_log
+            WHERE action IN (?1, ?2) AND ts > ?3 AND ts <= ?4
+            AND NOT EXISTS (SELECT 1 FROM transfer_quarantine WHERE id = target)";
+        let [submit, mail] = ARRIVALS;
+        let params = params![submit, mail, fmt_dt(from), fmt_dt(to)];
+        let gone: u32 = self.conn()?.query_row(sql, params, |row| row.get(0))?;
+        Ok(gone as usize)
     }
 }

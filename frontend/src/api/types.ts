@@ -1322,3 +1322,70 @@ export interface SignedDriveList {
   signature_b64: string;
   about: string;
 }
+
+/** A transfer that an auditor looks at, in a check of the log. */
+export interface CheckedTransfer {
+  id: string;
+  /** As it was when the check began. Null if only the audit log has it, or if it is above the clearance. */
+  transfer: {
+    filename: string;
+    submitter: string;
+    created_at: string;
+    status: string;
+    policy_name: string;
+    source_domain: string;
+    target_domain: string;
+    classification: string;
+    target_classification: string;
+    highest_detected_marking: string | null;
+    reasons: string[];
+    approvals: Array<{ reviewer: string; action: string; justification: string; decided_at: string }>;
+  } | null;
+  /** What does not fit together. */
+  problems: string[];
+  /** What is allowed, and still needs a look. */
+  remarks: string[];
+  looked_by: string | null;
+  looked_at: string | null;
+  is_right: boolean | null;
+  note: string;
+}
+
+export interface ShownTransfer extends CheckedTransfer {
+  /** Whether it is above the clearance of whoever looks. */
+  is_above: boolean;
+  /** Why whoever is signed in cannot judge it. */
+  not_for_you: string | null;
+}
+
+export interface LogCheckInShort {
+  id: string;
+  from: string;
+  to: string;
+  scope: 'some' | 'all';
+  started_by: string;
+  started_at: string;
+  transfers: number;
+  looked_at: number;
+  to_look_at: number;
+  /** What people found wrong. */
+  not_right: number;
+  /** What does not fit the audit log or the rules. */
+  misfits: number;
+  has_log_problem: boolean;
+  done_by: string | null;
+  done_at: string | null;
+}
+
+export interface LogCheck extends LogCheckInShort {
+  log_problem: string | null;
+  rule_changes: Array<{ at: string; who: string; action: string; name: string; changes: string[] }>;
+  note: string;
+  items: ShownTransfer[];
+}
+
+export interface LogChecks {
+  checks: LogCheckInShort[];
+  /** Transfers that no check was about yet. Null if there never was one. */
+  not_checked: { from: string; transfers: number; due_at: string; is_due: boolean } | null;
+}
