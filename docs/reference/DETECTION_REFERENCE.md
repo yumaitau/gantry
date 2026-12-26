@@ -783,9 +783,12 @@ The catalogue gives each finding a permanent numeric ID. The "Scores as" column 
 | 7205 | `MEDIA-REBUILT` | media.structure | low | Recording or picture written again with nothing but its pictures and sound | None |
 | 7206 | `MEDIA-EXTERNAL` | media.structure | high | Recording that opens another file | CDR-1 (fallback) |
 | 7207 | `MEDIA-CUT` | media.structure | low | Part of a recording or picture that is cut away, and still in the file | None |
-| 7301 | `MAP-MALFORMED` | map.structure | high | A shapefile whose counts do not fit its contents | CDR-1 |
-| 7302 | `MAP-HIDDEN` | map.structure | medium | Data in a shapefile that belongs to no shape and no row | None |
+| 7301 | `MAP-MALFORMED` | map.structure | high | A map whose counts do not fit its contents | CDR-1 |
+| 7302 | `MAP-HIDDEN` | map.structure | medium | Data in a map that belongs to no shape and no row | None |
 | 7303 | `MAP-DELETED` | map.hidden_data | medium | Contents of deleted rows in the table of a map | None |
+| 7304 | `MAP-METADATA` | map.metadata | low | Notes about who made a map, and how | None |
+| 7305 | `MAP-ACTIVE` | map.active_content | medium | Styles, projects, queries, and rules in a map, which can run code | CDR-1 (fallback) |
+| 7306 | `MAP-EMBEDDED` | map.embedded_files | high | Files in the rows of a map that are not pictures, or that cannot be cleaned | CDR-1 (fallback) |
 | 7401 | `CAD-MALFORMED` | cad.structure | high | Drawing or CAD model that cannot be read from start to end | CDR-1 (fallback) |
 | 7402 | `CAD-HIDDEN` | cad.hidden_data | low | Remarks and other data in a drawing or CAD model that programs do not show | None |
 | 7403 | `CAD-METADATA` | cad.metadata | low | Who made a drawing or CAD model, where, and with which program | None |

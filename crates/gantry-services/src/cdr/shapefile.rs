@@ -8,13 +8,15 @@ use std::time::Instant;
 
 use gantry_models::{CdrAnalysisReport, CdrOutcome, CdrPolicy, ProcessingResultCode};
 
-use super::{is_timed_out, sha256_hex, ReportCollector};
+use super::{geopackage, is_timed_out, sha256_hex, ReportCollector};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Kind {
     Shapes,
     Index,
     Table,
+    /// A whole map in one file
+    Package,
 }
 
 /// The header that shapes and their index share. Counts in it are in words of 16 bits.
@@ -35,6 +37,9 @@ fn f64_le(bytes: &[u8], at: usize) -> Option<f64> {
 }
 
 pub(super) fn kind_of(bytes: &[u8], lower_name: &str) -> Option<Kind> {
+    if geopackage::is_geopackage(bytes) {
+        return Some(Kind::Package);
+    }
     let has_header = bytes.len() >= HEADER;
     if has_header && i32_be(bytes, 0) == Some(CODE) && i32_le(bytes, 28) == Some(VERSION) {
         // The first shape has the number 1, and an index starts with where that is.
@@ -63,11 +68,13 @@ pub(super) fn protect(
         Kind::Shapes => shapes(bytes, policy, started, &mut collector),
         Kind::Index => index(bytes, &mut collector),
         Kind::Table => table(bytes, policy, started, &mut collector),
+        Kind::Package => geopackage::cleaned(bytes, policy, started, &mut collector),
     };
     let place = match kind {
         Kind::Shapes => "shapes",
         Kind::Index => "index",
         Kind::Table => "table",
+        Kind::Package => "map",
     };
     let clean = match written {
         Ok(clean) => Some(clean),
@@ -109,6 +116,7 @@ pub(super) fn protect(
     };
     let mime = match kind {
         Kind::Table => "application/dbase",
+        Kind::Package => "application/geopackage+sqlite3",
         _ => "application/x-esri-shape",
     };
     let sha256 = clean.as_deref().map(sha256_hex).unwrap_or_default();
@@ -132,7 +140,7 @@ pub(super) fn protect(
     (report, clean)
 }
 
-enum Problem {
+pub(super) enum Problem {
     Damaged(String),
     Slow,
 }

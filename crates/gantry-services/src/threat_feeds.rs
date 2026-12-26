@@ -130,6 +130,7 @@ fn allowed_type_prefixes_for_ext(ext: &str) -> Option<&'static [&'static str]> {
         // Maps
         "shp" | "shx" => Some(&["map/shapefile"]),
         "dbf" => Some(&["db/dbase"]),
+        "gpkg" => Some(&["map/geopackage"]),
 
         // Drawings and models of engineers
         "dxf" => Some(&["cad/dxf"]),

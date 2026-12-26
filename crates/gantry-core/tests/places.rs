@@ -662,6 +662,15 @@ fn maps(word: &str) -> Vec<(String, Vec<u8>)> {
     };
     let (start, end) = word.split_at(word.len() / 2);
     let codes: String = word.chars().map(|c| format!("{:04X}", c as u32)).collect();
+    let database = |encoding: &str, text: &str| {
+        let mut data = rusqlite::Connection::open_in_memory().unwrap();
+        let make = format!(
+            "PRAGMA encoding = '{encoding}'; CREATE TABLE a (b TEXT, c TEXT, d TEXT);
+             INSERT INTO a VALUES ('left', '{text}', 'right');"
+        );
+        data.execute_batch(&make).unwrap();
+        data.serialize(rusqlite::MAIN_DB).unwrap().to_vec()
+    };
     let model = |text: &str| {
         format!(
             "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\n\
@@ -686,6 +695,19 @@ fn maps(word: &str) -> Vec<(String, Vec<u8>)> {
         (
             "a.zip: a cell".to_string(),
             zip("", &[("a.dbf", &table(' '))]),
+        ),
+        ("a.gpkg: a cell".to_string(), database("UTF-8", word)),
+        (
+            "a.gpkg: a cell of wide letters".to_string(),
+            database("UTF-16le", word),
+        ),
+        (
+            "a.db: a long cell".to_string(),
+            database("UTF-8", &format!("{} {word}", "x".repeat(9000))),
+        ),
+        (
+            "a.zip: a cell of a database".to_string(),
+            zip("", &[("a.sqlite", &database("UTF-8", word))]),
         ),
         ("a.ifc: a text".to_string(), model(word)),
         (

@@ -14,8 +14,8 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 use crate::cdr::{
-    decode_encoded_words, extract_mime_parts, largest_file, recording_notes, table_text,
-    MimePartKind,
+    decode_encoded_words, extract_mime_parts, largest_file, pictures_in_map, recording_notes,
+    table_text, MimePartKind,
 };
 use crate::data_uri::data_uris;
 use crate::drawings::read_drawing;
@@ -3475,6 +3475,9 @@ fn scan_picture(
     let text = drawing.as_ref().map(|drawing| drawing.text.clone());
     for picture in drawing.into_iter().flat_map(|drawing| drawing.pictures) {
         scan_picture(name, &picture, policy, custom_rules, collector);
+    }
+    for photo in pictures_in_map(bytes) {
+        scan_picture(name, &photo, policy, custom_rules, collector);
     }
     let picture = match text {
         Some(text) => picture_text::PictureText {

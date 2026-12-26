@@ -19,7 +19,7 @@ use std::sync::OnceLock;
 
 use gantry_markings::ClassificationEngine;
 use gantry_models::DirectionalPolicy;
-use gantry_services::cdr::{recording_notes, table_text};
+use gantry_services::cdr::{pictures_in_map, recording_notes, table_text};
 use gantry_services::data_uri::data_uris;
 use gantry_services::drawings::read_drawing;
 use gantry_services::office_text::{
@@ -872,6 +872,17 @@ fn extract_any_file(
     // What is around the rows is read below.
     if let Some(cells) = is_alone.then(|| table_text(bytes)).flatten() {
         push_raw_text(cells.as_bytes(), filename, depth, false, segments, warnings);
+    }
+    for photo in pictures_in_map(bytes) {
+        extract_inner_file(
+            &photo,
+            "photo in the map",
+            depth,
+            segments,
+            mip_raw_props,
+            warnings,
+            unpack_budget,
+        );
     }
     if let Some(pdf) = preceded.pdf {
         extract_pdf_segments(

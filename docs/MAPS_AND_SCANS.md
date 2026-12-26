@@ -2,9 +2,10 @@
 
 - [TIFF files](#tiff-files): scans, faxes, aerial photos, and heights
 - [Shapefiles](#shapefiles)
+- [GeoPackage](#geopackage)
 - [KML and KMZ](#kml-and-kmz)
 
-GML, GPX, and GeoJSON files are cleaned like other XML and JSON. GeoPackage, file geodatabases, NITF, and MrSID cannot be cleaned, and are held.
+GML, GPX, and GeoJSON files are cleaned like other XML and JSON. File geodatabases, NITF, MrSID, and MBTiles cannot be cleaned, and are held.
 
 ## TIFF files
 
@@ -61,6 +62,26 @@ What is taken out:
 - **Data that belongs to no shape and no row,** also in the unused parts of the headers (`MAP-HIDDEN`).
 
 A file with counts that do not fit is blocked (`MAP-MALFORMED`). So are tables with columns for long notes, which are in one more file (`.dbt`), and tables of other programs than maps.
+
+## GeoPackage
+
+A GeoPackage (`.gpkg`) is a whole map in one file, and the usual format of QGIS. It is a SQLite database. Gantry reads it with a reader of its own that is written in memory-safe Rust, and makes a new database.
+
+| What | What Gantry does |
+| --- | --- |
+| Layers with shapes, and tables without | Stay, with every row, its number, and its values. Every shape is read from start to end. |
+| Aerial photos and other maps made of pictures | Stay. Every picture is cleaned like any other. JPEG pictures are saved again, so their colours can change a little. |
+| Photos in the rows of a table | Cleaned like any other picture. The checks read the text in them, if [reading text in pictures](reference/CONFIGURATION.md#--ocr-models--gantry_ocr_models) is on. |
+| The index that finds shapes on the map | Made again |
+| Reference systems, titles, descriptions, and lists of allowed values | Stay |
+| Rules (triggers), queries (views), styles, and QGIS projects in the file | Go (`MAP-ACTIVE`). Styles and projects can have Python in them, which QGIS runs. |
+| Notes about who made the map (`gpkg_metadata`), and when a layer was changed | Go (`MAP-METADATA`) |
+| Deleted rows, and pages that were given up | Go (`MAP-DELETED`) |
+| Files in the rows that are not pictures | Go (`MAP-EMBEDDED`) |
+
+A map with a damaged page, a shape that cannot be read, or a table without row numbers is refused.
+
+**Other SQLite databases** cannot be cleaned, and are held. The checks for markings and sensitive data read each of their cells. Deleted rows are searched as they stand in the file, where one cell touches the next, so a word in them can be missed.
 
 ## KML and KMZ
 

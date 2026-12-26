@@ -205,3 +205,17 @@ path = "fuzz_targets/winmail.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "cad"
+path = "fuzz_targets/cad.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "geopackage"
+path = "fuzz_targets/geopackage.rs"
+test = false
+doc = false
+bench = false

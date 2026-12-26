@@ -534,7 +534,15 @@ pub fn identify_binary(data: &[u8]) -> Option<TypeMatch> {
             "dBASE III table",
         ));
     }
-    if data.len() >= 16 && &data[..16] == b"SQLite format 3\0" {
+    if data.starts_with(b"SQLite format 3\0") {
+        let application = data.get(68..72).unwrap_or_default();
+        if matches!(application, b"GPKG" | b"GP10" | b"GP11") {
+            return Some(TypeMatch::new(
+                "map/geopackage",
+                "application/geopackage+sqlite3",
+                "GeoPackage map",
+            ));
+        }
         return Some(TypeMatch::new(
             "db/sqlite",
             "application/vnd.sqlite3",

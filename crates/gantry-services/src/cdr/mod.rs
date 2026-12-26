@@ -6,14 +6,15 @@ mod csv_rtf;
 mod email;
 mod epub;
 pub mod file_name;
+mod geopackage;
 mod html_svg;
 mod image;
 mod kml;
 mod markdown;
 mod media;
 pub(crate) use cad::cad_text;
+pub use geopackage::pictures_in_map;
 pub use media::recording_notes;
-pub use shapefile::table_text;
 mod model;
 mod odf;
 mod ole2;
@@ -501,6 +502,12 @@ pub fn percent_encoded(text: &str) -> String {
     out
 }
 
+/// The texts in the cells of a table or database, which touch each other in the file, or `None` if it
+/// is neither.
+pub fn table_text(bytes: &[u8]) -> Option<String> {
+    shapefile::table_text(bytes).or_else(|| crate::sqlite::texts(bytes))
+}
+
 pub(crate) fn sanitize_filename_component(filename: &str) -> String {
     file_name::safe_name(filename, "file.bin")
 }
@@ -767,6 +774,7 @@ const ROUTINE_REMOVALS: &[&str] = &[
     "CAD-METADATA",
     "MAP-DELETED",
     "MAP-HIDDEN",
+    "MAP-METADATA",
     "ODF-META",
     "ODF-SETTINGS",
     "OLE2-META",
