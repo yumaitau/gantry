@@ -87,11 +87,17 @@ pub(crate) fn largest_total(policy: &CdrPolicy) -> u64 {
     }
 }
 
-/// How long cleaning a file may take. If nobody chose another time, large files get more.
-pub fn seconds_to_clean(policy: &CdrPolicy, size: usize) -> u64 {
+/// How long cleaning a file may take. If nobody chose another time, large files get more, and most of
+/// all those that can be scans: a page of one takes 40 KB, and a tenth of a second.
+pub fn seconds_to_clean(policy: &CdrPolicy, file: &[u8]) -> u64 {
     const USUAL: u64 = 30;
+    const MOST_FOR_SCANS: u64 = 240;
+    let size = file.len() as u64 >> 20;
+    let is_scan = [&b"%PDF"[..], b"II*\0", b"MM\0*"];
+    let is_scan = is_scan.iter().any(|start| file.starts_with(start));
     match policy.sys.timeout_secs {
-        USUAL => USUAL + (size as u64 >> 20),
+        USUAL if is_scan => (USUAL + 5 * size).min(MOST_FOR_SCANS).max(USUAL + size),
+        USUAL => USUAL + size,
         chosen => chosen,
     }
 }
@@ -1037,7 +1043,7 @@ pub fn protect_bytes(
     let mut nested_archives = 0usize;
     let mut shared_uncompressed = 0u64;
     let mut policy = policy.clone();
-    policy.sys.timeout_secs = seconds_to_clean(&policy, bytes.len());
+    policy.sys.timeout_secs = seconds_to_clean(&policy, bytes);
     let (report, out) = protect_bytes_with_budget(
         bytes,
         file_type,

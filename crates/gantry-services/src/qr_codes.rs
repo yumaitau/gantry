@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use image::imageops::{self, FilterType};
 use image::{DynamicImage, GenericImage, GenericImageView, GrayImage, Luma, Rgba};
-use rqrr::{Point, PreparedImage};
+use rqrr::{BitGrid, Point, PreparedImage};
 
 use crate::cdr::{parse_start_tag, ParsedStartTag};
 use crate::pdf_squares::painted_squares;
@@ -182,15 +182,44 @@ fn look(picture: &GrayImage, scale: f64, found: &mut QrCodes) -> bool {
                 let is_read = grid.decode_to(&mut raw).is_ok();
                 is_read.then(|| String::from_utf8_lossy(&raw).into_owned())
             });
-            (text.flatten(), edges(&grid.bounds, scale))
+            let is_code = || unless_it_panics(|| resembles_a_code(&grid.grid)).unwrap_or(true);
+            let text = text.flatten();
+            (text.is_some() || is_code()).then(|| (text, edges(&grid.bounds, scale)))
         });
-        (codes.collect::<Vec<_>>(), is_complete)
+        (codes.flatten().collect::<Vec<_>>(), is_complete)
     });
     let (codes, is_complete) = codes.unwrap_or_default();
     for (text, place) in codes {
         found.add(text, place);
     }
     is_complete
+}
+
+/// Whether something that cannot be read is a damaged code. Letters in a text form the outline of one
+/// now and then. What is then where the marks and the dotted lines should be fits them no better than
+/// by chance: at most 73% in 500 pages of text, and 80% or more in nearly all damaged codes.
+fn resembles_a_code(grid: &impl BitGrid) -> bool {
+    let size = grid.size();
+    let share = |fits: usize, of: usize| fits as f64 / of as f64;
+    let is_mark = |top: usize, left: usize| {
+        let dots = (0..49).filter(|dot| {
+            let (y, x) = (dot / 7, dot % 7);
+            let from_edge = y.min(x).min(6 - y).min(6 - x);
+            grid.bit(top + y, left + x) == (from_edge != 1)
+        });
+        share(dots.count(), 49) >= 0.8
+    };
+    let far = size - 7;
+    if is_mark(0, 0) || is_mark(0, far) || is_mark(far, 0) {
+        return true;
+    }
+    let between = 8..size - 8;
+    let of = 2 * between.len();
+    let dots = between.map(|at| {
+        let is_dark = at % 2 == 0;
+        usize::from(grid.bit(6, at) == is_dark) + usize::from(grid.bit(at, 6) == is_dark)
+    });
+    share(dots.sum(), of) >= 0.75
 }
 
 /// The library stops with a panic at some distorted pictures.
@@ -640,6 +669,31 @@ mod tests {
         // There are more than are listed.
         let found = in_picture(&sheet(120));
         assert!(found.texts.len() >= MAX_CODES && found.unreadable > 0);
+    }
+
+    /// A sticker on a code does not turn it into something else.
+    #[test]
+    fn a_damaged_code_is_noticed() {
+        let mut page = on_page(&picture(LINK, 6), (900, 700), (100, 100));
+        for (x, y, dot) in page.enumerate_pixels_mut() {
+            if (180..250).contains(&x) && (130..320).contains(&y) {
+                *dot = Luma([255]);
+            }
+        }
+        let found = in_picture(&page);
+        assert_eq!((found.texts.len(), found.unreadable), (0, 1));
+    }
+
+    /// Three round letters of this page of text form the corners of a square.
+    #[test]
+    fn letters_are_no_damaged_code() {
+        for page in [
+            &include_bytes!("../tests/fixtures/scans/text_like_a_code_1.png")[..],
+            include_bytes!("../tests/fixtures/scans/text_like_a_code_2.png"),
+        ] {
+            let page = image::load_from_memory(page).unwrap().into_luma8();
+            assert!(in_picture(&page).is_empty());
+        }
     }
 
     #[test]

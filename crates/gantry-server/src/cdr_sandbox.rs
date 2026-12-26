@@ -325,7 +325,7 @@ pub async fn protect_bytes_with_isolation(
 ) -> anyhow::Result<(CdrAnalysisReport, Option<Vec<u8>>)> {
     let started = Instant::now();
     let mut policy = policy;
-    policy.sys.timeout_secs = gantry_services::cdr::seconds_to_clean(&policy, bytes.len());
+    policy.sys.timeout_secs = gantry_services::cdr::seconds_to_clean(&policy, &bytes);
     let timeout_secs = policy.sys.timeout_secs.clamp(1, 300);
     // The worker does not know the settings of this server.
     policy.sys.max_input_bytes = gantry_services::cdr::largest_input(&policy);
