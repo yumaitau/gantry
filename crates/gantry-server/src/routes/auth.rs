@@ -67,7 +67,7 @@ pub async fn whoami(
         "password_change_due": caller.password_change_due,
         "second_factor_missing": second_factor_missing,
         "single_sign_on": single_sign_on,
-        "ism_password_policy": state.ism_password_policy,
+        "password_min_chars": state.password_rules.least_chars,
     }))
 }
 

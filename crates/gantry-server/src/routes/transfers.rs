@@ -5073,6 +5073,7 @@ pub async fn list_sso_providers(
     ok(json!({
         "items": items,
         "total": total,
+        "sign_in_notice": state.sign_in_notice.as_deref(),
     }))
 }
 

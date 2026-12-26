@@ -44,13 +44,20 @@ export function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ssoProviders, setSsoProviders] = useState<SsoProviderSummary[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
   const [startingSso, setStartingSso] = useState<string | null>(null);
 
   useEffect(() => {
     const ssoError = takeSsoError();
     if (ssoError) setError(ssoError);
     // Without the list, people can still sign in with a password.
-    authApi.ssoProviders().then(setSsoProviders, () => undefined);
+    authApi.waysToSignIn().then(
+      (ways) => {
+        setSsoProviders(ways.items ?? []);
+        setNotice(ways.sign_in_notice);
+      },
+      () => undefined
+    );
 
     // Going back from the identity provider can bring this page back as it was left.
     const onShow = () => setStartingSso(null);
@@ -143,6 +150,12 @@ export function LoginPage() {
               Sign in
             </h1>
           </div>
+
+          {notice && (
+            <p className="max-h-60 overflow-y-auto whitespace-pre-line text-xs text-[var(--color-ink-2)] [overflow-wrap:anywhere]">
+              {notice}
+            </p>
+          )}
 
           {signedOutNotice && !error && (
             <div

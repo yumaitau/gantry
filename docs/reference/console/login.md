@@ -62,7 +62,7 @@ These appear in the red error box exactly as the server returns them (`crates/ga
 1. Open the console URL and enter `admin` as the **Username**.
 2. Enter the password that `GANTRY_ADMIN_PASSWORD` had when the server first started. If it was not set, Gantry made one, and wrote it to `bootstrap-admin-password.txt` in its data directory.
 3. Click **Sign in**.
-   - Success: the server creates a 24-hour session, sets the `gantry_session` cookie (`HttpOnly; SameSite=Lax`, `Secure` over HTTPS), records `auth.login success` in the audit log, and the requested page loads.
+   - Success: the server creates a session for 12 hours, sets the `gantry_session` cookie (`HttpOnly; SameSite=Lax`, `Secure` over HTTPS), records `auth.login success` in the audit log, and the requested page loads.
    - Failure: `Invalid username or password`. Check the deployment's bootstrap password.
 4. Then change the password and set up two-factor authentication, both on [Account](account.md).
 
@@ -106,7 +106,7 @@ An administrator first sets up a provider on [Users](users.md#single-sign-on).
 
 ### Being signed out
 
-You are signed out after 15 minutes without activity, or 24 hours after signing in. The page then says so. An administrator can change the first with `GANTRY_SESSION_IDLE_MINUTES`. Moving the mouse or typing counts as activity, and so does another Gantry tab you are using. A page refreshing itself does not. Anything you had typed but not saved is lost.
+You are signed out after 15 minutes without activity, or 12 hours after signing in. The page then says so. An administrator can change both with `GANTRY_SESSION_IDLE_MINUTES` and `GANTRY_SESSION_HOURS`. Moving the mouse or typing counts as activity, and so does another Gantry tab you are using. A page refreshing itself does not. Anything you had typed but not saved is lost.
 
 ### Recover from "Gantry cannot be reached"
 

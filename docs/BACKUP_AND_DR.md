@@ -15,7 +15,7 @@ Gantry is a single-binary stateful appliance whose entire runtime state lives in
 | **Ed25519 Signing Key** | `{data_dir}/agency_signing_key.pem` or `GANTRY_SIGNING_KEY_PEM` / `GANTRY_SIGNING_KEY_FILE` | **Critical** | Signs release receipts, data-diode manifests, and audit exports. **Store separately from data backups.** |
 | **Runtime Config & TLS Certs** | `systemd` unit / `docker-compose.yml` / env file, `GANTRY_TLS_*`, `GANTRY_ICAP_TLS_*`, `GANTRY_SERVICE_API_KEY`, `GANTRY_CALLBACK_SECRET` | **High** | Required to rebuild an identical node rapidly. |
 
-> **Separation of Keys and Data (ISM-0459 / 3-2-1-1-0):** Never store `gantry.master.key` or `agency_signing_key.pem` in the same unencrypted backup archive or object bucket as `gantry.db` and `filestore/`. Escrow keys separately in your HSM, KMS, secrets vault, or offline break-glass safe.
+> **Separation of Keys and Data (3-2-1-1-0):** Never store `gantry.master.key` or `agency_signing_key.pem` in the same unencrypted backup archive or object bucket as `gantry.db` and `filestore/`. Escrow keys separately in your HSM, KMS, secrets vault, or offline break-glass safe.
 
 ---
 

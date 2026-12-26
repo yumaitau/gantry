@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Settings for the December 2026 release of the ISM:** `GANTRY_DISABLE_UNUSED_DAYS` turns off accounts that nobody uses, `GANTRY_SIGN_IN_NOTICE` shows a text before people sign in, `GANTRY_TLS_MIN_VERSION` turns away TLS 1.2, and `GANTRY_PASSWORD_MIN_CHARS` asks for longer passwords.
+- **The [ISM matrix](docs/ISM_CONTROLS_MATRIX.md) is new.** It has 85 controls in the words of ASD, and says for each what Gantry does, what it does not, and what is up to you. The old one had wrong numbers. `scripts/check-ism-matrix.py` finds out what ASD has changed.
 - **GeoPackage maps are cleaned.** They are the usual format of QGIS, and every one was held. Gantry writes every row, shape, and picture to a new file, and leaves out deleted rows, styles and projects that can run Python, rules, and notes about who made the map. See [Maps and scans](docs/MAPS_AND_SCANS.md#geopackage).
 - **Building models (IFC), STEP files, and DXF drawings are cleaned.** Engineers and builders send these, and every one was held. Gantry now writes each object again with the same numbers. Macros, files of other programs, remarks, and names of authors go, and so do the folders and servers in the names of other files, which would send a reader's Windows account to them. See [Drawings and CAD models](docs/DRAWINGS_AND_MODELS.md).
 - **Visitors can check their own USB drives, without an account.** An administrator makes a computer at a gate or a reception a **station**. It leads visitors through the check in plain words, puts the cleaned files on a clean drive of yours, and gives them a receipt with a number. The computer can do nothing else in Gantry, and forgets each visitor. See [A station for visitors](docs/DRIVES.md#a-station-for-visitors).
@@ -76,11 +78,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The audit log can be sent to a SIEM.** Tick **Also send the audit log** when adding a sink, or set `GANTRY_SIEM_AUDIT_EVENTS=true` for those set up through the environment. File names stay in Gantry. Each entry has its hash, so the copy shows if Gantry's own log is altered.
 
 ### Changed
+- **People sign in again after 12 hours** instead of 24, as the ISM asks for. `GANTRY_SESSION_HOURS` changes that.
 - **Dates in the console are written as in Australia,** such as 27 Dec 2026.
 - **The console is simpler.** It says things in plain words, shows less at once, and has each setting where people look for it: two-factor authentication on **Account**, single sign-on on **Users**, and sending, policies, shares, and watched folders in tabs of their own under **Transfers**. **Status** has tabs for health, connections, and the audit log. The results of a file show the services that found something and name the others in one line. Tabs and filters are part of the address, so a link or a reload shows the same.
 - **Submissions from the console raise an alert only if something is found.** Every file raised one before, unless the submitter turned that off. **Raise an alert even if nothing is found** does it for one submission. The API is unchanged.
 
 ### Security
+- **A picture from the internet in the description of another one no longer gets through in Markdown.** Only the outer one was made a link.
+- **Common passwords are refused,** such as `Password2026!`, and `GANTRY_PASSWORD_BLOCKLIST` adds lists of stolen ones. Nobody has to use digits and signs any more, which the ISM forbids to ask for. With `GANTRY_ISM_PASSWORD_POLICY`, 15 characters are needed.
+- **Every use of a tool by an AI agent is in the audit log** (`mcp.tool`), with what it was asked for. Only some were before.
 - **Markings and card numbers in the cells of SQLite databases are found.** The cells touch each other in the file, so words in them were missed.
 - **Markings and card numbers in drawings and CAD models are found** also where the file breaks a line within a word, writes letters as numbers, or puts codes for fonts between them.
 - **Markings in binary files are found if zeros keep them apart from other words.** The check removed the zeros, and `Jo\0SECRET` became one word. Notes in pictures and tables of maps are such places.

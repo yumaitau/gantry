@@ -1,6 +1,7 @@
 #[cfg(verus_only)]
 mod verus_specs;
 
+mod accounts;
 pub mod crypto;
 pub mod datastore;
 mod drives;

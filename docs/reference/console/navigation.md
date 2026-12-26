@@ -195,7 +195,7 @@ Reconnects use exponential back-off: 1 s, 2 s, 4 s … capped at 15 s, plus up t
 
 ### Session expiry
 
-Sessions last 24 hours (`DEFAULT_SESSION_DURATION_SECS = 86_400`, `state.rs:18`). The cookie is `HttpOnly; SameSite=Lax`, with `Secure` over HTTPS. No command-line flag or environment variable to change this was found in `config.rs`.
+Sessions last 12 hours, or as long as `GANTRY_SESSION_HOURS` says. The cookie is `HttpOnly; SameSite=Lax`, with `Secure` over HTTPS.
 
 What happens when the session expires or is revoked (for example after a password change, account disablement or an admin demotion):
 

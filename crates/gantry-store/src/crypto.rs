@@ -1,4 +1,4 @@
-//! AES-256-GCM Application-Level Encryption at Rest (ISM-0459 / ISM-1080).
+//! AES-256-GCM Application-Level Encryption at Rest (ISM-1080).
 //!
 //! Protects sensitive SQLite columns (`user_mfa.secret_b32`, `siem_sinks.config_json`,
 //! `sso_providers.data`) and sharded filestore blobs using hardware-accelerated `aws-lc-rs`

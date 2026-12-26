@@ -113,7 +113,7 @@ See §3 for the full first-boot rules. Summary:
 - Used only when no user called `admin` exists at start-up. Changing it later does not change an existing account's password.
 - Refused at start-up if it equals `gantry-admin` and the bind address is not loopback.
 - The value is trimmed. An empty value counts as unset.
-- `--ism-password-policy` is **not** applied to this value.
+- The rules for passwords are **not** applied to this value.
 - Security: passing the password on the command line exposes it in the process list. Prefer the environment variable or a secrets mechanism.
 - Example: `GANTRY_ADMIN_PASSWORD='a-long-random-passphrase-here'`
 
@@ -272,7 +272,13 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 | `--look-back-days` | `GANTRY_LOOK_BACK_DAYS` | Days | `365` | Remember this long which files went out, to tell people if one turns out to be malicious. `0` remembers nothing. |
 | `--ocr-models` | `GANTRY_OCR_MODELS` | Folder | Unset (`/usr/share/gantry/ocr` in the container) | Read the text in pictures and scanned pages, using the models in this folder. |
 | `--ocr-seconds` | `GANTRY_OCR_SECONDS` | Seconds | `30` | Time allowed for the pictures in one file while somebody waits for it. |
-| `--ism-password-policy` | `GANTRY_ISM_PASSWORD_POLICY` | Flag / `true`, `false` | `false` | Enforce ISM-0421 password complexity on user passwords. |
+| `--session-hours` | `GANTRY_SESSION_HOURS` | Hours, 1 to 24 | `12` | People sign in again after this long, whatever they did meanwhile. |
+| `--password-min-chars` | `GANTRY_PASSWORD_MIN_CHARS` | 8 to 64 | `8` | Fewest characters of a new password. |
+| `--password-blocklist` | `GANTRY_PASSWORD_BLOCKLIST` | File | Unset | More passwords that nobody may choose. The 10,000 most common ones are refused anyway. |
+| `--ism-password-policy` | `GANTRY_ISM_PASSWORD_POLICY` | Flag / `true`, `false` | `false` | Ask for at least 15 characters, as ISM-0421 does up to PROTECTED. |
+| `--disable-unused-days` | `GANTRY_DISABLE_UNUSED_DAYS` | Days | `0` (never) | Turn off accounts that nobody used for this long. The ISM asks for `45`. |
+| `--sign-in-notice` | `GANTRY_SIGN_IN_NOTICE` | Text, up to 2,000 characters | Unset | What people read before they sign in. |
+| `--tls-min-version` | `GANTRY_TLS_MIN_VERSION` | `1.2`, `1.3` | `1.2` | Oldest version of TLS that clients may use. ISM-1139 asks for `1.3`. |
 
 ### `--cors-origins` / `GANTRY_CORS_ORIGINS`
 
@@ -325,7 +331,7 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 
 ### `--session-idle-minutes` / `GANTRY_SESSION_IDLE_MINUTES`
 
-- Applies to console sessions, not to API keys. Sessions also end 24 hours after sign-in, whatever this is.
+- Applies to console sessions, not to API keys. Sessions also end after `--session-hours`, whatever this is.
 - Keyboard and pointer input counts as activity. Requests that an open page makes by itself do not: the console marks them with `X-Gantry-Background`.
 - Live updates (WebSocket) stop within 5 seconds of the session ending.
 - A script that uses a session cookie keeps its session alive with every request it sends.
@@ -368,12 +374,41 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 - Users enrol MFA from the console (see §20).
 - Example: `GANTRY_REQUIRE_MFA=true`
 
-### `--ism-password-policy` / `GANTRY_ISM_PASSWORD_POLICY`
+### `--session-hours` / `GANTRY_SESSION_HOURS`
 
-- Applies when creating a user and when changing a password through the user API. Rule (`validate_ism_passphrase`): at least 14 characters of any kind, or at least 10 characters with at least 3 of 4 classes (ASCII lower case, ASCII upper case, ASCII digit, symbol).
-- Does not apply to `GANTRY_ADMIN_PASSWORD` or the generated bootstrap password.
-- ISM-1595 also asks for passwords to be changed on first use. The console asks for that when you create a user, and API requests can with `must_change_password: true`. Change the one in `GANTRY_ADMIN_PASSWORD` yourself after the first sign-in; Gantry does not force that.
+- Applies to console sessions. ISM-0428 allows 12 hours at most.
+- The computer of a [station for visitors](../DRIVES.md#a-station-for-visitors) stays signed in, because nobody signs in there. It forgets each visitor.
+
+### Passwords
+
+`--password-min-chars`, `--password-blocklist`, and `--ism-password-policy` count whenever somebody gets or chooses a password, and not for passwords that people have already.
+
+- A password needs a number of characters, and nothing else. Nobody is asked for digits, signs, or capital letters, because that makes passwords harder to remember and not harder to guess. The ISM forbids such rules since December 2025 (ISM-2080).
+- Refused are the 10,000 most common passwords, also with digits and signs before or after them (`Dragon2026!`), a few letters again and again, letters in a row, and passwords with little more than the name of the account.
+- `--ism-password-policy` asks for 15 characters, for systems up to PROTECTED. Set `--password-min-chars` to `17` for SECRET and to `20` for TOP SECRET (ISM-1557 and ISM-0422). The higher number counts.
+- The file for `--password-blocklist` has one password in each line, as it is or as its SHA-1. Lists of stolen passwords such as Pwned Passwords have hashes with a count behind a colon, which can stay. The file is read into memory at the start, so take a part of such a list.
+- Neither `GANTRY_ADMIN_PASSWORD` nor the first password that Gantry makes is checked.
+- ISM-1595 asks for passwords to be changed on first use. The console asks for that when you create a user, and API requests can with `must_change_password: true`. Change the one in `GANTRY_ADMIN_PASSWORD` yourself after the first sign-in; Gantry does not force that.
 - Example: `GANTRY_ISM_PASSWORD_POLICY=true`
+
+### `--disable-unused-days` / `GANTRY_DISABLE_UNUSED_DAYS`
+
+- Gantry looks every hour. Signing in counts as use, also with single sign-on, and so does every request with one of the person's API keys.
+- An account that is turned off loses its API keys, share links, and workflows, as if an administrator had done it. The audit log has `user.unused`.
+- The last administrator who can sign in keeps the account, or nobody could turn the others on again.
+- An administrator turns an account on again under **Users**. It then has the same number of days again.
+- Before you set this on a server that has been in use, look at the last sign-ins under **Users**: accounts that are over the limit are turned off within an hour.
+
+### `--sign-in-notice` / `GANTRY_SIGN_IN_NOTICE`
+
+- Shown on the sign-in page, before anybody types a name or goes on to single sign-on. Anybody who reaches the page can read it.
+- Line breaks stay. Links and formatting are not possible.
+
+### `--tls-min-version` / `GANTRY_TLS_MIN_VERSION`
+
+- Counts for HTTPS, ICAPS, and STARTTLS in the mail gateway, if Gantry has a certificate for them. A proxy in front of Gantry has its own setting.
+- Where Gantry connects to others, it uses the latest version that both know, and nothing below 1.2.
+- With `1.3`, older mail servers and proxies cannot connect. Try them first.
 
 ### Headers always sent
 
@@ -1247,6 +1282,12 @@ Counts: 35 server flags (30 with environment variables; 4 hidden internal flags)
 | `--icap-upload-classification` / `GANTRY_ICAP_UPLOAD_CLASSIFICATION` | 9 |
 | `--icap-upload-policy` / `GANTRY_ICAP_UPLOAD_POLICY` | 9 |
 | `--ism-password-policy` / `GANTRY_ISM_PASSWORD_POLICY` | 5 |
+| `--password-min-chars` / `GANTRY_PASSWORD_MIN_CHARS` | 5 |
+| `--password-blocklist` / `GANTRY_PASSWORD_BLOCKLIST` | 5 |
+| `--disable-unused-days` / `GANTRY_DISABLE_UNUSED_DAYS` | 5 |
+| `--session-hours` / `GANTRY_SESSION_HOURS` | 5 |
+| `--sign-in-notice` / `GANTRY_SIGN_IN_NOTICE` | 5 |
+| `--tls-min-version` / `GANTRY_TLS_MIN_VERSION` | 5 |
 | `--log-format` / `GANTRY_LOG_FORMAT` | 2 |
 | `--log-level` / `GANTRY_LOG_LEVEL` | 2 |
 | `--metrics-public` / `GANTRY_METRICS_PUBLIC` | 5 |

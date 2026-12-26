@@ -18,10 +18,8 @@ use crate::state::{AppState, SecondFactorFor};
 
 const MAX_USERNAME_BYTES: usize = 256;
 const MAX_PASSWORD_BYTES: usize = 1024;
-/// Without `GANTRY_ISM_PASSWORD_POLICY`, which asks for more.
-const MIN_PASSWORD_CHARS: usize = 8;
-
-static ADMIN_CHANGE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Held by whoever changes accounts in a way that could leave no administrator.
+pub(crate) static ADMIN_CHANGE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn clamp_user_settings(mut settings: UserSettings) -> UserSettings {
     settings.ttl = settings.ttl.clamp(1, 365);
@@ -141,17 +139,15 @@ pub struct SaveUserRequest {
     pub must_change_password: Option<bool>,
 }
 
-fn ensure_password_is_acceptable(state: &AppState, password: &str) -> Result<(), ApiError> {
-    if state.ism_password_policy {
-        return crate::enterprise_auth::validate_ism_passphrase(password)
-            .map_err(ApiError::BadRequest);
-    }
-    if password.chars().count() < MIN_PASSWORD_CHARS {
-        return Err(ApiError::BadRequest(format!(
-            "The password must have at least {MIN_PASSWORD_CHARS} characters"
-        )));
-    }
-    Ok(())
+fn ensure_password_is_acceptable(
+    state: &AppState,
+    username: &str,
+    password: &str,
+) -> Result<(), ApiError> {
+    let rules = &state.password_rules;
+    rules
+        .check(username, password)
+        .map_err(ApiError::BadRequest)
 }
 
 /// `POST /api/v4/user/{username}`
@@ -225,7 +221,7 @@ pub async fn save_user(
         let mut expected_prev_password_hash: Option<String> = None;
 
         if let Some(pw) = req.password.as_deref().filter(|p| !p.is_empty()) {
-            ensure_password_is_acceptable(&state, pw)?;
+            ensure_password_is_acceptable(&state, uname, pw)?;
             // Self-service password changes by non-admins (or whenever `current_password` is
             // supplied) must prove knowledge of the existing password before rotation.
             let require_current = !is_admin || req.current_password.is_some();
@@ -429,6 +425,10 @@ pub async fn save_user(
             return Err(ApiError::NotFound(format!("User '{uname}' not found")));
         };
 
+        if updated_user.is_active && !existing_snapshot.is_active {
+            state.db().note_account_enabled(&updated_user.username)?;
+        }
+
         let is_own = caller.user.username == updated_user.username;
         if is_own && password_changed {
             state
@@ -506,7 +506,7 @@ pub async fn save_user(
             ApiError::BadRequest("Password is required when creating a new user".to_string())
         })?
         .to_string();
-    ensure_password_is_acceptable(&state, &password)?;
+    ensure_password_is_acceptable(&state, uname, &password)?;
     let password_hash = {
         let _argon_permit = state.argon2_semaphore.try_acquire().map_err(|_| {
             ApiError::TooManyRequests(

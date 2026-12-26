@@ -308,7 +308,7 @@ export function AccountPage() {
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <span className="text-[11px] text-[var(--color-muted)]">
-              {passwordRule(user?.ism_password_policy)}
+              {passwordRule(user?.password_min_chars)}
             </span>
             <button
               type="submit"

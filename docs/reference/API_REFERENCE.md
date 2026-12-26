@@ -83,7 +83,7 @@ All user-facing handlers authenticate through one of four axum extractors define
 | API key as bearer token | `Authorization: Bearer <key>` | `POST /api/v4/auth/apikey` |
 | Worker service key | `X-Service-Key: <secret>` or `Authorization: Bearer <secret>` | `GANTRY_SERVICE_API_KEY` (server configuration) |
 
-**Session cookie.** The cookie is set as `gantry_session=<token>; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`, plus `; Secure` when `GANTRY_COOKIE_SECURE=true` or the request carries `X-Forwarded-Proto: https`. The token is 32 random bytes, hex-encoded (64 characters). Only its SHA-256 hash is stored. Sessions last 24 hours (`DEFAULT_SESSION_DURATION_SECS = 86_400`, `state.rs:18`); there is no sliding renewal. An expired session is deleted when it is next presented.
+**Session cookie.** The cookie is set as `gantry_session=<token>; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200`, plus `; Secure` when `GANTRY_COOKIE_SECURE=true` or the request carries `X-Forwarded-Proto: https`. The token is 32 random bytes, hex-encoded (64 characters). Only its SHA-256 hash is stored. Sessions last 12 hours, or as long as `GANTRY_SESSION_HOURS` says; there is no sliding renewal. An expired session is deleted when it is next presented.
 
 **API keys.** Keys are `gnt_` followed by 48 hex characters (24 random bytes). Only the SHA-256 hash is stored. A key belongs to one user and carries an ACL list. Keys minted through the API never expire (`expiry_ts` is always `null`), but the store honours `expiry_ts` if one is present. Every successful key use updates the key's `last_used`.
 
@@ -139,7 +139,7 @@ Role matching in `caller_has_explicit_role` is case-insensitive but does not tri
 
 - **TOTP MFA** is per user. When enabled, `POST /api/v4/auth/login` requires `totp_code` or `recovery_code` (see [5.2](#post-apiv4authlogin)). Enrolment endpoints are in [section 6](#6-users-and-mfa).
 - **`GANTRY_REQUIRE_MFA=true`** applies to reviewing transfers, every change that only administrators may make, and creating API keys for administrators and approvers. Whoever did not use a second factor to sign in gets 403 `… needs multi-factor authentication (GANTRY_REQUIRE_MFA). …`, and `GET /api/v4/user/whoami` has `second_factor_missing: true` for them. With single sign-on, a second factor counts if the provider's ID token has `mfa` in `amr`, or if its `enforces_mfa` setting is on. For an API key, its owner must have TOTP enabled. No TOTP code is asked for at the time of the change.
-- **`GANTRY_ISM_PASSWORD_POLICY=true`** enforces ISM-0421 passphrase complexity (14 or more characters, or 10 or more with three of the four character classes) when a password is set through `POST /api/v4/user/{username}`.
+- **Passwords** need at least `GANTRY_PASSWORD_MIN_CHARS` characters (8), or 15 with `GANTRY_ISM_PASSWORD_POLICY=true`, and may not be common ones. This counts when a password is set through `POST /api/v4/user/{username}`. See [Passwords](CONFIGURATION.md#passwords).
 
 ### 2.7 Bootstrap administrator
 
@@ -609,7 +609,7 @@ curl -sS -H "Authorization: Bearer $GANTRY_APIKEY" "$GANTRY/api/v4/user/whoami"
 | `totp_code` | string | no | `null` | At most 32 bytes. Required (or `recovery_code`) when the account has MFA enabled. 6-digit code; one 30-second step of clock skew is accepted, and a code cannot be replayed. |
 | `recovery_code` | string | no | `null` | At most 64 bytes. Single-use. Used only when `totp_code` is absent or blank. |
 
-**Response (200):** `api_response` = `{ "username": string, "privileges": string[], "session_duration": 86400 }`. `privileges` is `["R","W","E","C"]` for administrators and `["R","W"]` for everyone else. Headers: `Set-Cookie: gantry_session=<token>; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400` (plus `; Secure` over HTTPS, as decided by `GANTRY_COOKIE_SECURE` or `X-Forwarded-Proto: https`), `Cache-Control: no-store`, `Pragma: no-cache`.
+**Response (200):** `api_response` = `{ "username": string, "privileges": string[], "session_duration": 43200 }`. `privileges` is `["R","W","E","C"]` for administrators and `["R","W"]` for everyone else. Headers: `Set-Cookie: gantry_session=<token>; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200` (plus `; Secure` over HTTPS, as decided by `GANTRY_COOKIE_SECURE` or `X-Forwarded-Proto: https`), `Cache-Control: no-store`, `Pragma: no-cache`.
 
 **MFA challenge (401):** when the account has MFA enabled and neither code was supplied, the response is HTTP 401 with a non-null payload, so the client can prompt for a code:
 
@@ -840,9 +840,10 @@ On update, administrator-only fields sent by a non-administrator are silently ig
 - Authorisation and account state:
   - 403 `Cannot modify another user's account`
   - 401 `Account is no longer active` (non-administrator whose own record no longer exists)
-- Password policy (`GANTRY_ISM_PASSWORD_POLICY`), 400:
-  - `ISM-0421 password policy requires either a passphrase of at least 14 characters or a password of at least 10 characters with 3 of 4 character classes (uppercase, lowercase, digit, symbol)`
-  - `ISM-0421 password policy requires passwords shorter than 14 characters to include at least 3 of 4 character classes (uppercase, lowercase, digit, symbol)`
+- Rules for passwords, 400:
+  - `The password must have at least {n} characters. Several words are easy to remember`
+  - `The password has the name of the account in it, and little else`
+  - `Many people have this password, or one like it, so it is easy to guess. Choose another`
 - Password change:
   - 400 `current_password is required when changing your password`
   - 429 `Too many password verification attempts; please wait before retrying`
@@ -863,7 +864,7 @@ On update, administrator-only fields sent by a non-administrator are silently ig
 **Behaviour notes:**
 - **Password verification limits.** Attempts are limited to 15 per 300 s per `pwchange:{lower-case username}`. The counter is cleared after a correct password. Argon2id work is gated by a non-blocking semaphore.
 - **`--no-auth`.** Skips `current_password` verification.
-- **ISM password policy.** When `GANTRY_ISM_PASSWORD_POLICY` is on, a passphrase of 14 or more characters is accepted. A password of 10–13 characters needs 3 of 4 character classes.
+- **Passwords.** The rules are those in [Passwords](CONFIGURATION.md#passwords). `GET /api/v4/user/whoami` has the number of characters as `password_min_chars`.
 - **Credential revocation.** The update runs in one IMMEDIATE transaction. If the account is deactivated, the password changes, admin is removed, any role is removed, or clearance is lowered, then the stored API keys are cleared. After commit, the following also happen: all API keys are revoked; all of the user's sessions are deleted, **except the caller's own session cookie when a user updates their own active account with a session** (so a self-service password change keeps you signed in); shares created by the user are revoked; and the user's enabled workflows are disabled. All of these happen whenever any of those conditions is true, including a password change alone.
 - **Audit actions:**
   - Failed `current_password` check: `user.password_change` with outcome `failure` and detail `{reason: "invalid_current_password"}`.
@@ -1002,7 +1003,7 @@ curl -fsS -X POST https://gantry.example/api/v4/user/jsmith \
 
 **Request body:** `MfaCodeRequest`. `totp_code` (or `code`) is required.
 
-**Response** (no-store): `api_response` = `MfaStatusResponse` (`enabled: true`, `enrolled_at`, `recovery_codes_remaining`). When auth is enabled it also sends `Set-Cookie: gantry_session=<new token>; Path=/; HttpOnly; SameSite=Lax; Max-Age=<session_duration_secs, default 86400>[; Secure]`. `Secure` is added when cookie-secure or TLS is on, or when the first `X-Forwarded-Proto` value is `https`.
+**Response** (no-store): `api_response` = `MfaStatusResponse` (`enabled: true`, `enrolled_at`, `recovery_codes_remaining`). When auth is enabled it also sends `Set-Cookie: gantry_session=<new token>; Path=/; HttpOnly; SameSite=Lax; Max-Age=<session_duration_secs, default 43200>[; Secure]`. `Secure` is added when cookie-secure or TLS is on, or when the first `X-Forwarded-Proto` value is `https`.
 
 **Errors**
 
@@ -5941,7 +5942,7 @@ curl -sS -o released.pdf \
 - **`AdminUser` failures.** 403 `"Administrator privileges required"`, or 403 `"API key lacks required 'E' (extended/admin) ACL"`. In `--no-auth` mode every extractor resolves to the stored `admin` user, or a fallback admin.
 - **Identifier rule** (`validate_identifier_name`, `transfers.rs:99`). The value is trimmed and must be 1–64 characters of ASCII alphanumerics, `-` or `_`. Otherwise: 400 `"<Label> name must be 1-64 characters and contain only ASCII alphanumeric, '-', or '_' characters"`.
 - **Callback webhooks.** None of these endpoints sends a status callback, so `GANTRY_CALLBACK_SECRET` is not used here. Quarantine items created by connectors have `callback_url: null`.
-- **ISM passphrase policy and org-wide MFA.** No handler in this section calls `enterprise_auth::validate_ism_passphrase` (ISM-0421: at least 14 characters, or at least 10 characters with 3 of the 4 classes; enabled by `GANTRY_ISM_PASSWORD_POLICY`). It is used in `routes/user.rs:144,382`. With `GANTRY_REQUIRE_MFA`, changes here need a second factor (see [2.6](#26-mfa-and-password-policy)).
+- **Second factor for everybody.** With `GANTRY_REQUIRE_MFA`, changes here need a second factor (see [2.6](#26-mfa-and-password-policy)).
 
 ---
 
@@ -7076,7 +7077,7 @@ Source: `crates/gantry-server/src/routes/system.rs`.
 | `AdminUser` | `AuthUser`, then `user.is_admin == true`. When authenticated by API key, the key must also have `E` or `C`. | Same as `AuthUser`, plus 403 `Administrator privileges required` and 403 `API key lacks required 'E' (extended/admin) ACL` |
 | `WorkerAuth` | In `--no-auth` mode it always succeeds. Otherwise:<br>1. `X-Service-Key` equal to `GANTRY_SERVICE_API_KEY` (constant-time compare)<br>2. `Authorization: Bearer <token>` where the token equals `GANTRY_SERVICE_API_KEY`, or else passes `AdminUser` as an API key<br>3. `X-User` and `X-Apikey` passing `AdminUser`<br>The session cookie is never accepted. | 401: `Invalid X-Service-Key credential`. This also occurs when `GANTRY_SERVICE_API_KEY` is unset and the header is sent. `AdminUser` errors for the Bearer or X-User paths.<br>401: `Worker endpoints require explicit X-Service-Key, Authorization: Bearer, or X-User/X-Apikey credentials` |
 
-**MFA and password policy.** With `GANTRY_REQUIRE_MFA`, changes by administrators need a second factor (see [2.6](#26-mfa-and-password-policy)). `GANTRY_ISM_PASSWORD_POLICY` is enforced on password set and change in `POST /api/v4/user/{username}`.
+**MFA and password policy.** With `GANTRY_REQUIRE_MFA`, changes by administrators need a second factor (see [2.6](#26-mfa-and-password-policy)). The rules for passwords count in `POST /api/v4/user/{username}`.
 
 ---
 

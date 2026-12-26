@@ -21,7 +21,6 @@ use gantry_models::{
     SsoProviderConfig, Submission, SubmissionFile, SubmissionParams, SubmissionState,
     SubmissionTimes, User,
 };
-use gantry_server::enterprise_auth::validate_ism_passphrase;
 use gantry_server::{
     build_router, load_http_tls_acceptor, run_healthcheck, AppState, RustlsTcpListener, TlsPeerAddr,
 };
@@ -663,12 +662,7 @@ async fn persistent_siem_dlq_replay_crash_recovery_and_ism_password_policy_e2e()
     assert_eq!(recs.len(), 1);
     assert_eq!(recs[0]["event"]["event_type"], "cdr_rebuild");
 
-    // 5. ISM-0421 passphrase complexity validator (unit + live HTTP user-creation enforcement)
-    assert!(validate_ism_passphrase("correct horse battery").is_ok());
-    assert!(validate_ism_passphrase("Tr0ub4dor!").is_ok());
-    assert!(validate_ism_passphrase("short1!").is_err());
-    assert!(validate_ism_passphrase("alllowercase12").is_ok()); // 14 chars passphrase
-    assert!(validate_ism_passphrase("alllowercase1").is_err()); // 13 chars, only 2 classes
+    // 5. Passwords of at least 15 characters (ISM-0421), through the API
 
     let weak_pw_resp = app
         .clone()

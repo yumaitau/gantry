@@ -12,7 +12,7 @@ See your profile, choose a light or dark theme, change your password, set up two
 
 ## Change password
 
-1. Enter your **Current password**, a **New password**, and the **New password again**. The rule for passwords is below the fields: at least 8 characters, or, with `GANTRY_ISM_PASSWORD_POLICY=true`, at least 14, or 10 with three of upper case, lower case, digits, and symbols.
+1. Enter your **Current password**, a **New password**, and the **New password again**. The rule for passwords is below the fields: at least 8 characters, or 15 with `GANTRY_ISM_PASSWORD_POLICY=true`. Common passwords are refused.
 2. Click **Change password**, and confirm.
 
 You stay signed in here. You are signed out on your other devices, all of your API keys are deleted, your share links stop working, and workflows that you made are turned off.
@@ -60,7 +60,7 @@ A key acts as you, with your clearance. A key with only **Write** cannot list su
 | Message | Meaning |
 | --- | --- |
 | `Current password is incorrect`, `Invalid current password` | Try again. After several attempts you have to wait. |
-| `ISM-0421 password policy requires …` | The new password is too weak for this server |
+| `The password must have at least …`, `Many people have this password …` | The new password is too short, or easy to guess |
 | `Invalid TOTP verification code` | Wait for the next code. Check that the clock of the phone is right. |
 | `TOTP code has already been used; …` | Each code works once. Wait for the next one. |
 | `API key name must be at most 128 bytes without control characters` | Choose another name |

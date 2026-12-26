@@ -193,10 +193,9 @@ export const authApi = {
   /** Tell the server that somebody is at the screen, though nothing they did sent a request. */
   reportInput: () =>
     apiRequest<WhoAmIResponse>('/api/v4/user/whoami/', { reportsInput: true }),
-  ssoProviders: async () => {
-    const res = await apiRequest<{ items: SsoProviderSummary[] }>('/api/v4/auth/sso/providers');
-    return res.items ?? [];
-  },
+  /** Other ways to sign in, and what people should read before they do. */
+  waysToSignIn: () =>
+    apiRequest<{ items: SsoProviderSummary[]; sign_in_notice: string | null }>('/api/v4/auth/sso/providers'),
   startSso: (id: string) =>
     apiRequest<{ authorize_url: string }>(`/api/v4/auth/oidc/${encodeURIComponent(id)}/authorize`),
   createApiKey: (name: string, acl: string[]) =>

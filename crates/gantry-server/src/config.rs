@@ -31,6 +31,16 @@ pub struct ServerConfig {
     #[arg(long, env = "GANTRY_TLS_CLIENT_CA")]
     pub tls_client_ca: Option<PathBuf>,
 
+    /// Oldest version of TLS that clients of the console, the ICAP gateway, and the mail gateway may use
+    /// (`1.2` or `1.3`). ISM-1139 asks for `1.3`.
+    #[arg(long, env = "GANTRY_TLS_MIN_VERSION", default_value = "1.2", value_parser = ["1.2", "1.3"])]
+    pub tls_min_version: String,
+
+    /// Text that people see before they sign in, for example what they are responsible for (ISM-0408).
+    /// Up to 2,000 characters.
+    #[arg(long, env = "GANTRY_SIGN_IN_NOTICE")]
+    pub sign_in_notice: Option<String>,
+
     /// PEM file with certificate authorities to trust as well as the public ones, for example that of
     /// your organisation. It counts wherever Gantry connects to with TLS.
     #[arg(long, env = "GANTRY_EXTRA_CA_FILE")]
@@ -47,7 +57,7 @@ pub struct ServerConfig {
     pub outbound_proxy_except: Option<String>,
 
     /// Enable AES-256-GCM application-level encryption at rest for SQLite secrets (`user_mfa`,
-    /// `siem_sinks`, `sso_providers`, `tip_connectors`) and sharded filestore blobs (ISM-0459 / ISM-1080).
+    /// `siem_sinks`, `sso_providers`, `tip_connectors`) and sharded filestore blobs (ISM-1080).
     #[arg(long, env = "GANTRY_ENCRYPT_AT_REST", default_value_t = false)]
     pub encrypt_at_rest: bool,
 
@@ -60,9 +70,28 @@ pub struct ServerConfig {
     #[arg(long, env = "GANTRY_REQUIRE_MFA", default_value_t = false)]
     pub require_mfa: bool,
 
-    /// Enforce Australian ISM-0421 passphrase complexity (14+ chars or 10+ chars with 3/4 classes).
+    /// Ask for passwords of at least 15 characters, as ISM-0421 does up to PROTECTED.
     #[arg(long, env = "GANTRY_ISM_PASSWORD_POLICY", default_value_t = false)]
     pub ism_password_policy: bool,
+
+    /// Fewest characters of a new password (8 to 64). For SECRET systems the ISM asks for 17, and for
+    /// TOP SECRET ones for 20.
+    #[arg(long, env = "GANTRY_PASSWORD_MIN_CHARS", default_value_t = crate::passwords::LEAST_CHARS, value_parser = clap::value_parser!(u32).range(8..=64))]
+    pub password_min_chars: u32,
+
+    /// File with more passwords that nobody may choose, one in each line, as they are or as SHA-1. The
+    /// 10,000 most common ones are refused anyway.
+    #[arg(long, env = "GANTRY_PASSWORD_BLOCKLIST", value_name = "FILE")]
+    pub password_blocklist: Option<PathBuf>,
+
+    /// Turn off accounts that nobody used for this many days (ISM-1404 and ISM-1648 ask for 45). `0`
+    /// never does.
+    #[arg(long, env = "GANTRY_DISABLE_UNUSED_DAYS", default_value_t = 0)]
+    pub disable_unused_days: u32,
+
+    /// Hours after which people have to sign in again, whatever they did meanwhile (1 to 24).
+    #[arg(long, env = "GANTRY_SESSION_HOURS", default_value_t = crate::state::DEFAULT_SESSION_HOURS, value_parser = clap::value_parser!(u32).range(1..=24))]
+    pub session_hours: u32,
 
     /// Comma-separated addresses or CIDR ranges of the load balancers and reverse proxies in front of
     /// Gantry. Their `X-Forwarded-For` header then says who each request is from. Without this,

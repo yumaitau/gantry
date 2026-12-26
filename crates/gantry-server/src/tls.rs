@@ -1,8 +1,8 @@
-//! TLS for everything that Gantry listens on, and the HTTPS listener for Axum (`ISM-1139` /
-//! `ISM-1446`).
+//! TLS for everything that Gantry listens on, and the HTTPS listener for Axum.
 
 use std::net::SocketAddr;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,10 +12,29 @@ use rustls_pki_types::pem::{Error as PemError, PemObject};
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::rustls::server::WebPkiClientVerifier;
-use tokio_rustls::rustls::{RootCertStore, ServerConfig};
+use tokio_rustls::rustls::version::{TLS12, TLS13};
+use tokio_rustls::rustls::{RootCertStore, ServerConfig, SupportedProtocolVersion};
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
 use tracing::warn;
+
+/// Whether clients that only know TLS 1.2 are turned away.
+static ONLY_LATEST: AtomicBool = AtomicBool::new(false);
+
+/// Take no connections with anything older than TLS 1.3 from now on (ISM-1139).
+pub fn use_only_tls13() {
+    ONLY_LATEST.store(true, Ordering::Relaxed);
+}
+
+/// The versions of TLS that Gantry takes connections with.
+pub(crate) fn versions(only_latest: bool) -> &'static [&'static SupportedProtocolVersion] {
+    static LATEST: [&SupportedProtocolVersion; 1] = [&TLS13];
+    static BOTH: [&SupportedProtocolVersion; 2] = [&TLS13, &TLS12];
+    match only_latest {
+        true => &LATEST,
+        false => &BOTH,
+    }
+}
 
 pub(crate) const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -61,7 +80,7 @@ pub(crate) fn load_tls_acceptor(
 
     let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
     let builder = ServerConfig::builder_with_provider(Arc::clone(&provider))
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(versions(ONLY_LATEST.load(Ordering::Relaxed)))
         .map_err(|e| anyhow::anyhow!("Failed configuring TLS protocol versions: {e}"))?;
 
     let mut server_cfg = if let Some(ca_path) = client_ca_path {
@@ -196,6 +215,13 @@ mod tests {
     use tokio::net::TcpStream as Client;
 
     /// A client that connects and says nothing must not delay anyone else's connection.
+    #[test]
+    fn older_versions_can_be_turned_away() {
+        assert_eq!(super::versions(false).len(), 2);
+        let only = super::versions(true);
+        assert_eq!(only, [&super::TLS13]);
+    }
+
     #[tokio::test]
     async fn silent_client_does_not_block_others() {
         let dir = tempfile::tempdir().unwrap();

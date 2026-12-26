@@ -141,3 +141,49 @@ async fn an_argument_that_a_tool_does_not_have_is_an_error() {
     let (_, reply) = ask(&server, &who, None, &call.to_string()).await;
     assert_eq!(reply["result"]["isError"], json!(false), "{reply}");
 }
+
+#[tokio::test]
+async fn every_use_of_a_tool_is_logged() {
+    let server = Server::new();
+    let (ada, jo) = (server.person("ada", true), server.person("jo", false));
+    let long = "x".repeat(500);
+    for (tool, arguments) in [
+        ("search_submissions", json!({ "query": "invoice" })),
+        ("search_submissions", json!({ "query": long })),
+        (
+            "submit_content",
+            json!({ "filename": "a.txt", "content_base64": "c2VjcmV0" }),
+        ),
+        ("no_such_tool", json!({})),
+    ] {
+        let call = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": tool, "arguments": arguments },
+        });
+        assert_eq!(ask(&server, &jo, None, &call.to_string()).await.0, 200);
+    }
+    let (_, log) = server
+        .call(&ada, "get", "/api/v4/system/audit", &json!({}))
+        .await;
+    let log: Value = serde_json::from_str(&log).unwrap();
+    let log = &log["api_response"];
+    let entries = log.get("items").unwrap_or(log).as_array().unwrap().iter();
+    let mut used: Vec<(String, String, Value)> = entries
+        .filter(|entry| entry["action"] == "mcp.tool")
+        .map(|entry| {
+            assert_eq!(entry["actor"], "jo", "{entry}");
+            let text = |name: &str| entry[name].as_str().unwrap_or_default().to_string();
+            let detail = entry.get("detail").or(entry.get("details")).unwrap();
+            (text("target"), text("outcome"), detail["arguments"].clone())
+        })
+        .collect();
+    used.reverse();
+    let about: Vec<&Value> = used.iter().map(|(_, _, about)| about).collect();
+    assert_eq!(about[0], &json!({ "query": "invoice" }), "{used:?}");
+    assert_eq!(about[1], &json!({ "query": "500 characters" }));
+    assert_eq!(about[2]["content_base64"], "not logged");
+    assert_eq!(
+        (used[3].0.as_str(), used[3].1.as_str()),
+        ("no_such_tool", "failure")
+    );
+}

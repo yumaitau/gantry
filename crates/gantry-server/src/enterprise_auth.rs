@@ -677,40 +677,6 @@ pub struct OidcJwk {
     pub y: Option<String>,
 }
 
-/// Validate a password/passphrase against Australian ISM-0421 complexity rules:
-/// - Passphrase >= 14 characters (any printable characters), OR
-/// - Password >= 10 characters containing at least 3 of 4 character classes
-///   (lowercase, uppercase, ASCII digit, symbol).
-pub fn validate_ism_passphrase(password: &str) -> std::result::Result<(), String> {
-    let char_count = password.chars().count();
-    if char_count >= 14 {
-        return Ok(());
-    }
-    if char_count < 10 {
-        return Err(
-            "ISM-0421 password policy requires either a passphrase of at least 14 characters or a password of at least 10 characters with 3 of 4 character classes (uppercase, lowercase, digit, symbol)"
-                .to_string(),
-        );
-    }
-    let has_lower = password.chars().any(|c| c.is_ascii_lowercase());
-    let has_upper = password.chars().any(|c| c.is_ascii_uppercase());
-    let has_digit = password.chars().any(|c| c.is_ascii_digit());
-    let has_symbol = password
-        .chars()
-        .any(|c| !c.is_ascii_alphanumeric() && !c.is_control());
-    let classes = [has_lower, has_upper, has_digit, has_symbol]
-        .into_iter()
-        .filter(|&b| b)
-        .count();
-    if classes < 3 {
-        return Err(
-            "ISM-0421 password policy requires passwords shorter than 14 characters to include at least 3 of 4 character classes (uppercase, lowercase, digit, symbol)"
-                .to_string(),
-        );
-    }
-    Ok(())
-}
-
 /// Token endpoint response from an OIDC provider (`authorization_code` grant).
 #[derive(Debug, Clone, Deserialize)]
 pub struct OidcTokenResponse {

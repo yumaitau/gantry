@@ -1,33 +1,156 @@
-# Gantry ASD ISM, Essential Eight & NCSC Cross-Domain Controls Matrix
+# Gantry and the ISM
 
-> **Purpose:** Machine-traceable mapping between Australian Government Information Security Manual (**ASD ISM**), **Essential Eight Maturity Level 3**, and **NCSC Cross-Domain Solutions** requirements and Gantry's verified proofs, automated E2E tests, and production runtime controls.
+Which controls of the [Information Security Manual](https://www.cyber.gov.au/ism) (ISM) Gantry helps with, in the release of **December 2026**. It is for whoever plans or assesses a system with Gantry in it.
 
----
+- **Yes:** Gantry does this without any setting.
+- **With a setting:** Gantry does it if you turn it on or connect something.
+- **Partly** and **No:** the rest is up to you. The last column says what that is.
 
-## 1. Controls Traceability Matrix
+Nobody has assessed Gantry under IRAP. This page is by its makers, and does not replace an assessment. Most controls of the ISM are about your organisation, network, and servers, and are not listed here.
 
-| Control / Framework | Requirement Summary | Formal Proof (`PDD Kit / Verus`) | Automated Verification (`cargo test` / Live Stack) | Production Runtime Flag / Module |
-| :--- | :--- | :--- | :--- | :--- |
-| **ISM-0421** | Strong passphrase complexity & phishing-resistant/TOTP MFA for privileged actions | — | `high_assurance_sandbox_gateways_e2e` (rejects weak passwords `400`), `cds_p1_e2e` (TOTP MFA enroll/verify/enforce) | `--ism-password-policy`, `--require-mfa`, `crates/gantry-server/src/enterprise_auth.rs` |
-| **ISM-1595** | Credentials provided to users are changed on first use | — | `access` (nothing else works until the password is changed) | `must_change_password` when an administrator sets a password; the console's default. Change `GANTRY_ADMIN_PASSWORD` by hand |
-| **ISM-0428** | Sessions end after at most 15 minutes without activity | — | `oidc_sso_e2e` (`an_open_page_does_not_keep_a_session_alive`), `a_session_ends_when_nobody_uses_it` in `gantry-store` | `--session-idle-minutes` (default `15`), `crates/gantry-store/src/datastore.rs` |
-| **ISM-0459 / ISM-1080** | Application-level encryption at rest (ASD-approved AES-256-GCM) with protected key custody | — | `high_assurance_sandbox_gateways_e2e` & live stack verify **0 plaintext blobs** on disk; `aes_256_gcm_string_and_blob_roundtrip_and_aad_tamper_rejection` | `--encrypt-at-rest`, `GANTRY_MASTER_KEY_FILE` (`0600` enforced), `--features fips` (`aws-lc-rs/fips`), `crates/gantry-store/src/crypto.rs` |
-| **ISM-0580 / ISM-0585 / ISM-0588** | Tamper-evident, monotonic centralized security audit logging & offline verification | **A7** (`audit_chain_step_valid_bytes`, 3 lemmas, 3 refuted SPOTs in `gantry-store`) | `audit_chain_e2e`, `high_assurance_transfers_e2e` (`/api/v4/system/audit/verify`), `high_assurance_mtls_diode_chaos_e2e` (`SIGKILL` recovery + `--verify-audit-log`) | `gantry --verify-audit-log --data-dir <dir>`, `GET /api/v4/system/audit/verify`, SIEM sinks |
-| **ISM-0634 / ISM-0635 / NCSC CDS** | Cross-domain directional enforcement, incomparable-caveat fail-closed handling, Separation of Duties & N-of-M quorum | **A1** (Bell-LaPadula lattice), **A2** (SoD & quorum bounds `1..=10`), **A4** (directional gate & incomparable markings) | `high_assurance_transfers_e2e` (100-file L2H + 100-file H2L + 3-of-N quorum + Sponsor SoD), `frontend/e2e/transfers_cdr.spec.ts` | `--classification-preset au_pspf_ism`, `DirectionalPolicy`, `crates/gantry-core/src/directional.rs` |
-| **ISM-0664 / ISM-0675** | Cryptographically signed release receipts & one-way data-diode transport with zero return channel | **A8** (`validate_diode_fec_frame_header`, 2 lemmas, 2 refuted SPOTs in `gantry-core`) | `high_assurance_mtls_diode_chaos_e2e` (two-node air-gap UDP/FEC diode with 20% packet loss, replay `409`, 1-byte tamper rejected) | `POST /api/v4/diode/package`, `POST /api/v4/diode/ingest`, `GANTRY_SIGNING_KEY_FILE` (`0600` enforced) |
-| **ISM-1139 / ISM-1446** | TLS 1.3 & Mutual TLS (mTLS) authentication for data in transit (HTTP & ICAPS), and STARTTLS for mail | — | `high_assurance_mtls_diode_chaos_e2e` (valid client cert `200`, missing cert rejected, untrusted CA cert rejected, ICAPS TLS 1.3 `RESPMOD`) | `--tls-cert`, `--tls-key`, `--tls-client-ca`, `--icap-tls-cert`, `--icap-tls-key` |
-| **ISM-1293** | Controlled pre-inspection decryption of password-protected archives/PDFs; fail closed when unreadable | — | `high_assurance_cdr_e2e` (`F083`–`F086`, `encrypted_pdf_controlled_decryption_then_cdr_roundtrip`), `password_protected_cdr_e2e` | `crates/gantry-core/src/decrypt.rs`, `DirectionalPolicy::decryption_passwords` |
-| **ISM-1585 / Essential Eight ML3 (Office Macros & Active Content)** | Deep Content Disarm & Reconstruction (CDR), strict Pass-2 idempotency, zero active scripts/macros/OLE/XXE/polyglots | **A6** (`is_zip_slip_path_bytes`, archive path confinement lemma, 3 refuted SPOTs) | `high_assurance_cdr_e2e` (100/100 files + Pass-2 idempotency), `cdr_fuzz_and_invariants` (1,600 adversarial mutations), `scripts/cdr-external-oracle.py` (`qpdf`, `exiftool`, `olevba`, `pdftoppm`, `xmllint`) | `POST /api/v4/cdr/protect`, `--icap-bind`, `--smtp-bind`, `crates/gantry-services/src/cdr/` |
-| **Kernel Parser Isolation** | Zero-filesystem, zero-network, zero-exec, W^X sandbox around untrusted file parsers | — | Live Linux container `--sandbox-selftest` + `open`/`socket`/`exec` probes killed with `SIGSYS` (`159`); `live_external_stack_100_file_e2e` | `--cdr-sandbox` (`GANTRY_CDR_SANDBOX=true`, default), `crates/gantry-server/src/seccomp.rs` |
-| **Filestore & Outbound Egress Confinement** | Zero path traversal in local blob storage; exhaustive RFC 6890 SSRF blocking; no `TLP:RED`/`PROTECTED`+ external intel egress | **A1** (egress monotonicity), **A3** (filestore path confinement), **A5** (exhaustive $2^{32}$ IPv4 + $2^{128}$ IPv6 SSRF blocklist) | `security_hardening`, `sinks_and_ingress`, `gantry-markings` / `gantry-store` / `gantry-core` Verus SPOTs | `LocalFileStore`, `is_forbidden_callback_ip`, `parts_restricted_for_egress` |
-| **Supply Chain & Minimal Runtime Surface (SLSA / ISM)** | Zero-shell non-root Distroless container, CycloneDX SBOM, SLSA provenance, `cargo-audit` + `cargo-deny` + Trivy CVE gates | All 4 core crates (`A1`–`A8`) gated via `.github/pdd-kit/trust-gate.mjs` | `.github/workflows/ci.yml` (`formal_verification`, `security_audit`, `docker` + Trivy + Syft SBOM + SLSA attestation) | `Dockerfile` (`gcr.io/distroless/cc-debian13:nonroot`), `deny.toml` |
+The words of the controls are those of ASD ([licence](https://creativecommons.org/licenses/by/4.0/)). `scripts/check-ism-matrix.py` compares them with the data that ASD publishes, and says what has changed since.
 
----
+## Content filtering
 
-## 2. Generating a Signed-Ready Assurance Evidence Bundle
+What an ISM assessor asks of a file gateway, and what Gantry is for.
 
-```bash
-# Generates a self-contained, SHA-256 checksummed evidence bundle (Verus trust logs,
-# 100-file CDR/L2H/H2L scorecards, mutation fuzzing, mTLS/diode/chaos results, and audit summary)
-./scripts/generate-assurance-bundle.sh --out-dir ./assurance-evidence-bundle
-```
+| Control | The ISM says | Gantry | How | Up to you |
+| --- | --- | --- | --- | --- |
+| ISM-0659 | Files imported or exported via gateways or CDSs undergo content filtering checks. | Yes | Every file that goes through a transfer, share, drive, connector, the mail gateway, or a diode bundle. The ICAP gateway checks uploads if `--icap-upload-policy` is set. | Let no other way lead around Gantry. |
+| ISM-0651 | Files identified by content filtering checks as malicious, or that cannot be inspected, are blocked. | Yes | Such a file never leaves by itself. A reviewer cannot release it uncleaned either: that takes an administrator, and a policy with **Urgent override**. | Leave **Urgent override** off. |
+| ISM-0652 | Files identified by content filtering checks as suspicious are quarantined until reviewed and subsequently approved or not approved for release. | Yes | Held under **Transfers** until enough people approve. Nobody can approve what they sent. | Name reviewers, and say how fast they answer. |
+| ISM-1524 | Content filters used by CDSs undergo rigorous security testing to ensure they perform as expected and cannot be bypassed. | Partly | [More than 20 fuzzers](../fuzz/fuzz_targets), a [table of prohibited content for each way in](ASSURANCE_MATRIX.md) that a test makes, and [proofs](ASSURANCE.md). No accredited laboratory has tested Gantry. | Have your own test done before you rely on it. |
+| ISM-1293 | Encrypted files imported or exported via gateways or CDSs are decrypted to undergo content filtering checks. | Yes | With the password that the sender gives, or passwords in the transfer policy. Without one, the file is held. | Agree with senders how passwords come to you. |
+| ISM-1289 | Archive files imported or exported via gateways or CDSs are unpacked to undergo content filtering checks. | Yes | ZIP, 7z, TAR, GZIP, BZIP2, XZ, Zstandard, disk images, and archives in archives. Each file in them is checked by itself. RAR archives cannot be opened, and are held. |  |
+| ISM-1290 | Archive files are unpacked in a controlled manner to ensure content filter performance or availability is not adversely affected. | Yes | With limits for size, depth, and number of files. On Linux, this happens in a process that can open neither files nor connections, nor start programs. |  |
+| ISM-1288 | Files imported or exported via gateways or CDSs undergo antivirus scanning using multiple different scanning engines. | With a setting | ClamAV, other antivirus servers over ICAP, and MetaDefender Core. Gantry comes with none of them running. | Connect at least two engines. |
+| ISM-1389 | Executable files imported via gateways or CDSs are automatically executed in a sandbox to detect any suspicious behaviour. | No | Gantry does not run programs to see what they do. It says what a program could do, and finds known ones. | Use a sandbox, or approve no programs. They are held, because they cannot be cleaned. |
+| ISM-0649 | Files imported or exported via gateways or CDSs are filtered for allowed file types. | Partly | Only kinds that Gantry can clean leave without a review, and a file has to be what its name says. There is no list of allowed kinds yet. | Filter kinds at the way in or out, if you need fewer. |
+| ISM-1284 | Files imported or exported via gateways or CDSs undergo content validation. | Yes | Cleaning reads a file from start to end by the rules of its format, and refuses what does not fit. |  |
+| ISM-1965 | Files imported or exported via gateways or CDSs undergo content checking. | Yes | Protective markings, caveats, words of your own, and sensitive data, also in pictures and scans. | Write the list of words and the DLP rules. |
+| ISM-1286 | Files imported or exported via gateways or CDSs undergo content conversion. | Partly | Some kinds become another one: documents with macros, AI models, and `winmail.dat`. Most are written again as the same kind. | Convert others before, if you have to. |
+| ISM-1287 | Files imported or exported via gateways or CDSs undergo content sanitisation. | Yes | Content disarm and reconstruction (CDR) of [these formats](reference/console/policies.md). |  |
+| ISM-0677 | Files imported or exported via gateways or CDSs that have a digital signature or cryptographic checksum are validated. | Partly | The signatures of diode bundles, and of Gantry's lists on drives, are checked. Those of senders, in PDFs, Office files, mails, and programs, are not. They do not survive cleaning. | Check a signature that matters before you send the file. |
+
+## Data transfers
+
+| Control | The ISM says | Gantry | How | Up to you |
+| --- | --- | --- | --- | --- |
+| ISM-0663 | Data transfer processes, and supporting data transfer procedures, are developed, implemented and maintained. | Partly | Transfer policies carry out what you decided. The guides say how each way works. | Write the processes. |
+| ISM-1535 | Processes, and supporting procedures, are developed, implemented and maintained to prevent AUSTEO, AGAO and REL data in textual and non-textual formats from being exported to unsuitable foreign systems. | With a setting | A transfer policy holds files with the caveats in its list, found in text, pictures, and security labels. Two of the built-in policies have `AUSTEO`, `AGAO`, and `REL TO`. | Put the caveats in each policy that leads to foreign systems. |
+| ISM-0661 | Human users transferring data to and from systems are held accountable for data transfers they perform. | Yes | Each transfer has the account, the reason, and the approvals. For [stations](DRIVES.md#a-station-for-visitors), it is the name that a visitor typed. |  |
+| ISM-0657 | When manually importing data to systems, the data is scanned for malicious and active content. | Yes | [Drives](DRIVES.md) checks every file of a USB drive, card, or disc. | Have a computer for it that is used for nothing else. |
+| ISM-1778 | When manually importing data to systems, all data that fails security checks is quarantined until reviewed and subsequently approved or not approved for release. | Yes |  |  |
+| ISM-0664 | Data exported from SECRET and TOP SECRET systems is reviewed and authorised by a trustworthy source beforehand. | Yes | Policies can ask for up to 10 people. None of them can be who sent the file, set up the share, or ran the connector. |  |
+| ISM-0675 | Data authorised for export from SECRET and TOP SECRET systems is digitally signed by a trustworthy source. | Yes | Gantry gives a receipt with an Ed25519 signature for every release, on request. Drives have a signed list of their files, which can be [checked without Gantry](DRIVES.md#check-a-drive-on-another-computer). | Keep the signing key in a safe place. |
+| ISM-0665 | Trustworthy sources for SECRET and TOP SECRET systems are limited to people and systems that have been verified and authorised as such by the chief information security officer. | Partly | Only accounts with the role **Approver** and administrators can release files. | The chief information security officer decides who that is. |
+| ISM-1187 | When manually exporting data from systems, the data is checked for unsuitable protective markings. | Yes | Markings in text, headers, properties, names, pictures, scans, and security labels. |  |
+| ISM-0669 | When manually exporting data from SECRET and TOP SECRET systems, digital signatures are validated and keyword checks are performed within all textual data. | Partly | Words are searched in all text. For signatures, see ISM-0677. |  |
+| ISM-1779 | When manually exporting data from systems, all data that fails security checks is quarantined until reviewed and subsequently approved or not approved for release. | Yes |  |  |
+| ISM-1586 | Data transfer logs are used to record all data imports and exports from systems. | Yes | All transfers, with who, what, when, where to, and why. | Keep them as long as you have to. |
+| ISM-1294 | Data transfer logs for systems are partially verified at least monthly. | Partly | Reviewers and auditors see all transfers, and administrators can export the audit log. Gantry does not remind them. | Look at a part of them each month. |
+| ISM-0660 | Data transfer logs for SECRET and TOP SECRET systems are fully verified at least monthly. | Partly | As above. | Look at all of them each month. |
+
+## Cross domain solutions and gateways
+
+Gantry is software that filters files. **It is not an evaluated cross domain solution,** and does not make a connection between networks into one.
+
+| Control | The ISM says | Gantry | How | Up to you |
+| --- | --- | --- | --- | --- |
+| ISM-0597 | When planning, designing, implementing or introducing additional connectivity to CDSs, ASD is consulted and any directions provided by ASD are complied with. | No |  | Ask ASD before you connect SECRET or TOP SECRET networks to others. |
+| ISM-0635 | CDSs implement isolated upward and downward network paths. | Partly | A diode bundle carries files one way, without an answer. | Use one server for each direction, and hardware that lets data through one way. |
+| ISM-1522 | CDSs implement independent security-enforcing functions for upward and downward network paths. | Partly |  | Use separate servers with their own keys, policies, and administrators. |
+| ISM-1521 | CDSs implement protocol breaks at each network layer. | Partly | Files are received, taken apart, written again, and sent on over a new connection. That is a break at the level of files. | Break the protocols below it with the network. |
+| ISM-1157 | Evaluated diodes are used for controlling the data flow of unidirectional gateways between networks. | No | Gantry sends to a diode and receives from one. It is none itself. | Buy an evaluated diode. |
+| ISM-0670 | Security-relevant events for CDSs are centrally logged. | With a setting | See ISM-1405. | Send the log to a central place. |
+| ISM-1523 | A sample of security-relevant events relating to data transfer policies is taken at least every three months and assessed against security policies for CDSs to identify any operational failures. | Partly | The transfers have the reasons for each decision, and the policy at that time is in the audit log. | Take the sample every three months. |
+| ISM-0634 | Security-relevant events for gateways are centrally logged, including: - data packets and data flows permitted through gateways - data packets and data flows attempting to leave gateways - real-time alerts for attempted intrusions. | With a setting | Files that went through, were held, or were refused, with alerts. Network traffic is not in it. | Log the network as well. |
+| ISM-0616 | Separation of duties is implemented in performing administrative activities for gateways. | Partly | People who approve transfers cannot approve their own. One administrator can still change every setting; the audit log shows it. | Send the log to a place that they cannot change. |
+| ISM-0611 | System administrators for gateways are assigned the minimum privileges required to perform their duties. | Partly | There are separate roles to send, approve, audit, and administer. | Give each person only what they need. |
+
+## Email
+
+The mail gateway checks and cleans mail between your mail servers. It is not the server that faces the internet.
+
+| Control | The ISM says | Gantry | How | Up to you |
+| --- | --- | --- | --- | --- |
+| ISM-1234 | Email content filtering is implemented to filter potentially harmful content in email bodies and attachments. | Yes | Bodies, attachments, mails in mails, and `winmail.dat`. |  |
+| ISM-0572 | Opportunistic TLS encryption is enabled on email servers that make incoming or outgoing email connections over public network infrastructure. | With a setting | STARTTLS in both directions, which can be made a must. | Set `GANTRY_SMTP_TLS_CERT` and `GANTRY_SMTP_UPSTREAM_TLS`. |
+| ISM-1151 | SPF is used to verify the authenticity of incoming emails. | No | Gantry checks neither SPF, DKIM, nor DMARC. | Let the server in front of it do that. |
+| ISM-1799 | Incoming emails are rejected if they do not pass DMARC checks. | No | As above. | As above. |
+
+## Access
+
+| Control | The ISM says | Gantry | How | Up to you |
+| --- | --- | --- | --- | --- |
+| ISM-0408 | Systems have a logon banner that reminds personnel of their security responsibilities when accessing the system and its resources. | With a setting | `GANTRY_SIGN_IN_NOTICE` is shown before people sign in. | Write the text. |
+| ISM-0428 | Services are configured with a session lock that: - activates after a maximum of 15 minutes of human user inactivity, a maximum of 12 hours of overall session time or when manually activated - blocks access to all session content - requires re-authentication by human users using all authentication factors to unlock the session - denies human users the ability to disable the session locking mechanism. | Yes | 15 minutes without activity (`GANTRY_SESSION_IDLE_MINUTES`), and 12 hours at most (`GANTRY_SESSION_HOURS`). Everything is needed again to sign in. | Do not raise them. |
+| ISM-0974 | Multi-factor authentication is used to authenticate unprivileged human users of systems. | With a setting | Codes from an authenticator app, or single sign-on with the second factor of your identity provider. | Tell everybody to set it up. `GANTRY_REQUIRE_MFA` makes it a must for reviewers and administrators. |
+| ISM-1173 | Multi-factor authentication is used to authenticate privileged human users of systems. | With a setting | `GANTRY_REQUIRE_MFA` | Turn it on. |
+| ISM-1682 | Multi-factor authentication used for authenticating human users of systems is phishing-resistant. | Partly | Only with single sign-on, if your identity provider asks for passkeys, security keys, or smartcards. Codes from an app can be phished. | Use single sign-on. |
+| ISM-1683 | Successful and unsuccessful multi-factor authentication events are centrally logged. | Yes |  |  |
+| ISM-1895 | Successful and unsuccessful single-factor authentication events are centrally logged. | Yes |  |  |
+| ISM-0421 | Passwords used for single-factor authentication on non-classified, OFFICIAL: Sensitive and PROTECTED systems are a minimum of 15 characters. | With a setting | `GANTRY_ISM_PASSWORD_POLICY` | Turn it on. |
+| ISM-1557 | Passwords used for single-factor authentication on SECRET systems are a minimum of 17 characters. | With a setting | `GANTRY_PASSWORD_MIN_CHARS=17` | Set it for SECRET systems. |
+| ISM-0422 | Passwords used for single-factor authentication on TOP SECRET systems are a minimum of 20 characters. | With a setting | `GANTRY_PASSWORD_MIN_CHARS=20` | Set it for TOP SECRET systems. |
+| ISM-2078 | Passwords appearing in lists of commonly used passwords or lists of compromised passwords are not used. | Yes | The 10,000 most common ones are refused. `GANTRY_PASSWORD_BLOCKLIST` adds more. | Add a list of stolen passwords. |
+| ISM-2079 | Maximum length limits for passwords are not less than 64 characters. | Yes | Up to 1,024 bytes. |  |
+| ISM-2080 | Password complexity requirements are not imposed for passwords. | Yes |  |  |
+| ISM-2081 | All ASCII printable characters are supported for passwords. | Yes | And all other characters. |  |
+| ISM-1595 | Credentials provided to human users are changed on first use. | Yes | The console asks for it when an administrator sets a password. | Change the first administrator's password yourself. |
+| ISM-1402 | Credentials stored on systems are protected by a password manager; a hardware security module; or by salting, hashing and stretching them before storage within a database. | Yes | Argon2id with a salt. Of API keys and sessions, only a hash is stored. |  |
+| ISM-1597 | Credentials are obscured as they are entered into systems. | Yes |  |  |
+| ISM-2148 | Active sessions, refresh tokens and other authentication artefacts are revoked when credentials are reset or re-enrolled, when credentials are compromised or suspected of being compromised, when a device no longer meets compliance requirements, or when high-risk sign-in activity is detected. | Partly | A new password, a new second factor, fewer rights, and turning an account off end its sessions and API keys at once. | Tell Gantry's administrator if your identity provider locks somebody out. |
+| ISM-1404 | Unprivileged access to systems and their resources is disabled after 45 days of inactivity. | With a setting | `GANTRY_DISABLE_UNUSED_DAYS=45` | Set it. |
+| ISM-1648 | Privileged access to systems and their resources is disabled after 45 days of inactivity. | With a setting | As above. The last administrator who is left stays. |  |
+| ISM-1647 | Privileged access to systems and their resources is disabled after 12 months unless revalidated. | No |  | Go through the administrators once a year. |
+| ISM-2147 | Authentication tokens, session cookies and refresh tokens are cryptographically bound to the device on which they were issued. | No | The cookie works on another computer if somebody copies it. Programs in the page cannot read it. | Ask for client certificates (`GANTRY_TLS_CLIENT_CA`), which the other computer does not have. |
+| ISM-2133 | Each AI agent is assigned a unique identity that is distinct from the user accounts of personnel and the identities of other AI agents. | Partly | Each API key belongs to one account, and has rights of its own. | Give each AI agent an account. |
+
+## Event logs
+
+| Control | The ISM says | Gantry | How | Up to you |
+| --- | --- | --- | --- | --- |
+| ISM-1405 | A centralised event logging facility is implemented. | With a setting | Events go to syslog (CEF), Microsoft Sentinel, Splunk, Elastic, and webhooks. | Connect one. |
+| ISM-1984 | Event logs sent to a centralised event logging facility are encrypted in transit using Australian Signals Directorate (ASD)-approved cryptography. | With a setting | Syslog over TLS, and HTTPS for the others. | Do not use UDP or TCP without TLS. |
+| ISM-1650 | Privileged user account and security group management events are centrally logged. | Yes | Every change to an account, its roles, and its second factor. |  |
+| ISM-0585 | For each event logged, the date and time of the event, the relevant user or process, the relevant filename, the event description, and the information technology equipment involved are captured. | Partly | Time, account, action, object, and result. The address of the computer is in entries about signing in. |  |
+| ISM-1959 | To the extent possible, event logs are captured and stored in a consistent and structured format. | Yes | JSON, with the same fields for every event. |  |
+| ISM-1815 | Event logs are protected from unauthorised modification and deletion. | Partly | Each entry has the hash of the one before, so `gantry --verify-audit-log` finds what was changed or removed. It cannot stop somebody who has the server. | Protect the server, and send the log to another one. |
+| ISM-1988 | Event logs are retained in a searchable manner for at least 12 months. | Yes | Gantry never deletes entries. | Keep enough space. |
+| ISM-0988 | Accurate, consistent and synchronised time sources are used for event logging. | No | Gantry uses the clock of the server. | Set the clock from a trusted source. |
+
+## Encryption
+
+| Control | The ISM says | Gantry | How | Up to you |
+| --- | --- | --- | --- | --- |
+| ISM-1080 | An AACA or high assurance cryptographic algorithm is used when encrypting data at rest. | With a setting | `GANTRY_ENCRYPT_AT_REST` encrypts stored files and secrets with AES-256-GCM. The database around them, with names and markings of files, is not encrypted. | Turn it on, keep the key elsewhere, and encrypt the disk. |
+| ISM-1139 | Only the latest version of TLS is used for TLS connections. | With a setting | `GANTRY_TLS_MIN_VERSION=1.3`. Without it, TLS 1.2 works too. | Set it, also in a proxy in front of Gantry. |
+| ISM-1369 | AES-GCM is used for encryption of TLS connections. | Partly | The client chooses between AES-GCM, which most take, and ChaCha20-Poly1305. |  |
+| ISM-1453 | Perfect Forward Secrecy (PFS) is used for TLS connections. | Yes |  |  |
+
+## Backups
+
+| Control | The ISM says | Gantry | How | Up to you |
+| --- | --- | --- | --- | --- |
+| ISM-1511 | Backups of data, applications and settings are performed and retained in accordance with business criticality and business continuity requirements. | Partly | `gantry --backup` makes a complete one while Gantry runs. | Run it on a schedule, and keep it elsewhere. |
+| ISM-1515 | Restoration of data, applications and settings from backups to a common point in time is tested as part of disaster recovery exercises. | Partly | `gantry --verify-backup` and `--restore` | Try it as a part of your exercises. |
+| ISM-2151 | Backups are stored using a technically enforced immutability mechanism that prevents their modification or deletion for the duration of their retention period. | No |  | Store backups where nobody can change them. |
+
+## Artificial intelligence
+
+If AI agents work with Gantry, or models go through it.
+
+| Control | The ISM says | Gantry | How | Up to you |
+| --- | --- | --- | --- | --- |
+| ISM-2072 | AI models are stored in a non-executable file format that does not allow arbitrary code execution. | Yes | Models that can run code are found, and [converted to safetensors](AI_MODELS.md). |  |
+| ISM-2156 | Agentic AI applications are restricted to the minimum set of tools, functions and permissions required for their intended purpose. | Yes | Agents see only the tools that their API key allows. | Give keys only the rights that they need. |
+| ISM-2158 | External content retrieved by agentic AI applications is treated as untrusted data throughout processing, is clearly delimited from system instructions, is subject to validation and sanitisation measures applied to other untrusted input, remains untrusted following such processing, and is prevented from modifying or overriding system instructions, security policies, access controls, tool permissions or human approval requirements. | Partly | [Text for an AI](AI_TEXT.md) leaves out hidden text, points out orders to an AI, and is marked as data. | Treat it as data in your agent as well. |
+| ISM-2159 | All tool invocations, external requests and outputs generated by agentic AI applications are centrally logged with sufficient detail to support cyber security incident investigations. | Yes | Each use of a tool is in the audit log (`mcp.tool`), with what it was asked for. |  |
+
+## Evidence for an assessment
+
+- [What happens to each kind of prohibited content](ASSURANCE_MATRIX.md), for each way into Gantry. A test makes this table, and fails if it is out of date.
+- [What is proved, and how](ASSURANCE.md)
+- [What Gantry protects against, and what not](THREAT_MODEL.md)
+- `./scripts/generate-assurance-bundle.sh --out-dir ./evidence` collects the results of proofs and tests, with hashes.

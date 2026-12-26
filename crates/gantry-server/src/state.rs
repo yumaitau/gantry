@@ -16,12 +16,14 @@ use crate::enterprise_auth::{ApiRateLimiter, OidcDiscoveryCache};
 use crate::error::ApiError;
 use crate::icap::{IcapMetrics, IcapStatus, IcapUploadPolicy};
 use crate::look_back::DEFAULT_LOOK_BACK_DAYS;
+use crate::passwords::{PasswordRules, ISM_LEAST_CHARS};
 use crate::routes::transfer_checks::TransferChecks;
 use crate::smtp_gateway::{SmtpGatewayConfig, SmtpGatewayMetrics, SmtpGatewayStatus};
 use crate::turns::Turns;
 
 /// Default session cookie duration in seconds (24 hours).
-pub const DEFAULT_SESSION_DURATION_SECS: i64 = 86_400;
+/// At most, people work for this long with one sign-in (ISM-0428).
+pub const DEFAULT_SESSION_HOURS: u32 = 12;
 /// Default minutes without activity before a session ends (ISM-0428 sets 15 as the most).
 pub const DEFAULT_SESSION_IDLE_MINUTES: u32 = 15;
 /// Maximum number of distinct hashed keys tracked in `login_failures` at once.
@@ -99,6 +101,11 @@ pub struct AppState {
     pub metrics_public: bool,
     pub require_mfa: bool,
     pub ism_password_policy: bool,
+    pub password_rules: Arc<PasswordRules>,
+    /// Days after which an account that nobody uses is turned off. 0 never does.
+    pub unused_days: u32,
+    /// What people read before they sign in.
+    pub sign_in_notice: Option<Arc<str>>,
     pub oidc_allow_loopback: bool,
     pub api_rate_limiter: ApiRateLimiter,
     pub callback_signing_secret: Option<String>,
@@ -148,7 +155,7 @@ impl AppState {
             no_auth,
             static_dir,
             alert_threshold,
-            session_duration_secs: DEFAULT_SESSION_DURATION_SECS,
+            session_duration_secs: i64::from(DEFAULT_SESSION_HOURS) * 3_600,
             session_idle_secs: i64::from(DEFAULT_SESSION_IDLE_MINUTES) * 60,
             icap_metrics: Arc::new(IcapMetrics::new()),
             smtp_gateway: None,
@@ -161,6 +168,9 @@ impl AppState {
             metrics_public: false,
             require_mfa: false,
             ism_password_policy: false,
+            password_rules: Arc::new(PasswordRules::default()),
+            unused_days: 0,
+            sign_in_notice: None,
             oidc_allow_loopback: false,
             api_rate_limiter: ApiRateLimiter::new(0),
             callback_signing_secret: None,
@@ -195,6 +205,32 @@ impl AppState {
     ) -> Self {
         self.require_mfa = self.require_mfa || require_mfa;
         self.ism_password_policy = self.ism_password_policy || ism_password_policy;
+        if self.ism_password_policy {
+            let mut rules = PasswordRules::clone(&self.password_rules);
+            rules.least_chars = rules.least_chars.max(ISM_LEAST_CHARS as usize);
+            self.password_rules = Arc::new(rules);
+        }
+        self
+    }
+
+    pub fn with_password_rules(mut self, rules: PasswordRules) -> Self {
+        self.password_rules = Arc::new(rules);
+        self
+    }
+
+    pub fn with_unused_days(mut self, days: u32) -> Self {
+        self.unused_days = days;
+        self
+    }
+
+    pub fn with_sign_in_notice(mut self, notice: Option<&str>) -> Self {
+        let notice = notice.map(str::trim).filter(|notice| !notice.is_empty());
+        self.sign_in_notice = notice.map(Arc::from);
+        self
+    }
+
+    pub fn with_session_hours(mut self, hours: u32) -> Self {
+        self.session_duration_secs = i64::from(hours) * 3_600;
         self
     }
 

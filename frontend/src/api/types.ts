@@ -98,7 +98,7 @@ export interface WhoAmIResponse {
   /** Whether they sign in through an identity provider. */
   single_sign_on?: boolean;
   /** Whether the server enforces the strict password rule (`GANTRY_ISM_PASSWORD_POLICY`). */
-  ism_password_policy?: boolean;
+  password_min_chars?: number;
 }
 
 export interface SsoProviderSummary {

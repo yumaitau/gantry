@@ -66,6 +66,8 @@ Contributions are accepted under the same Apache-2.0 licence (section 5 of the [
 
 Gantry's source is Apache-2.0, and it depends on other open-source libraries under their own compatible licences (listed in `Cargo.lock` and `frontend/package-lock.json`). Optional integrations such as Microsoft Defender for Endpoint, OPSWAT MetaDefender, VirusTotal, Splunk or Microsoft Sentinel connect to products you license separately from their vendors; Gantry does not include or resell those products.
 
+The list of common passwords that nobody may choose is made from [SecLists](https://github.com/danielmiessler/SecLists) (MIT, © Daniel Miessler). It has only the start of a hash of each.
+
 ## Acknowledgements
 
 Gantry's domain model, REST API v4 contract, classification lattice and external worker protocol are inspired by [Assemblyline 4](https://github.com/CybercentreCanada/assemblyline) from the Canadian Centre for Cyber Security. See the [README](../README.md#license--acknowledgments) for the full list.

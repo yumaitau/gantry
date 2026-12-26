@@ -19,6 +19,7 @@ mod icap_names;
 mod icap_text;
 pub mod look_back;
 pub mod master_key;
+pub mod passwords;
 mod policies;
 mod request;
 pub mod response;
@@ -33,6 +34,7 @@ pub mod storage_scan;
 pub mod tip_sync;
 pub mod tls;
 pub mod turns;
+pub mod unused_accounts;
 
 use std::time::Duration;
 
@@ -63,7 +65,9 @@ pub use smtp_gateway::{
     serve_smtp_gateway, SmtpGatewayConfig, SmtpGatewayMetrics, SmtpGatewayStatus, SmtpTls,
 };
 pub use state::{AppState, IcapRuntimeConfig};
-pub use tls::{load_http_tls_acceptor, load_smtp_tls_acceptor, RustlsTcpListener, TlsPeerAddr};
+pub use tls::{
+    load_http_tls_acceptor, load_smtp_tls_acceptor, use_only_tls13, RustlsTcpListener, TlsPeerAddr,
+};
 
 /// Has the password that Gantry made for the first administrator, until they choose another.
 pub const BOOTSTRAP_PASSWORD_FILE: &str = "bootstrap-admin-password.txt";

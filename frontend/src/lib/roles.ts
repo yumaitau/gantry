@@ -27,7 +27,5 @@ export function rolesInWords(user: Pick<User, 'is_admin' | 'roles'> | null | und
 }
 
 /** What the server asks of a new password. */
-export const passwordRule = (isStrict: boolean | undefined) =>
-  isStrict
-    ? 'At least 14 characters, or at least 10 with three of these: upper case, lower case, digits, symbols.'
-    : 'At least 8 characters. A few unrelated words are easy to remember and hard to guess.';
+export const passwordRule = (leastChars = 8) =>
+  `At least ${leastChars} characters. A few unrelated words are easy to remember and hard to guess.`;

@@ -168,13 +168,55 @@ async fn answer(state: &AppState, caller: &CallerAuth, req: JsonRpcRequest) -> J
             // Move `arguments` out of `params_map` without cloning the JSON DOM (`X-73dec3a8d3`).
             let arguments = params_map.remove("arguments").unwrap_or_else(|| json!({}));
 
-            match dispatch_tool(state, caller, &tool_name, arguments).await {
+            let about = arguments_for_the_log(&arguments);
+            let result = dispatch_tool(state, caller, &tool_name, arguments).await;
+            let outcome = if result.is_ok() { "success" } else { "failure" };
+            let detail = json!({ "arguments": about, "error": result.as_ref().err() });
+            let name: String = tool_name.chars().take(LONGEST_IN_LOG).collect();
+            let db = state.db();
+            // Without the entry, nobody could find out what an agent did (ISM-2159).
+            if let Err(err) =
+                db.append_audit_log(&caller.user.username, "mcp.tool", &name, outcome, detail)
+            {
+                tracing::error!("the use of a tool could not be logged: {err}");
+                let reason = "The use of this tool could not be logged".to_string();
+                return rpc_result(req.id, tool_err(reason));
+            }
+            match result {
                 Ok(val) => rpc_result(req.id, tool_ok(val)),
                 Err(msg) => rpc_result(req.id, tool_err(msg)),
             }
         }
         other => rpc_error(req.id, -32601, format!("Method not found: '{other}'")),
     }
+}
+
+const LONGEST_IN_LOG: usize = 200;
+
+/// What a tool was asked for, without files and long texts.
+fn arguments_for_the_log(arguments: &Value) -> Value {
+    let Value::Object(all) = arguments else {
+        return Value::Null;
+    };
+    let short = |value: &Value| match value {
+        Value::String(text) if text.chars().count() > LONGEST_IN_LOG => {
+            json!(format!("{} characters", text.chars().count()))
+        }
+        Value::Array(_) | Value::Object(_) if value.to_string().len() > LONGEST_IN_LOG => {
+            json!("a long list")
+        }
+        value => value.clone(),
+    };
+    let is_secret = |name: &str| name.contains("password") || name.contains("content");
+    let known = all.iter().take(20).map(|(name, value)| {
+        let value = if is_secret(name) {
+            json!("not logged")
+        } else {
+            short(value)
+        };
+        (name.chars().take(LONGEST_IN_LOG).collect(), value)
+    });
+    Value::Object(known.collect())
 }
 
 /// The tools that `caller` may use, with what a client needs to know before it runs one unasked.

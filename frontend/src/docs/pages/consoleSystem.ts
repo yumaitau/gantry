@@ -330,7 +330,7 @@ export const PAGES: DocPage[] = [
         id: 'session-expiry',
         heading: 'Session expiry',
         paragraphs: [
-          'Sessions last 24 hours. The cookie is `HttpOnly; SameSite=Lax`, and `Secure` over HTTPS. No setting changes the session length. A session can also end early after a password change, account disablement or removal of admin rights.',
+          'Sessions last 12 hours, or as long as `GANTRY_SESSION_HOURS` says. The cookie is `HttpOnly; SameSite=Lax`, and `Secure` over HTTPS. A session can also end early after a password change, account disablement or removal of admin rights.',
         ],
         steps: [
           {
@@ -534,7 +534,7 @@ export const PAGES: DocPage[] = [
           },
           {
             title: 'Click Sign in',
-            body: 'Success: the server creates a 24-hour session, sets the `gantry_session` cookie, records `auth.login` in the audit log, and the requested page loads. Failure: `Invalid username or password`; check the deployment’s bootstrap password.',
+            body: 'Success: the server creates a session for 12 hours, sets the `gantry_session` cookie, records `auth.login` in the audit log, and the requested page loads. Failure: `Invalid username or password`; check the deployment’s bootstrap password.',
           },
           {
             title: 'Secure the account',
@@ -617,7 +617,7 @@ export const PAGES: DocPage[] = [
         id: 'signed-out',
         heading: 'Being signed out',
         paragraphs: [
-          'You are signed out after 15 minutes without activity, or 24 hours after signing in, and the sign-in page says so. An administrator can change the first with `GANTRY_SESSION_IDLE_MINUTES`.',
+          'You are signed out after 15 minutes without activity, or 12 hours after signing in, and the sign-in page says so. An administrator can change both with `GANTRY_SESSION_IDLE_MINUTES` and `GANTRY_SESSION_HOURS`.',
           'Moving the mouse or typing counts as activity, and so does another Gantry tab you are using. A page refreshing itself does not. Anything typed but not saved is lost.',
         ],
       },
@@ -1412,7 +1412,7 @@ export const PAGES: DocPage[] = [
                 'Try again. After several attempts you have to wait.',
               ],
             },
-            { cells: ['`ISM-0421 password policy requires …`', 'The new password is too weak for this server'] },
+            { cells: ['`The password must have at least …`, `Many people have this password …`', 'The new password is too short, or easy to guess'] },
             {
               cells: [
                 '`Invalid TOTP verification code`',

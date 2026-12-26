@@ -76,7 +76,7 @@ Because Gantry is open source under Apache-2.0, your security and procurement te
 ### 6. Australian Sovereign & Indigenous Procurement Ready
 Gantry is designed, engineered, and supported in **Canberra, ACT** by **Yuma IT**:
 - **100% Australian sovereign, open-source codebase** — zero forced cloud dependencies, zero offshore telemetry, air-gap native.
-- **Native AU PSPF & ISM alignment** — protective markings (`OFFICIAL` through `TOP SECRET`), Australian PII/tax/banking DLP, ISM-0421 passphrase rules, AES-256-GCM encryption at rest, and native TLS 1.3 / mTLS.
+- **Native AU PSPF & ISM alignment** — protective markings (`OFFICIAL` through `TOP SECRET`), Australian PII/tax/banking DLP, ISM password rules, AES-256-GCM encryption at rest, and native TLS 1.3 / mTLS.
 - **Supply Nation Certified Supplier** — majority Indigenous-owned and operated, supporting Commonwealth **Indigenous Procurement Policy (IPP)** targets directly through support subscriptions and professional services.
 
 ---

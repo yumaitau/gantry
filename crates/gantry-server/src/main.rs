@@ -8,15 +8,17 @@ use base64::Engine as _;
 use gantry_core::{EngineConfig, GantryEngine, MailServer};
 use gantry_markings::Preset;
 use gantry_models::{CdrPolicy, API_SERVER_VERSION};
+use gantry_server::passwords::PasswordRules;
 use gantry_server::{
-    backup, health, look_back, master_key, storage_scan, tip_sync, BOOTSTRAP_PASSWORD_FILE,
+    backup, health, look_back, master_key, storage_scan, tip_sync, unused_accounts,
+    BOOTSTRAP_PASSWORD_FILE,
 };
 use gantry_server::{
     build_router, cdr_sandbox, connector_scheduler, load_http_tls_acceptor, load_icap_tls_acceptor,
     load_smtp_tls_acceptor, run_healthcheck, seccomp, serve_icap_with_options, serve_smtp_gateway,
-    spawn_connector_scheduler, AppState, IcapMetrics, IcapOptions, IcapRuntimeConfig,
-    IcapUploadPolicy, RustlsTcpListener, ServerConfig, SmtpGatewayConfig, SmtpGatewayMetrics,
-    SmtpTls, TlsPeerAddr, TrustedProxies,
+    spawn_connector_scheduler, use_only_tls13, AppState, IcapMetrics, IcapOptions,
+    IcapRuntimeConfig, IcapUploadPolicy, RustlsTcpListener, ServerConfig, SmtpGatewayConfig,
+    SmtpGatewayMetrics, SmtpTls, TlsPeerAddr, TrustedProxies,
 };
 use gantry_services::cdr::{CdrExecutionRunner, CdrSanitizerService};
 use gantry_services::outbound_proxy::use_outbound_proxy;
@@ -427,6 +429,9 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
         info!(folder, "reading the text in pictures and scanned pages");
     }
 
+    if cfg.tls_min_version == "1.3" {
+        use_only_tls13();
+    }
     gantry_services::picture_text::use_threads();
     gantry_services::cdr::set_largest_file((cfg.max_file_mib as usize) << 20);
     let engine_cfg = EngineConfig {
@@ -703,6 +708,17 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     let trusted_proxies = TrustedProxies::parse(cfg.trusted_proxies.as_deref().unwrap_or(""))
         .context("invalid --trusted-proxies")?;
 
+    let notice = cfg.sign_in_notice.as_deref().unwrap_or_default();
+    anyhow::ensure!(
+        notice.chars().count() <= 2_000,
+        "--sign-in-notice may have at most 2,000 characters"
+    );
+    let mut password_rules = PasswordRules::new(cfg.password_min_chars);
+    if let Some(file) = &cfg.password_blocklist {
+        let count = password_rules.refuse_those_in(file)?;
+        info!(count, file = %file.display(), "read passwords that nobody may choose");
+    }
+
     // It is loaded again below, where a problem could only end in a panic.
     gantry_core::AgencySigningKey::load_or_create(&cfg.data_dir)
         .context("the signing key cannot be used (GANTRY_SIGNING_KEY_PEM, GANTRY_SIGNING_KEY_FILE, or agency_signing_key.pem in the data directory)")?;
@@ -720,7 +736,11 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     )
     .with_runtime_flags(cfg.cdr_sandbox, cfg.metrics_public)
     .with_enterprise_controls(cfg.api_rate_limit_rpm, cfg.callback_secret.clone())
+    .with_password_rules(password_rules)
     .with_defence_auth_policy(cfg.require_mfa, cfg.ism_password_policy)
+    .with_unused_days(cfg.disable_unused_days)
+    .with_session_hours(cfg.session_hours)
+    .with_sign_in_notice(cfg.sign_in_notice.as_deref())
     .with_session_idle_minutes(cfg.session_idle_minutes)
     .with_look_back_days(cfg.look_back_days)
     .with_trusted_proxies(trusted_proxies);
@@ -785,6 +805,8 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
         .ok();
     let tip_handle = tip_sync::spawn_tip_sync(state.clone(), shutdown_tx.subscribe());
     let look_back_handle = look_back::spawn_look_back(state.clone(), shutdown_tx.subscribe());
+    let unused_handle =
+        unused_accounts::spawn_unused_accounts(state.clone(), shutdown_tx.subscribe());
     let storage_handle = storage_scan::spawn_storage_scans(state.clone(), shutdown_tx.subscribe());
     let scheduler_handle = spawn_connector_scheduler(
         state,
@@ -839,6 +861,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     let _ = tip_handle.await;
     let _ = storage_handle.await;
     let _ = look_back_handle.await;
+    let _ = unused_handle.await;
 
     info!("Shutting down background housekeeping...");
     engine.stop_housekeeping().await;

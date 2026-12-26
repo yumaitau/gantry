@@ -234,7 +234,7 @@ export function AccountDialog({
                     label={account ? 'New password (optional)' : 'First password'}
                     hint={
                       (account ? 'Leave this empty to keep the password they have. ' : '') +
-                      passwordRule(me?.ism_password_policy)
+                      passwordRule(me?.password_min_chars)
                     }
                   >
                     <SecretInput
