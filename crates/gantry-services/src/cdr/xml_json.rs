@@ -18,7 +18,7 @@ use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer, XmlVersion};
 use serde_json::{Map, Value};
 
-use super::{file_name, is_timed_out, sha256_hex, ReportCollector};
+use super::{file_name, is_timed_out, kml, sha256_hex, ReportCollector};
 
 const MAX_XML_DEPTH: usize = 128;
 const MAX_JSON_DEPTH: usize = 64;
@@ -132,6 +132,12 @@ pub(crate) fn protect_xml(
             "low",
         );
     }
+
+    // The map comes back without what loads from the internet. Everything below then goes for that.
+    let map = kml::is_kml(text)
+        .then(|| kml::cleaned(text, policy, started, &mut collector))
+        .flatten();
+    let text = map.as_deref().unwrap_or(text);
 
     let mut reader = Reader::from_str(text);
     reader.config_mut().check_end_names = true;

@@ -184,8 +184,13 @@ const HTML_SVG_RULES: Array<RuleDefinition<keyof HtmlSvgPolicy>> = [
   },
   {
     key: 'external_uris',
-    label: 'Outside addresses',
-    description: 'Links and content from elsewhere, and links that run code.',
+    label: 'Unsafe addresses',
+    description: 'Links that run code, and whatever changes where the other links of a page lead.',
+  },
+  {
+    key: 'remote_content',
+    label: 'Content from the internet',
+    description: 'Pictures, sound, and maps that load when somebody opens the file, which tells its sender who does. Also in emails, e-books, Markdown, and KML maps.',
   },
   {
     key: 'xml_entities',

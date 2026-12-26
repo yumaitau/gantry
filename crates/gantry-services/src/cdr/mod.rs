@@ -7,6 +7,7 @@ mod epub;
 pub mod file_name;
 mod html_svg;
 mod image;
+mod kml;
 mod markdown;
 mod media;
 pub use media::recording_notes;
@@ -773,6 +774,7 @@ const ROUTINE_REMOVALS: &[&str] = &[
     "PDF-META",
     "PDF-PRUNE",
     "PDF-SIG",
+    "REMOTE-CONTENT",
     "RTF-META",
     "TXT-ENCODING",
 ];

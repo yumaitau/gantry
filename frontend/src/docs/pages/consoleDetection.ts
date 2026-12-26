@@ -280,10 +280,18 @@ export const PAGES: DocPage[] = [
             },
             {
               cells: [
-                '**Outside addresses**',
+                '**Unsafe addresses**',
                 '`html_svg.external_uris`',
-                'Links and content from elsewhere, and links that run code',
+                'Links that run code, and whatever changes where the other links of a page lead',
                 's / s / s',
+              ],
+            },
+            {
+              cells: [
+                '**Content from the internet**',
+                '`html_svg.remote_content`',
+                'Pictures, sound, and maps that load when somebody opens the file, which tells its sender who does. Also in emails, e-books, Markdown, and KML maps',
+                's / s / a',
               ],
             },
             {

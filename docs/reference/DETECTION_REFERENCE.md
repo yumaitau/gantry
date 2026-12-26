@@ -744,6 +744,7 @@ The catalogue gives each finding a permanent numeric ID. The "Scores as" column 
 | 3003 | `HTML-EVENT` | html_svg.event_handlers | high | Inline DOM on* event handler attribute | CDR-3 |
 | 3004 | `HTML-URI` | html_svg.external_uris | high | Executable or unsafe URI scheme (javascript:, vbscript:, data:text/html) | CDR-3 |
 | 3005 | `SVG-XXE` | html_svg.xml_entities | high | XML DTD or internal entity declaration | CDR-1 |
+| 3010 | `REMOTE-CONTENT` | html_svg.remote_content | medium | Pictures, sound, or maps loaded from the internet when the file is opened | None; CDR-2 if it was blocked |
 | 4001 | `IMG-METADATA` | image.metadata | medium | Image metadata (EXIF, XMP, IPTC, comments, or ancillary chunks) | None; CDR-2 if it was blocked |
 | 4002 | `IMG-TRAILING` | image.trailing_data | high | Trailing polyglot data appended after image EOF or IEND marker | CDR-1; none if it is only zeros |
 | 4003 | `IMG-REENCODE` | image.structure | low | Image pixel buffer decoded and cleanly re-encoded | None; CDR-2 if it was blocked |

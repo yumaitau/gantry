@@ -2,11 +2,12 @@
 //! browser reads it, whatever comes before it, because programs disagree about where code, comments
 //! and tags begin.
 
+use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;
 
 use regex::{Captures, Regex};
 
-use super::html_svg::{is_dangerous_style, is_script_uri};
+use super::html_svg::{is_dangerous_style, is_script_uri, remote_host, without_remote_attributes};
 
 /// Elements that run something, load something, or change how the text after them is read.
 const ACTIVE: &[&str] = &[
@@ -60,6 +61,53 @@ pub(super) fn without_active_markup(text: &str) -> (String, u32) {
     }
     out.push_str(&text[copied..]);
     (out, tags.saturating_add(links).saturating_add(scripts))
+}
+
+/// Make links of the pictures that load from the internet, so that they only do for somebody who
+/// follows one. Returns how many there were, and adds where they lead to `hosts`.
+pub(super) fn without_remote_pictures(text: &str, hosts: &mut BTreeSet<String>) -> (String, u32) {
+    static PATTERNS: OnceLock<[Regex; 2]> = OnceLock::new();
+    let [definition, picture] = PATTERNS.get_or_init(|| {
+        [
+            r"(?m)^[ >]{0,20}\[([^\[\]\n]{1,999})\]:\s{0,20}<?([^\s<>]+)",
+            // `![text](address)`, `![text][name]`, and `![name]`
+            r"!\[((?:[^\[\]]|\[[^\[\]]*\]){0,999})\](?:\(\s{0,20}<?([^\s<>)]+)|\[([^\[\]\n]{0,999})\])?",
+        ]
+        .map(|pattern| Regex::new(pattern).expect("static regex"))
+    });
+    // Names are the same in capitals, and with any gaps.
+    let named = |name: &str| {
+        let words: Vec<String> = name.split_whitespace().map(str::to_lowercase).collect();
+        words.join(" ")
+    };
+    let host_of =
+        |address: &str| remote_host(address).or_else(|| remote_host(&address.replace('\\', "")));
+    let defined = definition.captures_iter(text);
+    let defined = defined.filter_map(|found| Some((named(&found[1]), host_of(&found[2])?)));
+    let defined: HashMap<String, String> = defined.collect();
+
+    let mut count = 0u32;
+    let cleaned = picture.replace_all(text, |found: &Captures<'_>| {
+        let shown = &found[1];
+        let host = match (found.get(2), found.get(3)) {
+            (Some(address), _) => host_of(address.as_str()),
+            (_, Some(name)) if !name.as_str().trim().is_empty() => {
+                defined.get(&named(name.as_str())).cloned()
+            }
+            _ => defined.get(&named(shown)).cloned(),
+        };
+        let Some(host) = host else {
+            return found[0].to_string();
+        };
+        hosts.insert(host);
+        count = count.saturating_add(1);
+        match shown.trim().is_empty() {
+            true => found[0].replacen(&format!("![{shown}]"), "[picture]", 1),
+            false => found[0][1..].to_string(),
+        }
+    });
+    let (cleaned, in_tags) = without_remote_attributes(&cleaned, hosts);
+    (cleaned, count.saturating_add(in_tags))
 }
 
 /// Scripts written on one line go altogether. Of others only the tags are changed, because a guide
@@ -248,6 +296,66 @@ mod tests {
     }
 
     #[test]
+    fn remote_pictures_become_links() {
+        for (from, to) in [
+            (
+                "![Logo](https://t.example/a.png \"T\")",
+                "[Logo](https://t.example/a.png \"T\")",
+            ),
+            (
+                "![](https://t.example/a.png)",
+                "[picture](https://t.example/a.png)",
+            ),
+            (
+                "![a\nb](\n<//t.example/a b>)",
+                "[a\nb](\n<//t.example/a b>)",
+            ),
+            (
+                "[![b](https://t.example/b.svg)](https://ok.example)",
+                "[[b](https://t.example/b.svg)](https://ok.example)",
+            ),
+            (
+                "![x][Pic  1]\n\n[pic 1]: https://t.example/a.png",
+                "[x][Pic  1]\n\n[pic 1]: https://t.example/a.png",
+            ),
+            (
+                "![pic]\n\n> [PIC]: <https://t.example/a.png>",
+                "[pic]\n\n> [PIC]: <https://t.example/a.png>",
+            ),
+            (
+                "![x](https\\://t.example/a.png)",
+                "[x](https\\://t.example/a.png)",
+            ),
+            (
+                "<img alt=Logo src=https://t.example/a.png width=9>",
+                "<img alt=Logo width=9>",
+            ),
+        ] {
+            let mut hosts = BTreeSet::new();
+            assert_eq!(
+                without_remote_pictures(from, &mut hosts),
+                (to.to_string(), 1),
+                "{from}"
+            );
+            assert_eq!(hosts.into_iter().collect::<Vec<_>>(), ["t.example"]);
+            assert_eq!(
+                without_remote_pictures(to, &mut BTreeSet::new()).1,
+                0,
+                "{to}"
+            );
+        }
+        for text in [
+            "![a](a.png) ![b](../b.png) ![c](data:image/png;base64,QUJD)",
+            "[a](https://ok.example) <https://ok.example> <a href='https://ok.example'>",
+            "![x][local]\n\n[local]: pictures/a.png",
+            "Wow![1] That is new.\n",
+        ] {
+            let same = (text.to_string(), 0);
+            assert_eq!(without_remote_pictures(text, &mut BTreeSet::new()), same);
+        }
+    }
+
+    #[test]
     fn tags_without_an_end_do_not_take_long() {
         let started = std::time::Instant::now();
         for text in [
@@ -261,6 +369,7 @@ mod tests {
             "<a/",
         ] {
             without_active_markup(&text.repeat(200_000));
+            without_remote_pictures(&text.repeat(200_000), &mut BTreeSet::new());
         }
         assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
     }

@@ -270,6 +270,13 @@ const CDR_CATALOGUE: &[CdrCatalogueEntry] = &[
         risk_level: "high",
         description: "XML DTD or internal entity declaration",
     },
+    CdrCatalogueEntry {
+        id: 3010,
+        code: "REMOTE-CONTENT",
+        category: "html_svg.remote_content",
+        risk_level: "medium",
+        description: "Pictures, sound, or maps loaded from the internet when the file is opened",
+    },
     // Image (4001..=4019)
     CdrCatalogueEntry {
         id: 4001,
@@ -862,6 +869,10 @@ pub struct HtmlSvgPolicyRules {
     pub external_uris: PolicyAction,
     #[serde(default = "default_sanitise")]
     pub xml_entities: PolicyAction,
+    /// Pictures, sound, and maps that a page, drawing, mail, book, or map loads from the internet as
+    /// soon as somebody opens it, which tells its sender who does, when, and where.
+    #[serde(default = "default_sanitise")]
+    pub remote_content: PolicyAction,
 }
 
 impl Default for HtmlSvgPolicyRules {
@@ -872,6 +883,7 @@ impl Default for HtmlSvgPolicyRules {
             event_handlers: PolicyAction::Sanitise,
             external_uris: PolicyAction::Sanitise,
             xml_entities: PolicyAction::Sanitise,
+            remote_content: PolicyAction::Sanitise,
         }
     }
 }
@@ -1139,6 +1151,7 @@ impl CdrPolicy {
                 event_handlers: PolicyAction::Sanitise,
                 external_uris: PolicyAction::Sanitise,
                 xml_entities: PolicyAction::Disallow,
+                remote_content: PolicyAction::Sanitise,
             },
             image: ImagePolicyRules {
                 metadata: PolicyAction::Sanitise,
@@ -1217,6 +1230,7 @@ impl CdrPolicy {
                 event_handlers: PolicyAction::Sanitise,
                 external_uris: PolicyAction::Sanitise,
                 xml_entities: PolicyAction::Sanitise,
+                remote_content: PolicyAction::Allow,
             },
             image: ImagePolicyRules {
                 metadata: PolicyAction::Allow,

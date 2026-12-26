@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
 use std::time::Instant;
 
@@ -11,6 +12,7 @@ use super::image::{detect_image_format, protect_image};
 use super::text_encoding::{decode_utf16_strict, detect_bomless_utf16};
 use super::{is_timed_out, sha256_hex, ReportCollector};
 use crate::data_uri::data_uris;
+use crate::qr_codes::shortened;
 
 const MAX_SANITISE_PASSES: usize = 16;
 
@@ -326,6 +328,101 @@ fn is_dangerous_uri(raw: &str) -> bool {
         }
         _ => true,
     }
+}
+
+/// The host that an address leads to, if it is not in the file itself. Browsers take `\\` for `/`.
+pub(super) fn remote_host(raw: &str) -> Option<String> {
+    let address = normalize_uri_for_scheme_check(raw).replace('\\', "/");
+    let after_scheme = match address.split_once([':', '/', '?', '#']) {
+        _ if address.starts_with("//") => &address[2..],
+        Some((scheme, rest)) if address[scheme.len()..].starts_with(':') => {
+            let is_inside = matches!(scheme, "data" | "cid" | "mid" | "about" | "mailto" | "tel");
+            let is_script = matches!(scheme, "javascript" | "vbscript" | "livescript" | "");
+            if is_inside || is_script {
+                return None;
+            }
+            rest
+        }
+        _ => return None,
+    };
+    let host = after_scheme.trim_start_matches('/');
+    let host = host.split(['/', '?', '#']).next().unwrap_or_default();
+    // Without a name and password in front of it.
+    let host = host.rsplit('@').next().unwrap_or_default();
+    Some(shortened(host))
+}
+
+/// Where an attribute loads something from as soon as the file is opened, or, for `ping`, without a
+/// word when somebody follows the link.
+fn loaded_from(tag: &str, attribute: &str, value: &str) -> Option<String> {
+    let local = xml_local_name(attribute);
+    match local.as_str() {
+        "src" | "poster" | "background" | "dynsrc" | "lowsrc" | "ping" | "data" | "manifest" => {
+            remote_host(value)
+        }
+        "srcset" | "imagesrcset" => {
+            let mut addresses = value.split(',').map(str::trim);
+            addresses.find_map(|part| remote_host(part.split_whitespace().next()?))
+        }
+        // `xml:base`
+        "base" => remote_host(value),
+        "href" if !matches!(tag, "a" | "area") => remote_host(value),
+        "fill" | "stroke" | "filter" | "mask" | "clip-path" | "marker" | "marker-start"
+        | "marker-mid" | "marker-end" | "cursor" => remote_address_in_style(value),
+        _ => None,
+    }
+}
+
+/// Text with tags in it, without the attributes that load something from the internet. Also says how
+/// many there were, and adds where they lead to `hosts`.
+pub(super) fn without_remote_attributes(text: &str, hosts: &mut BTreeSet<String>) -> (String, u32) {
+    let (mut out, mut copied, mut count) = (String::with_capacity(text.len()), 0, 0u32);
+    for (at, _) in text.match_indices('<') {
+        let is_tag = text
+            .as_bytes()
+            .get(at + 1)
+            .is_some_and(u8::is_ascii_alphabetic);
+        if at < copied || !is_tag {
+            continue;
+        }
+        let Some(tag) = parse_start_tag(text, at) else {
+            continue;
+        };
+        for attr in &tag.attrs {
+            let value = attr.value.unwrap_or_default();
+            if let Some(host) = loaded_from(&tag.local_name, attr.name, value) {
+                hosts.insert(host);
+                count = count.saturating_add(1);
+                out.push_str(&text[copied..attr.sep_start]);
+                copied = attr.end;
+            }
+        }
+    }
+    out.push_str(&text[copied..]);
+    (out, count)
+}
+
+/// The host of the first address in a `url(…)`.
+fn remote_address_in_style(value: &str) -> Option<String> {
+    let value = normalize_uri_for_scheme_check(value);
+    let mut addresses = value.split("url(").skip(1);
+    addresses.find_map(|address| {
+        let address = address.trim_start_matches(['"', '\'']);
+        remote_host(address.split([')', '"', '\'']).next()?)
+    })
+}
+
+/// For the report on a cleaned file.
+pub(super) fn describe_remote(hosts: &BTreeSet<String>) -> String {
+    const MOST: usize = 5;
+    let mut shown: Vec<&str> = hosts.iter().take(MOST).map(String::as_str).collect();
+    if hosts.len() > MOST {
+        shown.push("others");
+    }
+    format!(
+        "Pictures or other content loaded from the internet when the file is opened ({})",
+        shown.join(", ")
+    )
 }
 
 fn is_dangerous_srcset(raw: &str) -> bool {
@@ -841,6 +938,9 @@ struct PassCounters {
     srcdoc_cnt: u32,
     style_attr_cnt: u32,
     uri_attr_cnt: u32,
+    /// What loads from the internet by itself, and from where.
+    remote_cnt: u32,
+    remote_hosts: BTreeSet<String>,
     /// Comments, bogus declarations and tags rewritten because parsers read them differently.
     ambiguous_cnt: u32,
     bad_charset: Option<String>,
@@ -908,9 +1008,41 @@ fn sanitize_pass(
     policy: &CdrPolicy,
     started: Instant,
 ) -> Result<(String, PassCounters), PassError> {
+    let mut c = PassCounters::default();
+    let out = sanitize_markup(html, src, was_utf16, policy, started, &mut c, false)?;
+    Ok((out, c))
+}
+
+/// A comment that Outlook and the older modes of Internet Explorer read as markup, in its three parts.
+/// `None` if it is an ordinary one.
+fn conditional_comment(comment: &str) -> Option<[&str; 3]> {
+    let said = comment.strip_prefix("<!--")?;
+    let is_condition = said.trim_start().get(..3);
+    if !is_condition.is_some_and(|start| start.eq_ignore_ascii_case("[if")) {
+        return None;
+    }
+    // One that does not end as it should is all condition, and has nothing that could be kept.
+    let Some(start) = comment.find("]>").map(|at| at + 2) else {
+        return Some([comment, "", ""]);
+    };
+    let end = comment.to_ascii_lowercase().rfind("<![endif]");
+    let end = end.filter(|end| *end >= start);
+    let end = end.unwrap_or_else(|| comment.len().saturating_sub(3).max(start));
+    Some([&comment[..start], &comment[start..end], &comment[end..]])
+}
+
+/// The work of [`sanitize_pass`], which `is_nested` in a conditional comment.
+fn sanitize_markup(
+    html: bool,
+    src: &str,
+    was_utf16: bool,
+    policy: &CdrPolicy,
+    started: Instant,
+    c: &mut PassCounters,
+    is_nested: bool,
+) -> Result<String, PassError> {
     let bytes = src.as_bytes();
     let mut out = String::with_capacity(src.len());
-    let mut c = PassCounters::default();
     let mut i = 0usize;
     let mut tag_seen = 0usize;
 
@@ -919,6 +1051,7 @@ fn sanitize_pass(
     let strip_embedded = policy.html_svg.embedded_objects == PolicyAction::Sanitise;
     let strip_events = policy.html_svg.event_handlers == PolicyAction::Sanitise;
     let strip_uris = policy.html_svg.external_uris == PolicyAction::Sanitise;
+    let strip_remote = policy.html_svg.remote_content == PolicyAction::Sanitise;
 
     while i < bytes.len() {
         let Some(rel_lt) = src[i..].find('<') else {
@@ -949,12 +1082,24 @@ fn sanitize_pass(
         if next == b'!' {
             if html && src[lt..].starts_with("<!--") {
                 let (end, agreed) = html_comment_end(src, lt);
-                if agreed {
-                    out.push_str(&src[lt..end]);
-                } else {
-                    c.ambiguous_cnt = c.ambiguous_cnt.saturating_add(1);
-                }
+                let comment = &src[lt..end];
                 i = end;
+                match conditional_comment(comment).filter(|_| agreed) {
+                    None if agreed => out.push_str(comment),
+                    // `<!--[if !mso]><!-->` shows what follows to every other program.
+                    Some([_, "<!", _]) => out.push_str(comment),
+                    Some([condition, inside, end]) if !is_nested && end == "<![endif]-->" => {
+                        let inside =
+                            sanitize_markup(html, inside, was_utf16, policy, started, c, true)?;
+                        // What was taken out may have been between the parts of an end.
+                        if inside.contains("--") {
+                            c.ambiguous_cnt = c.ambiguous_cnt.saturating_add(1);
+                        } else {
+                            out.push_str(&format!("{condition}{inside}{end}"));
+                        }
+                    }
+                    _ => c.ambiguous_cnt = c.ambiguous_cnt.saturating_add(1),
+                }
                 continue;
             }
             if src[lt..].starts_with("<!--") {
@@ -1308,7 +1453,8 @@ fn sanitize_pass(
             }
             "base" => {
                 c.base_cnt = c.base_cnt.saturating_add(1);
-                if !strip_uris {
+                // It would make an address on the internet of every other one.
+                if !strip_uris && !strip_remote {
                     out.push_str(&src[lt..tag.end]);
                 }
                 i = tag.end;
@@ -1316,7 +1462,7 @@ fn sanitize_pass(
             }
             "link" => {
                 c.link_cnt = c.link_cnt.saturating_add(1);
-                if !strip_uris {
+                if !strip_uris && !strip_remote {
                     out.push_str(&src[lt..tag.end]);
                 }
                 i = tag.end;
@@ -1409,6 +1555,22 @@ fn sanitize_pass(
                 }
             }
 
+            // What is loaded as soon as somebody opens the file
+            let host = attr
+                .value
+                .and_then(|value| loaded_from(&tag.local_name, attr.name, value));
+            if let Some(host) = host {
+                c.remote_cnt = c.remote_cnt.saturating_add(1);
+                c.remote_hosts.insert(host);
+                if strip_remote {
+                    if attr.sep_start > cursor {
+                        out.push_str(&src[cursor..attr.sep_start]);
+                    }
+                    cursor = attr.end;
+                    continue;
+                }
+            }
+
             // URI-bearing attributes (including arbitrary NCName-prefixed `*:href`)
             if is_uri_attr_local_name(&local) {
                 if let Some(val) = attr.value {
@@ -1489,7 +1651,7 @@ fn sanitize_pass(
     }
 
     let _ = tag_seen;
-    Ok((out, c))
+    Ok(out)
 }
 
 /// Clean the pictures that are written into a page as `data:` addresses, like any other picture.
@@ -2087,6 +2249,22 @@ pub(crate) fn protect_html_svg(
                     ),
                     "high",
                     counts.uri_attr_cnt,
+                );
+            }
+        }
+
+        if counts.remote_cnt > 0 {
+            let act = policy.html_svg.remote_content;
+            if act == PolicyAction::Sanitise || record_non_sanitise {
+                let _ = collector.apply_count(
+                    act,
+                    3010,
+                    "REMOTE-CONTENT",
+                    "html_svg.remote_content",
+                    "markup",
+                    describe_remote(&counts.remote_hosts),
+                    "medium",
+                    counts.remote_cnt,
                 );
             }
         }

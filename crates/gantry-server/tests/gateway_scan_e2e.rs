@@ -245,6 +245,11 @@ async fn icap_blocks_malware_and_failed_scans_unless_the_policy_opts_out() {
 
     // Disarming alone sees nothing wrong with this page.
     let infected = format!("<html><body><p>{EICAR}</p></body></html>");
+    // A browser loads this page right now, and its pictures from wherever they are.
+    let shop = "<html><body><img src=\"https://pictures.example/a.png\"></body></html>";
+    let reply = icap_respmod(&addr, "default", shop).await;
+    assert!(reply.starts_with("ICAP/1.0 204"), "{reply}");
+
     let reply = icap_respmod(&addr, "default", &infected).await;
     assert!(reply.contains("ICAP-MALWARE"), "{reply}");
     assert!(reply.contains("HTTP/1.1 403 Forbidden"), "{reply}");

@@ -81,7 +81,8 @@ The last column has the settings that the policies come with: `default` / `stric
 | **Scripts** | `html_svg.scripts` | Code that runs when the page or picture is shown | s / d / s |
 | **Embedded pages and objects** | `html_svg.embedded_objects` | Frames and objects that load other content | s / d / s |
 | **Event handlers** | `html_svg.event_handlers` | Code that runs on a click, or as soon as the page loads | s / s / s |
-| **Outside addresses** | `html_svg.external_uris` | Links and content from elsewhere, and links that run code | s / s / s |
+| **Unsafe addresses** | `html_svg.external_uris` | Links that run code, and whatever changes where the other links of a page lead | s / s / s |
+| **Content from the internet** | `html_svg.remote_content` | Pictures, sound, and maps that load when somebody opens the file, which tells its sender who does. Also in emails, e-books, Markdown, and KML maps | s / s / a |
 | **XML entities** | `html_svg.xml_entities` | Definitions that can read files of the server, or grow until it runs out of memory | s / d / s |
 
 ### Pictures

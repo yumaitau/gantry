@@ -14,7 +14,7 @@ use gantry_core::{
 };
 use gantry_models::{
     CdrAnalysisReport, CdrOutcome, CdrPolicy, CdrReportItem, ContainedFile, DirectionalPolicy,
-    Passage,
+    Passage, PolicyAction,
 };
 use gantry_services::cdr::{file_name, largest_input};
 use gantry_services::dlp::{scan_bytes_dlp, DlpPolicy};
@@ -629,7 +629,7 @@ async fn handle_mod_request<W: AsyncWriteExt + Unpin>(
     // 4. Resolve CDR policy fail-closed:
     //    - Any DB error returns ICAP 500 (never silently downgrades to preset_default).
     //    - Any missing explicit `?policy=` or non-default `--icap-policy` returns ICAP 404.
-    let (policy, policy_source): (CdrPolicy, &'static str) =
+    let (mut policy, policy_source): (CdrPolicy, &'static str) =
         match engine.db().get_cdr_policy(policy_name) {
             Ok(Some(found)) => {
                 let src = if policy_name.eq_ignore_ascii_case("default") {
@@ -681,6 +681,11 @@ async fn handle_mod_request<W: AsyncWriteExt + Unpin>(
         }
         _ => None,
     };
+
+    // A browser loads this page from the internet right now, and its pictures with it.
+    if is_respmod && upload.is_none() {
+        policy.html_svg.remote_content = PolicyAction::Allow;
+    }
 
     let trip = WebTrip::new(engine, parsed, effective_req_hdr.as_deref(), !is_respmod);
 

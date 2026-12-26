@@ -685,6 +685,9 @@ pub(crate) fn protect_epub_with_budget(
                     started,
                 );
             }
+            for item in &sub_rep.allowed_items {
+                collector.push_allowed_item(item.clone());
+            }
             if sub_rep.outcome == CdrOutcome::Sanitised {
                 collector.modified = true;
                 for item in sub_rep.sanitisation_items {

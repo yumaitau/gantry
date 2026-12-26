@@ -1974,6 +1974,11 @@ fn process_mime_entity(
             ctx.policy,
             ctx.started,
         );
+        for item in &html_rep.allowed_items {
+            let mut item = item.clone();
+            item.location = format!("{location_prefix}::{}", item.location);
+            ctx.collector.push_allowed_item(item);
+        }
 
         match html_rep.outcome {
             CdrOutcome::Disallowed => {

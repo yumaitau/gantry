@@ -1195,7 +1195,7 @@ fn pictures_written_into_a_page_are_cleaned_like_others() {
     let page = format!(
         "<html><body><p>Hello</p><img alt=a src=\"da\nta:image/png;base64,{}\">\
          <a href='data:image/jpeg;base64,{}'>b</a><img src=\"data:image/gif;base64,{}\">\
-         <img src=\"https://example.com/logo.png\"></body></html>",
+         <img src=\"logo.png\"></body></html>",
         encode(&dirty),
         encode(&make_dirty_real_jpeg()),
         encode(b"GIF89a and nothing that a decoder could use"),
@@ -1212,7 +1212,7 @@ fn pictures_written_into_a_page_are_cleaned_like_others() {
     assert!(codes.contains(&"IMG-CORRUPT"), "{codes:?}");
 
     let output = String::from_utf8(output.unwrap()).unwrap();
-    assert!(output.contains("https://example.com/logo.png"));
+    assert!(output.contains("<img src=\"logo.png\">"));
     assert_eq!(output.matches("\"#disarmed\"").count(), 1);
     let pictures: Vec<_> = output.split("base64,").skip(1).collect();
     assert_eq!(pictures.len(), 2);

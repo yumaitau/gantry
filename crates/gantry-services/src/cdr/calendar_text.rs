@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use gantry_models::{CdrAnalysisReport, CdrOutcome, CdrPolicy, PolicyAction, ProcessingResultCode};
 
+use super::html_svg::describe_remote;
 use super::{file_name, make_item, markdown, sha256_hex, ReportCollector};
 use crate::visible_text::is_invisible;
 
@@ -908,31 +909,48 @@ pub(crate) fn protect_plain_text(
                 "high",
                 stripped_md,
             );
-            if collector.disallowed {
-                return (
-                    collector.into_report(
-                        CdrOutcome::Disallowed,
-                        policy,
-                        "text-cdr",
-                        file_type,
-                        original_filename,
-                        safe_name.to_string(),
-                        mime.to_string(),
-                        bytes.len(),
-                        0,
-                        original_sha256,
-                        String::new(),
-                        "extension / metadata",
-                        started,
-                        Vec::new(),
-                        None,
-                    ),
-                    None,
-                );
-            }
-            if strip {
+            if strip && !collector.disallowed {
                 cleaned = safe_text;
             }
+        }
+        let mut hosts = std::collections::BTreeSet::new();
+        let (safe_text, remote) = markdown::without_remote_pictures(&cleaned, &mut hosts);
+        if remote > 0 {
+            let strip = collector.apply_count(
+                policy.html_svg.remote_content,
+                3010,
+                "REMOTE-CONTENT",
+                "html_svg.remote_content",
+                safe_name,
+                describe_remote(&hosts),
+                "medium",
+                remote,
+            );
+            if strip && !collector.disallowed {
+                cleaned = safe_text;
+            }
+        }
+        if collector.disallowed {
+            return (
+                collector.into_report(
+                    CdrOutcome::Disallowed,
+                    policy,
+                    "text-cdr",
+                    file_type,
+                    original_filename,
+                    safe_name.to_string(),
+                    mime.to_string(),
+                    bytes.len(),
+                    0,
+                    original_sha256,
+                    String::new(),
+                    "extension / metadata",
+                    started,
+                    Vec::new(),
+                    None,
+                ),
+                None,
+            );
         }
     }
 

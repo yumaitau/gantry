@@ -4756,6 +4756,7 @@ There are 43 switches. Preset values:
 | `html_svg.event_handlers` | sanitise | sanitise | sanitise |
 | `html_svg.external_uris` | sanitise | sanitise | sanitise |
 | `html_svg.xml_entities` | sanitise | disallow | sanitise |
+| `html_svg.remote_content` | sanitise | sanitise | allow |
 | `image.metadata` | sanitise | sanitise | allow |
 | `image.trailing_data` | sanitise | disallow | sanitise |
 | `image.qr_codes` | allow | sanitise | allow |
@@ -4888,6 +4889,7 @@ Reserved ranges: 1001–1029 PDF; 2001–2029 OOXML; 3001–3019 HTML/SVG; 4001�
 | 3003 | HTML-EVENT | html_svg.event_handlers | high |
 | 3004 | HTML-URI | html_svg.external_uris | high |
 | 3005 | SVG-XXE | html_svg.xml_entities | high |
+| 3010 | REMOTE-CONTENT | html_svg.remote_content | medium |
 | 4001 | IMG-METADATA | image.metadata | medium |
 | 4002 | IMG-TRAILING | image.trailing_data | high |
 | 4003 | IMG-REENCODE | image.structure | low |
