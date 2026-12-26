@@ -229,6 +229,7 @@ pub(super) fn cleaned(bytes: &[u8], cleaning: &mut Cleaning) -> Result<Vec<u8>, 
     };
     let mut objects = Objects::new(bytes)?;
     let mut section: Option<&str> = None;
+    let mut is_empty = true;
     let mut count = 0_usize;
     loop {
         let object = objects.next()?;
@@ -244,6 +245,7 @@ pub(super) fn cleaned(bytes: &[u8], cleaning: &mut Cleaning) -> Result<Vec<u8>, 
                     .and_then(|name| std::str::from_utf8(name).ok());
                 let name = name.ok_or_else(|| objects.pairs.damaged("A section has no name"))?;
                 section = Some(name);
+                is_empty &= !is_section(name);
                 if name == "HEADER" {
                     writer.settings(&object)?;
                 } else if is_section(name) {
@@ -278,6 +280,9 @@ pub(super) fn cleaned(bytes: &[u8], cleaning: &mut Cleaning) -> Result<Vec<u8>, 
             (_, Some(_)) => writer.object(&object)?,
             (_, None) => return Err(objects.pairs.damaged("An object is in no section")),
         }
+    }
+    if is_empty {
+        return Err("There is nothing in the drawing".into());
     }
     writer.cleaning.collector.object_count = count;
     let pairs = objects.pairs;

@@ -336,6 +336,11 @@ fn a_damaged_drawing_is_refused() {
         assert_ne!(file, whole);
         refused(file.as_bytes(), "a.dxf", why);
     }
+    refused(
+        b"0\nSECTION\n2\nOTHER\n0\nENDSEC\n0\nEOF\n",
+        "a.dxf",
+        "nothing in the drawing",
+    );
     let binary = b"AutoCAD Binary DXF\r\n\x1a\0\0\0SECTION\0";
     refused(binary, "a.dxf", "Save the drawing as an ordinary DXF file");
     refused(whole.as_bytes(), "a.svg", "drawing or a CAD model");

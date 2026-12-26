@@ -174,6 +174,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Profiles and connectors can no longer name a policy that does not exist,** and a profile or policy that a connector uses cannot be deleted. A DLP policy that is turned off is reported as skipped, not as passed.
 
 ### Fixed
+- **A web page that is cut off within a comment for Outlook no longer stops the cleaner.** The page was held, but with an error instead of a reason.
 - **Text in scans is no longer taken for a QR code that cannot be read.** In 500 pages of plain text, 15 were, and a policy that paints over QR codes covered a part of the text.
 - **A marking in a scan is found even if a letter of it was misread.** Text recognition takes letters for others that look like them, and `OFFICTAL: Sensitive` or `PROTECIED` was not seen as a marking.
 - **A cleaned map is no longer wrong without saying so.** Height data and other TIFF files with 16 bits per number were turned into 8-bit colour pictures and lost their position, and the report said that they were clean.

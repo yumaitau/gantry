@@ -1025,10 +1025,12 @@ fn conditional_comment(comment: &str) -> Option<[&str; 3]> {
     let Some(start) = comment.find("]>").map(|at| at + 2) else {
         return Some([comment, "", ""]);
     };
-    let end = comment.to_ascii_lowercase().rfind("<![endif]");
-    let end = end.filter(|end| *end >= start);
-    let end = end.unwrap_or_else(|| comment.len().saturating_sub(3).max(start));
-    Some([&comment[..start], &comment[start..end], &comment[end..]])
+    let (condition, rest) = comment.split_at(start);
+    if let Some(end) = rest.to_ascii_lowercase().rfind("<![endif]") {
+        return Some([condition, &rest[..end], &rest[end..]]);
+    }
+    // It ends without the usual words, or not at all.
+    Some([condition, rest.strip_suffix("-->").unwrap_or(rest), "-->"])
 }
 
 /// The work of [`sanitize_pass`], which `is_nested` in a conditional comment.

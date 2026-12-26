@@ -151,6 +151,22 @@ fn a_comment_for_old_programs_is_cleaned_like_the_page() {
     }
 }
 
+/// A fuzzer found that a letter of two bytes at the end of an open comment stopped the cleaner.
+#[test]
+fn a_comment_that_is_cut_off_does_no_harm() {
+    for end in ["Á", "ÁÁ", "x", ""] {
+        let page = format!("<html><body><!--[if mso]><v:fill dif{end}");
+        let (_, out) = protect_bytes(
+            page.as_bytes(),
+            "code/html",
+            "a.html",
+            &CdrPolicy::default(),
+        );
+        let out = String::from_utf8(out.unwrap_or_default()).unwrap();
+        assert!(!out.contains("v:fill dif"), "{out}");
+    }
+}
+
 #[test]
 fn a_mail_loads_nothing() {
     let mail = format!(
