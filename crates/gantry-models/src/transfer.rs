@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use crate::signatures::FileSignature;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -603,6 +604,12 @@ pub struct DirectionalPolicy {
     /// Kinds of files that may go through (ISM-0649). Without any, all kinds may.
     #[serde(default)]
     pub allowed_kinds: Vec<FileKind>,
+    /// Whether only files may go through that somebody signed whom the policy trusts (ISM-0677)
+    #[serde(default)]
+    pub require_signature: bool,
+    /// Certificates in PEM format, of authorities or of the signers themselves
+    #[serde(default)]
+    pub trusted_signers: String,
     /// Map of Microsoft Purview (MIP) sensitivity label GUIDs or label names to PSPF/TLP levels.
     #[serde(default)]
     pub mip_label_map: BTreeMap<String, String>,
@@ -654,6 +661,8 @@ impl DirectionalPolicy {
             dirty_words: Vec::new(),
             blocked_caveats: Vec::new(),
             allowed_kinds: Vec::new(),
+            require_signature: false,
+            trusted_signers: String::new(),
             mip_label_map: BTreeMap::new(),
             rms_encrypted_policy: default_rms_policy(),
             decryption_passwords: Vec::new(),
@@ -690,6 +699,8 @@ impl DirectionalPolicy {
                 "REL TO".to_string(),
             ],
             allowed_kinds: Vec::new(),
+            require_signature: false,
+            trusted_signers: String::new(),
             mip_label_map: BTreeMap::new(),
             rms_encrypted_policy: default_rms_policy(),
             decryption_passwords: Vec::new(),
@@ -726,6 +737,8 @@ impl DirectionalPolicy {
                 "REL TO".to_string(),
             ],
             allowed_kinds: Vec::new(),
+            require_signature: false,
+            trusted_signers: String::new(),
             mip_label_map: BTreeMap::new(),
             rms_encrypted_policy: default_rms_policy(),
             decryption_passwords: Vec::new(),
@@ -812,6 +825,8 @@ pub enum QuarantineReason {
     CaveatBlocked,
     StructuredDataInvalid,
     KindNotAllowed,
+    SignatureBroken,
+    SignatureMissing,
 }
 
 impl QuarantineReason {
@@ -835,6 +850,8 @@ impl QuarantineReason {
             QuarantineReason::CaveatBlocked => "caveat_blocked",
             QuarantineReason::StructuredDataInvalid => "structured_data_invalid",
             QuarantineReason::KindNotAllowed => "kind_not_allowed",
+            QuarantineReason::SignatureBroken => "signature_broken",
+            QuarantineReason::SignatureMissing => "signature_missing",
         }
     }
 }
@@ -976,6 +993,9 @@ pub struct TransferQuarantineItem {
     /// Highest protective marking or MIP label detected inside the file content (if any).
     #[serde(default)]
     pub highest_detected_marking: Option<String>,
+    /// Who signed the file, or files in it, before it came
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signatures: Vec<FileSignature>,
 }
 
 impl TransferQuarantineItem {

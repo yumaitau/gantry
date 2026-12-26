@@ -1,0 +1,41 @@
+//! Who signed a file before it came to Gantry. Cleaning removes signatures, so this is what is left.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+/// Whether a file is still as it was when somebody signed it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignatureState {
+    /// Nothing was changed since.
+    Fits,
+    /// What was signed is unchanged, and something was added after it, such as another signature.
+    AddedTo,
+    /// Somebody changed the file after it was signed.
+    Broken,
+    /// Gantry cannot tell. `problem` says why.
+    NotChecked,
+}
+
+/// One signature of a person or an organisation in a file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileSignature {
+    /// The file, and the archives and mails that it is in
+    pub place: String,
+    /// The name in the certificate. Everybody can write any name into one, so this says who signed only
+    /// if `is_trusted`.
+    pub signer: String,
+    /// Who made the certificate
+    pub issuer: String,
+    /// The mail addresses in the certificate
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub emails: Vec<String>,
+    /// The time that the signer's computer had
+    pub signed_at: Option<DateTime<Utc>>,
+    pub state: SignatureState,
+    /// Whether a certificate that the transfer policy trusts vouches for the signer
+    pub is_trusted: bool,
+    /// Why it was not checked, or why the signer is not trusted
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}

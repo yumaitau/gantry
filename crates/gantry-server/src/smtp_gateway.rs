@@ -20,14 +20,17 @@ use anyhow::{bail, Context, Result};
 use chrono::Utc;
 use gantry_core::{
     attempt_controlled_decryption, evaluate_gatekeeper_with_cdr, inspect_email_text_markings,
-    inspect_file_markings_and_keywords, inspect_rebuilt_file, DecryptOutcome, GantryEngine,
-    MailServer, MailStream, ReleaseScan, ReleaseScanRequest, ScanScope, SmtpClient, SmtpRefusal,
+    inspect_file_markings_and_keywords, inspect_rebuilt_file, inspect_signatures,
+    ContentInspectionReport, DecryptOutcome, GantryEngine, MailServer, MailStream, ReleaseScan,
+    ReleaseScanRequest, ScanScope, SmtpClient, SmtpRefusal,
 };
 use gantry_models::{
     DirectionalPolicy, GatekeeperAction, GatekeeperProfile, Passage, QuarantineReason,
     QuarantineStatus, TransferDirection, TransferQuarantineItem,
 };
-use gantry_services::cdr::{collect_mime_leaves, replace_mime_leaves, LeafReplacement};
+use gantry_services::cdr::{
+    collect_mime_leaves, replace_mime_leaves, without_signatures, LeafReplacement,
+};
 use gantry_store::{BlobStore, Storage};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -688,7 +691,7 @@ async fn process_and_relay_message(
 ) -> Result<MessageOutcome> {
     let storage = engine.storage();
     // An unknown policy is an error, not a reason to fall back to a different one.
-    let dir_policy = storage
+    let mut dir_policy = storage
         .db
         .get_directional_policy(&config.directional_policy)?
         .or_else(|| {
@@ -765,7 +768,7 @@ async fn process_and_relay_message(
             &profile,
             &message_cls,
             &target_cls,
-            eml_report.highest_detected_marking.clone(),
+            &eml_report,
             reasons,
             details,
             eml_report.block_recommended,
@@ -778,7 +781,48 @@ async fn process_and_relay_message(
         });
     }
 
-    // 2. Inspect every decoded part at any nesting depth, and rebuild the ones that change. A
+    // 2. Compare the message with its signature, and then take that out: it does not fit a cleaned
+    //    message. After this, the parts need no signatures of their own.
+    let signatures = {
+        let (message, policy) = (raw_msg.to_vec(), dir_policy.clone());
+        let look = move || inspect_signatures(&message, "message.eml", &policy);
+        let look = tokio::task::spawn_blocking(look);
+        look.await.context("Signature check failed")?
+    };
+    if !signatures.hold_reasons.is_empty() {
+        let (mut reasons, mut details) = (Vec::new(), Vec::new());
+        apply_content_reasons(&mut reasons, &mut details, None, &signatures);
+        let summary = details.join("; ");
+        let qid = quarantine_smtp_message(
+            storage,
+            sender,
+            recipients,
+            "message.eml",
+            raw_msg,
+            &dir_policy,
+            &profile,
+            &message_cls,
+            &target_cls,
+            &signatures,
+            reasons,
+            details,
+            false,
+            Value::Null,
+        )
+        .await?;
+        return Ok(MessageOutcome::Quarantined {
+            quarantine_id: qid,
+            summary,
+        });
+    }
+    dir_policy.require_signature = false;
+    // An error means that the message cannot be read, which the next step finds too.
+    let unsigned = without_signatures(raw_msg).unwrap_or_default();
+    let had_signature = unsigned.is_some();
+    let received = raw_msg;
+    let raw_msg = unsigned.as_deref().unwrap_or(raw_msg);
+
+    // 3. Inspect every decoded part at any nesting depth, and rebuild the ones that change. A
     //    message that cannot be parsed cannot be inspected, so it is never forwarded.
     let raw_owned = raw_msg.to_vec();
     let leaves = match tokio::task::spawn_blocking(move || collect_mime_leaves(&raw_owned))
@@ -793,12 +837,12 @@ async fn process_and_relay_message(
                 sender,
                 recipients,
                 "message.eml",
-                raw_msg,
+                received,
                 &dir_policy,
                 &profile,
                 &message_cls,
                 &target_cls,
-                None,
+                &signatures,
                 vec![QuarantineReason::CdrDisallowed],
                 vec![summary.clone()],
                 false,
@@ -812,7 +856,7 @@ async fn process_and_relay_message(
         }
     };
     let mut attachments_scanned = 0usize;
-    let mut any_sanitised = false;
+    let mut any_sanitised = had_signature;
     let mut replacements: std::collections::BTreeMap<usize, LeafReplacement> =
         std::collections::BTreeMap::new();
     let mut scanned: Vec<(String, String, ReleaseScan)> = Vec::new();
@@ -994,7 +1038,7 @@ async fn process_and_relay_message(
                 &profile,
                 &message_cls,
                 &target_cls,
-                att_report.highest_detected_marking.clone(),
+                &att_report,
                 reasons,
                 details,
                 att_report.block_recommended,
@@ -1040,7 +1084,7 @@ async fn process_and_relay_message(
     .into_bytes();
     rebuilt_msg.extend_from_slice(&body);
 
-    // 3. Forward rebuilt clean message to upstream SMTP relay (if configured).
+    // 4. Forward rebuilt clean message to upstream SMTP relay (if configured).
     //    Without one, a `250` would tell the sender that mail we are about to drop was delivered.
     let upstream = config
         .upstream
@@ -1080,6 +1124,7 @@ async fn process_and_relay_message(
             "recipients": recipients,
             "attachments_scanned": attachments_scanned,
             "sanitised": any_sanitised,
+            "signatures": signatures.signatures,
             "upstream": upstream.address(),
             "upstream_encrypted": upstream.is_encrypted(),
             "malware_scan": scanned
@@ -1108,7 +1153,7 @@ async fn quarantine_smtp_message(
     profile: &GatekeeperProfile,
     message_cls: &str,
     target_cls: &str,
-    highest_detected_marking: Option<String>,
+    report: &ContentInspectionReport,
     reasons: Vec<QuarantineReason>,
     reason_details: Vec<String>,
     block_recommended: bool,
@@ -1130,7 +1175,8 @@ async fn quarantine_smtp_message(
         target_domain: format!("SMTP:{}", recipients.join(",")),
         classification: message_cls.to_string(),
         target_classification: target_cls.to_string(),
-        highest_detected_marking,
+        highest_detected_marking: report.highest_detected_marking.clone(),
+        signatures: report.signatures.clone(),
         direction: TransferDirection::ExternalIngress,
         policy_name: dir_policy.name.clone(),
         profile_name: profile.name.clone(),

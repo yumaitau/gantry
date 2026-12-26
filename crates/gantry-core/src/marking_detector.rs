@@ -17,8 +17,9 @@ use std::io::{Cursor, Read};
 use std::ops::Range;
 use std::sync::OnceLock;
 
+use chrono::Utc;
 use gantry_markings::ClassificationEngine;
-use gantry_models::DirectionalPolicy;
+use gantry_models::{DirectionalPolicy, FileSignature};
 use gantry_services::cdr::{pictures_in_map, recording_notes, table_text};
 use gantry_services::data_uri::data_uris;
 use gantry_services::drawings::read_drawing;
@@ -42,7 +43,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use zip::ZipArchive;
 
-use crate::file_kinds;
+use crate::{file_kinds, signature_rules};
 
 /// The most text read from one document.
 const MAX_EXTRACTED_TEXT_BYTES: usize = 32 * 1024 * 1024;
@@ -116,6 +117,15 @@ pub struct ContentInspectionReport {
     /// Whether the file, or one in it, is of a kind that the policy does not let through.
     #[serde(default)]
     pub has_kind_not_allowed: bool,
+    /// Those in the original. Cleaning removes them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signatures: Vec<FileSignature>,
+    /// Whether the file, or one in it, was changed after it was signed.
+    #[serde(default)]
+    pub has_broken_signature: bool,
+    /// Whether nobody signed it whom the policy trusts, if the policy asks for that.
+    #[serde(default)]
+    pub lacks_signature: bool,
     pub exceeds_declared_classification: bool,
     pub exceeds_target_classification: bool,
     pub mip_exceeds_target_classification: bool,
@@ -145,6 +155,9 @@ impl ContentInspectionReport {
         join(&mut self.blocked_caveat_hits, other.blocked_caveat_hits);
         join(&mut self.hold_reasons, other.hold_reasons);
         self.has_kind_not_allowed |= other.has_kind_not_allowed;
+        self.has_broken_signature |= other.has_broken_signature;
+        self.lacks_signature |= other.lacks_signature;
+        join(&mut self.signatures, other.signatures);
         self.rms_protected |= other.rms_protected;
         self.rms_reason = self.rms_reason.take().or(other.rms_reason);
         self.exceeds_declared_classification |= other.exceeds_declared_classification;
@@ -182,7 +195,24 @@ pub fn inspect_file_markings_and_keywords(
     let reasons = file_kinds::why_not(filename, bytes, &policy.allowed_kinds, &policy.name);
     report.has_kind_not_allowed = !reasons.is_empty();
     report.hold_reasons.extend(reasons);
+    report.add(inspect_signatures(bytes, filename, policy));
     report
+}
+
+/// Look only at the signatures of a file and of the files in it, and at what the policy says about them.
+pub fn inspect_signatures(
+    bytes: &[u8],
+    filename: &str,
+    policy: &DirectionalPolicy,
+) -> ContentInspectionReport {
+    let signatures = signature_rules::look_at(filename, bytes, policy, Utc::now());
+    ContentInspectionReport {
+        hold_reasons: signatures.reasons(&policy.name),
+        has_broken_signature: !signatures.broken.is_empty(),
+        lacks_signature: !signatures.unsigned.is_empty(),
+        signatures: signatures.found,
+        ..Default::default()
+    }
 }
 
 /// Inspect the file that rebuilding `original` produced, and add what is found to the report about

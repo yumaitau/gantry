@@ -457,6 +457,13 @@ const CDR_CATALOGUE: &[CdrCatalogueEntry] = &[
         risk_level: "low",
         description: "Outlook winmail.dat written as an ordinary mail",
     },
+    CdrCatalogueEntry {
+        id: 6019,
+        code: "EML-SIGNATURE",
+        category: "email.digital_signatures",
+        risk_level: "low",
+        description: "S/MIME signature taken out, because it does not fit a cleaned mail",
+    },
     // Text of any file (7001..=7019)
     CdrCatalogueEntry {
         id: 7001,

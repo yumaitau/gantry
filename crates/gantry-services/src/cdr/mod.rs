@@ -31,11 +31,11 @@ pub(crate) use image::{
     detect_image_format as detect_picture_format, SupportedImageFormat as PictureFormat,
 };
 
-pub(crate) use email::looks_like_eml;
 pub use email::{
     collect_mime_leaves, decode_encoded_words, extract_mime_parts, replace_mime_leaves,
-    LeafReplacement, MimeLeaf, MimePart, MimePartKind,
+    without_signatures, LeafReplacement, MimeLeaf, MimePart, MimePartKind,
 };
+pub(crate) use email::{looks_like_eml, signed_parts};
 pub(crate) use html_svg::{parse_start_tag, ParsedStartTag};
 pub(crate) use ole2::decode_compressed_rtf;
 pub use watermark::{apply_image_watermark, apply_pdf_watermark};
@@ -1375,6 +1375,7 @@ fn as_converted(
 fn protect_packed_mail(
     bytes: &[u8],
     mail: Result<Vec<u8>, String>,
+    (id, code, category, remedy): (u32, &'static str, &'static str, &str),
     file_type: &str,
     filename: &str,
     safe_name: &str,
@@ -1440,11 +1441,11 @@ fn protect_packed_mail(
     }
     if out.is_some() {
         report.remedy_items.push(make_item(
-            6014,
-            "EML-TNEF",
-            "email.structure",
+            id,
+            code,
+            category,
             &report.sanitized_filename,
-            "A mail that only Outlook can open was written as one that every mail program can",
+            remedy,
             "low",
             "remedied",
             1,
@@ -1626,6 +1627,12 @@ fn clean_with_matching_engine(
         return protect_packed_mail(
             bytes,
             mail,
+            (
+                6014,
+                "EML-TNEF",
+                "email.structure",
+                "A mail that only Outlook can open was written as one that every mail program can",
+            ),
             file_type,
             filename,
             &safe_name,
@@ -2204,6 +2211,31 @@ fn clean_with_matching_engine(
             &safe_name,
             &original_sha256,
             policy,
+            started,
+        );
+    }
+
+    let unsigned = match !is_csv_by_name && is_email {
+        true => email::without_signatures(bytes).unwrap_or_default(),
+        false => None,
+    };
+    if let Some(mail) = unsigned {
+        return protect_packed_mail(
+            bytes,
+            Ok(mail),
+            (
+                6019,
+                "EML-SIGNATURE",
+                "email.digital_signatures",
+                "The signature was taken out, because it does not fit a cleaned mail",
+            ),
+            file_type,
+            filename,
+            &safe_name,
+            original_sha256,
+            policy,
+            depth,
+            nested_archives,
             started,
         );
     }

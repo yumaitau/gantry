@@ -25,7 +25,7 @@ const SHOWN: &[&[u8]] = &[
     b"V",
 ];
 
-fn every_dictionary<'a>(doc: &'a Document, mut visit: impl FnMut(&'a Dictionary)) {
+pub(crate) fn every_dictionary<'a>(doc: &'a Document, mut visit: impl FnMut(&'a Dictionary)) {
     let mut waiting: Vec<&Object> = doc.objects.values().collect();
     while let Some(object) = waiting.pop() {
         let dict = match object {
@@ -173,6 +173,12 @@ pub fn unlock_pdf(bytes: &[u8], password: &str) -> Option<Vec<u8>> {
         doc.objects.remove(&settings);
     }
     doc.trailer.remove(b"Encrypt");
+    // They are for the locked file, byte by byte.
+    let objects = doc.objects.values_mut();
+    let signatures = objects.filter_map(|object| object.as_dict_mut().ok());
+    signatures.for_each(|dict| {
+        dict.remove(b"ByteRange");
+    });
     doc.encryption_state = None;
     doc.renumber_objects();
     let mut copy = Vec::new();

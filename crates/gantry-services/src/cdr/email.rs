@@ -10,7 +10,7 @@ use gantry_models::{
 
 use sha2::{Digest, Sha256};
 
-use crate::tnef;
+use crate::{signatures, tnef};
 
 use super::text_encoding::{cp1252_char, decode_utf16_strict};
 use super::{
@@ -404,6 +404,168 @@ fn is_disguised_binary(bytes: &[u8]) -> bool {
         || (bytes.contains(&0)
             && !bytes.starts_with(&[0xFF, 0xFE])
             && !bytes.starts_with(&[0xFE, 0xFF]))
+}
+
+/// A part of a mail that somebody signed.
+pub(crate) struct SignedPart<'a> {
+    /// The address that the mail says it is from
+    pub sender: String,
+    /// `None` if it is inside the signature
+    pub content: Option<&'a [u8]>,
+    pub signature: Vec<u8>,
+}
+
+const SIGNATURE_TYPES: &[&str] = &[
+    "application/pkcs7-signature",
+    "application/x-pkcs7-signature",
+];
+const SIGNED_CONTENT_TYPES: &[&str] = &["application/pkcs7-mime", "application/x-pkcs7-mime"];
+
+/// The signed parts of a mail. Those of mails in it are not among them.
+pub(crate) fn signed_parts(mail: &[u8]) -> Vec<SignedPart<'_>> {
+    let start = &mail[..mail.len().min(MAX_HEADER_BYTES + 4)];
+    let headers = find_header_body_split(start).and_then(|(end, _)| {
+        // Only a mail has such lines at its start.
+        parse_headers(&start[..end], true).ok()
+    });
+    let Some(headers) = headers else {
+        return Vec::new();
+    };
+    let from = decode_encoded_words(find_header(&headers, "from").unwrap_or_default());
+    let address = from
+        .rsplit_once('<')
+        .map_or(from.as_str(), |(_, rest)| rest);
+    let sender = address.trim_end_matches('>').trim();
+    let mut found = Vec::new();
+    // What cannot be read is held for that.
+    let _ = find_signed_parts(mail, true, 0, sender, &mut found);
+    found
+}
+
+fn find_signed_parts<'a>(
+    entity: &'a [u8],
+    is_message: bool,
+    depth: u32,
+    sender: &str,
+    found: &mut Vec<SignedPart<'a>>,
+) -> Result<(), &'static str> {
+    if depth > MAX_MIME_WALK_DEPTH {
+        return Err("MIME nesting too deep");
+    }
+    let parsed = match is_message {
+        true => parse_message(entity)?,
+        false => parse_body_part(entity)?,
+    };
+    let kind = find_header(&parsed.headers, "content-type").unwrap_or("text/plain");
+    let (kind, params) = parse_mime_header_params_strict(kind, true)?;
+    if kind.starts_with("multipart/") {
+        let boundary = get_param(&params, "boundary").ok_or("multipart without a boundary")?;
+        let (_, parts) = split_multipart_body(parsed.body, boundary)?;
+        if kind == "multipart/signed" {
+            if let [content, signature] = parts[..] {
+                found.push(SignedPart {
+                    sender: sender.to_string(),
+                    content: Some(content),
+                    signature: body_of_part(&parse_body_part(signature)?)?,
+                });
+            }
+        }
+        for part in parts {
+            find_signed_parts(part, false, depth + 1, sender, found)?;
+        }
+    } else if SIGNED_CONTENT_TYPES.contains(&kind.as_str()) {
+        let signature = body_of_part(&parsed)?;
+        if signatures::content_of(&signature).is_some() {
+            found.push(SignedPart {
+                sender: sender.to_string(),
+                content: None,
+                signature,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn body_of_part(part: &ParsedMessage<'_>) -> Result<Vec<u8>, &'static str> {
+    let encoding = find_header(&part.headers, "content-transfer-encoding").unwrap_or("");
+    let (encoding, _) = parse_mime_header_params_strict(encoding, false)?;
+    decode_transfer_encoding(part.body, &encoding)
+}
+
+/// The mail as if nobody had signed it, or `None` if nobody did. A cleaned mail does not fit its
+/// signature any more, and other programs cannot look into some signed mails.
+pub fn without_signatures(mail: &[u8]) -> Result<Option<Vec<u8>>, &'static str> {
+    without_signature(mail, true, 0)
+}
+
+fn without_signature(
+    entity: &[u8],
+    is_message: bool,
+    depth: u32,
+) -> Result<Option<Vec<u8>>, &'static str> {
+    if depth > MAX_MIME_WALK_DEPTH {
+        return Err("MIME nesting too deep");
+    }
+    let mut parsed = match is_message {
+        true => parse_message(entity)?,
+        false => parse_body_part(entity)?,
+    };
+    let kind = find_header(&parsed.headers, "content-type").unwrap_or("text/plain");
+    let (kind, params) = parse_mime_header_params_strict(kind, true)?;
+    let mut inner = None;
+    if kind.starts_with("multipart/") {
+        let boundary = get_param(&params, "boundary").ok_or("multipart without a boundary")?;
+        let (preamble, parts) = split_multipart_body(parsed.body, boundary)?;
+        if let ("multipart/signed", [content, signature]) = (kind.as_str(), &parts[..]) {
+            let signature = parse_body_part(signature)?;
+            let kind = find_header(&signature.headers, "content-type").unwrap_or("text/plain");
+            let (kind, _) = parse_mime_header_params_strict(kind, true)?;
+            if SIGNATURE_TYPES.contains(&kind.as_str()) {
+                inner = Some(content.to_vec());
+            }
+        }
+        if inner.is_none() {
+            let mut rebuilt = Vec::with_capacity(parts.len());
+            let mut is_changed = false;
+            for part in parts {
+                let new = without_signature(part, false, depth + 1)?;
+                is_changed |= new.is_some();
+                rebuilt.push(new.unwrap_or_else(|| part.to_vec()));
+            }
+            let headers = &mut parsed.headers;
+            return Ok(is_changed.then(|| {
+                rebuild_multipart(headers, &kind, &params, boundary, &preamble, &rebuilt)
+            }));
+        }
+    } else if kind == "message/rfc822" {
+        let message = body_of_part(&parsed)?;
+        return Ok(
+            without_signature(&message, true, depth + 1)?.map(|message| {
+                let encoding = "8bit".to_string();
+                set_or_replace_header(&mut parsed.headers, "Content-Transfer-Encoding", encoding);
+                serialize_message(&parsed.headers, &message)
+            }),
+        );
+    } else if SIGNED_CONTENT_TYPES.contains(&kind.as_str()) {
+        inner = signatures::content_of(&body_of_part(&parsed)?);
+    }
+    let Some(inner) = inner else {
+        return Ok(None);
+    };
+    let inner = without_signature(&inner, false, depth + 1)?.unwrap_or(inner);
+    if !is_message {
+        return Ok(Some(inner));
+    }
+    // The mail keeps who wrote it to whom, and gets what was signed as its content.
+    let content = parse_body_part(&inner)?;
+    let is_about_content = |header: &ParsedHeader| {
+        let name = header.name.to_ascii_lowercase();
+        name.starts_with("content-")
+    };
+    let mut headers = parsed.headers;
+    headers.retain(|header| !is_about_content(header));
+    headers.extend(content.headers.into_iter().filter(is_about_content));
+    Ok(Some(serialize_message(&headers, content.body)))
 }
 
 /// One decoded, non-container part of an email.
@@ -1571,6 +1733,16 @@ impl MimeWalker {
         };
         let mut bytes = decode_transfer_encoding(body, &encoding)?;
         // The text and the attachments of a mail in one file, which is a mail for everybody here.
+        if SIGNED_CONTENT_TYPES.contains(&content_type.as_str()) {
+            if let Some(content) = signatures::content_of(&bytes) {
+                let first = self.parts.len();
+                self.walk(&content, depth + 1)?;
+                // The mail has them in the Base64 of the signature.
+                let parts = &mut self.parts[first..];
+                parts.iter_mut().for_each(|part| part.is_encoded = true);
+                return Ok(());
+            }
+        }
         let is_packed = tnef::is_tnef(&bytes);
         if let Some(mail) = tnef::as_mail(&bytes) {
             bytes = mail.map_err(|_| "winmail.dat cannot be read")?;

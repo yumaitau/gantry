@@ -1,17 +1,15 @@
 //! Which kinds of files a transfer policy lets through. The content says what kind a file is, and each
 //! file in an archive, a mail, or a document has to be of an allowed kind too.
 
-use gantry_identify::identify_bytes_with_name;
 use gantry_models::FileKind;
-use gantry_services::{extract_mime_parts, files_inside, MimePartKind};
 
-const DEEPEST: usize = 6;
-const MOST_FILES: usize = 5_000;
+use crate::files_within::every_file;
+
 /// In one reason.
 const MOST_NAMED: usize = 5;
 
 /// The kind of a file, by its type and, where that says too little, its name.
-fn kind_of(file_type: &str, name: &str, bytes: &[u8]) -> FileKind {
+pub(crate) fn kind_of(file_type: &str, name: &str, bytes: &[u8]) -> FileKind {
     // Also one that is damaged, or for a computer that nobody has any more
     if file_type == "unknown" && bytes.starts_with(b"MZ") {
         return FileKind::Programs;
@@ -69,91 +67,29 @@ fn kind_of(file_type: &str, name: &str, bytes: &[u8]) -> FileKind {
     }
 }
 
-/// Files of a kind that is not allowed, and whether all files could be looked at.
-struct Found {
-    wrong: Vec<(String, FileKind)>,
-    count: usize,
-    is_complete: bool,
-}
-
-impl Found {
-    fn look_at(
-        &mut self,
-        name: &str,
-        place: &str,
-        bytes: &[u8],
-        allowed: &[FileKind],
-        depth: usize,
-    ) {
-        self.count += 1;
-        if self.count > MOST_FILES {
-            self.is_complete = false;
-            return;
-        }
-        let file_type = identify_bytes_with_name(bytes, Some(name)).file_type;
-        let kind = kind_of(&file_type, name, bytes);
-        if !allowed.contains(&kind) {
-            self.wrong.push((place.to_string(), kind));
-        }
-        let inside: Vec<(String, Vec<u8>)> = if kind == FileKind::Email {
-            // The text of a mail is not a file.
-            let parts = extract_mime_parts(bytes).unwrap_or_default().into_iter();
-            let is_file = |kind: MimePartKind| kind == MimePartKind::Attachment;
-            parts
-                .filter(|part| is_file(part.kind) && !part.bytes.is_empty())
-                .map(|part| (part.name, part.bytes))
-                .collect()
-        } else {
-            let is_office = file_type.starts_with("document/o");
-            let can_hold_files = file_type.starts_with("archive/")
-                || file_type.starts_with("document/")
-                || bytes.starts_with(b"PK\x03\x04");
-            if !can_hold_files {
-                return;
-            }
-            let (files, is_complete) = files_inside(name, bytes);
-            self.is_complete &= is_complete;
-            let is_file = |name: &str| !is_office || name.contains("embeddings/");
-            files
-                .into_iter()
-                .filter(|(name, _)| is_file(name))
-                .collect()
-        };
-        if depth >= DEEPEST && !inside.is_empty() {
-            self.is_complete = false;
-            return;
-        }
-        for (name, bytes) in inside {
-            let place = format!("{place} → {name}");
-            self.look_at(&name, &place, &bytes, allowed, depth + 1);
-        }
-    }
-}
-
 /// Say why a policy that allows only some kinds of files does not let this one through.
 pub(crate) fn why_not(name: &str, bytes: &[u8], allowed: &[FileKind], policy: &str) -> Vec<String> {
     if allowed.is_empty() {
         return Vec::new();
     }
-    let mut found = Found {
-        wrong: Vec::new(),
-        count: 0,
-        is_complete: true,
-    };
-    found.look_at(name, name, bytes, allowed, 0);
-    let mut reasons: Vec<String> = found
-        .wrong
+    let mut wrong: Vec<(String, FileKind)> = Vec::new();
+    let is_complete = every_file(name, bytes, &mut |file| {
+        if !allowed.contains(&file.kind) {
+            wrong.push((file.place.to_string(), file.kind));
+        }
+    });
+    let mut reasons: Vec<String> = wrong
         .iter()
         .take(MOST_NAMED)
         .map(|(place, kind)| format!("Policy '{policy}' does not let {kind} through: '{place}'"))
         .collect();
-    if found.wrong.len() > MOST_NAMED {
-        let more = found.wrong.len() - MOST_NAMED;
+    if wrong.len() > MOST_NAMED {
+        let more = wrong.len() - MOST_NAMED;
         reasons.push(format!(
             "Policy '{policy}' does not let {more} more files in it through"
         ));
     }
-    if !found.is_complete {
+    if !is_complete {
         reasons.push(format!(
             "Policy '{policy}' lets only some kinds of files through, and not every file in '{name}' could be looked at"
         ));
@@ -164,6 +100,8 @@ pub(crate) fn why_not(name: &str, bytes: &[u8], allowed: &[FileKind], policy: &s
 #[cfg(test)]
 mod tests {
     use std::io::{Cursor, Write};
+
+    use gantry_identify::identify_bytes_with_name;
 
     use super::*;
 
@@ -234,6 +172,15 @@ mod tests {
         assert_eq!(reasons(mail("a.ps1", "Write-Host 'a'")).len(), 1);
         // A script stays one under another name.
         assert_eq!(reasons(mail("a.txt", "Write-Host 'a'")).len(), 1);
+        // Also in a mail that is in the mail
+        let forwarded = [
+            b"From: a@b.example\r\nTo: c@d.example\r\nSubject: Fwd\r\nMIME-Version: 1.0\r\n\
+              Content-Type: multipart/mixed; boundary=C\r\n\r\n--C\r\nContent-Type: message/rfc822\r\n\r\n"
+                .to_vec(),
+            mail("a.ps1", "Write-Host 'a'"),
+            b"\r\n--C--\r\n".to_vec(),
+        ];
+        assert_eq!(reasons(forwarded.concat()).len(), 1);
         assert!(why_not("a.zip", &outer, &[], "p").is_empty());
         let only_text = why_not("a.zip", &outer, &[FileKind::Text], "p");
         assert_eq!(only_text.len(), 3, "{only_text:?}");
@@ -242,7 +189,7 @@ mod tests {
     #[test]
     fn what_cannot_be_looked_at_is_held() {
         let mut archive = zip(&[("a.txt", b"x")]);
-        for _ in 0..DEEPEST + 1 {
+        for _ in 0..7 {
             archive = zip(&[("a.zip", &archive)]);
         }
         let reasons = why_not(

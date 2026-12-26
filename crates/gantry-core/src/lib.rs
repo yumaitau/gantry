@@ -11,6 +11,7 @@ pub mod dispatcher;
 pub mod drive_list;
 pub mod error;
 mod file_kinds;
+mod files_within;
 pub mod gatekeeper;
 pub mod housekeeping;
 pub mod ingester;
@@ -21,6 +22,7 @@ pub mod notifications;
 pub mod object_store;
 pub mod registry;
 pub mod release_scan;
+mod signature_rules;
 pub mod signing;
 pub mod sinks;
 pub mod smtp_client;
@@ -57,7 +59,8 @@ pub use ingress::{
 };
 pub use marking_detector::{
     inspect_email_text_markings, inspect_file_markings_and_keywords, inspect_rebuilt_file,
-    ContentInspectionReport, DetectedMarkingHit, KeywordHit, MipSensitivityLabel,
+    inspect_signatures, ContentInspectionReport, DetectedMarkingHit, KeywordHit,
+    MipSensitivityLabel,
 };
 pub use mft_connectors::{
     claimed_file, is_allowed_mft_secret_env, is_claimed, is_connector_due, is_partial_upload_name,

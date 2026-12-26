@@ -33,6 +33,7 @@ use gantry_models::{
 use gantry_services::dlp::DlpPolicy;
 use gantry_services::picture_text::{on_own_thread, without_hurry};
 use gantry_services::safe_name;
+use gantry_services::signatures::Trusted;
 use gantry_store::{
     hash_password, verify_password, BlobStore, Datastore, IdempotencyRecord, OidcStateFull,
     SsoAccount, StoreError, UserMfaRecord,
@@ -499,6 +500,8 @@ fn quarantine_item_has_active_hazard(item: &TransferQuarantineItem) -> bool {
                 | QuarantineReason::CaveatBlocked
                 | QuarantineReason::StructuredDataInvalid
                 | QuarantineReason::KindNotAllowed
+                | QuarantineReason::SignatureBroken
+                | QuarantineReason::SignatureMissing
         )
     })
 }
@@ -516,6 +519,8 @@ fn quarantine_item_has_content_policy_hazard(item: &TransferQuarantineItem) -> b
                 | QuarantineReason::CaveatBlocked
                 | QuarantineReason::StructuredDataInvalid
                 | QuarantineReason::KindNotAllowed
+                | QuarantineReason::SignatureBroken
+                | QuarantineReason::SignatureMissing
         )
     })
 }
@@ -654,6 +659,12 @@ pub(crate) fn apply_content_reasons(
     }
     if content_report.has_kind_not_allowed {
         push_unique_reason(reasons, QuarantineReason::KindNotAllowed);
+    }
+    if content_report.has_broken_signature {
+        push_unique_reason(reasons, QuarantineReason::SignatureBroken);
+    }
+    if content_report.lacks_signature {
+        push_unique_reason(reasons, QuarantineReason::SignatureMissing);
     }
     for msg in &content_report.hold_reasons {
         reason_details.push(msg.clone());
@@ -1246,6 +1257,15 @@ pub async fn put_directional_policy(
             .map_err(|e| {
                 ApiError::BadRequest(format!("The marking for the label '{label}' is wrong: {e}"))
             })?;
+    }
+    policy.trusted_signers = policy.trusted_signers.trim().to_string();
+    let trusted = Trusted::read(&policy.trusted_signers)
+        .map_err(|why| ApiError::BadRequest(format!("The trusted signers: {why}")))?;
+    if policy.require_signature && trusted.described().is_empty() {
+        return Err(ApiError::BadRequest(
+            "Say whose signatures the policy trusts. Without that, no file could go through"
+                .to_string(),
+        ));
     }
     policy.rms_encrypted_policy = policy.rms_encrypted_policy.trim().to_ascii_lowercase();
     if !matches!(policy.rms_encrypted_policy.as_str(), "hold" | "block") {
@@ -1842,6 +1862,7 @@ async fn check_and_send(
         classification,
         target_classification,
         highest_detected_marking: content_report.highest_detected_marking.clone(),
+        signatures: content_report.signatures.clone(),
         direction: dir_eval.direction,
         policy_name: dir_policy.name.clone(),
         profile_name: profile.name.clone(),
@@ -3367,6 +3388,7 @@ async fn receive_share_upload(
             classification: share.classification.clone(),
             target_classification: share.classification.clone(),
             highest_detected_marking: content_report.highest_detected_marking.clone(),
+            signatures: content_report.signatures.clone(),
             direction: TransferDirection::ExternalIngress,
             policy_name: dir_policy.name.clone(),
             profile_name: profile.name.clone(),
@@ -4441,6 +4463,7 @@ async fn sweep_connector_locked(
                 classification: effective_classification.clone(),
                 target_classification: target_classification.clone(),
                 highest_detected_marking: content_report.highest_detected_marking.clone(),
+                signatures: content_report.signatures.clone(),
                 direction: dir_eval.direction,
                 policy_name: dir_policy.name.clone(),
                 profile_name: profile.name.clone(),
@@ -4542,6 +4565,7 @@ async fn sweep_connector_locked(
                 classification: effective_classification.clone(),
                 target_classification: target_classification.clone(),
                 highest_detected_marking: content_report.highest_detected_marking.clone(),
+                signatures: content_report.signatures.clone(),
                 direction: dir_eval.direction,
                 policy_name: dir_policy.name.clone(),
                 profile_name: profile.name.clone(),
@@ -6890,6 +6914,7 @@ pub async fn ingest_diode_bundle(
         classification: source_classification.clone(),
         target_classification: target_classification.clone(),
         highest_detected_marking: content_report.highest_detected_marking.clone(),
+        signatures: content_report.signatures.clone(),
         direction: TransferDirection::LowToHigh,
         policy_name: dir_policy.name.clone(),
         profile_name,

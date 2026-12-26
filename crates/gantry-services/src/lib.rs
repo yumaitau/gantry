@@ -50,6 +50,7 @@ pub mod security_labels;
 pub mod settings;
 mod sheet_text;
 mod shortcuts;
+pub mod signatures;
 mod sqlite;
 mod svg_squares;
 mod text_looks;

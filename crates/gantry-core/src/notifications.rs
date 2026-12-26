@@ -110,6 +110,12 @@ pub fn remediation_steps_for_reasons(reasons: &[QuarantineReason]) -> Vec<String
             QuarantineReason::KindNotAllowed => {
                 "The policy lets only some kinds of files through, and this file is of another kind or has one in it. Send the content in an allowed kind, or leave that file out of the archive."
             }
+            QuarantineReason::SignatureBroken => {
+                "Somebody changed this file after it was signed. Ask the signer for the file, and send it as you got it."
+            }
+            QuarantineReason::SignatureMissing => {
+                "The policy lets only files through that somebody signed whom it trusts. Have the file signed, and send it as it is after that."
+            }
             QuarantineReason::ManualHold => {
                 "Held for routine human approval. An authorised reviewer will inspect and release or reject this transfer."
             }
