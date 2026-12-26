@@ -25,6 +25,10 @@ export interface TransferPolicy {
   blocked_caveats: string[];
   /** Kinds of files that may go through. All may if there is none. */
   allowed_kinds: string[];
+  /** Whether only files may go through that somebody signed whom the policy trusts. */
+  require_signature: boolean;
+  /** Certificates in PEM format. */
+  trusted_signers: string;
   decryption_passwords: string[];
   /** A Purview or STANAG 4774 label, by name or ID, and the marking that it stands for. */
   mip_label_map: Record<string, string>;
@@ -58,6 +62,8 @@ export function readTransferPolicy(raw: unknown): TransferPolicy {
     dirty_words: asStringArray(o.dirty_words),
     blocked_caveats: asStringArray(o.blocked_caveats),
     allowed_kinds: asStringArray(o.allowed_kinds),
+    require_signature: asBoolean(o.require_signature),
+    trusted_signers: asString(o.trusted_signers),
     decryption_passwords: asStringArray(o.decryption_passwords),
     mip_label_map: Object.fromEntries(labels.map(([label, marking]) => [label, asString(marking)])),
     rms_encrypted_policy: o.rms_encrypted_policy === 'block' ? 'block' : 'hold',

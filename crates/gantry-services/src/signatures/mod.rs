@@ -10,7 +10,7 @@ mod tlv;
 use chrono::{DateTime, Utc};
 use gantry_models::{FileSignature, SignatureState};
 
-pub use certificate::Trusted;
+pub use certificate::{Trusted, TrustedSigner};
 
 use crate::cdr::signed_parts;
 use cms::{Checked, Signed};

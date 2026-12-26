@@ -100,6 +100,12 @@ fn anybody_can_write_a_name_into_a_certificate() {
     let web = one(file!("web.pdf"), CA);
     assert_eq!((web.state, web.is_trusted), (Fits, false));
     assert!(web.problem.unwrap().contains("not made for signatures"));
+    // Jane made this one with her own certificate, which is for one person.
+    for pem in [CA, JANE] {
+        let minister = one(file!("byjane.pdf"), pem);
+        assert_eq!((minister.state, minister.is_trusted), (Fits, false));
+        assert!(minister.signer.starts_with("The Minister"));
+    }
     let trusted = Trusted::read(CA).unwrap();
     let late = now() + Duration::days(365 * 40);
     let late = signatures_of("a", file!("signed.pdf"), &trusted, late);
@@ -183,14 +189,12 @@ fn a_signed_mail_in_another_one_loses_its_signature_too() {
 
 #[test]
 fn only_certificates_can_be_trusted() {
-    assert_eq!(Trusted::read(CA).unwrap().described().len(), 1);
-    assert_eq!(
-        Trusted::read(&format!("{CA}\n{JANE}"))
-            .unwrap()
-            .described()
-            .len(),
-        2
-    );
+    let both = Trusted::read(&format!("{CA}\n{JANE}")).unwrap().described();
+    let names: Vec<_> = both.iter().map(|it| (&*it.name, it.is_authority)).collect();
+    let root = "Example Department Root (Example Department)";
+    let jane = "Jane Citizen (Example Department)";
+    assert_eq!(names, [(root, true), (jane, false)]);
+    assert_eq!(both[1].pem, JANE.trim());
     for (text, why) in [
         ("hello", "no certificate"),
         (

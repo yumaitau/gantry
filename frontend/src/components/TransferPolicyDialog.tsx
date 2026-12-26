@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Plus, X } from 'lucide-react';
 import { apiRequest } from '../api/client';
+import type { TrustedSigner } from '../api/types';
 import { useToast } from '../context/ToastContext';
 import { linesOf } from '../lib/records';
 import { FILE_KINDS, ONE_WAY_POLICY, readTransferPolicy } from '../lib/transferPolicy';
@@ -10,6 +11,7 @@ import { useConfirm } from '../hooks/useConfirm';
 import { CheckField, Field, FormError, Section } from './Field';
 import { Modal } from './Modal';
 import { NumberInput } from './NumberInput';
+import { readSigners, TrustedSigners } from './TrustedSigners';
 
 interface Label {
   key: number;
@@ -46,6 +48,7 @@ function weakened(before: TransferPolicy, after: TransferPolicy): string[] {
   if (after.allowed_kinds.length === 0 && before.allowed_kinds.length > 0) lost.push('All kinds of files may go through.');
   const added = FILE_KINDS.filter(([kind]) => after.allowed_kinds.includes(kind) && !isAllowed(kind));
   if (added.length > 0) lost.push(`More kinds of files may go through: ${added.map(([, label]) => label).join(', ')}.`);
+  if (off('require_signature')) lost.push('Files that nobody signed may go through.');
   return lost;
 }
 
@@ -79,6 +82,7 @@ export function TransferPolicyDialog({
   const [words, setWords] = useState(draft.dirty_words.join('\n'));
   const [caveats, setCaveats] = useState(draft.blocked_caveats.join('\n'));
   const [onlySome, setOnlySome] = useState(draft.allowed_kinds.length > 0);
+  const [signers, setSigners] = useState<TrustedSigner[]>([]);
   const [passwords, setPasswords] = useState(draft.decryption_passwords.join('\n'));
   const [showPasswords, setShowPasswords] = useState(false);
   const [labels, setLabels] = useState<Label[]>(() => toLabels(draft.mip_label_map));
@@ -91,6 +95,20 @@ export function TransferPolicyDialog({
   const [addedLabel, setAddedLabel] = useState<number | null>(null);
   const addLabelButton = useRef<HTMLButtonElement>(null);
   const { confirm, confirmDialog } = useConfirm();
+  const certificates = draft.trusted_signers;
+  useEffect(() => {
+    if (!certificates) {
+      setSigners([]);
+      return;
+    }
+    let isOpen = true;
+    readSigners(certificates)
+      .then((found) => isOpen && setSigners(found))
+      .catch((err: unknown) => isOpen && setError(err instanceof Error ? err.message : 'The certificates could not be read'));
+    return () => {
+      isOpen = false;
+    };
+  }, [certificates]);
 
   const set = <K extends keyof TransferPolicy>(key: K, value: TransferPolicy[K]) => {
     if (key !== 'name' && key !== 'description') setIsChanged(true);
@@ -141,6 +159,10 @@ export function TransferPolicyDialog({
     setWrongLabel(null);
     if (onlySome && draft.allowed_kinds.length === 0) {
       setError('Choose at least one kind of files that may go through, or let all of them.');
+      return;
+    }
+    if (draft.require_signature && signers.length === 0) {
+      setError('Add a certificate that says whose signatures count.');
       return;
     }
     if (!policy && policies.some((p) => p.name === name)) {
@@ -431,6 +453,23 @@ export function TransferPolicyDialog({
                 ))}
               </fieldset>
             )}
+          </Section>
+
+          <Section title="Signatures">
+            <p className="text-[11px] text-[var(--color-muted)]">
+              Gantry checks the signatures of PDF files and S/MIME mails, and holds a file that was changed after
+              somebody signed it. Cleaning removes signatures, so the transfer and its receipt say who signed.
+            </p>
+            <TrustedSigners
+              signers={signers}
+              onChange={(all) => set('trusted_signers', all.map((signer) => signer.pem).join('\n'))}
+            />
+            <CheckField
+              label="Only signed files may go through"
+              hint="Somebody has to have signed the file whom one of these certificates vouches for. In an archive, that counts for every file. Others are held, and only an administrator can release them, if that is allowed under Approval."
+              checked={draft.require_signature}
+              onChange={(v) => set('require_signature', v)}
+            />
           </Section>
 
           <Section title="What holds a file for review">

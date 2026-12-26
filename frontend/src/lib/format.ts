@@ -40,6 +40,11 @@ export function formatTimestamp(iso?: string | null): string {
   }).format(date);
 }
 
+/** The day only, such as "22 Dec 2046". */
+export function formatDay(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 export function formatUptime(secs?: number | null): string {
   if (!secs || secs < 0) return '0s';
   const d = Math.floor(secs / 86400);

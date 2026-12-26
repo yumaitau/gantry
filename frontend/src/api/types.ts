@@ -1324,6 +1324,32 @@ export interface SignedDriveList {
 }
 
 /** A transfer that an auditor looks at, in a check of the log. */
+/** A signature that a file had when it came. */
+export interface FileSignature {
+  /** The file, after the archives and mails that it is in. */
+  place: string;
+  /** The name in the certificate. Anybody can write any name there, so it counts only if `is_trusted`. */
+  signer: string;
+  issuer: string;
+  emails?: string[];
+  signed_at: string | null;
+  state: 'fits' | 'added_to' | 'broken' | 'not_checked';
+  /** Whether a certificate that the policy trusts vouches for the signer. */
+  is_trusted: boolean;
+  problem?: string;
+}
+
+/** A certificate that a transfer policy trusts. */
+export interface TrustedSigner {
+  name: string;
+  issuer: string;
+  /** Whether everybody whose certificate comes from it is trusted, and not only its owner. */
+  is_authority: boolean;
+  good_until: string | null;
+  sha256: string;
+  pem: string;
+}
+
 export interface CheckedTransfer {
   id: string;
   /** As it was when the check began. Null if only the audit log has it, or if it is above the clearance. */

@@ -33,7 +33,7 @@ use gantry_models::{
 use gantry_services::dlp::DlpPolicy;
 use gantry_services::picture_text::{on_own_thread, without_hurry};
 use gantry_services::safe_name;
-use gantry_services::signatures::Trusted;
+use gantry_services::signatures::{Trusted, TrustedSigner};
 use gantry_store::{
     hash_password, verify_password, BlobStore, Datastore, IdempotencyRecord, OidcStateFull,
     SsoAccount, StoreError, UserMfaRecord,
@@ -1261,7 +1261,7 @@ pub async fn put_directional_policy(
     policy.trusted_signers = policy.trusted_signers.trim().to_string();
     let trusted = Trusted::read(&policy.trusted_signers)
         .map_err(|why| ApiError::BadRequest(format!("The trusted signers: {why}")))?;
-    if policy.require_signature && trusted.described().is_empty() {
+    if policy.require_signature && trusted.is_empty() {
         return Err(ApiError::BadRequest(
             "Say whose signatures the policy trusts. Without that, no file could go through"
                 .to_string(),
@@ -1329,6 +1329,22 @@ pub async fn put_directional_policy(
     );
 
     ok(policy)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadSigners {
+    /// One or more certificates in PEM format
+    pub certificates: String,
+}
+
+/// `POST /api/v4/transfer/signers/read`: say what is in certificates, before a policy trusts them.
+pub async fn read_signers(
+    AdminUser(_): AdminUser,
+    Json(ReadSigners { certificates }): Json<ReadSigners>,
+) -> ApiResult<ApiJson<Vec<TrustedSigner>>> {
+    let trusted = Trusted::read(&certificates).map_err(ApiError::BadRequest)?;
+    ok(trusted.described())
 }
 
 /// `DELETE /api/v4/transfer/policy/{name}` — Delete a custom directional policy (Admin only).

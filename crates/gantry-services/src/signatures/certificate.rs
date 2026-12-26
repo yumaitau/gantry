@@ -1,8 +1,12 @@
 //! What a certificate says about its owner, and whether somebody vouches for that.
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use chrono::{DateTime, NaiveDate, Utc};
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, UnixTime};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
 use webpki::{
     EndEntityCert, Error, ExtendedKeyUsageValidator, KeyPurposeIdIter, KeyUsage,
     RequiredEkuNotFoundContext,
@@ -17,6 +21,7 @@ const EMAIL: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 1, 9, 1];
 const KEY_IDENTIFIER: &[u8] = &[0x55, 0x1D, 14];
 const KEY_USAGE: &[u8] = &[0x55, 0x1D, 15];
 const OTHER_NAMES: &[u8] = &[0x55, 0x1D, 17];
+const LIMITS: &[u8] = &[0x55, 0x1D, 19];
 const RSA: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 1, 1, 1];
 /// The first of `PURPOSES`, as a certificate has it
 const MAIL: &[u8] = &[0x2B, 6, 1, 5, 5, 7, 3, 4];
@@ -126,6 +131,14 @@ impl<'a> Certificate<'a> {
         Some(digits.len() * 8 - digits.first()?.leading_zeros() as usize)
     }
 
+    /// Whether it may vouch for other certificates.
+    fn is_authority(&self) -> bool {
+        let limits = self.extension(LIMITS).map(|limits| limits.values().next());
+        limits
+            .flatten()
+            .is_some_and(|is_one| is_one.tag == 1 && is_one.value.iter().any(|byte| *byte != 0))
+    }
+
     fn may_sign(&self) -> bool {
         // The first byte says how many bits at the end are none. Then come signatures of all kinds,
         // and those that nobody can deny.
@@ -194,6 +207,29 @@ pub fn time(value: &Tlv) -> Option<DateTime<Utc>> {
     Some(at.and_utc())
 }
 
+/// A certificate that a transfer policy trusts.
+#[derive(Debug, Clone, Serialize)]
+pub struct TrustedSigner {
+    pub name: String,
+    pub issuer: String,
+    /// Whether everybody is trusted whose certificate comes from it, and not only its owner
+    pub is_authority: bool,
+    pub good_until: Option<DateTime<Utc>>,
+    pub sha256: String,
+    pub pem: String,
+}
+
+fn in_pem(der: &[u8]) -> String {
+    let text = STANDARD.encode(der);
+    // Base64 is ASCII.
+    let lines = text.as_bytes().chunks(64).map(String::from_utf8_lossy);
+    let lines: Vec<_> = lines.collect();
+    format!(
+        "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----",
+        lines.join("\n")
+    )
+}
+
 /// Certificates that vouch for signers: those of authorities, or of the signers themselves.
 #[derive(Debug, Default, Clone)]
 pub struct Trusted(Vec<CertificateDer<'static>>);
@@ -222,12 +258,24 @@ impl Trusted {
         Ok(Self(found))
     }
 
-    /// The names and last days of all of them.
-    pub fn described(&self) -> Vec<(String, Option<DateTime<Utc>>)> {
-        let certificates = self.0.iter().filter_map(|der| Certificate::read(der));
-        certificates
-            .map(|c| (c.owner(), c.validity.map(|(_, to)| to)))
-            .collect()
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Each of them, as people can read it.
+    pub fn described(&self) -> Vec<TrustedSigner> {
+        let described = |der: &CertificateDer| {
+            let certificate = Certificate::read(der)?;
+            Some(TrustedSigner {
+                name: certificate.owner(),
+                issuer: certificate.issuer_name(),
+                is_authority: certificate.is_authority(),
+                good_until: certificate.validity.map(|(_, to)| to),
+                sha256: hex::encode(Sha256::digest(der)),
+                pem: in_pem(der),
+            })
+        };
+        self.0.iter().filter_map(described).collect()
     }
 
     /// Say why `certificate` cannot be relied on, if that is so. `others` came with it, and can lead to
@@ -280,7 +328,13 @@ impl Trusted {
         others: &[&[u8]],
         now: DateTime<Utc>,
     ) -> Result<(), Error> {
-        let anchors = self.0.iter().map(webpki::anchor_from_trusted_cert);
+        // The check takes any of these for an authority. The owner of a certificate for one person could
+        // make others with it.
+        let is_authority = |der: &&CertificateDer| {
+            Certificate::read(der).is_some_and(|certificate| certificate.is_authority())
+        };
+        let anchors = self.0.iter().filter(is_authority);
+        let anchors = anchors.map(webpki::anchor_from_trusted_cert);
         let anchors = anchors.collect::<Result<Vec<_>, _>>()?;
         let others: Vec<CertificateDer> = others.iter().map(|der| (*der).into()).collect();
         let der = CertificateDer::from(certificate.der);

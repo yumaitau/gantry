@@ -165,6 +165,10 @@ pub fn api_router() -> Router<AppState> {
             put(transfers::put_directional_policy).delete(transfers::delete_directional_policy),
         )
         .route(
+            "/api/v4/transfer/signers/read",
+            post(transfers::read_signers),
+        )
+        .route(
             "/api/v4/transfer/submit",
             post(transfers::submit_transfer).layer(DefaultBodyLimit::max(crate::upload_limit())),
         )
