@@ -8,6 +8,7 @@ pub mod heuristic;
 pub mod hunt;
 pub mod ingest;
 pub mod lists;
+pub mod log_checks;
 pub mod look_back;
 pub mod look_inside;
 pub mod mcp;
@@ -186,6 +187,14 @@ pub fn api_router() -> Router<AppState> {
             "/api/v4/station",
             get(stations::list).post(stations::create),
         )
+        .route(
+            "/api/v4/log-check",
+            get(log_checks::list).post(log_checks::start),
+        )
+        .route("/api/v4/log-check/{id}", get(log_checks::get_check))
+        .route("/api/v4/log-check/{id}/look", post(log_checks::look))
+        .route("/api/v4/log-check/{id}/finish", post(log_checks::finish))
+        .route("/api/v4/log-check/{id}/report", get(log_checks::report))
         .route("/api/v4/station/open", post(stations::open))
         .route("/api/v4/station/this", get(stations::this))
         .route("/api/v4/station/visit", post(stations::visit))

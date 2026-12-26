@@ -1412,6 +1412,7 @@ impl Datastore {
         conn.execute_batch(crate::drives::TABLES)?;
         conn.execute_batch(crate::stations::TABLES)?;
         conn.execute_batch(crate::accounts::TABLES)?;
+        conn.execute_batch(crate::log_checks::TABLES)?;
         migrate_access_lvl_columns(&mut conn)?;
         migrate_oidc_states_columns(&mut conn)?;
         migrate_sessions_last_active(&mut conn)?;

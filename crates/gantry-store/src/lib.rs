@@ -9,6 +9,7 @@ pub mod error;
 pub mod events;
 pub mod filestore;
 mod hunts;
+mod log_checks;
 mod look_back;
 mod looks;
 pub mod query;

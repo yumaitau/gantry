@@ -12,6 +12,7 @@ pub mod file;
 pub mod gatekeeper;
 pub mod hunt;
 pub mod lists;
+pub mod log_checks;
 pub mod look_back;
 pub mod ontology;
 pub mod result;
@@ -53,6 +54,7 @@ pub use lists::{
     BadlistEntry, ListEntryType, ListFileInfo, ListHashes, ListSource, SafelistEntry,
     SignatureEntry, TagEntry,
 };
+pub use log_checks::{CheckedTransfer, LogCheck, LogCheckScope, RuleChange};
 pub use look_back::{
     ContainedFile, LookBackFinding, LookBackReason, LookBackReview, Passage, Received, Receiver,
 };
