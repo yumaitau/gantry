@@ -1,6 +1,6 @@
 # Transfers
 
-> Route: `/transfers` (optional `?tab=<tab>` and `?id=<transfer ID>`) · Source: `frontend/src/pages/TransfersPage.tsx`, `frontend/src/components/{TransferPolicyDialog,ReviewContent,WatchedFolders}.tsx`, `crates/gantry-server/src/routes/transfers.rs` · Access: any signed-in user; what they can do depends on their role
+> Route: `/transfers` (optional `?tab=<tab>` and `?id=<transfer ID>`) · Source: `frontend/src/pages/TransfersPage.tsx`, `frontend/src/components/{TransferPolicyDialog,ReviewContent,WatchedFolders,LogChecks}.tsx`, `crates/gantry-server/src/routes/{transfers,log_checks}.rs` · Access: any signed-in user; what they can do depends on their role
 
 ![Transfers page](../../assets/screenshots/09-transfers.png)
 
@@ -15,6 +15,7 @@ Send files from one system to another under a transfer policy, decide about file
 | **Policies** | `?tab=policies` | Which way files may go, and what is asked of them first |
 | **External shares** | `?tab=shares` | Links for people without an account |
 | **Watched folders** | `?tab=folders` | Folders and stores that Gantry takes files from by itself. Only administrators see it. |
+| **Log checks** | `?tab=log` | The monthly look at what went through. Only auditors and administrators see it. **(due)** says that the last one is more than 31 days ago, and **(not finished)** that one goes on. |
 
 `/transfers?id=<transfer ID>` opens the **Quarantine** tab with that transfer selected, however old it is. Two-factor authentication is on [Account](account.md#two-factor-authentication), and single sign-on is on [Users](users.md#single-sign-on).
 
@@ -30,6 +31,7 @@ Send files from one system to another under a transfer policy, decide about file
 | Create a share for downloading | Approvers and administrators |
 | See and revoke shares | Administrators see and revoke all. Auditors see all. Others see and revoke their own. |
 | Watched folders | Administrators |
+| Log checks | Auditors and administrators, but nobody judges a transfer that they sent, sponsored, or decided about |
 
 With an API key, administration also needs the `E` permission, and a share for downloading needs `R`.
 
@@ -246,3 +248,11 @@ SFTP and SMB servers, S3, Azure Blob, and SharePoint are set up through the [API
 | POST | `/api/v4/transfer/connectors/{id}/run` | **Run now** |
 
 Not in the console: receipts, the status of one transfer, and the monthly report (`/api/v4/transfer/quarantine/{id}/receipt`, `/api/v4/transfer/status/{id}`, `/api/v4/transfer/report/monthly`). The [API reference](../API_REFERENCE.md) has all fields and messages.
+
+## Log checks
+
+**Start the check** compares every transfer since the last check with the audit log, and then shows the transfers that somebody has to look at: **Stand out** has those where something does not fit or an administrator made an exception, and **Picked by chance** has one in ten of the others, at least 10 and at most 100. Before the start, somebody can choose to look at all of them.
+
+Each transfer has **As it should be** and **Not right**. The second one asks what is not right, and so does the first one if something does not fit. **Change** takes a judgement back. **Finish the check** shows up when all are looked at.
+
+**Earlier checks** has those that are finished, with what was wrong, and **Signed report** for each. See [Checking the log of transfers](../../LOG_CHECKS.md).

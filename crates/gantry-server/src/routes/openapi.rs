@@ -441,6 +441,50 @@ fn transfer_share_and_identity_paths() -> Value {
                 "responses": { "200": { "description": "Connector sweep summary (`processed`, `released`, `quarantined`, `results`)" } }
             }
         },
+        "/api/v4/log-check": {
+            "get": {
+                "tags": ["Log Checks"],
+                "summary": "Checks of the log of transfers, and what the next one is about (auditor or admin)",
+                "responses": { "200": { "description": "`checks` and `not_checked`" } }
+            },
+            "post": {
+                "tags": ["Log Checks"],
+                "summary": "Compare all transfers since the last check with the audit log, and pick those that somebody has to look at (auditor or admin)",
+                "responses": { "200": { "description": "The check" }, "409": { "description": "Another check is not finished, or there was no transfer" } }
+            }
+        },
+        "/api/v4/log-check/{id}": {
+            "get": {
+                "tags": ["Log Checks"],
+                "summary": "A check, with the transfers to look at (auditor or admin)",
+                "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "The check" }, "404": { "description": "No such check" } }
+            }
+        },
+        "/api/v4/log-check/{id}/look": {
+            "post": {
+                "tags": ["Log Checks"],
+                "summary": "Say whether a transfer went as it should (auditor or admin)",
+                "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "The transfer" }, "403": { "description": "The caller sent, sponsored, or decided about it, or is not cleared for it" }, "409": { "description": "Somebody else judged it already" } }
+            }
+        },
+        "/api/v4/log-check/{id}/finish": {
+            "post": {
+                "tags": ["Log Checks"],
+                "summary": "Finish a check when somebody looked at every transfer (auditor or admin)",
+                "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "The check" }, "409": { "description": "Transfers are left to look at, or a note is missing" } }
+            }
+        },
+        "/api/v4/log-check/{id}/report": {
+            "get": {
+                "tags": ["Log Checks"],
+                "summary": "A finished check with the signature of this Gantry (auditor or admin)",
+                "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "`payload` and `signature`" }, "403": { "description": "It has transfers above the clearance of the caller" }, "409": { "description": "The check is not finished" } }
+            }
+        },
         "/api/v4/look-back": {
             "get": {
                 "tags": ["Look Back"],

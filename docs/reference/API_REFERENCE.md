@@ -130,7 +130,7 @@ Rules (`acl_allows`, `auth.rs:78-87`):
 | Role | Checked in | Effect |
 |---|---|---|
 | `approver` | `routes/transfers.rs:847-849` (`caller_can_approve`) | May review (approve, reject, remediate) quarantined transfers, and see all quarantine items. |
-| `auditor` | `routes/transfers.rs:851-853` (`caller_can_audit`) | May see all quarantine items and all shares. **Not** accepted by the `/api/v4/system/audit*` endpoints, which are admin-only. |
+| `auditor` | `routes/transfers.rs` (`caller_can_audit`) | May see all quarantine items and all shares, and check the [log of transfers](#log-checks). With the highest clearance, may also read, verify, and export the audit log (`/api/v4/system/audit*`). |
 | `administration` | assigned to the seeded `admin` user and the no-auth fallback user | No handler checks this role directly; admin rights come from `is_admin`. |
 
 Role matching in `caller_has_explicit_role` is case-insensitive but does not trim whitespace. An effective admin always passes the approver and auditor checks.
@@ -554,6 +554,12 @@ All of them but `/submit` take one file at a time, and refuse a request that has
 | 204 | GET | `/api/v4/station/this` | Station | Stations |
 | 205 | POST | `/api/v4/station/visit` | Station | Stations |
 | 206 | POST | `/api/v4/station/visit/over` | Station | Stations |
+| 207 | GET | `/api/v4/log-check` | Auditor or admin | Log checks |
+| 208 | POST | `/api/v4/log-check` | Auditor or admin | Log checks |
+| 209 | GET | `/api/v4/log-check/{id}` | Auditor or admin | Log checks |
+| 210 | POST | `/api/v4/log-check/{id}/look` | Auditor or admin | Log checks |
+| 211 | POST | `/api/v4/log-check/{id}/finish` | Auditor or admin | Log checks |
+| 212 | GET | `/api/v4/log-check/{id}/report` | Auditor or admin | Log checks |
 
 ---
 
@@ -5418,7 +5424,7 @@ The item is held when any of these is true:
 - **Persistence.** The original bytes, the decrypted plaintext (if any) and the CDR output (if any) are all written to the filestore, keyed by SHA-256. This happens whatever the outcome.
 - **Passwords tried by CDR.** The submitter's password plus the policy's `decryption_passwords`, trimmed, non-empty, at most 256 characters each, first 8 only.
 - **Directional evaluation** uses `max(declared classification, highest detected marking)` as the source.
-- **Audit.** Action `transfer.submit`, result = item status. Details: `filename`, `sha256`, `clean_sha256`, `direction`, `classification`, `target_classification`, `highest_detected_marking`, `policy_name`, `profile_name`, `urgent`, `reasons`.
+- **Audit.** Action `transfer.submit`, result = item status. Details: `filename`, `sha256`, `clean_sha256`, `direction`, `classification`, `target_classification`, `highest_detected_marking`, `policy_name`, `profile_name`, `sponsor`, `urgent`, `reasons`. Files that come through a connector or are held from a share have the same entry, with `connector` or `share`.
 - **SIEM sink events.** `transfer_submit`, plus a CDR report event when CDR ran.
 - **Callback.** Sent only if `callback_url` is set **and** `direction` is not `high_to_low`.
   - Payload: `{event:"transfer.submitted", transfer_id, status, released, direction, updated_at}`.
@@ -6550,6 +6556,45 @@ curl -sS -X POST "https://gantry.example/api/v4/look-back/ask" \
 **Response:** the `Finding` without who got it. **Errors:** `404 "Finding '<id>' not found"`, also above the caller's clearance.
 
 **Audit actions:** `lookback.finding`, `lookback.review`, and `lookback.ask`.
+
+### Log checks
+
+The regular look at the log of transfers. [Checking the log of transfers](../LOG_CHECKS.md) explains what Gantry compares. All of these are for auditors and administrators. Everybody else gets `403 "Only auditors and administrators can check the log of transfers"`.
+
+A check in short has `id` (`lc-` and 12 hex characters), `from`, `to`, `scope` (`some` or `all`), `started_by`, `started_at`, `transfers`, `to_look_at`, `looked_at`, `not_right`, `misfits` (transfers that do not fit the audit log or the rules), `has_log_problem`, `done_by`, and `done_at`. A whole one also has `log_problem` (or `null`), `note`, and
+
+- `rule_changes`: `{ at, who, action, name, changes }[]`. `changes` has a text for each setting, such as `allow_lateral: true → false`.
+- `items`: the transfers to look at, those that stand out first:
+  - `id`, and `transfer` as it was when the check began: `filename`, `sha256`, `clean_sha256`, `submitter`, `sponsor`, `created_at`, `status`, `policy_name`, `source_domain`, `target_domain`, `classification`, `target_classification`, `highest_detected_marking`, `reasons`, and `approvals`. It is `null` if the record is gone, and `logged` has the `people` and `markings` from the audit log then.
+  - `problems`: what does not fit, in words. `remarks`: what is allowed and unusual.
+  - `looked_by`, `looked_at`, `is_right` (`null` until somebody judged it), and `note`
+  - `is_above`: it is above the caller's clearance, and `transfer`, `problems`, `remarks`, and `note` are empty. `not_for_you`: why the caller cannot judge it, or `null`.
+
+#### `GET /api/v4/log-check`
+**Response:** `{ checks, not_checked }`. `checks` are in short, the newest first. `not_checked` is what the next check is about: `{ from, transfers, due_at, is_due }`, or `null` if there never was a transfer.
+
+#### `POST /api/v4/log-check`
+**Purpose:** Start a check of all transfers since the end of the last one.
+**Body:** `{ "scope": "some" | "all" }`. With `some`, chance picks one in ten of the transfers that do not stand out, at least 10 and at most 100.
+**Response:** the whole check. **Errors:** `409` if another one is not finished, or if there was no transfer; `400` if there would be more than 20,000 transfers to look at.
+
+#### `GET /api/v4/log-check/{id}`
+**Response:** the whole check. **Errors:** `404 "Check '<id>' not found"`.
+
+#### `POST /api/v4/log-check/{id}/look`
+**Purpose:** Say whether a transfer went as it should.
+**Body:** `{ "transfer_id": string, "is_right": bool, "note": string }`. The note has at most 2,000 characters. It is needed with `false`, and if the transfer has `problems`.
+**Response:** the item. **Errors:** `403` for whoever sent, sponsored, or decided about the transfer, and above the clearance; `409` if somebody else judged it already; `404` if the check is finished or does not exist, or if the transfer is not in it.
+
+#### `POST /api/v4/log-check/{id}/finish`
+**Body:** `{ "note": string }`. It is needed if something was wrong, or if rules were changed.
+**Response:** the whole check. **Errors:** `409` if transfers are left to look at, or the note is missing.
+
+#### `GET /api/v4/log-check/{id}/report`
+**Response:** `{ payload, signature }`. `payload` is the JSON text that was signed, with `report_type` (`transfer_log_check`), `ism_controls`, and `check`. `signature` has `algorithm` (`Ed25519`), `key_id`, `public_key_pem`, and `signature_b64`.
+**Errors:** `409` if the check is not finished; `403` if it has transfers above the caller's clearance.
+
+**Audit actions:** `log_check.start`, `log_check.look`, and `log_check.finish`.
 
 ### Drives
 

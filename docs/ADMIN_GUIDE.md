@@ -471,6 +471,10 @@ Connectors pick up files automatically and put each one through decryption, mark
 - **Source files:** With `delete_source_after_ingest: true`, a remote file is deleted only after it is safely stored in Gantry, and only if it has not been replaced since. On SFTP and SMB servers, Gantry first renames the file to `<name>.<12 characters>.gantry-claim`, so the account needs permission to rename. A file with such a name was left by an interrupted run; the next run picks it up. With `false`, each version of a file is ingested once by scheduled runs; a manual run ingests everything again. Gantry never deletes from SharePoint, so files there are always ingested once.
 - **SFTP and SMB:** These use the `sftp` and `smbclient` commands, which must be installed on the host. The container image does not include them. SFTP needs key authentication and a known host key. File names containing `"`, `\`, `/`, `;`, `*`, `?`, `[`, or `]` are reported and left in place.
 
+### The monthly look at the log
+
+The ISM wants somebody to look at the log of transfers every month. Under **Transfers**, **Log checks**, Gantry compares every transfer with the audit log, shows what stands out and a sample, and signs a report. Give somebody who neither sends nor approves files the role **Auditor**, and a clearance for everything that goes through. See [Checking the log of transfers](LOG_CHECKS.md).
+
 ### Files that turn out to be malicious later
 
 Gantry remembers for a year what went out through transfers, mail, the web gateway, and shares. When a hash of such a file, or of a file in it, gets on the badlist, it shows up under **Look back** with everybody who got it, and approvers, auditors, and administrators get a mail (`GANTRY_NOTIFY_SMTP_ADDR`). The same page checks whether the files in an advisory went out. See [Look back](reference/console/look-back.md).

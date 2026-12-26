@@ -157,6 +157,33 @@ export const PAGES: DocPage[] = [
         ],
       },
       {
+        id: 'check-the-log-every-month',
+        heading: 'Check the log every month',
+        paragraphs: [
+          'For auditors and administrators. The Information Security Manual asks somebody to look at a part of the transfers every month, and at all of them on SECRET and TOP SECRET systems (ISM-1294 and ISM-0660). Gantry compares each one with the audit log, and shows those that stand out and some that chance picks.',
+        ],
+        steps: [
+          {
+            title: 'Open the tab Log checks and click Start the check',
+            body: 'It is about all transfers since the last check. The tab says **due** after 31 days.',
+            actionLabel: 'Open Log checks',
+            actionTo: '/transfers?tab=log',
+          },
+          {
+            title: 'Click As it should be or Not right for each transfer',
+            body: 'If something does not fit, write down why. Somebody else has to look at those that you sent or decided about.',
+          },
+          {
+            title: 'Click Finish the check',
+            body: 'Write down what happens about what was wrong, and whether the changes to the rules were right. Nothing can be changed after that.',
+          },
+          {
+            title: 'Open the check under Earlier checks and click Signed report',
+            body: 'Keep both files for an assessment.',
+          },
+        ],
+      },
+      {
         id: 'sign-in-and-two-factor-authentication',
         heading: 'Sign-in and two-factor authentication',
         paragraphs: [
@@ -214,6 +241,13 @@ export const PAGES: DocPage[] = [
                 'Folders and stores that Gantry takes files from by itself',
               ],
             },
+            {
+              cells: [
+                '**Log checks**',
+                '`?tab=log`',
+                'The monthly look at what went through. For auditors and administrators.',
+              ],
+            },
           ],
         },
       },
@@ -262,6 +296,12 @@ export const PAGES: DocPage[] = [
               ],
             },
             { cells: ['Watched folders', 'Administrators'] },
+            {
+              cells: [
+                'Log checks',
+                'Auditors and administrators, but nobody judges a transfer that they sent, sponsored, or decided about',
+              ],
+            },
           ],
         },
       },
