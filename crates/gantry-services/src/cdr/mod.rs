@@ -13,7 +13,7 @@ mod kml;
 mod markdown;
 mod media;
 pub(crate) use cad::cad_text;
-pub use geopackage::pictures_in_map;
+pub use geopackage::{pictures_in_map, prepare_for_sandbox, sample_map};
 pub use media::recording_notes;
 mod model;
 mod odf;

@@ -104,6 +104,7 @@ pub fn run_cdr_worker_stdio() -> anyhow::Result<()> {
     stdin.read_exact(&mut raw_bytes)?;
     drop(stdin);
 
+    gantry_services::cdr::prepare_for_sandbox();
     apply_worker_rlimits(meta.policy.sys.timeout_secs, raw_bytes.len())?;
     crate::seccomp::apply_worker_seccomp()?;
 
@@ -1009,8 +1010,21 @@ impl<S: GantryService> GantryService for SandboxedParserService<S> {
 /// pure-Rust CDR executes cleanly under the active filter and optionally attempting a forbidden
 /// syscall (`open`, `socket`, `exec`) to verify kernel termination (`SIGSYS`).
 pub fn run_sandbox_selftest(probe: Option<&str>) -> anyhow::Result<()> {
+    gantry_services::cdr::prepare_for_sandbox();
+    let map = gantry_services::cdr::sample_map()?;
     apply_worker_rlimits(10, 0)?;
     crate::seccomp::apply_worker_seccomp()?;
+
+    // This writes a database, for which SQLite would like to open files.
+    let policy = CdrPolicy::preset_default();
+    let (rep, out) =
+        gantry_services::cdr::protect_bytes(&map, "map/geopackage", "selftest.gpkg", &policy);
+    if out.is_none() {
+        anyhow::bail!(
+            "sandbox selftest map check failed: outcome={:?}",
+            rep.outcome
+        );
+    }
 
     let sample = b"<html><body><p>ok</p><script>alert(1)</script></body></html>";
     let (rep, out) = gantry_services::cdr::protect_bytes(

@@ -179,6 +179,31 @@ const EXTENSIONS: &[&str] = &[
 ];
 const INDEX: &str = "gpkg_rtree_index";
 
+/// Let SQLite fetch its random numbers, for which it opens a file. That is not possible any more once
+/// the sandbox is closed.
+pub fn prepare_for_sandbox() {
+    let first = Connection::open_in_memory()
+        .and_then(|data| data.query_row("SELECT random()", [], |row| row.get::<_, i64>(0)));
+    // A map would be refused then, and nothing else needs it.
+    drop(first);
+}
+
+/// A small GeoPackage, with an index of its shapes, to try the sandbox with.
+pub fn sample_map() -> rusqlite::Result<Vec<u8>> {
+    let mut map = Connection::open_in_memory()?;
+    map.execute_batch(
+        "PRAGMA application_id = 1196444487;
+         CREATE TABLE gpkg_geometry_columns (table_name TEXT, column_name TEXT);
+         CREATE TABLE gpkg_extensions (table_name TEXT, column_name TEXT, extension_name TEXT);
+         CREATE TABLE sites (id INTEGER PRIMARY KEY AUTOINCREMENT, shape POINT, name TEXT UNIQUE);
+         INSERT INTO gpkg_geometry_columns VALUES ('sites', 'shape');
+         INSERT INTO gpkg_extensions VALUES ('sites', 'shape', 'gpkg_rtree_index');
+         INSERT INTO sites VALUES
+             (1, X'47500001000000000101000000000000000000F03F0000000000000040', 'Pump');",
+    )?;
+    Ok(map.serialize(MAIN_DB)?.to_vec())
+}
+
 pub(super) fn is_geopackage(bytes: &[u8]) -> bool {
     is_database(bytes)
         && Database::open(bytes).is_ok_and(|map| APPLICATIONS.contains(&map.application()))
@@ -348,7 +373,7 @@ impl<'a> Map<'a> {
 
         let mut connection = Connection::open_in_memory()?;
         connection.execute_batch(&format!(
-            "PRAGMA page_size = 4096; PRAGMA foreign_keys = OFF; PRAGMA application_id = {};
+            "PRAGMA temp_store = MEMORY; PRAGMA page_size = 4096; PRAGMA foreign_keys = OFF; PRAGMA application_id = {};
              PRAGMA user_version = {}; BEGIN;",
             self.database.application(),
             self.database.version(),
