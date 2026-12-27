@@ -1454,19 +1454,11 @@ fn protect_packed_mail(
     (report, out)
 }
 
-fn could_be_mail(bytes: &[u8], file_type: &str, filename: &str) -> bool {
-    let is_like_one = email::looks_like_eml(bytes)
-        || file_type == "document/email"
-        || filename.to_ascii_lowercase().ends_with(".eml");
-    is_like_one && file_name::engine_suits_name("email-cdr", "", filename)
-}
-
-/// Whether Gantry cleans this file as a mail. A web page can start like one, and is still a web page for
-/// everybody who opens it.
-pub(crate) fn is_mail(bytes: &[u8], filename: &str) -> bool {
-    let file_type = gantry_identify::identify_bytes_with_name(bytes, Some(filename)).file_type;
+/// Whether this can only be a mail for Gantry and for everybody who opens it. Under another name, a web
+/// page, an archive, or a calendar can start like one.
+pub(crate) fn is_mail(filename: &str) -> bool {
     let name = sanitize_filename_component(filename).to_ascii_lowercase();
-    could_be_mail(bytes, &file_type, filename) && !is_explicit_csv_or_tsv(&file_type, &name)
+    name.ends_with(".eml")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2164,7 +2156,10 @@ fn clean_with_matching_engine(
         |engine: &str, mime: &str| file_name::engine_suits_name(engine, mime, filename);
 
     // Email and RTF say which character set each piece of text is in, and are read byte by byte.
-    let is_email = could_be_mail(bytes, file_type, filename);
+    let is_email = suits_name("email-cdr", "")
+        && (email::looks_like_eml(bytes)
+            || file_type == "document/email"
+            || lower_name.ends_with(".eml"));
     if !is_email && !csv_rtf::looks_like_rtf(bytes) {
         if let Some((text, character_set)) = text_encoding::to_utf8(bytes) {
             let (report, out) = clean_with_matching_engine(

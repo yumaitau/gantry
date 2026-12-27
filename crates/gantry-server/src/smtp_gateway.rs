@@ -20,7 +20,7 @@ use anyhow::{bail, Context, Result};
 use chrono::Utc;
 use gantry_core::{
     attempt_controlled_decryption, evaluate_gatekeeper_with_cdr, inspect_email_text_markings,
-    inspect_file_markings_and_keywords, inspect_rebuilt_file, inspect_signatures,
+    inspect_file_markings_and_keywords, inspect_integrity, inspect_rebuilt_file,
     ContentInspectionReport, DecryptOutcome, GantryEngine, MailServer, MailStream, ReleaseScan,
     ReleaseScanRequest, ScanScope, SmtpClient, SmtpRefusal,
 };
@@ -785,9 +785,9 @@ async fn process_and_relay_message(
     //    message. After this, the parts need no signatures of their own.
     let signatures = {
         let (message, policy) = (raw_msg.to_vec(), dir_policy.clone());
-        let look = move || inspect_signatures(&message, "message.eml", &policy);
+        let look = move || inspect_integrity(&message, "message.eml", &policy);
         let look = tokio::task::spawn_blocking(look);
-        look.await.context("Signature check failed")?
+        look.await.context("SMTP signature check task failed")?
     };
     if !signatures.hold_reasons.is_empty() {
         let (mut reasons, mut details) = (Vec::new(), Vec::new());

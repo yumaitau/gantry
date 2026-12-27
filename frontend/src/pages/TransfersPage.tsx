@@ -1328,6 +1328,7 @@ function DirectionalTransferTab({
   const [callbackUrl, setCallbackUrl] = useState('');
   const [retentionPurpose, setRetentionPurpose] = useState('');
   const [filePassword, setFilePassword] = useState('');
+  const [expectedSha256, setExpectedSha256] = useState('');
   const [urgent, setUrgent] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
@@ -1455,6 +1456,9 @@ function DirectionalTransferTab({
       if (filePassword.trim()) {
         fd.append('password', filePassword.trim());
       }
+      if (expectedSha256.trim()) {
+        fd.append('expected_sha256', expectedSha256.trim());
+      }
       fd.append('urgent', urgent ? 'true' : 'false');
 
       const headers: Record<string, string> = {};
@@ -1478,6 +1482,7 @@ function DirectionalTransferTab({
       });
 
       setOutcome(normalized);
+      setExpectedSha256('');
       await onTransferSubmitted();
 
       if (normalized.outcome === 'released') {
@@ -1857,6 +1862,20 @@ function DirectionalTransferTab({
                   value={filePassword}
                   onChange={(e) => setFilePassword(e.target.value)}
                   className="text-xs"
+                />
+              </Field>
+              <Field
+                label="SHA-256 checksum from the sender"
+                hint="Gantry refuses the file if it has another one."
+                className="sm:col-span-2"
+              >
+                <input
+                  type="text"
+                  spellCheck={false}
+                  autoComplete="off"
+                  value={expectedSha256}
+                  onChange={(e) => setExpectedSha256(e.target.value)}
+                  className="g-input font-mono text-xs"
                 />
               </Field>
               <div className="space-y-1">

@@ -827,6 +827,7 @@ pub enum QuarantineReason {
     KindNotAllowed,
     SignatureBroken,
     SignatureMissing,
+    ChecksumMismatch,
 }
 
 impl QuarantineReason {
@@ -852,6 +853,7 @@ impl QuarantineReason {
             QuarantineReason::KindNotAllowed => "kind_not_allowed",
             QuarantineReason::SignatureBroken => "signature_broken",
             QuarantineReason::SignatureMissing => "signature_missing",
+            QuarantineReason::ChecksumMismatch => "checksum_mismatch",
         }
     }
 }

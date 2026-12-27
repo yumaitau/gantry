@@ -1,4 +1,4 @@
-# Signed files
+# Signed files and checksums
 
 People sign PDF files and mails so that others can tell who wrote them, and that nobody changed them on the way. Cleaning writes a file again, and no signature survives that. So Gantry checks signatures **before** it cleans a file, and keeps what it found: in the transfer, in its signed receipt, and in the audit log. The Information Security Manual asks gateways for that check (ISM-0677).
 
@@ -40,9 +40,20 @@ A mail that was signed with S/MIME gets through as an ordinary mail: with the sa
 
 Mails that are encrypted with S/MIME cannot be opened, and are held.
 
+## Checksums
+
+A checksum such as SHA-256 is a number that changes with every change to a file. It says nothing about who made the file, but it finds damage and changes on the way, if it came in another way than the file.
+
+- **For one file:** Under **Transfers**, **Send a file**, **More options**, enter the **SHA-256 checksum from the sender**. In the API, that is `expected_sha256`. Gantry refuses another file at once, and notes it in the audit log (`transfer.checksum`).
+- **For the files in an archive or a mail:** Lists of checksums often come with the files: `SHA256SUMS`, `SHA512SUMS`, `checksums.txt`, or `setup.zip.sha256` next to `setup.zip`. Gantry compares them by itself. If a file does not match, or a file in the list did not come, the transfer is held (`checksum_mismatch`), with every policy.
+
+Gantry passes over MD5 and SHA-1, because two different files can be made with the same number.
+
 ## What receivers get
 
 They cannot check the signature themselves, because the cleaned file has none. They can check the receipt of Gantry: `GET /api/v4/transfer/quarantine/{id}/receipt` has `source_signatures`, and Gantry signs the whole receipt.
+
+Cleaning changes files, so a list of checksums does not match the cleaned files any more. Receivers can compare those with `output_sha256` in the receipt.
 
 If a contract has to keep its signature, keep the signed file where it was made, and send the cleaned one for reading.
 

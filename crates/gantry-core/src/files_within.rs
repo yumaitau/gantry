@@ -2,7 +2,6 @@
 
 use gantry_identify::identify_bytes_with_name;
 use gantry_models::FileKind;
-use gantry_services::signatures::is_signature;
 use gantry_services::{extract_mime_parts, files_inside, MimePartKind};
 
 use crate::file_kinds::kind_of;
@@ -68,7 +67,7 @@ impl Walk<'_> {
             let parts = extract_mime_parts(bytes).unwrap_or_default().into_iter();
             parts
                 .filter(|part| is_file(part.kind) && !part.bytes.is_empty())
-                .filter(|part| !is_signature(&part.bytes))
+                .filter(|part| !part.is_signature())
                 .map(|part| (part.name, part.bytes))
                 .collect()
         } else {

@@ -413,6 +413,8 @@ pub(crate) struct SignedPart<'a> {
     /// `None` if it is inside the signature
     pub content: Option<&'a [u8]>,
     pub signature: Vec<u8>,
+    /// Whether the signature is one of OpenPGP, which has another format
+    pub is_pgp: bool,
     /// Whether this is all of the text and the attachments. Otherwise, somebody could put a mail that was
     /// signed long ago into another one.
     pub is_whole: bool,
@@ -455,28 +457,55 @@ pub(crate) fn signed_parts(mail: &[u8]) -> Vec<SignedPart<'_>> {
 /// The address in `Jane <jane@example.gov.au>`. `None` if there is more than one, or if a mail program
 /// could take something else for it.
 fn only_address(value: &str) -> Option<String> {
-    let mut plain = String::new();
-    let (mut is_quoted, mut is_escaped) = (false, false);
-    for letter in value.chars() {
+    let mut rest = value.trim();
+    let mut name = String::new();
+    // What stands in quotes, in a comment, or in an encoded word is not an address, if it ends and has
+    // nothing in it that could be one.
+    while let Some(letter) = rest.chars().next() {
+        let end = match letter {
+            '"' => quoted_length(rest)?,
+            '(' => rest.find(')')? + 1,
+            '=' if rest.starts_with("=?") => rest[2..].find("?=")? + 4,
+            '<' => break,
+            _ => {
+                name.push(letter);
+                rest = &rest[letter.len_utf8()..];
+                continue;
+            }
+        };
+        if letter != '"' && rest[1..end].contains(['<', '>', '@', '"', '(']) {
+            return None;
+        }
+        name.push(' ');
+        rest = &rest[end..];
+    }
+    let name = name.trim();
+    let address = match rest.strip_prefix('<') {
+        Some(rest) => rest.strip_suffix('>')?,
+        None => name,
+    };
+    // More addresses, and groups
+    let is_name = !name.contains([',', ';', ':', ')', '>', '@']);
+    if !is_name && !name.eq_ignore_ascii_case(address) {
+        return None;
+    }
+    let is_letter = |c: char| c.is_ascii_graphic() && !"<>()[],;:\"\\".contains(c);
+    let is_one = address.matches('@').count() == 1 && address.chars().all(is_letter);
+    is_one.then(|| address.to_string())
+}
+
+/// How long the text in quotes is that starts here.
+fn quoted_length(text: &str) -> Option<usize> {
+    let mut is_escaped = false;
+    for (at, letter) in text.char_indices().skip(1) {
         match letter {
             _ if is_escaped => is_escaped = false,
-            '\\' if is_quoted => is_escaped = true,
-            '"' => is_quoted = !is_quoted,
-            _ if is_quoted => {}
-            // More addresses, comments, and groups
-            ',' | ';' | ':' | '(' | ')' => return None,
-            _ => plain.push(letter),
+            '\\' => is_escaped = true,
+            '"' => return Some(at + 1),
+            _ => {}
         }
     }
-    let plain = plain.trim();
-    let address = match plain.split_once('<') {
-        Some((name, rest)) if !name.contains('@') => rest.strip_suffix('>')?,
-        Some(_) => return None,
-        None => plain,
-    };
-    let is_letter = |c: char| c.is_ascii_graphic() && !"<>\"\\".contains(c);
-    let is_one = address.matches('@').count() == 1 && address.chars().all(is_letter);
-    (is_one && !address.contains("=?")).then(|| address.to_string())
+    None
 }
 
 fn find_signed_parts<'a>(
@@ -500,10 +529,8 @@ fn find_signed_parts<'a>(
         let (_, parts) = split_multipart_body(parsed.body, boundary)?;
         if let ("multipart/signed", [content, signature]) = (kind.as_str(), &parts[..]) {
             let signature = parse_body_part(signature)?;
-            let kind = find_header(&signature.headers, "content-type").unwrap_or("text/plain");
-            let (kind, _) = parse_mime_header_params_strict(kind, true)?;
-            if SIGNATURE_TYPES.contains(&kind.as_str()) || kind == PGP_SIGNATURE {
-                signed = Some((Some(*content), body_of_part(&signature)?));
+            if let Some(is_pgp) = kind_of_signature(&signature.headers)? {
+                signed = Some((Some(*content), body_of_part(&signature)?, is_pgp));
             }
         }
         for part in parts {
@@ -512,10 +539,10 @@ fn find_signed_parts<'a>(
     } else if SIGNED_CONTENT_TYPES.contains(&kind.as_str()) {
         let signature = body_of_part(&parsed)?;
         if signatures::content_of(&signature).is_some() {
-            signed = Some((None, signature));
+            signed = Some((None, signature, false));
         }
     }
-    if let Some((content, signature)) = signed {
+    if let Some((content, signature, is_pgp)) = signed {
         if found.len() >= MOST_SIGNED_PARTS {
             return Err("too many signatures");
         }
@@ -523,10 +550,26 @@ fn find_signed_parts<'a>(
             sender: sender.map(str::to_string),
             content,
             signature,
+            is_pgp,
             is_whole: depth == 0,
         });
     }
     Ok(())
+}
+
+/// Whether the second of two parts is a signature, and then whether it is one of OpenPGP. One with the name
+/// of another kind of file is none: people would open it as that.
+fn kind_of_signature(headers: &[ParsedHeader]) -> Result<Option<bool>, &'static str> {
+    let kind = find_header(headers, "content-type").unwrap_or("text/plain");
+    let (kind, params) = parse_mime_header_params_strict(kind, true)?;
+    let disposition = find_header(headers, "content-disposition").unwrap_or("");
+    let (_, more) = parse_mime_header_params_strict(disposition, false)?;
+    if kind == PGP_SIGNATURE {
+        return Ok(Some(true));
+    }
+    let names = declared_part_names(&params, &more);
+    let is_plain = |name: &String| name.trim().to_ascii_lowercase().ends_with(".p7s");
+    Ok((SIGNATURE_TYPES.contains(&kind.as_str()) && names.iter().all(is_plain)).then_some(false))
 }
 
 fn body_of_part(part: &ParsedMessage<'_>) -> Result<Vec<u8>, &'static str> {
@@ -560,10 +603,7 @@ fn without_signature(
         let boundary = get_param(&params, "boundary").ok_or("multipart without a boundary")?;
         let (preamble, parts) = split_multipart_body(parsed.body, boundary)?;
         if let ("multipart/signed", [content, signature]) = (kind.as_str(), &parts[..]) {
-            let signature = parse_body_part(signature)?;
-            let kind = find_header(&signature.headers, "content-type").unwrap_or("text/plain");
-            let (kind, _) = parse_mime_header_params_strict(kind, true)?;
-            if SIGNATURE_TYPES.contains(&kind.as_str()) {
+            if kind_of_signature(&parse_body_part(signature)?.headers)? == Some(false) {
                 inner = Some(content.to_vec());
             }
         }
@@ -1654,6 +1694,7 @@ pub struct MimePart {
     pub(crate) alternative: Option<usize>,
     charset: Option<String>,
     is_encoded: bool,
+    is_signature: bool,
 }
 
 impl MimePart {
@@ -1661,6 +1702,11 @@ impl MimePart {
     /// in the raw message.
     pub fn is_encoded(&self) -> bool {
         self.is_encoded
+    }
+
+    /// Whether the part is the signature of the one before it, and not a file.
+    pub fn is_signature(&self) -> bool {
+        self.is_signature
     }
 
     /// The part's content as text in its declared character set.
@@ -1759,8 +1805,17 @@ impl MimeWalker {
                 .ok_or("MIME multipart Content-Type missing boundary parameter")?;
             let (_preamble, parts) = split_multipart_body(body, boundary)?;
             let first = self.parts.len();
-            for part in parts {
+            let is_signed = content_type == "multipart/signed" && parts.len() == 2;
+            for (number, part) in parts.into_iter().enumerate() {
+                let start = self.parts.len();
                 self.walk(part, depth + 1)?;
+                if is_signed && number == 1 {
+                    let is_one = kind_of_signature(&parse_body_part(part)?.headers)?.is_some();
+                    let signature = &mut self.parts[start..];
+                    signature
+                        .iter_mut()
+                        .for_each(|part| part.is_signature = is_one);
+                }
             }
             if content_type == "multipart/alternative" {
                 for part in &mut self.parts[first..] {
@@ -1844,6 +1899,7 @@ impl MimeWalker {
                 alternative: None,
                 charset: get_param(&ct_params, "charset").map(str::to_string),
                 is_encoded: matches!(encoding.as_str(), "base64" | "quoted-printable"),
+                is_signature: false,
                 bytes,
             });
         }

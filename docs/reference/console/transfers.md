@@ -63,6 +63,7 @@ A click shows the transfer on the right, or below on a narrow screen: the submit
 | A kind of file that is not allowed | `kind_not_allowed` |
 | The signature does not match the file | `signature_broken` |
 | No signature that the policy trusts | `signature_missing` |
+| Does not match its checksum | `checksum_mismatch` |
 | Data does not fit its schema | `structured_data_invalid` |
 
 Only administrators see which word of the policy a file matched.
@@ -114,6 +115,7 @@ A download can be refused later for similar reasons: the transfer expired, or it
 | Field | What it does |
 | --- | --- |
 | **Password of the file** | Opens a locked ZIP, 7z, or PDF file. At most 256 bytes. Gantry also tries the passwords of the policy, at most 8 in all. |
+| **SHA-256 checksum from the sender** | Gantry refuses the file if it has another one, so that nobody sends a damaged or changed file. See [Checksums](../../SIGNED_FILES.md#checksums). |
 | **Idempotency key** | For programs that may send the same file twice. The same key with the same file gives the first decision again for 24 hours. **UUID** makes one. The same key with something else is refused with `409`. |
 | **Callback URL** | Gets a message when the status changes. It has to be `https://`, and its host has to be in `GANTRY_CALLBACK_ALLOWED_HOSTS`. For a file that goes down, the message comes after the final decision. |
 

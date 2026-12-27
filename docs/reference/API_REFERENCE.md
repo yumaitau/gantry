@@ -5176,7 +5176,7 @@ Preset values that differ from the serde defaults:
 | `submitter` | string | required | Username, or `external:<entity_name>` for share uploads. |
 | `sponsor` | string \| null | `null` | For share uploads, the share creator. Separation of duties is also enforced against this user. |
 | `status` | enum | `pending_review` | `pending_review`, `approved_released`, `rejected`, `remediated`, `expired`. |
-| `reasons` | enum[] | `[]` | `high_to_low_release`, `threat_score_exceeded`, `dlp_violation`, `cdr_disallowed`, `encrypted_archive`, `unsupported_file_type`, `type_mismatch`, `cve_gate_blocked`, `directional_blocked`, `manual_hold`, `marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `signature_broken`, `signature_missing`, `structured_data_invalid`. |
+| `reasons` | enum[] | `[]` | `high_to_low_release`, `threat_score_exceeded`, `dlp_violation`, `cdr_disallowed`, `encrypted_archive`, `unsupported_file_type`, `type_mismatch`, `cve_gate_blocked`, `directional_blocked`, `manual_hold`, `marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `signature_broken`, `signature_missing`, `checksum_mismatch`, `structured_data_invalid`. |
 | `reason_details` | string[] | `[]` | Free-text detail. |
 | `urgent` | bool | `false` | |
 | `urgent_justification` | string \| null | `null` | |
@@ -5336,6 +5336,7 @@ Empty or whitespace-only values are ignored.
 | `retention_days` | u32 | no | none (no expiry) | Clamped to 1..3650. Sets `expires_at`. |
 | `retention_purpose` | string | no | — | |
 | `run_scan` | bool | no | `true` | Multipart also accepts `scan_threat` as an alias. If `false`, the scan is skipped and the item is held with `manual_hold`. |
+| `expected_sha256` | string | no | — | The checksum that the sender of the file gave, 64 hex digits. Another file is refused with 400. |
 
 Multipart-only text field aliases: `name` (filename), `scan_threat` (run_scan), `password` or `file_password`.
 
@@ -5345,7 +5346,7 @@ Multipart-only text field aliases: `name` (filename), `scan_threat` (run_scan), 
 |---|---|---|---|---|
 | `content_base64` | string | one of these two | — | Standard base64. Whitespace is stripped. Takes precedence over `content`. |
 | `content` | string | one of these two | — | UTF-8 text payload. |
-| `filename`, `policy`, `profile`, `source_domain`, `target_domain`, `classification`, `target_classification`, `urgent_justification`, `callback_url`, `retention_purpose` | string | no | as in the query table | |
+| `filename`, `policy`, `profile`, `source_domain`, `target_domain`, `classification`, `target_classification`, `urgent_justification`, `callback_url`, `retention_purpose`, `expected_sha256` | string | no | as in the query table | |
 | `urgent`, `run_scan` | bool | no | as in the query table | |
 | `retention_days` | u32 | no | — | |
 | `password` | string | no | — | Encrypted-file password. There is no `file_password` alias in JSON. |
@@ -5405,6 +5406,7 @@ The item is held when any of these is true:
   - `"JSON transfer request requires 'content' or 'content_base64'"`
   - `"Failed reading transfer body: …"`
   - `"Transfer payload cannot be empty"`
+  - `"This is not the file that the checksum is for. …"`: the file has another SHA-256 than `expected_sha256`
   - `"Invalid classification: …"`
   - `"Invalid target_classification: …"`
 - A body over the 100 MiB route limit surfaces as one of the 400 "Failed reading …" messages, not 413.
@@ -5565,7 +5567,7 @@ When the end was sent, the reviewer counts as having looked at this file. If the
 5. If the live evaluation disallows the transfer, or `reasons` contains `directional_blocked`, approval needs an effective override (effective admin + `urgent_override` + policy allows it).
 6. Approval also needs an effective override when:
    - there is no `clean_sha256` and either an active hazard is present or `require_cdr_before_release` is set, **or**
-   - a content-policy hazard is present (`marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `signature_broken`, `signature_missing`, `structured_data_invalid`).
+   - a content-policy hazard is present (`marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `signature_broken`, `signature_missing`, `checksum_mismatch`, `structured_data_invalid`).
 7. A reviewer cannot approve the same item twice.
 8. The required count is the larger of the item's and the live policy's `required_approvals`. The status becomes `approved_released` only when the distinct approvals including this one reach that count; otherwise it stays `pending_review`.
 
@@ -6253,7 +6255,7 @@ curl -sS -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
 - `submitter`, `source_domain`, `target_domain`, `classification`, `target_classification`, `highest_detected_marking`
 - `direction`: `one_way_low_to_high`, `bi_directional`, `low_to_high`, `high_to_low`, `lateral`, `external_ingress` or `external_egress`
 - `policy_name`, `profile_name`
-- `reasons`: snake_case `QuarantineReason` values: `high_to_low_release`, `threat_score_exceeded`, `dlp_violation`, `cdr_disallowed`, `encrypted_archive`, `unsupported_file_type`, `type_mismatch`, `cve_gate_blocked`, `directional_blocked`, `manual_hold`, `marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `signature_broken`, `signature_missing`, `structured_data_invalid`
+- `reasons`: snake_case `QuarantineReason` values: `high_to_low_release`, `threat_score_exceeded`, `dlp_violation`, `cdr_disallowed`, `encrypted_archive`, `unsupported_file_type`, `type_mismatch`, `cve_gate_blocked`, `directional_blocked`, `manual_hold`, `marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `signature_broken`, `signature_missing`, `checksum_mismatch`, `structured_data_invalid`
 - `reason_details`
 - `remediation_steps`: deduplicated fixed strings per reason from `gantry_core::remediation_steps_for_reasons`. If there are no reasons: `"No remediation required; transfer passed all automated checks."`
 - `required_approvals` (clamped 1..=10)

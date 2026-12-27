@@ -21,6 +21,7 @@ const REASONS: Record<string, string> = {
   kind_not_allowed: 'A kind of file that is not allowed',
   signature_broken: 'The signature does not match the file',
   signature_missing: 'No signature that the policy trusts',
+  checksum_mismatch: 'Does not match its checksum',
 };
 
 const words = (code: string) => REASONS[code] ?? inWords(code);

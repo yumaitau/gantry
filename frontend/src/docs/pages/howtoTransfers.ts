@@ -360,6 +360,7 @@ export const PAGES: DocPage[] = [
             { cells: ['A kind of file that is not allowed', '`kind_not_allowed`'] },
             { cells: ['The signature does not match the file', '`signature_broken`'] },
             { cells: ['No signature that the policy trusts', '`signature_missing`'] },
+            { cells: ['Does not match its checksum', '`checksum_mismatch`'] },
             { cells: ['Data does not fit its schema', '`structured_data_invalid`'] },
           ],
         },
@@ -483,6 +484,12 @@ export const PAGES: DocPage[] = [
               cells: [
                 '**Password of the file**',
                 'Opens a locked ZIP, 7z, or PDF file. At most 256 bytes. Gantry also tries the passwords of the policy, at most 8 in all.',
+              ],
+            },
+            {
+              cells: [
+                '**SHA-256 checksum from the sender**',
+                'Gantry refuses the file if it has another one, so that nobody sends a damaged or changed file.',
               ],
             },
             {

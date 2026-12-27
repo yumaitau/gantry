@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
@@ -58,4 +59,27 @@ test('a policy trusts signers, and a transfer says who signed the file', async (
   await page.goto(`/transfers?id=${bad}`);
   await expect(details).toContainText('Do not rely on the name in it: Jane Citizen');
   await expect(details).toContainText('The signature does not match the file');
+});
+
+test('a file that does not match the checksum of its sender is refused', async ({ page }) => {
+  await page.goto('/login');
+  await page.locator('#login-username').fill(ADMIN_USER);
+  await page.locator('#login-password').fill(ADMIN_PASS);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page).not.toHaveURL(/\/login$/);
+  await page.goto('/transfers?tab=send');
+  await page.getByRole('button', { name: 'Paste text' }).click();
+  await page.getByLabel('Filename').fill('minutes.txt');
+  await page.getByLabel('Text to transfer').fill('Minutes');
+  await page.getByLabel('Transfer policy').selectOption('external-exchange');
+  await page.getByLabel('Why the file is needed').fill('Test');
+  await page.getByText('More options').click();
+  const checksum = page.getByLabel('SHA-256 checksum from the sender');
+  await checksum.fill('ab'.repeat(32));
+  await page.getByRole('button', { name: 'Send file' }).click();
+  await expect(page.getByText('This is not the file that the checksum is for.').first()).toBeVisible();
+  await checksum.fill(createHash('sha256').update('Minutes').digest('hex'));
+  await page.getByRole('button', { name: 'Send file' }).click();
+  await expect(page.getByText('minutes.txt is released')).toBeVisible();
+  await expect(checksum).toHaveValue('');
 });

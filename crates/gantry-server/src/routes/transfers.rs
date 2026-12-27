@@ -502,6 +502,7 @@ fn quarantine_item_has_active_hazard(item: &TransferQuarantineItem) -> bool {
                 | QuarantineReason::KindNotAllowed
                 | QuarantineReason::SignatureBroken
                 | QuarantineReason::SignatureMissing
+                | QuarantineReason::ChecksumMismatch
         )
     })
 }
@@ -521,6 +522,7 @@ fn quarantine_item_has_content_policy_hazard(item: &TransferQuarantineItem) -> b
                 | QuarantineReason::KindNotAllowed
                 | QuarantineReason::SignatureBroken
                 | QuarantineReason::SignatureMissing
+                | QuarantineReason::ChecksumMismatch
         )
     })
 }
@@ -665,6 +667,9 @@ pub(crate) fn apply_content_reasons(
     }
     if content_report.lacks_signature {
         push_unique_reason(reasons, QuarantineReason::SignatureMissing);
+    }
+    if content_report.has_wrong_checksum {
+        push_unique_reason(reasons, QuarantineReason::ChecksumMismatch);
     }
     for msg in &content_report.hold_reasons {
         reason_details.push(msg.clone());
@@ -1441,6 +1446,8 @@ struct TransferSettings {
     run_scan: Option<bool>,
     #[serde(alias = "file_password")]
     password: Option<String>,
+    /// The checksum that the sender of the file gave. Another file is refused.
+    expected_sha256: Option<String>,
 }
 
 /// `POST /api/v4/transfer/submit` — Submit a controlled cross-domain transfer with optional
@@ -1481,6 +1488,9 @@ pub async fn submit_transfer(
         None => settings,
     };
     check_size(&state, &file.bytes)?;
+    if let Some(expected) = settings.expected_sha256.as_deref() {
+        is_as_expected(&state, &caller, &file, expected)?;
+    }
     let password = match header_password {
         Some(password) => Some(password),
         None => super::file_password(settings.password.as_deref().unwrap_or_default())?,
@@ -1519,6 +1529,38 @@ pub async fn submit_transfer(
     let accepted = ApiEnvelope::with_status(StatusCode::ACCEPTED.as_u16(), accepted, "");
     let headers = [(axum::http::header::LOCATION, place)];
     Ok((StatusCode::ACCEPTED, headers, axum::Json(accepted)).into_response())
+}
+
+/// Refuse a file that has another SHA-256 than its sender said.
+fn is_as_expected(
+    state: &AppState,
+    caller: &CallerAuth,
+    file: &crate::request::SentFile,
+    expected: &str,
+) -> ApiResult<()> {
+    let expected = expected.trim().to_ascii_lowercase();
+    if expected.is_empty() {
+        return Ok(());
+    }
+    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(ApiError::BadRequest(
+            "'expected_sha256' has to be 64 digits from 0 to 9 and a to f".to_string(),
+        ));
+    }
+    let found = sha256_hex(&file.bytes);
+    if found == expected {
+        return Ok(());
+    }
+    state.db().append_audit_log(
+        &caller.user.username,
+        "transfer.checksum",
+        file.name.as_deref().unwrap_or_default(),
+        "mismatch",
+        json!({ "expected_sha256": expected, "sha256": found }),
+    )?;
+    Err(ApiError::BadRequest(format!(
+        "This is not the file that the checksum is for. Its SHA-256 is {found}. Ask the sender for the file again"
+    )))
 }
 
 /// A file that somebody sent, and what is to happen to it.
@@ -1563,6 +1605,7 @@ async fn check_and_send(
         retention_purpose,
         run_scan,
         password: _,
+        expected_sha256: _,
     } = settings;
 
     let effective_policy_name = policy_name

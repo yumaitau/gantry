@@ -110,3 +110,39 @@ async fn a_policy_can_ask_for_a_signature() {
         assert!(reasons.contains(&json!("signature_missing")), "{item}");
     }
 }
+
+#[tokio::test]
+async fn a_file_has_to_match_the_checksum_of_its_sender() {
+    use sha2::{Digest, Sha256};
+    let server = Server::new();
+    let ada = server.person("ada", true);
+    let good = hex::encode(Sha256::digest(b"Minutes"));
+    for (expected, status, why) in [
+        (good.to_uppercase(), 200, ""),
+        (String::new(), 200, ""),
+        (
+            "ab".repeat(32),
+            400,
+            "not the file that the checksum is for",
+        ),
+        ("abc".to_string(), 400, "64 digits"),
+    ] {
+        let body = json!({
+            "policy": "external-exchange", "filename": "a.txt", "content": "Minutes",
+            "expected_sha256": expected,
+        });
+        let (found, reply) = call(&server, &ada, "post", "submit", body).await;
+        assert_eq!(found, status, "{reply}");
+        assert!(
+            status == 200 || reply.as_str().unwrap().contains(why),
+            "{reply}"
+        );
+    }
+    let (logged, _) = server
+        .engine
+        .db()
+        .list_audit_logs(10, 0, Some("transfer.checksum"))
+        .unwrap();
+    assert_eq!(logged.len(), 1);
+    assert_eq!(logged[0].detail["sha256"], good);
+}

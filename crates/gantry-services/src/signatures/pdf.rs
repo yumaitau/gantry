@@ -5,6 +5,9 @@ use lopdf::{Dictionary, Document, Object};
 
 use crate::pdf_extras::every_dictionary;
 
+/// In a signature. One is usual.
+const MOST_REFERENCES: usize = 10;
+
 /// Where a signature is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Range {
@@ -43,18 +46,18 @@ pub fn ranges(file: &[u8]) -> Vec<Range> {
 
 fn range(dict: &Dictionary, doc: &Document) -> Option<Range> {
     let numbers = dict.get_deref(b"ByteRange", doc).ok()?.as_array().ok();
-    if !dict.has(b"Contents") || is_by_a_program(dict, doc) {
+    let signature = dict.get_deref(b"Contents", doc).ok()?.as_str();
+    let is_empty = signature.is_ok_and(|bytes| bytes.iter().all(|byte| *byte == 0));
+    if is_empty || is_by_a_program(dict, doc) {
         return None;
     }
+    let numbers = numbers.filter(|numbers| numbers.len() == 4);
     let numbers = numbers.and_then(|numbers| {
         let numbers = numbers.iter().map(|number| number.as_i64().ok());
         let numbers = numbers.map(|number| usize::try_from(number?).ok());
         let numbers: Vec<usize> = numbers.collect::<Option<_>>()?;
         <[usize; 4]>::try_from(numbers).ok()
     });
-    if numbers == Some([0; 4]) {
-        return None;
-    }
     let kind = dict.get(b"SubFilter").and_then(Object::as_name);
     Some(Range {
         end: numbers.map_or(0, |[_, _, from, length]| from.saturating_add(length)),
@@ -70,7 +73,8 @@ fn is_by_a_program(dict: &Dictionary, doc: &Document) -> bool {
         return true;
     }
     let references = dict.get_deref(b"Reference", doc).and_then(Object::as_array);
-    let mut references = references.into_iter().flatten().filter_map(|reference| {
+    let references = references.into_iter().flatten().take(MOST_REFERENCES);
+    let mut references = references.filter_map(|reference| {
         let reference = doc.dereference(reference).ok()?.1;
         let method = reference.as_dict().ok()?.get(b"TransformMethod");
         method.and_then(Object::as_name).ok()

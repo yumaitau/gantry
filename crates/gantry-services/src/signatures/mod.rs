@@ -29,12 +29,6 @@ pub(crate) fn content_of(signature: &[u8]) -> Option<Vec<u8>> {
     Signed::read(signature)?.content
 }
 
-/// Whether this is a signature that stands next to what was signed, such as `smime.p7s`.
-pub fn is_signature(bytes: &[u8]) -> bool {
-    bytes.starts_with(&[tlv::SEQUENCE])
-        && Signed::read(bytes).is_some_and(|signed| signed.content.is_none())
-}
-
 /// The signatures of the file `name`, but not of the files in it. `place` says where it is.
 pub fn signatures_of(
     place: &str,
@@ -80,13 +74,23 @@ pub fn signatures_of(
     let mut found = Vec::new();
     let kind = SignatureKind::Pdf;
     let mut left = MOST_HASHED.saturating_add(file.len().saturating_mul(8));
+    let mut has_more = false;
     for (number, range) in pdf::ranges(file).into_iter().enumerate() {
-        if number >= MOST || range.end > left {
-            let problem = "There are more signatures in the file than Gantry reads";
-            found.push(unreadable(kind, SignatureState::NotChecked, problem));
+        // One that cannot be is not hashed.
+        let cost = if range.end <= file.len() {
+            range.end
+        } else {
+            0
+        };
+        if number >= MOST {
+            has_more = true;
             break;
         }
-        left -= range.end;
+        if cost > left {
+            has_more = true;
+            continue;
+        }
+        left -= cost;
         if range.is_old {
             let problem = "It was made with an old method that can be forged";
             found.push(unreadable(kind, SignatureState::NotChecked, problem));
@@ -111,6 +115,10 @@ pub fn signatures_of(
     }
     // The oldest first
     found.reverse();
+    if has_more {
+        let problem = "There are more signatures in the file than Gantry reads";
+        found.push(unreadable(kind, SignatureState::NotChecked, problem));
+    }
     for der in office::certificates(file) {
         let checked = Checked {
             certificate: Certificate::read(&der),
@@ -120,13 +128,14 @@ pub fn signatures_of(
         };
         found.push(about(SignatureKind::Office, checked, &[]));
     }
-    if !is_mail(file, name) {
+    if !is_mail(name) {
         return found;
     }
     let kind = SignatureKind::Mail;
     for part in signed_parts(file) {
-        let Some(signed) = Signed::read(&part.signature) else {
-            let problem = match part.signature.starts_with(b"-----BEGIN PGP") {
+        let signed = Signed::read(&part.signature).filter(|_| !part.is_pgp);
+        let Some(signed) = signed else {
+            let problem = match part.is_pgp {
                 true => "It is one of OpenPGP, which Gantry cannot check",
                 false => NOT_READ,
             };

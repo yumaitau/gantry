@@ -43,7 +43,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use zip::ZipArchive;
 
-use crate::{file_kinds, signature_rules};
+use crate::{checksums, file_kinds, signature_rules};
 
 /// The most text read from one document.
 const MAX_EXTRACTED_TEXT_BYTES: usize = 32 * 1024 * 1024;
@@ -123,6 +123,9 @@ pub struct ContentInspectionReport {
     /// Whether the file, or one in it, was changed after it was signed.
     #[serde(default)]
     pub has_broken_signature: bool,
+    /// Whether a file does not match a list of checksums that came with it.
+    #[serde(default)]
+    pub has_wrong_checksum: bool,
     /// Whether nobody signed it whom the policy trusts, if the policy asks for that.
     #[serde(default)]
     pub lacks_signature: bool,
@@ -157,6 +160,7 @@ impl ContentInspectionReport {
         self.has_kind_not_allowed |= other.has_kind_not_allowed;
         self.has_broken_signature |= other.has_broken_signature;
         self.lacks_signature |= other.lacks_signature;
+        self.has_wrong_checksum |= other.has_wrong_checksum;
         join(&mut self.signatures, other.signatures);
         self.rms_protected |= other.rms_protected;
         self.rms_reason = self.rms_reason.take().or(other.rms_reason);
@@ -195,19 +199,25 @@ pub fn inspect_file_markings_and_keywords(
     let reasons = file_kinds::why_not(filename, bytes, &policy.allowed_kinds, &policy.name);
     report.has_kind_not_allowed = !reasons.is_empty();
     report.hold_reasons.extend(reasons);
-    report.add(inspect_signatures(bytes, filename, policy));
+    report.add(inspect_integrity(bytes, filename, policy));
     report
 }
 
-/// Look only at the signatures of a file and of the files in it, and at what the policy says about them.
-pub fn inspect_signatures(
+/// Look only at the signatures and checksums that came with a file and with the files in it, and at what the
+/// policy says about them.
+pub fn inspect_integrity(
     bytes: &[u8],
     filename: &str,
     policy: &DirectionalPolicy,
 ) -> ContentInspectionReport {
     let signatures = signature_rules::look_at(filename, bytes, policy, Utc::now());
+    let wrong = checksums::problems(filename, bytes);
+    let mut hold_reasons = signatures.reasons(&policy.name);
+    let has_wrong_checksum = !wrong.is_empty();
+    hold_reasons.extend(wrong);
     ContentInspectionReport {
-        hold_reasons: signatures.reasons(&policy.name),
+        hold_reasons,
+        has_wrong_checksum,
         has_broken_signature: !signatures.broken.is_empty(),
         lacks_signature: !signatures.unsigned.is_empty(),
         signatures: signatures.found,

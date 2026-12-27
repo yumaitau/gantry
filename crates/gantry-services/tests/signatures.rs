@@ -9,7 +9,7 @@ use chrono::{DateTime, Duration, Utc};
 use gantry_models::{CdrPolicy, FileSignature, SignatureKind, SignatureState};
 use gantry_services::cdr::extract_mime_parts;
 use gantry_services::protect_bytes;
-use gantry_services::signatures::{is_signature, signatures_of, Trusted};
+use gantry_services::signatures::{signatures_of, Trusted};
 use SignatureState::{AddedTo, Broken, Fits, NotChecked};
 
 const CA: &str = include_str!("fixtures/signatures/ca.pem");
@@ -276,7 +276,18 @@ fn only_a_file_that_opens_as_a_mail_can_be_a_signed_one() {
         "<html><body>Pay to my new account</body></html>",
     );
     assert_eq!(one(&mail, CA).state, Fits);
-    for name in ["a.html", "a.md", "a.csv", "a.svg"] {
+    // An archive after the mail, a calendar around it, and so on. These have names that say nothing.
+    for name in [
+        "a.html",
+        "a.md",
+        "a.csv",
+        "a.svg",
+        "a.txt",
+        "a.ics",
+        "a",
+        "a.bin",
+        "a.eml.zip",
+    ] {
         assert_eq!(read_as(name, &mail, CA), [], "{name}");
     }
 }
@@ -288,6 +299,13 @@ fn what_stands_next_to_a_signature_does_not_count() {
     let kind = "Content-Type: application/pkcs7-signature";
     let page = replaced(mail, kind, "Content-Type: text/html");
     assert_eq!(read(&page, CA), []);
+    // A signature with the name or the type of something else could have that in it.
+    let named = replaced(mail, "name=\"smime.p7s\"", "name=\"invoice.pdf\"");
+    assert_eq!(read(&named, CA), []);
+    let other = replaced(mail, kind, "Content-Type: application/pgp-signature");
+    let other = one(&other, CA);
+    assert_eq!((other.state, other.is_trusted), (NotChecked, false));
+    assert!(other.problem.unwrap().contains("OpenPGP"));
     // Something follows the signature.
     let text = String::from_utf8(mail.to_vec()).unwrap();
     let (before, rest) = text.split_once("filename=\"smime.p7s\"\n\n").unwrap();
@@ -301,7 +319,6 @@ fn what_stands_next_to_a_signature_does_not_count() {
     assert_eq!(one(with(&der).as_bytes(), CA).state, Fits);
     der.extend_from_slice(b"<html>Pay to my new account</html>");
     assert_eq!(one(with(&der).as_bytes(), CA).state, NotChecked);
-    assert!(!is_signature(&der));
 }
 
 fn text_after<'a>(text: &'a str, mark: &str) -> &'a str {
@@ -327,6 +344,9 @@ fn a_mail_has_to_say_clearly_who_it_is_from() {
         "From: jane@example.gov.au",
         "From: \"Citizen, Jane (Pumps)\" <Jane@Example.gov.au>",
         "From: =?utf-8?q?J=C3=A4ne?= <jane@example.gov.au>",
+        "From: =?utf-8?Q?Citizen,_Jane?= <jane@example.gov.au>",
+        "From: Jane Citizen (Pumps) <jane@example.gov.au>",
+        "From: jane@example.gov.au <jane@example.gov.au>",
     ] {
         assert!(trusted(good), "{good}");
     }
@@ -335,6 +355,11 @@ fn a_mail_has_to_say_clearly_who_it_is_from() {
         "From: minister@example.gov.au (<jane@example.gov.au>",
         "From: minister@example.gov.au =?utf-8?q?=3Cjane=40example.gov.au=3E?=",
         "From: minister@example.gov.au <jane@example.gov.au>",
+        "From: =?utf-8?q?<minister@example.gov.au>?= <jane@example.gov.au>",
+        "From: (<minister@example.gov.au>) <jane@example.gov.au>",
+        "From: \"Jane <jane@example.gov.au>",
+        "From: <jane@example.gov.au> <minister@example.gov.au>",
+        "From: People: jane@example.gov.au;",
         "From: Jane <jane@example.gov.au>\nFrom: Minister <minister@example.gov.au>",
         "X-From: jane@example.gov.au",
     ] {
@@ -358,15 +383,35 @@ fn what_gantry_cannot_check_is_not_called_changed() {
     assert_eq!(one(&old, CA).state, NotChecked);
     // A field that nobody signed yet
     let signed = file!("signed.pdf");
-    let mark = b"/ByteRange [";
+    let mark = b"/Contents <";
     let at = signed.windows(mark.len()).position(|w| w == mark).unwrap() + mark.len();
     let mut empty = signed.to_vec();
-    for byte in empty[at..].iter_mut().take_while(|byte| **byte != b']') {
-        if byte.is_ascii_digit() {
-            *byte = b'0';
-        }
-    }
+    let digits = empty[at..].iter_mut();
+    digits
+        .take_while(|byte| **byte != b'>')
+        .for_each(|byte| *byte = b'0');
     assert_eq!(read(&empty, CA), []);
+}
+
+#[test]
+fn a_made_up_range_does_not_hide_a_broken_signature() {
+    let mut file = replaced(file!("signed.pdf"), "12,000", "92,000");
+    let text = String::from_utf8_lossy(&file);
+    let table = text.rsplit_once("startxref\n").unwrap().1;
+    let table = table.lines().next().unwrap().to_string();
+    let at = file.len();
+    file.extend_from_slice(
+        b"9 0 obj\n<< /Contents (a) /ByteRange [0 1 2 9000000000000] >>\nendobj\n",
+    );
+    let new = file.len();
+    let rest = format!(
+        "xref\n9 1\n{at:010} 00000 n \ntrailer\n<< /Size 10 /Root 1 0 R /Prev {table} >>\n\
+         startxref\n{new}\n%%EOF\n"
+    );
+    file.extend_from_slice(rest.as_bytes());
+    let found = read(&file, CA);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found.iter().all(|one| one.state == Broken), "{found:?}");
 }
 
 #[test]
@@ -377,7 +422,7 @@ fn thousands_of_signatures_do_not_take_long() {
     let end = file.len() + 1;
     file.extend_from_slice(b"> >>\nendobj\n2 0 obj\n[");
     for n in 0..20_000 {
-        let one = format!("<</Contents()/ByteRange[0 {start} {end} {n}]>>");
+        let one = format!("<</Contents(a)/ByteRange[0 {start} {end} {n}]/Reference 3 0 R>>");
         file.extend_from_slice(one.as_bytes());
     }
     let table = file.len() + "]\nendobj\n".len();
