@@ -78,7 +78,7 @@ pub(crate) fn load_tls_acceptor(
         e => anyhow::anyhow!("Invalid PEM private key in '{}': {e}", key_path.display()),
     })?;
 
-    let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
+    let provider = Arc::new(gantry_core::tls_crypto());
     let builder = ServerConfig::builder_with_provider(Arc::clone(&provider))
         .with_protocol_versions(versions(ONLY_LATEST.load(Ordering::Relaxed)))
         .map_err(|e| anyhow::anyhow!("Failed configuring TLS protocol versions: {e}"))?;

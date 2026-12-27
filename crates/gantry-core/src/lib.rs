@@ -95,4 +95,5 @@ pub use structured_data::{
     sanitize_structured_data, validate_structured_data, CsvColumnType, StructuredSanitizeResult,
     StructuredSchemaKind, StructuredSchemaRule, StructuredValidationResult,
 };
+pub use tls_client::{tls_crypto, use_tls_crypto};
 pub use workflow::WorkflowEngine;

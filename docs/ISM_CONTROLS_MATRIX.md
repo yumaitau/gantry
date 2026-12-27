@@ -126,7 +126,7 @@ The mail gateway checks and cleans mail between your mail servers. It is not the
 | --- | --- | --- | --- | --- |
 | ISM-1080 | An AACA or high assurance cryptographic algorithm is used when encrypting data at rest. | With a setting | `GANTRY_ENCRYPT_AT_REST` encrypts stored files and secrets with AES-256-GCM. The database around them, with names and markings of files, is not encrypted. | Turn it on, keep the key elsewhere, and encrypt the disk. |
 | ISM-1139 | Only the latest version of TLS is used for TLS connections. | With a setting | `GANTRY_TLS_MIN_VERSION=1.3`. Without it, TLS 1.2 works too. | Set it, also in a proxy in front of Gantry. |
-| ISM-1369 | AES-GCM is used for encryption of TLS connections. | Partly | The client chooses between AES-GCM, which most take, and ChaCha20-Poly1305. |  |
+| ISM-1369 | AES-GCM is used for encryption of TLS connections. | Yes | Gantry offers and takes nothing else, in both directions. | Set it in a proxy in front of Gantry too. |
 | ISM-1453 | Perfect Forward Secrecy (PFS) is used for TLS connections. | Yes |  |  |
 
 ## Backups

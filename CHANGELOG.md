@@ -86,6 +86,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The audit log can be sent to a SIEM.** Tick **Also send the audit log** when adding a sink, or set `GANTRY_SIEM_AUDIT_EVENTS=true` for those set up through the environment. File names stay in Gantry. Each entry has its hash, so the copy shows if Gantry's own log is altered.
 
 ### Changed
+- **TLS connections are encrypted with AES-GCM only** (ISM-1369), in both directions. Clients could choose ChaCha20-Poly1305 before. All that know TLS 1.3 know AES-GCM too.
 - **Every entry of the audit log about something that somebody asked for has the address of their computer** (ISM-0585), and so do the events for a SIEM. Before, only entries about signing in had it. Behind a load balancer, set `GANTRY_TRUSTED_PROXIES`, or it is the address of the load balancer.
 - **People sign in again after 12 hours** instead of 24, as the ISM asks for. `GANTRY_SESSION_HOURS` changes that.
 - **Dates in the console are written as in Australia,** such as 27 Dec 2026.

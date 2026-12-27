@@ -130,6 +130,7 @@ fn main() -> anyhow::Result<()> {
     if cfg.parser_worker {
         return cdr_sandbox::run_parser_worker_stdio();
     }
+    gantry_core::use_tls_crypto();
 
     // Kernel sandbox self-test mode (verifies rlimits + Linux seccomp-bpf lockdown).
     if cfg.sandbox_selftest {
