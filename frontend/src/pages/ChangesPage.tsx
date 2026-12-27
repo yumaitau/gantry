@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { changesApi } from '../api/client';
-import type { WaitingChange, WaitingChanges } from '../api/types';
+import type { TrustedSigner, WaitingChange, WaitingChanges } from '../api/types';
+import { readSigners } from '../components/TrustedSigners';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { CHANGES_DECIDED_EVENT } from '../hooks/useWaitingChanges';
@@ -69,6 +70,7 @@ const LABELS: Record<string, Record<string, string>> = {
     is_admin: 'Administrator',
     must_change_password: 'Asks for a new password at the next sign-in',
     password: 'Password',
+    knows_the_password: 'Who else knows the password',
     roles: 'Roles',
     two_factor_authentication: 'Two-factor authentication',
     is_signed_out: 'Signed out everywhere',
@@ -93,6 +95,7 @@ const WHEN_EMPTY: Record<string, string> = {
   allowed_kinds: 'All kinds',
   max_target_classification: 'No limit',
   expires: 'No end',
+  knows_the_password: 'Nobody',
 };
 
 const isEmpty = (value: unknown) =>
@@ -115,6 +118,7 @@ function shown(field: string, value: unknown): string {
 
 /** A list has a line for each entry, or two lists could look the same: one entry can have a comma in it. */
 function Value({ field, of: value }: { field: string; of: unknown }) {
+  if (field === 'trusted_signers' && typeof value === 'string' && value) return <Signers pem={value} />;
   if (!isPlainList(value) || value.length === 0) return shown(field, value);
   return (
     <ul className="list-disc pl-4">
@@ -147,29 +151,98 @@ function ListChange({ field, from, to }: { field: string; from: unknown[]; to: u
   );
 }
 
+/** The rules of a new policy are compared with these, which let nothing through by themselves. */
+const STRICT = {
+  allow_high_to_low: false,
+  require_human_approval_high_to_low: true,
+  require_look_before_approval: true,
+  allow_urgent_override: false,
+  require_cdr_before_release: true,
+  require_dlp_clean: true,
+  enforce_content_marking_match: true,
+};
+
+/** What a transfer policy allows. */
+function ofPolicy(change: WaitingChange): string[] {
+  const value = (field: string) => change.differences.find((it) => it.field === field);
+  const side = (which: 'from' | 'to') => Object.fromEntries(change.differences.map((it) => [it.field, it[which]]));
+  if (change.kind === 'create') {
+    const after = side('to');
+    const before = { ...after, ...STRICT };
+    const said = weakened(readTransferPolicy(before), readTransferPolicy(after));
+    if (isEmpty(after.allowed_kinds)) said.push('All kinds of files may go through.');
+    return said;
+  }
+  const said = weakened(readTransferPolicy(side('from')), readTransferPolicy(side('to')));
+  const limit = value('max_target_classification');
+  if (limit?.from && limit.to)
+    said.push(`The highest classification of the destination is ${String(limit.to)}, and not ${String(limit.from)}.`);
+  if (value('trusted_signers')) said.push('The signatures of other people count.');
+  if (change.differences.some(({ field }) => field.startsWith('mip_label_map')))
+    said.push('Sensitivity labels stand for other markings.');
+  return said;
+}
+
+/** What an account can do then, and who can use it. */
+function ofAccount(change: WaitingChange): string[] {
+  const value = (field: string) => change.differences.find((it) => it.field === field);
+  const who = change.target;
+  const said: string[] = [];
+  if (value('is_active')?.to === false) return said;
+  const has = (list: unknown, role: string) => Array.isArray(list) && hasRole(list.map(String), role);
+  const gets = (role: string) => has(value('roles')?.to, role) && !has(value('roles')?.from, role);
+  if (value('is_admin')?.to === true)
+    said.push(
+      value('is_admin')?.from === true
+        ? `${who} is an administrator, who can change accounts and rules, and approve such changes.`
+        : `${who} could change accounts and rules, and approve such changes.`
+    );
+  if (gets('approver')) said.push(`${who} could approve or reject transfers that somebody else submitted.`);
+  if (gets('auditor')) said.push(`${who} could see all transfers.`);
+  const knows = value('knows_the_password')?.to;
+  if (knows) said.push(`${String(knows)} knows the password, and can sign in as ${who} until ${who} has changed it.`);
+  return said;
+}
+
 /** What a change allows, in sentences. */
 function consequences(change: WaitingChange): string[] {
-  const value = (field: string) => change.differences.find((it) => it.field === field);
-  const said: string[] = [];
-  if (change.action.startsWith('directional_policy') && change.kind === 'change') {
-    const side = (which: 'from' | 'to') =>
-      readTransferPolicy(Object.fromEntries(change.differences.map((it) => [it.field, it[which]])));
-    said.push(...weakened(side('from'), side('to')));
-  }
-  if (change.about && change.kind !== 'delete') {
-    const who = change.target;
-    const has = (list: unknown, role: string) => Array.isArray(list) && hasRole(list.map(String), role);
-    const gets = (role: string) => has(value('roles')?.to, role) && !has(value('roles')?.from, role);
-    if (value('is_admin')?.to === true && value('is_admin')?.from !== true)
-      said.push(`${who} could change accounts and rules, and approve such changes.`);
-    if (gets('approver')) said.push(`${who} could approve or reject transfers that somebody else submitted.`);
-    if (gets('auditor')) said.push(`${who} could see all transfers.`);
-    if (value('password')?.to) {
-      const by = change.by;
-      said.push(`${by} knows the new password, and can sign in as ${who} until ${who} has changed it.`);
-    }
-  }
-  return said;
+  if (change.kind === 'delete') return [];
+  if (change.about) return ofAccount(change);
+  if (change.action.startsWith('directional_policy')) return ofPolicy(change);
+  if (!change.action.startsWith('sso')) return [];
+  // Whoever is in the group gets the role when they sign in.
+  return change.differences.flatMap(({ field, from, to }) => {
+    const group = field.startsWith('role_mappings.') ? field.slice('role_mappings.'.length) : null;
+    const gets = (...names: string[]) => {
+      const has = (list: unknown) => Array.isArray(list) && names.some((name) => hasRole(list.map(String), name));
+      return has(to) && !has(from);
+    };
+    if (group === null) return [];
+    if (gets('admin', 'administrator')) return [`Everybody in the group ${group} becomes an administrator.`];
+    return gets('approver') ? [`Everybody in the group ${group} could approve transfers.`] : [];
+  });
+}
+
+/** The names in the certificates that a policy trusts. */
+function Signers({ pem }: { pem: string }) {
+  const [signers, setSigners] = useState<TrustedSigner[] | null>(null);
+  useEffect(() => {
+    readSigners(pem)
+      .then(setSigners)
+      .catch(() => setSigners(null));
+  }, [pem]);
+  if (!signers) return pem;
+  return (
+    <ul className="list-disc pl-4">
+      {signers.map((signer) => (
+        <li key={signer.sha256} className="[overflow-wrap:anywhere]">
+          {signer.name}
+          {signer.is_authority && ', and everybody whose certificate it made'}
+          <div className="font-mono text-[11px] font-normal text-[var(--color-muted)]">{signer.sha256}</div>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 function Differences({ change }: { change: WaitingChange }) {
@@ -321,7 +394,7 @@ export function ChangesPage() {
             <article key={change.id} aria-label={`${titleOf(change)} ${change.target}`} className="g-surface p-4 space-y-3">
               <div>
                 <h3 className="text-[13px] text-[var(--color-ink)] break-words">
-                  {titleOf(change)} <span className="font-semibold">{change.target}</span>
+                  {titleOf(change)} <span className="font-semibold whitespace-pre-wrap">{change.target}</span>
                 </h3>
                 <p className="text-[11px] text-[var(--color-muted)] mt-0.5">
                   {isOwn(change) ? 'You asked for it' : `${change.by} asked for it`} {formatRelativeTime(change.at)}. It

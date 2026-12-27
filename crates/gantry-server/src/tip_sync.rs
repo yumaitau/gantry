@@ -119,16 +119,23 @@ pub(crate) async fn sync(
 
 /// Keep where the sync got to. The rest of the settings may have been changed in the meantime.
 fn save_progress(state: &AppState, cfg: &TipConnectorConfig, error: Option<&str>) -> ApiResult<()> {
-    let (mut now, mut row) = load_tip_config(state, &cfg.id)?;
-    if (&now.url, &now.collection_id, now.kind) != (&cfg.url, &cfg.collection_id, cfg.kind) {
+    let mut is_same = true;
+    let is_there = state.db().update_tip_connector(&cfg.id, |stored| {
+        let mut now: TipConnectorConfig = serde_json::from_str(stored)?;
+        is_same =
+            (&now.url, &now.collection_id, now.kind) == (&cfg.url, &cfg.collection_id, cfg.kind);
+        if !is_same {
+            return Ok(stored.to_string());
+        }
+        now.last_sync_at = cfg.last_sync_at;
+        now.resume = cfg.resume.clone();
+        now.last_sync_error = error.map(str::to_string);
+        Ok(serde_json::to_string(&now)?)
+    })?;
+    if !is_there || !is_same {
         let why = "the connector was changed while it was syncing";
         return Err(ApiError::Conflict(why.to_string()));
     }
-    now.last_sync_at = cfg.last_sync_at;
-    now.resume = cfg.resume.clone();
-    now.last_sync_error = error.map(str::to_string);
-    row.config_json = serde_json::to_string(&now)?;
-    state.db().put_tip_connector(&row)?;
     Ok(())
 }
 

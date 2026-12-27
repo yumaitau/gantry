@@ -428,14 +428,15 @@ Nobody changes the rules alone, and somebody who gets into the account of one ad
 | :--- | :--- |
 | Cleaning policies, Gatekeeper profiles, DLP policies, transfer policies | Signatures, workflows, the badlist, and stations |
 | Watched folders and other connectors | Starting a run of one, and scans of storage |
-| Accounts: new ones, roles, clearance, groups, passwords, resetting two-factor authentication, deleting | Names and email addresses, and **turning off an account** that is not an administrator's |
+| Accounts: new ones, roles, clearance, groups, passwords, resetting two-factor authentication, deleting | Names, email addresses of people who are no administrators, and **turning off an account** that is not an administrator's |
 | Single sign-on | |
 | Services, such as turning off an antivirus engine | |
 | Adding to the safelist, also with the MCP tool, and turning on an entry | Turning off or deleting an entry of the safelist |
 | Destinations for results and the audit log, and threat platforms | Testing them |
 
 - **Have three administrators.** With two, nobody can approve what one of them asks for while the other is away, and an administrator whose account somebody has got into cannot be turned off without that account. With three, that person can neither refuse it nor stop it.
-- **Whoever sets the first password of an administrator can sign in as that person** until they change it, and then approve their own changes. The page says so. Approve such an account only if you know that the person is there to sign in, or use single sign-on for administrators.
+- **Whoever sets the first password of an administrator can sign in as that person** until they change it, and then approve their own changes. The page says so, also if the account gets the role later. Approve such an account only if you know that the person is there to sign in, or use single sign-on for administrators.
+- Gantry takes no roles by itself and turns no accounts off if fewer than two administrators would be left.
 - With only one active administrator, changes are made at once, or there could never be a second one. The audit log then has `change.alone`.
 - Changes wait in memory and not on the disk, because they can have secrets in them. They are lost if Gantry restarts, and dropped after 7 days. Up to 20 of each administrator can wait.
 - Changes are made one at a time. Each is checked again first.

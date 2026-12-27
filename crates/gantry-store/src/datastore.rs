@@ -3937,6 +3937,10 @@ impl Datastore {
             "DELETE FROM roles_confirmed WHERE username = ?1",
             params![username],
         )?;
+        tx.execute(
+            "DELETE FROM passwords_given WHERE username = ?1",
+            params![username],
+        )?;
         let transfer_prefix = format!("transfer:{username}:");
         let direct_prefix = format!("{username}:");
         tx.execute(
@@ -7543,6 +7547,30 @@ impl Datastore {
             ],
         )?;
         Ok(())
+    }
+
+    /// Change the settings of a TIP connector in one step, so that nothing that somebody else saves
+    /// meanwhile is lost. Returns `false` if it is gone.
+    pub fn update_tip_connector(
+        &self,
+        id: &str,
+        change: impl FnOnce(&str) -> StoreResult<String>,
+    ) -> StoreResult<bool> {
+        let aad = format!("tip_connector:{id}");
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let sql = "SELECT config_json FROM tip_connectors WHERE id = ?1";
+        let stored: Option<String> = tx.query_row(sql, [id], |row| row.get(0)).optional()?;
+        let Some(stored) = stored else {
+            return Ok(false);
+        };
+        let changed = change(&self.decrypt_secret_col(&aad, &stored)?)?;
+        tx.execute(
+            "UPDATE tip_connectors SET config_json = ?2 WHERE id = ?1",
+            params![id, self.encrypt_secret_col(&aad, &changed)?],
+        )?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Delete a persisted TIP connector row by `id`.

@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use gantry_models::ApiKeyRecord;
 use gantry_server::two_administrators::agreed;
+use gantry_server::unused_accounts::{take_unconfirmed_roles, turn_off_unused};
 use gantry_store::UserMfaRecord;
 use mail::mail_server;
 use routes::routes;
@@ -592,6 +593,15 @@ async fn what_is_shown_is_what_is_done() {
     );
     assert!(!address.contains("CANARY"));
     assert_eq!(difference("name").await["to"], "Logs‹U+202E›gol");
+    let hook = |to: &str| json!({ "id": "b", "name": "B", "kind": "generic_webhook", "target": format!("https://relay.example.org/in?to={to}") });
+    let id = two.ask("post", "/api/v4/system/sinks", &hook("a")).await;
+    assert_eq!(two.decide(&two.eve, &id, true).await.0, 200);
+    two.ask("post", "/api/v4/system/sinks", &hook("b")).await;
+    let to = difference("kind.url").await["to"].to_string();
+    assert!(
+        to.contains("The part that is not shown is different."),
+        "{to}"
+    );
 
     // Destinations that come from the environment are only in memory.
     let sink = serde_json::from_value(json!({
@@ -837,4 +847,72 @@ async fn the_others_get_a_mail_that_something_waits() {
         text.contains("ada asks for a change") && !text.contains("secret-"),
         "{text}"
     );
+}
+
+/// Somebody gets the role long after somebody else chose their password.
+#[tokio::test]
+async fn whoever_approves_sees_who_else_can_use_the_account() {
+    let two = Two::new();
+    let password = json!({ "password": "three quiet otters", "classification": "TLP:CLEAR" });
+    let id = two.ask("post", "/api/v4/user/sam", &password).await;
+    assert_eq!(two.decide(&two.eve, &id, true).await.0, 200);
+    let field = async |name: &str| {
+        let list = two.waiting().await;
+        let all = list[0]["differences"].as_array().unwrap().clone();
+        all.into_iter().find(|it| it["field"] == name)
+    };
+    let promote = json!({ "is_admin": true });
+    two.ask("post", "/api/v4/user/sam", &promote).await;
+    assert_eq!(field("knows_the_password").await.unwrap()["to"], "ada");
+    // It did not change, and the page would say that there is a new one.
+    assert_eq!(field("password").await, None);
+
+    let sam = two.server.engine.db().create_session("sam", 600).unwrap();
+    let sam = format!("gantry_session={}", sam.token);
+    let own = json!({ "password": "four louder otters", "current_password": "three quiet otters" });
+    let (status, reply) = two.call(&sam, "post", "/api/v4/user/sam", &own).await;
+    assert_eq!(status, 200, "{reply}");
+    two.ask("post", "/api/v4/user/sam", &promote).await;
+    assert_eq!(
+        field("knows_the_password").await.unwrap()["to"],
+        Value::Null
+    );
+
+    // Where Gantry writes to an administrator is not for one alone to change.
+    let mail = json!({ "email": "ada@example.org" });
+    two.ask("post", "/api/v4/user/eve", &mail).await;
+    let (status, _) = two.call(&two.ada, "post", "/api/v4/user/sam", &mail).await;
+    assert_eq!(status, 200);
+}
+
+/// With one administrator left, that one would need nobody.
+#[tokio::test]
+async fn gantry_leaves_two_administrators_by_itself() {
+    let two = Two::new();
+    let state = two
+        .server
+        .state
+        .clone()
+        .with_confirmed_roles(365)
+        .with_unused_days(45);
+    take_unconfirmed_roles(&state).await.unwrap();
+    let conn = rusqlite::Connection::open(two.server.database()).unwrap();
+    conn.execute_batch(
+        "UPDATE roles_confirmed SET at = '2020-01-01T00:00:00Z';
+         DELETE FROM sessions;",
+    )
+    .unwrap();
+    let db = two.server.engine.db();
+    for name in ["ada", "eve"] {
+        let old = "2020-01-01T00:00:00Z".parse().unwrap();
+        db.update_existing_user_atomic(name, |user| {
+            user.created = old;
+            Ok(())
+        })
+        .unwrap();
+    }
+    assert_eq!(take_unconfirmed_roles(&state).await.unwrap(), 0);
+    assert_eq!(turn_off_unused(&state).await.unwrap(), 0);
+    let alone = state.with_two_administrators(false);
+    assert_eq!(take_unconfirmed_roles(&alone).await.unwrap(), 1);
 }

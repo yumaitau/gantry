@@ -446,6 +446,11 @@ pub async fn save_user(
                         .set_password_change_due(&updated_user.username, must_change)?;
                 }
 
+                if password_changed {
+                    let by = Some(caller.user.username.as_str()).filter(|_| !is_own);
+                    state.db().note_password_given(uname, by)?;
+                }
+
                 if password_changed && updated_user.username == "admin" {
                     let file = state.data_dir().join(crate::BOOTSTRAP_PASSWORD_FILE);
                     match std::fs::remove_file(&file) {
@@ -503,7 +508,11 @@ pub async fn save_user(
         };
         let of_account = |before: &Value| {
             let is_due = req_must_change.unwrap_or(before["must_change_password"] == true);
-            let after = access_of(&proposed, is_due);
+            let knows = match password_changed {
+                true => json!(caller.user.username),
+                false => before["knows_the_password"].clone(),
+            };
+            let after = access_of(&proposed, is_due, &knows);
             let needs_another = is_admin && is_administration && !one_is_enough(before, &after);
             Ok(needs_another.then(|| change_of_account("user.update", uname, after)))
         };
@@ -576,7 +585,11 @@ pub async fn save_user(
     };
 
     let must_change = req.must_change_password.unwrap_or(false);
-    let change = change_of_account("user.create", uname, access_of(&user, must_change));
+    let change = change_of_account(
+        "user.create",
+        uname,
+        access_of(&user, must_change, &json!(caller.user.username)),
+    );
     let now = {
         let (db, name) = (state.db().clone(), uname.to_string());
         move || access_now(&db, &name)
@@ -592,6 +605,9 @@ pub async fn save_user(
             state
                 .db()
                 .set_password_change_due(&user.username, must_change)?;
+            state
+                .db()
+                .note_password_given(&user.username, Some(&caller.user.username))?;
             let _ = state.db().append_audit_log(
                 &caller.user.username,
                 "user.create",
@@ -663,34 +679,40 @@ fn rights(user: &User) -> (&str, &[String], &[String], bool, bool) {
 fn change_of_account(action: &'static str, username: &str, after: Value) -> Change {
     Change::new(action, username, after)
         .about(username)
+        // What it is already can matter more than what is different, such as being an administrator's.
+        .with_everything()
         .with_secrets(|field| field == "password")
         .compares_only(&["classification", "roles", "groups", "is_admin", "is_active"])
 }
 
 /// What an account may do, for whoever approves a change to it. The password is only in it so that a new
 /// one makes a difference.
-fn access_of(user: &User, must_change_password: bool) -> Value {
+fn access_of(user: &User, must_change_password: bool, knows_the_password: &Value) -> Value {
     json!({
         "name": user.name, "email": user.email, "classification": user.classification,
         "roles": user.roles, "groups": user.groups, "is_admin": user.is_admin,
         "is_active": user.is_active, "password": user.password_hash,
-        "must_change_password": must_change_password,
+        "must_change_password": must_change_password, "knows_the_password": knows_the_password,
     })
 }
 
 fn access_now(db: &gantry_store::Datastore, username: &str) -> ApiResult<Value> {
     let must_change = db.is_password_change_due(username)?;
+    let knows = json!(db.password_given_by(username)?);
     let user = db.get_user(username)?;
-    Ok(user.map_or(Value::Null, |user| access_of(&user, must_change)))
+    Ok(user.map_or(Value::Null, |user| access_of(&user, must_change, &knows)))
 }
 
 /// Whether one administrator may change an account like this. They can turn off one that is not an
-/// administrator's, in case somebody else has got into it.
+/// administrator's, in case somebody else has got into it. The address of an administrator is where Gantry
+/// writes that something waits, or that their role ends.
 fn one_is_enough(before: &Value, after: &Value) -> bool {
     let (mut before, mut after) = (before.clone(), after.clone());
     for account in [&mut before, &mut after] {
         account["name"] = Value::Null;
-        account["email"] = Value::Null;
+        if account["is_admin"] == false {
+            account["email"] = Value::Null;
+        }
     }
     if before["is_admin"] == false && after["is_active"] == false {
         before["is_active"] = json!(false);
@@ -741,10 +763,8 @@ pub async fn reset_user_mfa(
     AdminUser(admin): AdminUser,
     Path(username): Path<String>,
 ) -> ApiResult<ApiJson<Value>> {
-    let exists = state.db().get_user(&username)?.is_some();
-    if !exists {
-        return Err(ApiError::NotFound(format!("User '{username}' not found")));
-    }
+    let missing = || ApiError::NotFound(format!("User '{username}' not found"));
+    let user = state.db().get_user(&username)?.ok_or_else(missing)?;
     if admin.username == username && !state.no_auth {
         return Err(ApiError::Conflict(
             "Turn off your own two-factor authentication under Account. If you lost it, another administrator can reset it"
@@ -752,13 +772,21 @@ pub async fn reset_user_mfa(
         ));
     }
     // It also signs them out, so it is never without effect.
-    let shown = |is_on: bool, is_signed_out: bool| json!({ "two_factor_authentication": is_on, "is_signed_out": is_signed_out });
-    let change = change_of_account("user.mfa.reset", &username, shown(false, true))
-        .compares_only(&["two_factor_authentication"])
-        .with_everything();
+    let shown = |user: &User, is_on: bool, is_signed_out: bool| {
+        json!({
+            "two_factor_authentication": is_on, "is_signed_out": is_signed_out,
+            "is_admin": user.is_admin, "roles": user.roles,
+        })
+    };
+    let change = change_of_account("user.mfa.reset", &username, shown(&user, false, true))
+        .compares_only(&["two_factor_authentication", "is_admin"]);
     let now = {
         let (db, name) = (state.db().clone(), username.clone());
-        move || Ok(shown(db.get_user_mfa(&name)?.is_some(), false))
+        move || {
+            let is_on = db.get_user_mfa(&name)?.is_some();
+            let user = db.get_user(&name)?;
+            Ok(user.map_or(Value::Null, |user| shown(&user, is_on, false)))
+        }
     };
     let work = {
         let (state, admin) = (state.clone(), admin.clone());

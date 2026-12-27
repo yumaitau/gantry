@@ -479,11 +479,25 @@ fn differences(before: &Value, change: &Change) -> Vec<Difference> {
         .into_iter()
         // What is not there at all has one value without a name.
         .filter(|field| !field.is_empty())
-        .filter(|field| change.shows_all || before.get(*field) != after.get(*field))
-        .map(|field| Difference {
-            field: visible(field),
-            from: show(field, before.get(field)),
-            to: show(field, after.get(field)),
+        .filter_map(|field| {
+            let is_same = before.get(field) == after.get(field);
+            let (from, mut to) = (
+                show(field, before.get(field)),
+                show(field, after.get(field)),
+            );
+            // A secret that stays says nothing.
+            if is_same && (!change.shows_all || from == HIDDEN) {
+                return None;
+            }
+            if !is_same && from == to && to != HIDDEN {
+                let text = to.as_str().unwrap_or_default();
+                to = json!(format!("{text} The part that is not shown is different."));
+            }
+            Some(Difference {
+                field: visible(field),
+                from,
+                to,
+            })
         })
         .collect()
 }
@@ -501,7 +515,9 @@ fn shown(value: Value) -> Value {
 }
 
 fn is_address(text: &str) -> bool {
-    text.starts_with("http://") || text.starts_with("https://")
+    let start: String = text.trim_start().chars().take(8).collect();
+    let start = start.to_ascii_lowercase();
+    start.starts_with("http://") || start == "https://"
 }
 
 /// An address without the parts that can have a password or key in them, and with a note if there are any.
@@ -533,7 +549,10 @@ fn visible(text: &str) -> String {
     let is_unseen = |c: char| {
         (c.is_control() && !matches!(c, '\n' | '\t'))
             || (c.is_whitespace() && !matches!(c, ' ' | '\n' | '\t'))
-            || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
+            || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}'
+                | '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{2800}' | '\u{3164}'
+                | '\u{ffa0}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}'
+                | '\u{200b}'..='\u{200f}'
                 | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
                 | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
     };
@@ -560,6 +579,10 @@ mod tests {
         assert_eq!(visible("Zoë's plan\n2"), "Zoë's plan\n2");
         assert_eq!(visible(" AUSTEO\u{a0} "), "‹space›AUSTEO‹U+00A0›‹space›");
         assert_eq!(visible("  "), "‹space›‹space›");
+        assert_eq!(visible("eve\u{3164}"), "eve‹U+3164›");
+        assert!(
+            !without_password("HTTPS://a.example.org@b.example.org/?k=1").contains("a.example")
+        );
         let address = "https://user:pw@splunk.example.org:8088/in?sig=CANARY";
         let seen = without_password(address);
         assert!(

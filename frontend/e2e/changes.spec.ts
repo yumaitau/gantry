@@ -62,6 +62,7 @@ test('an administrator sees what a change would do, and decides', async ({ page 
       about: 'kim',
       differences: [
         { field: 'password', from: null, to: '[hidden]' },
+        { field: 'knows_the_password', from: null, to: 'eve' },
         { field: 'email', from: null, to: null },
         { field: 'roles', from: null, to: ['approver'] },
       ],
@@ -91,7 +92,7 @@ test('an administrator sees what a change would do, and decides', async ({ page 
   await expect(account).toContainText('approver');
   await expect(account).not.toContainText('email');
   await expect(account).toContainText('kim could approve or reject transfers');
-  await expect(account).toContainText('eve knows the new password, and can sign in as kim');
+  await expect(account).toContainText('eve knows the password, and can sign in as kim');
   // Nobody can approve what they asked for.
   const own = page.getByRole('article', { name: 'Delete account lee' });
   await expect(own.getByRole('button', { name: 'Approve' })).toHaveCount(0);

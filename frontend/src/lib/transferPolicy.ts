@@ -103,6 +103,10 @@ export function weakened(before: TransferPolicy, after: TransferPolicy): string[
   if (on('allow_high_to_low')) lost.push('Files may go to a lower classification.');
   if (off('require_human_approval_high_to_low'))
     lost.push('Files that go to a lower classification no longer need approval.');
+  if (off('require_human_approval_low_to_high'))
+    lost.push('Files that go to a higher classification no longer need approval.');
+  if (before.max_target_classification && !after.max_target_classification)
+    lost.push('There is no limit on the classification of the destination any more.');
   if (after.required_approvals < before.required_approvals)
     lost.push(
       `${after.required_approvals} instead of ${before.required_approvals} people have to approve.`
@@ -118,5 +122,9 @@ export function weakened(before: TransferPolicy, after: TransferPolicy): string[
   const added = FILE_KINDS.filter(([kind]) => after.allowed_kinds.includes(kind) && !isAllowed(kind));
   if (added.length > 0) lost.push(`More kinds of files may go through: ${added.map(([, label]) => label).join(', ')}.`);
   if (off('require_signature')) lost.push('Files without a trusted signature may go through.');
+  const gone = (field: 'dirty_words' | 'blocked_caveats') =>
+    before[field].filter((entry) => !after[field].includes(entry)).join(', ');
+  if (gone('dirty_words')) lost.push(`These words no longer hold a file: ${gone('dirty_words')}.`);
+  if (gone('blocked_caveats')) lost.push(`These caveats no longer hold a file: ${gone('blocked_caveats')}.`);
   return lost;
 }
