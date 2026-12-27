@@ -14,6 +14,7 @@ use tokio::task::JoinHandle;
 use tracing::{error, info};
 
 use crate::backup::{self, BackupManifest};
+use crate::notices::tell_administrators;
 use crate::state::AppState;
 
 const TICK: Duration = Duration::from_secs(60);
@@ -181,13 +182,15 @@ pub async fn back_up(state: &AppState, backups: &Arc<Backups>) -> bool {
     let (data_dir, worker) = (state.data_dir(), backups.clone());
     let made = tokio::task::spawn_blocking(move || worker.work(&data_dir, with_check)).await;
     let made = made.unwrap_or_else(|err| Err(err.into()));
+    // Why it failed, or `None` if it works again.
+    let news: Option<Option<String>>;
     let (outcome, target, detail) = match made {
         Ok(made) => {
             let last = LastBackup::new(&made.directory, &made.manifest);
             let mut status = backups.lock();
             let name = last.name.clone();
             status.last = Some(last);
-            (status.problem, status.failed_at) = (None, None);
+            (news, status.failed_at) = (status.problem.take().map(|_| None), None);
             if made.is_checked {
                 status.checked_at = Some(Utc::now());
             }
@@ -210,6 +213,8 @@ pub async fn back_up(state: &AppState, backups: &Arc<Backups>) -> bool {
             let why = format!("{err:#}");
             error!("could not make a backup: {why}");
             let mut status = backups.lock();
+            // Not again each hour until somebody has seen to it.
+            news = status.problem.is_none().then(|| Some(why.clone()));
             (status.problem, status.failed_at) = (Some(why.clone()), Some(Utc::now()));
             ("failure", String::new(), json!({ "error": why }))
         }
@@ -218,7 +223,24 @@ pub async fn back_up(state: &AppState, backups: &Arc<Backups>) -> bool {
     let _ = state
         .db()
         .append_audit_log("gantry", "backup.make", &target, outcome, detail);
+    if let Some(news) = news {
+        if let Err(err) = tell(state, news) {
+            error!("could not tell the administrators about the backups: {err}");
+        }
+    }
     outcome == "success"
+}
+
+fn tell(state: &AppState, problem: Option<String>) -> gantry_store::StoreResult<()> {
+    let Some(why) = problem else {
+        let text = "Gantry made a backup again.".to_string();
+        return tell_administrators(state, "backup.works", "Backups work again", text);
+    };
+    let text = format!(
+        "Gantry could not make a backup:\n\n{why}\n\nIt tries again every hour. Status in Gantry says when it made \
+         the last good one."
+    );
+    tell_administrators(state, "backup.failed", "Backup failed", text)
 }
 
 /// Make a backup whenever one is due, until `shutdown`.

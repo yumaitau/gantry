@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS accounts_enabled (
 );
 CREATE TABLE IF NOT EXISTS roles_confirmed (
     username TEXT PRIMARY KEY,
-    at TEXT NOT NULL
+    at TEXT NOT NULL,
+    reminders INTEGER NOT NULL DEFAULT 0
 );
 ";
 
@@ -24,10 +25,18 @@ impl Datastore {
     pub fn confirm_roles(&self, username: &str) -> StoreResult<()> {
         self.conn()?.execute(
             "INSERT INTO roles_confirmed (username, at) VALUES (?1, ?2)
-             ON CONFLICT(username) DO UPDATE SET at = excluded.at",
+             ON CONFLICT(username) DO UPDATE SET at = excluded.at, reminders = 0",
             params![username, fmt_dt(Utc::now())],
         )?;
         Ok(())
+    }
+
+    /// Note that the administrators were told for the `count`th time that these roles end. `false` if they
+    /// were told that already.
+    pub fn note_reminder_of_roles(&self, username: &str, count: u32) -> StoreResult<bool> {
+        let sql =
+            "UPDATE roles_confirmed SET reminders = ?2 WHERE username = ?1 AND reminders < ?2";
+        Ok(self.conn()?.execute(sql, params![username, count])? > 0)
     }
 
     pub fn roles_confirmed_at(&self, username: &str) -> StoreResult<Option<DateTime<Utc>>> {

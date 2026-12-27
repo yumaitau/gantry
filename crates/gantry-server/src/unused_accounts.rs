@@ -12,6 +12,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
+use crate::notices::tell_administrators;
 use crate::routes::user::{revoke_what_they_set_up, ADMIN_CHANGE_LOCK};
 use crate::state::AppState;
 
@@ -36,6 +37,9 @@ pub fn spawn_unused_accounts(
                 _ = ticker.tick() => {
                     if let Err(err) = turn_off_unused(&state).await {
                         warn!("could not look for accounts that nobody uses: {err}");
+                    }
+                    if let Err(err) = remind_of_roles(&state) {
+                        warn!("could not look for roles that end soon: {err}");
                     }
                     if let Err(err) = take_unconfirmed_roles(&state).await {
                         warn!("could not look for roles that nobody confirmed: {err}");
@@ -115,6 +119,42 @@ pub(crate) fn roles_end_at(state: &AppState, user: &User) -> StoreResult<Option<
     let confirmed = state.db().roles_confirmed_at(&user.username)?;
     let days = chrono::Duration::days(i64::from(state.confirm_roles_days));
     Ok(Some(confirmed.unwrap_or_else(Utc::now) + days))
+}
+
+/// Days before the end of somebody's roles at which the administrators are told.
+const REMINDERS: [i64; 2] = [30, 7];
+
+/// Tell the administrators whose roles end soon. Returns who that is.
+pub fn remind_of_roles(state: &AppState) -> StoreResult<Vec<String>> {
+    if state.confirm_roles_days == 0 {
+        return Ok(Vec::new());
+    }
+    let (mut names, mut lines) = (Vec::new(), String::new());
+    for user in state.db().list_users()? {
+        // Those without a time get one now, for as long as anybody can have.
+        if state.db().roles_confirmed_at(&user.username)?.is_none() {
+            continue;
+        }
+        let Some(end) = roles_end_at(state, &user)? else {
+            continue;
+        };
+        let left = (end - Utc::now()).num_days();
+        let count = REMINDERS.iter().filter(|days| left < **days).count() as u32;
+        if count == 0 || !state.db().note_reminder_of_roles(&user.username, count)? {
+            continue;
+        }
+        let day = end.format("%-d %B %Y");
+        lines += &format!("- {}, on {day}\n", user.username);
+        names.push(user.username);
+    }
+    if !names.is_empty() {
+        let text = format!(
+            "These people lose their roles unless another administrator confirms that they still need them:\n\n\
+             {lines}\nOpen Users in Gantry, and click Confirm next to the date. Nobody can confirm their own roles."
+        );
+        tell_administrators(state, "roles.end_soon", "Roles end soon", text)?;
+    }
+    Ok(names)
 }
 
 /// Take the roles from every account that nobody confirmed for the number of days in the settings. The only

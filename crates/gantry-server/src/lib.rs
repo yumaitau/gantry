@@ -20,6 +20,7 @@ mod icap_names;
 mod icap_text;
 pub mod look_back;
 pub mod master_key;
+mod notices;
 pub mod passwords;
 mod policies;
 mod request;

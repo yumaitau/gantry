@@ -1,5 +1,8 @@
 //! A backup that is made while Gantry works can be checked and restored.
 
+#[path = "support/mail.rs"]
+mod mail;
+
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,6 +14,7 @@ use gantry_server::backup;
 use gantry_server::backup_schedule::{back_up, BackupSettings, Backups};
 use gantry_server::AppState;
 use gantry_store::{AtRestCipher, BlobStore, Storage};
+use mail::mail_server;
 use sha2::{Digest, Sha256};
 
 fn engine(dir: &Path, cipher: Option<AtRestCipher>) -> GantryEngine {
@@ -329,4 +333,65 @@ async fn gantry_makes_backups_by_itself_and_deletes_old_ones() {
         keep: 2,
     };
     assert!(Backups::new(inside, data.path()).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn administrators_get_a_mail_when_a_backup_fails_and_when_it_works_again() {
+    let (address, mails) = mail_server().await;
+    std::env::set_var("GANTRY_NOTIFY_SMTP_ADDR", address);
+    let (data, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let engine = engine(data.path(), None);
+    for (name, is_admin) in [("ada", true), ("jo", false)] {
+        let user = serde_json::json!({
+            "username": name, "name": name, "email": format!("{name}@example.org"),
+            "classification": "TLP:CLEAR", "roles": ["user"], "is_admin": is_admin, "is_active": true,
+            "created": chrono::Utc::now(),
+        });
+        engine
+            .db()
+            .put_user(&serde_json::from_value(user).unwrap())
+            .unwrap();
+    }
+    let state = AppState::new(engine, false, None, 500);
+    // A file is where the folder has to be.
+    let folder = other.path().join("backups");
+    fs::write(&folder, "in the way").unwrap();
+    let backups = scheduled(data.path(), &folder, 2);
+    let subjects = async |count: usize| {
+        for _ in 0..200 {
+            if mails.lock().unwrap().len() >= count {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        let mails = mails.lock().unwrap();
+        let subject = |text: &str| {
+            text.lines()
+                .find(|l| l.starts_with("Subject:"))
+                .unwrap()
+                .to_string()
+        };
+        let found: Vec<_> = mails
+            .iter()
+            .map(|(to, text)| (to.clone(), subject(text)))
+            .collect();
+        found
+    };
+    assert!(!back_up(&state, &backups).await);
+    assert!(
+        !back_up(&state, &backups).await,
+        "only the first one is news"
+    );
+    let first = (
+        "ada@example.org".to_string(),
+        "Subject: [Gantry] Backup failed [TLP:CLEAR]".to_string(),
+    );
+    assert_eq!(subjects(1).await, std::slice::from_ref(&first));
+    fs::remove_file(&folder).unwrap();
+    assert!(back_up(&state, &backups).await);
+    let second = (
+        first.0.clone(),
+        "Subject: [Gantry] Backups work again [TLP:CLEAR]".to_string(),
+    );
+    assert_eq!(subjects(2).await, [first, second]);
 }

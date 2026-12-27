@@ -6,7 +6,7 @@ mod server;
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request};
 use chrono::{Duration, Utc};
-use gantry_server::unused_accounts::{take_unconfirmed_roles, turn_off_unused};
+use gantry_server::unused_accounts::{remind_of_roles, take_unconfirmed_roles, turn_off_unused};
 use serde_json::{json, Value};
 use server::Server;
 use tower::ServiceExt;
@@ -159,6 +159,23 @@ async fn roles_end_unless_somebody_confirms_them() {
     };
     assert!(!has("jo") && has("ada") && has("eve"));
     assert_eq!(db.get_user("jo").unwrap().unwrap().roles, ["user"]);
+
+    // The administrators are told twice, and again only after somebody confirmed the roles.
+    let ends_in = |name: &str, days: i64| {
+        let conn = rusqlite::Connection::open(&database).unwrap();
+        let at = (Utc::now() - chrono::Duration::days(365 - days)).to_rfc3339();
+        let sql = "UPDATE roles_confirmed SET at = ?2 WHERE username = ?1";
+        assert_eq!(conn.execute(sql, [name, &at]).unwrap(), 1);
+    };
+    for (days, told) in [(40, false), (29, true), (28, false), (6, true), (5, false)] {
+        ends_in("eve", days);
+        let names = remind_of_roles(&state).unwrap();
+        assert_eq!(names.contains(&"eve".to_string()), told, "{days}");
+        assert!(!names.contains(&"ada".to_string()));
+    }
+    db.confirm_roles("eve").unwrap();
+    ends_in("eve", 20);
+    assert_eq!(remind_of_roles(&state).unwrap(), ["eve"]);
 
     for name in ["ada", "eve"] {
         years_ago(name);

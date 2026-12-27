@@ -1,22 +1,25 @@
 //! If a file that went out turns out to be malicious later, somebody is told, however it went out and
 //! whatever it was in.
 
+#[path = "support/mail.rs"]
+mod mail;
 #[path = "support/server.rs"]
 mod server;
 
 use std::io::{Cursor, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request};
 use chrono::Utc;
 use gantry_server::look_back::look_back;
 use gantry_server::{serve_icap, IcapMetrics};
+use mail::mail_server;
 use md5::Md5;
 use serde_json::{json, Value};
 use server::Server;
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tower::ServiceExt;
 
@@ -316,52 +319,6 @@ async fn a_copy_that_still_has_the_malicious_file_in_it_is_not_called_clean() {
         assert_eq!(got["received"], received, "{answer}");
         assert!(got["clean_sha256"].is_string(), "both were in a copy");
     }
-}
-
-/// A mail server that keeps what it gets: who it is for, and the message.
-async fn mail_server() -> (String, Arc<Mutex<Vec<(String, String)>>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap().to_string();
-    let kept = Arc::new(Mutex::new(Vec::new()));
-    let mails = kept.clone();
-    tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            let mails = mails.clone();
-            tokio::spawn(async move {
-                let mut stream = BufReader::new(stream);
-                stream.write_all(b"220 ready\r\n").await.unwrap();
-                let (mut to, mut text, mut in_data) = (String::new(), String::new(), false);
-                let mut line = String::new();
-                while stream.read_line(&mut line).await.is_ok_and(|n| n > 0) {
-                    let reply = match line.trim_end() {
-                        "." if in_data => {
-                            in_data = false;
-                            let mail = (to.clone(), std::mem::take(&mut text));
-                            mails.lock().unwrap().push(mail);
-                            "250 kept\r\n"
-                        }
-                        _ if in_data => {
-                            text.push_str(&line);
-                            ""
-                        }
-                        "DATA" => {
-                            in_data = true;
-                            "354 go on\r\n"
-                        }
-                        said => {
-                            if let Some(receiver) = said.strip_prefix("RCPT TO:") {
-                                to = receiver.trim_matches(['<', '>']).to_string();
-                            }
-                            "250 fine\r\n"
-                        }
-                    };
-                    line.clear();
-                    stream.write_all(reply.as_bytes()).await.unwrap();
-                }
-            });
-        }
-    });
-    (addr, kept)
 }
 
 #[tokio::test]
