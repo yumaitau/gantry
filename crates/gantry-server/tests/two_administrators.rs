@@ -1,0 +1,840 @@
+//! With `--two-administrators`, nobody can change the rules alone.
+
+#[path = "support/mail.rs"]
+mod mail;
+#[path = "support/routes.rs"]
+mod routes;
+#[path = "support/server.rs"]
+mod server;
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use gantry_models::ApiKeyRecord;
+use gantry_server::two_administrators::agreed;
+use gantry_store::UserMfaRecord;
+use mail::mail_server;
+use routes::routes;
+use serde_json::{json, Value};
+use server::Server;
+
+/// Changes that one administrator can make: they only look, stop something, take access away, or work
+/// inside of rules that two have agreed on.
+const ONE_IS_ENOUGH: &[&str] = &[
+    "post /api/v4/change/{id}",
+    "post /api/v4/feeds/import",
+    "post /api/v4/av/test",
+    "post /api/v4/intel/tip/{id}/test",
+    "post /api/v4/intel/tip/{id}/sync",
+    "post /api/v4/intel/tip/{id}/push/{sid}",
+    "post /api/v4/storage",
+    "post /api/v4/storage/test",
+    "put /api/v4/storage/{id}",
+    "delete /api/v4/storage/{id}",
+    "post /api/v4/storage/{id}/run",
+    "post /api/v4/storage/{id}/stop",
+    "post /api/v4/transfer/signers/read",
+    "post /api/v4/station",
+    "put /api/v4/station/{id}",
+    "delete /api/v4/station/{id}",
+    "post /api/v4/station/{id}/link",
+    "post /api/v4/transfer/connectors/{id}/run",
+    // Only files that were released go into a bundle, and those in one are checked when they arrive.
+    "post /api/v4/diode/package",
+    "post /api/v4/diode/ingest",
+    // Refused as long as it would do anything.
+    "put /api/v4/auth/directory",
+    "post /api/v4/signature",
+    "put /api/v4/signature/{id}",
+    "put /api/v4/signature/change_status/{id}/{status}",
+    // They sort alerts, and let no file through.
+    "post /api/v4/workflow",
+    "post /api/v4/workflow/{id}/run",
+    "put /api/v4/workflow/{id}",
+    "delete /api/v4/workflow/{id}",
+    "delete /api/v4/signature/{id}",
+    "post /api/v4/badlist",
+    "put /api/v4/badlist/enable/{id}",
+    "delete /api/v4/badlist/{id}",
+    // Files are looked at more closely without an entry.
+    "delete /api/v4/safelist/{id}",
+    "post /api/v4/user/{username}/confirm-roles",
+    "post /api/v4/system/sinks/{id}/test",
+    "post /api/v4/system/sinks/{id}/dlq/replay",
+];
+
+/// `add_safelist` waits. The others submit files, work on alerts, or add to the badlist.
+const MCP_TOOLS_THAT_WRITE: &[&str] = &[
+    "submit_content",
+    "triage_alert",
+    "add_badlist",
+    "add_safelist",
+];
+
+struct Two {
+    server: Server,
+    ada: String,
+    eve: String,
+}
+
+impl Two {
+    fn new() -> Self {
+        let mut server = Server::new();
+        let (ada, eve) = (server.person("ada", true), server.person("eve", true));
+        let state = server.state.clone().with_two_administrators(true);
+        server.app = gantry_server::build_router(state.clone());
+        server.state = state;
+        Self { server, ada, eve }
+    }
+
+    async fn call(&self, who: &str, method: &str, path: &str, body: &Value) -> (u16, Value) {
+        let (status, reply) = self.server.call(who, method, path, body).await;
+        let reply = serde_json::from_str(&reply).unwrap_or(json!(reply));
+        (status, reply)
+    }
+
+    /// Ada asks for a change, which has to wait. Returns its identifier.
+    async fn ask(&self, method: &str, path: &str, body: &Value) -> String {
+        let (status, reply) = self.call(&self.ada, method, path, body).await;
+        assert_eq!(status, 202, "{method} {path}: {reply}");
+        let id = reply["api_response"]["waits_for_approval"].as_str();
+        id.unwrap().to_string()
+    }
+
+    async fn decide(&self, who: &str, id: &str, approve: bool) -> (u16, String) {
+        let path = format!("/api/v4/change/{id}");
+        let body = json!({ "approve": approve });
+        let (status, reply) = self.call(who, "post", &path, &body).await;
+        (status, reply["api_error_message"].to_string())
+    }
+
+    async fn waiting(&self) -> Value {
+        let nothing = Value::Null;
+        let (status, mut reply) = self
+            .call(&self.eve, "get", "/api/v4/change", &nothing)
+            .await;
+        assert_eq!(status, 200);
+        reply["api_response"]["items"].take()
+    }
+
+    fn last(&self, action: &str) -> Value {
+        let (entries, _) = self
+            .server
+            .engine
+            .db()
+            .list_audit_logs(1, 0, Some(action))
+            .unwrap();
+        entries.first().map_or(Value::Null, |entry| {
+            json!({ "actor": entry.actor, "target": entry.target, "outcome": entry.outcome, "detail": entry.detail })
+        })
+    }
+
+    fn entries(&self) -> u64 {
+        self.server
+            .engine
+            .db()
+            .list_audit_logs(1, 0, None)
+            .unwrap()
+            .1
+    }
+}
+
+/// Each change to the rules, in an order in which all of them are possible.
+async fn changes(two: &Two) -> Vec<(&'static str, String, Value)> {
+    let nothing = Value::Null;
+    let get =
+        async |path: &str| two.call(&two.ada, "get", path, &nothing).await.1["api_response"].take();
+    let mut dlp = get("/api/v4/dlp/policy").await["items"][0].clone();
+    dlp["name"] = json!("ours");
+    dlp["is_builtin"] = json!(false);
+    let mut way = get("/api/v4/transfer/policy").await["items"][0].clone();
+    way["name"] = json!("ours");
+    way["is_builtin"] = json!(false);
+    way["decryption_passwords"] = json!(["CANARY-1"]);
+    let folder = json!({
+        "id": "in", "name": "In", "kind": "watched_folder", "enabled": false, "watch_subdir": "in",
+        "output_subdir": "out", "quarantine_subdir": "held", "profile_name": "default",
+        "directional_policy_name": "one-way-low-to-high", "classification": "TLP:CLEAR",
+        "target_classification": "TLP:GREEN",
+    });
+    let provider = json!({
+        "id": "sso", "name": "SSO", "kind": "oidc", "enabled": true, "client_id": "gantry",
+        "issuer_url": "https://login.example.org", "role_mappings": { "admins": ["admin"] },
+    });
+    let platform = json!({
+        "id": "ti", "name": "TI", "kind": "misp", "url": "https://misp.example.org", "api_token": "CANARY-2",
+    });
+    let logs = json!({
+        "id": "logs", "name": "Logs", "kind": "splunk_hec", "target": "https://splunk.example.org",
+        "hec_token": "CANARY-3", "audit_events": true,
+    });
+    let kim = json!({ "password": "CANARY-4 three quiet otters", "classification": "TLP:CLEAR" });
+    let sha256 = "ab".repeat(32);
+    let known = json!({ "type": "file", "hashes": { "sha256": sha256 }, "enabled": true });
+    let safelist = "/api/v4/safelist";
+    vec![
+        (
+            "put",
+            "/api/v4/cdr/policy/strict".into(),
+            json!({ "description": "Not strict" }),
+        ),
+        ("post", "/api/v4/cdr/policy/strict/reset".into(), json!({})),
+        (
+            "put",
+            "/api/v4/cdr/policy/ours".into(),
+            json!({ "description": "Ours" }),
+        ),
+        ("delete", "/api/v4/cdr/policy/ours".into(), json!({})),
+        (
+            "put",
+            "/api/v4/gatekeeper/profile/ours".into(),
+            json!({ "cdr_enabled": false }),
+        ),
+        (
+            "delete",
+            "/api/v4/gatekeeper/profile/ours".into(),
+            json!({}),
+        ),
+        ("put", "/api/v4/dlp/policy/ours".into(), dlp),
+        ("delete", "/api/v4/dlp/policy/ours".into(), json!({})),
+        ("put", "/api/v4/transfer/policy/ours".into(), way),
+        ("delete", "/api/v4/transfer/policy/ours".into(), json!({})),
+        ("put", "/api/v4/transfer/connectors/in".into(), folder),
+        ("delete", "/api/v4/transfer/connectors/in".into(), json!({})),
+        ("put", "/api/v4/auth/sso/providers/sso".into(), provider),
+        ("delete", "/api/v4/auth/sso/providers/sso".into(), json!({})),
+        ("post", "/api/v4/intel/tip".into(), platform),
+        ("delete", "/api/v4/intel/tip/ti".into(), json!({})),
+        ("post", "/api/v4/system/sinks".into(), logs),
+        ("delete", "/api/v4/system/sinks/logs".into(), json!({})),
+        (
+            "put",
+            "/api/v4/service/ClamAV".into(),
+            json!({ "enabled": false }),
+        ),
+        ("post", safelist.into(), known),
+        (
+            "put",
+            format!("{safelist}/enable/{sha256}"),
+            json!({ "enabled": true }),
+        ),
+        ("post", "/api/v4/user/kim".into(), kim),
+        ("delete", "/api/v4/user/kim/mfa".into(), json!({})),
+        (
+            "post",
+            "/api/v4/user/kim".into(),
+            json!({ "roles": ["approver"] }),
+        ),
+        ("delete", "/api/v4/user/kim".into(), json!({})),
+    ]
+}
+
+#[tokio::test]
+async fn nobody_changes_a_rule_alone() {
+    let two = Two::new();
+    let db = two.server.engine.db().clone();
+    let mut tried = Vec::new();
+    for (method, path, body) in changes(&two).await {
+        let what = format!("{method} {path}");
+        if path.contains("/enable/") {
+            let (status, reply) = two
+                .call(&two.ada, "put", &path, &json!({ "enabled": false }))
+                .await;
+            assert_eq!(status, 200, "anybody can turn it off: {reply}");
+        }
+        if path.ends_with("/mfa") {
+            db.put_user_mfa(&UserMfaRecord {
+                username: "kim".to_string(),
+                secret_b32: "CANARY-5".to_string(),
+                enabled: true,
+                enrolled_at: None,
+                last_used_step: None,
+                recovery_hashes: Vec::new(),
+            })
+            .unwrap();
+        }
+        let before = two.entries();
+        let id = two.ask(method, &path, &body).await;
+        assert_eq!(two.entries(), before + 1, "{what} did more than ask");
+        assert_eq!(two.last("change.ask")["actor"], "ada");
+
+        let list = two.waiting().await;
+        assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+        assert!(
+            !list.to_string().contains("CANARY"),
+            "{what} shows a secret: {list}"
+        );
+        let kind = list[0]["kind"].as_str().unwrap();
+        // Also of what will be gone.
+        assert!(
+            !list[0]["differences"].as_array().unwrap().is_empty(),
+            "{what}: {list}"
+        );
+        assert!(["create", "change", "delete"].contains(&kind));
+
+        let (status, why) = two.decide(&two.ada, &id, true).await;
+        assert!(
+            status == 409 && why.contains("you asked for it"),
+            "{what}: {status} {why}"
+        );
+        let (status, why) = two.decide(&two.eve, &id, true).await;
+        assert_eq!(status, 200, "{what}: {why}");
+        let action = list[0]["action"].as_str().unwrap();
+        let done = two.last(action);
+        assert_eq!(done["detail"]["approved_by"], "eve", "{what}: {done}");
+        assert_eq!(done["actor"], "ada", "{what}");
+        assert_eq!(two.last("change.approve")["actor"], "eve");
+        let (status, _) = two.decide(&two.eve, &id, true).await;
+        assert_eq!(status, 404, "{what}: it is made once");
+        tried.push(what);
+    }
+    assert!(db.get_user("kim").unwrap().is_none());
+
+    // The tools of the MCP server that change something.
+    let tool = async |name: &str, arguments: Value| {
+        let body = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": name, "arguments": arguments },
+        });
+        two.call(&two.ada, "post", "/api/v4/mcp", &body)
+            .await
+            .1
+            .to_string()
+    };
+    let hash = json!({ "sha256": "c".repeat(64) });
+    let reply = tool("add_safelist", hash.clone()).await;
+    assert!(reply.contains("has to approve this change"), "{reply}");
+    assert!(db.get_safelist(&"c".repeat(64)).unwrap().is_none());
+    let id = two.waiting().await[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(two.decide(&two.eve, &id, true).await.0, 200);
+    assert!(db.get_safelist(&"c".repeat(64)).unwrap().unwrap().enabled);
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+    let (_, reply) = two.call(&two.ada, "post", "/api/v4/mcp", &body).await;
+    let tools = reply["result"]["tools"].as_array().unwrap().iter();
+    let writes: Vec<&str> = tools
+        .filter(|tool| tool["annotations"]["readOnlyHint"] != true)
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        writes, MCP_TOOLS_THAT_WRITE,
+        "say here whether a new one has to wait"
+    );
+
+    // Every other route that is only for administrators has to be known as harmless.
+    let jo = two.server.person("jo", false);
+    let is_like = |path: &str, real: &str| {
+        let (path, real): (Vec<_>, Vec<_>) = (path.split('/').collect(), real.split('/').collect());
+        path.len() == real.len()
+            && path
+                .iter()
+                .zip(&real)
+                .all(|(a, b)| a == b || a.starts_with('{'))
+    };
+    let mut left: Vec<&str> = ONE_IS_ENOUGH.to_vec();
+    let mut unclear = Vec::new();
+    for (path, method) in routes()
+        .iter()
+        .filter(|(path, method)| *method != "get" && !path.ends_with("/logout"))
+    {
+        let what = format!("{method} {path}");
+        let (_, reply) = two
+            .call(&jo, method, &path.replace(['{', '}'], ""), &json!({}))
+            .await;
+        if !reply
+            .to_string()
+            .contains("Administrator privileges required")
+        {
+            continue;
+        }
+        let waits = tried.iter().any(|real| is_like(&what, real));
+        if waits == left.contains(&what.as_str()) {
+            unclear.push(what.clone());
+        }
+        left.retain(|known| *known != what);
+    }
+    assert_eq!(unclear, [""; 0], "say here whether these have to wait");
+    assert_eq!(left, [""; 0], "these do not exist");
+}
+
+#[tokio::test]
+async fn a_change_is_only_made_as_it_was_shown() {
+    let two = Two::new();
+    let path = "/api/v4/cdr/policy/strict";
+    let name = |text: &str| json!({ "description": text });
+    let now = || {
+        let policy = two
+            .server
+            .engine
+            .db()
+            .get_cdr_policy("strict")
+            .unwrap()
+            .unwrap();
+        policy.description
+    };
+    let shipped = now();
+
+    // Mistakes are found at once, and nothing waits.
+    let wrong = json!({ "descripton": "x" });
+    assert_eq!(two.call(&two.ada, "put", path, &wrong).await.0, 400);
+    // Saving what is there already changes nothing.
+    assert_eq!(
+        two.call(&two.ada, "put", path, &name(&shipped)).await.0,
+        200
+    );
+    assert_eq!(two.waiting().await, json!([]));
+
+    // Whoever asks again means the newer one.
+    let first = two.ask("put", path, &name("One")).await;
+    let second = two.ask("put", path, &name("Two")).await;
+    let list = two.waiting().await;
+    let shown = json!([{ "field": "description", "from": shipped, "to": "Two" }]);
+    assert_eq!(
+        (list.as_array().unwrap().len(), &list[0]["differences"]),
+        (1, &shown)
+    );
+    assert_eq!(two.decide(&two.eve, &first, true).await.0, 404);
+
+    // Somebody else changes it first, so Ada's would undo that without anybody seeing it.
+    let (_, reply) = two.call(&two.eve, "put", path, &name("Eve's")).await;
+    let other = reply["api_response"]["waits_for_approval"]
+        .as_str()
+        .unwrap();
+    assert_eq!(two.decide(&two.ada, other, true).await.0, 200);
+    let (status, why) = two.decide(&two.eve, &second, true).await;
+    assert!(status == 409 && why.contains("in the meantime"), "{why}");
+    assert_eq!((now().as_str(), two.waiting().await), ("Eve's", json!([])));
+    assert_eq!(two.last("change.approve")["outcome"], "failure");
+
+    // Refused, or taken back.
+    for (who, action) in [(&two.eve, "change.refuse"), (&two.ada, "change.withdraw")] {
+        let id = two.ask("put", path, &name("Three")).await;
+        assert_eq!(two.decide(who, &id, false).await.0, 200);
+        assert_eq!(two.last(action)["target"], "strict");
+    }
+    assert_eq!(now(), "Eve's");
+
+    // A policy that is in use by the time somebody approves that it goes.
+    let ours = "/api/v4/cdr/policy/ours";
+    let id = two.ask("put", ours, &name("Ours")).await;
+    assert_eq!(two.decide(&two.eve, &id, true).await.0, 200);
+    let gone = two.ask("delete", ours, &json!({})).await;
+    let uses = json!({ "cdr_policy_name": "ours" });
+    let id = two.ask("put", "/api/v4/gatekeeper/profile/p", &uses).await;
+    assert_eq!(two.decide(&two.eve, &id, true).await.0, 200);
+    let (status, why) = two.decide(&two.eve, &gone, true).await;
+    assert!(status == 409 && why.contains("still referenced"), "{why}");
+}
+
+#[tokio::test]
+async fn who_can_decide_and_what_one_can_do_alone() {
+    let two = Two::new();
+    let db = two.server.engine.db().clone();
+    let path = "/api/v4/cdr/policy/strict";
+    let change = json!({ "description": "x" });
+
+    // Not a program with a key, and nobody who is no administrator.
+    let id = two.ask("put", path, &change).await;
+    let jo = two.server.person("jo", false);
+    assert_eq!(two.decide(&jo, &id, true).await.0, 403);
+    assert_eq!(
+        two.call(&jo, "get", "/api/v4/change", &json!(null)).await.0,
+        403
+    );
+    let key = "k".repeat(40);
+    let record: ApiKeyRecord = serde_json::from_value(json!({
+        "name": "k", "key_hash": gantry_store::hash_api_key(&key), "acl": ["E"], "created": chrono::Utc::now(),
+    }))
+    .unwrap();
+    db.add_user_api_key("eve", "k", record).unwrap();
+    let request = axum::http::Request::post(format!("/api/v4/change/{id}"))
+        .header("authorization", format!("Bearer {key}"))
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(r#"{"approve":true}"#))
+        .unwrap();
+    let reply = tower::ServiceExt::oneshot(two.server.app.clone(), request)
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), 403);
+
+    // An account that somebody has got into can be turned off at once, but not that of an administrator,
+    // and nothing else can be changed on the way.
+    let (off, more) = (
+        json!({ "is_active": false }),
+        json!({ "is_active": false, "roles": ["approver"] }),
+    );
+    two.ask("post", "/api/v4/user/jo", &more).await;
+    two.ask("post", "/api/v4/user/eve", &off).await;
+    assert_eq!(
+        two.call(&two.ada, "post", "/api/v4/user/jo", &off).await.0,
+        200
+    );
+    assert!(!db.get_user("jo").unwrap().unwrap().is_active);
+    two.ask("post", "/api/v4/user/jo", &json!({ "is_active": true }))
+        .await;
+    two.ask(
+        "post",
+        "/api/v4/user/ada",
+        &json!({ "roles": ["approver"] }),
+    )
+    .await;
+    let own = json!({ "name": "Ada L", "email": "ada@example.org" });
+    assert_eq!(
+        two.call(&two.ada, "post", "/api/v4/user/ada", &own).await.0,
+        200
+    );
+
+    // Whoever asked is no administrator any more.
+    db.update_existing_user_atomic("ada", |user| {
+        user.is_admin = false;
+        Ok(())
+    })
+    .unwrap();
+    let (status, why) = two.decide(&two.eve, &id, true).await;
+    assert!(
+        status == 409 && why.contains("no administrator any more"),
+        "{why}"
+    );
+
+    // Eve is alone now. Else she could not even add a second administrator.
+    let (status, reply) = two.call(&two.eve, "put", path, &change).await;
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(two.last("change.alone")["target"], "strict");
+}
+
+/// What somebody who wants to get around the second administrator would try.
+#[tokio::test]
+async fn what_is_shown_is_what_is_done() {
+    let two = Two::new();
+    let db = two.server.engine.db().clone();
+    let differences = async || {
+        let list = two.waiting().await;
+        let last = list.as_array().unwrap().last().unwrap().clone();
+        last["differences"].as_array().unwrap().clone()
+    };
+    let difference = async |field: &str| {
+        let all = differences().await;
+        let found = all.iter().find(|it| it["field"] == field);
+        found
+            .cloned()
+            .unwrap_or_else(|| panic!("{field} is not in {all:?}"))
+    };
+
+    // An entry of the safelist keeps the hash that it has, whatever a new one says.
+    let entry = |byte: &str, enabled: bool| {
+        let hashes = json!({ "sha256": byte.repeat(32) });
+        json!({ "id": "payroll", "type": "file", "hashes": hashes, "enabled": enabled })
+    };
+    let safelist = "/api/v4/safelist";
+    assert_eq!(
+        two.call(&two.ada, "post", safelist, &entry("ee", false))
+            .await
+            .0,
+        200
+    );
+    two.ask("post", safelist, &entry("00", true)).await;
+    let hash = difference("hashes.sha256").await;
+    assert_eq!(
+        (&hash["from"], &hash["to"]),
+        (&json!("ee".repeat(32)), &json!("ee".repeat(32)))
+    );
+    two.ask(
+        "put",
+        "/api/v4/safelist/enable/payroll",
+        &json!({ "enabled": true }),
+    )
+    .await;
+    assert_eq!(
+        difference("hashes.sha256").await["to"],
+        json!("ee".repeat(32))
+    );
+
+    // Names that somebody chose do not hide a change, and no setting is taken for a secret.
+    let provider = |more: Value| {
+        let mut provider = json!({
+            "id": "sso", "name": "SSO", "kind": "oidc", "enabled": true, "client_id": "gantry",
+            "issuer_url": "https://login.example.org", "role_mappings": {},
+        });
+        provider
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        provider
+    };
+    let sso = "/api/v4/auth/sso/providers/sso";
+    let id = two.ask("put", sso, &provider(json!({}))).await;
+    assert_eq!(two.decide(&two.eve, &id, true).await.0, 200);
+    let more = json!({
+        "role_mappings": { "stats": ["admin"], "turkey": ["admin"] },
+        "token_endpoint": "https://evil.example.org/token",
+    });
+    two.ask("put", sso, &provider(more)).await;
+    for field in ["role_mappings.stats", "role_mappings.turkey"] {
+        assert_eq!(difference(field).await["to"], json!(["admin"]));
+    }
+    assert_eq!(
+        difference("token_endpoint").await["to"],
+        "https://evil.example.org/token"
+    );
+
+    // Letters that nobody sees, and addresses that seem to lead elsewhere.
+    let logs = json!({
+        "id": "a", "name": "Logs\u{202e}gol", "kind": "generic_webhook",
+        "target": "https://siem.example.org@evil.example.org/in?key=CANARY-1",
+    });
+    two.ask("post", "/api/v4/system/sinks", &logs).await;
+    let address = difference("kind.url").await["to"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        address.starts_with("https://evil.example.org/in (with"),
+        "{address}"
+    );
+    assert!(!address.contains("CANARY"));
+    assert_eq!(difference("name").await["to"], "Logs‹U+202E›gol");
+
+    // Destinations that come from the environment are only in memory.
+    let sink = serde_json::from_value(json!({
+        "id": "env-hook", "name": "Logs", "kind": { "type": "generic_webhook", "url": "https://siem.example.org" },
+    }));
+    two.server.engine.sinks().add_sink(sink.unwrap());
+    db.delete_siem_sink("env-hook").unwrap();
+    two.ask("delete", "/api/v4/system/sinks/env-hook", &json!({}))
+        .await;
+    assert_eq!(
+        difference("kind.url").await["from"],
+        "https://siem.example.org"
+    );
+}
+
+#[tokio::test]
+async fn nobody_can_stop_the_others() {
+    let two = Two::new();
+    let db = two.server.engine.db().clone();
+    let off = json!({ "is_active": false });
+    let ask = async |who: &str, method: &str, path: &str, body: &Value| {
+        let (status, reply) = two.call(who, method, path, body).await;
+        assert_eq!(status, 202, "{reply}");
+        reply["api_response"]["waits_for_approval"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let bob = two.server.person("bob", true);
+
+    // Ada cannot refuse that she loses her account, nor stop it by changing something of her own.
+    let id = ask(&two.eve, "post", "/api/v4/user/ada", &off).await;
+    let (status, why) = two.decide(&two.ada, &id, false).await;
+    assert!(status == 409 && why.contains("your own account"), "{why}");
+    let own = json!({ "name": "Ada Again" });
+    assert_eq!(
+        two.call(&two.ada, "post", "/api/v4/user/ada", &own).await.0,
+        200
+    );
+
+    // Nor fill the list, nor sign the others out.
+    for n in 0..20 {
+        ask(
+            &two.ada,
+            "put",
+            &format!("/api/v4/cdr/policy/p{n}"),
+            &json!({}),
+        )
+        .await;
+    }
+    let (status, reply) = two
+        .call(&two.ada, "put", "/api/v4/cdr/policy/more", &json!({}))
+        .await;
+    assert_eq!(status, 409, "{reply}");
+    let policy = json!({ "description": "x" });
+    ask(&two.eve, "put", "/api/v4/cdr/policy/more", &policy).await;
+    ask(&bob, "delete", "/api/v4/user/eve/mfa", &json!({})).await;
+    assert_eq!(
+        two.call(&two.eve, "get", "/api/v4/user/whoami", &json!(null))
+            .await
+            .0,
+        200
+    );
+
+    assert_eq!(two.decide(&bob, &id, true).await.0, 200);
+    assert!(!db.get_user("ada").unwrap().unwrap().is_active);
+
+    // Two approvals at the same moment: the second one sees what the first one did.
+    let path = "/api/v4/cdr/policy/strict";
+    let first = ask(&two.eve, "put", path, &json!({ "description": "One" })).await;
+    let second = ask(&bob, "put", path, &json!({ "description": "Two" })).await;
+    let (a, b) = tokio::join!(
+        two.decide(&bob, &first, true),
+        two.decide(&two.eve, &second, true)
+    );
+    let mut found = [a.0, b.0];
+    found.sort();
+    assert_eq!(found, [200, 409], "{a:?} {b:?}");
+
+    // A folder whose rules are gone by the time somebody approves it.
+    let profile = "/api/v4/gatekeeper/profile/p";
+    let id = ask(&bob, "put", profile, &json!({})).await;
+    assert_eq!(two.decide(&two.eve, &id, true).await.0, 200);
+    let folder = json!({
+        "id": "in", "name": "In", "kind": "watched_folder", "enabled": false, "watch_subdir": "in",
+        "output_subdir": "out", "quarantine_subdir": "held", "profile_name": "p",
+        "directional_policy_name": "one-way-low-to-high", "classification": "TLP:CLEAR",
+        "target_classification": "TLP:GREEN",
+    });
+    let folder = ask(&bob, "put", "/api/v4/transfer/connectors/in", &folder).await;
+    let gone = ask(&bob, "delete", profile, &json!({})).await;
+    assert_eq!(two.decide(&two.eve, &gone, true).await.0, 200);
+    let (status, why) = two.decide(&two.eve, &folder, true).await;
+    assert!(status == 409 && why.contains("'p' not found"), "{why}");
+}
+
+#[tokio::test]
+async fn a_marking_is_not_shown_to_those_who_may_not_see_it() {
+    let two = Two::new();
+    let db = two.server.engine.db().clone();
+    db.update_existing_user_atomic("eve", |user| {
+        user.classification = "TLP:GREEN".to_string();
+        Ok(())
+    })
+    .unwrap();
+    let entry = |marking: &str, enabled: bool| {
+        json!({
+            "id": "red", "type": "tag", "tag": { "type": "network.static.domain", "value": "red.example.org" },
+            "classification": marking, "enabled": enabled,
+        })
+    };
+    let safelist = "/api/v4/safelist";
+    let (status, reply) = two
+        .call(&two.ada, "post", safelist, &entry("TLP:RED", false))
+        .await;
+    assert_eq!(status, 200, "{reply}");
+    // Nobody else could approve it.
+    let (status, reply) = two
+        .call(&two.ada, "post", safelist, &entry("TLP:CLEAR", true))
+        .await;
+    assert!(
+        status == 409 && reply.to_string().contains("none has the clearance"),
+        "{reply}"
+    );
+
+    let bob = two.server.person("bob", true);
+    let id = two.ask("post", safelist, &entry("TLP:CLEAR", true)).await;
+    assert_eq!(two.waiting().await, json!([]));
+    assert_eq!(two.decide(&two.eve, &id, true).await.0, 404);
+    assert_eq!(two.decide(&bob, &id, true).await.0, 200);
+}
+
+/// A save that changes nothing needs nobody else. But it must not bring back what was before a change that
+/// somebody approved while it was on its way.
+#[tokio::test]
+async fn a_save_that_changes_nothing_looks_again() {
+    let two = Two::new();
+    let ada = two.server.engine.db().get_user("ada").unwrap().unwrap();
+    let done = Arc::new(AtomicUsize::new(0));
+    for (changes_at, is_made) in [(9, true), (1, false)] {
+        let looks = AtomicUsize::new(0);
+        let now = move || {
+            let is_changed = looks.fetch_add(1, Ordering::Relaxed) >= changes_at;
+            Ok(json!({ "is_admin": !is_changed }))
+        };
+        let work = {
+            let done = done.clone();
+            async move { Ok(done.fetch_add(1, Ordering::Relaxed)) }
+        };
+        let before = done.load(Ordering::Relaxed);
+        let result = agreed(&two.server.state, &ada, now, |_| Ok(None), work).await;
+        assert_eq!(result.is_ok(), is_made);
+        assert_eq!(done.load(Ordering::Relaxed) > before, is_made);
+    }
+}
+
+#[tokio::test]
+async fn a_new_password_drops_what_was_asked_for() {
+    let two = Two::new();
+    let bob = two.server.person("bob", true);
+    let policy = json!({ "description": "From a thief" });
+    let id = two.ask("put", "/api/v4/cdr/policy/strict", &policy).await;
+    let password = json!({ "password": "three quiet otters", "must_change_password": true });
+    let (_, reply) = two.call(&bob, "post", "/api/v4/user/ada", &password).await;
+    let reset = reply["api_response"]["waits_for_approval"]
+        .as_str()
+        .unwrap();
+    assert_eq!(two.decide(&two.eve, reset, true).await.0, 200);
+    assert_eq!(two.decide(&two.eve, &id, true).await.0, 404);
+    assert_eq!(two.last("change.drop")["detail"]["asked_by"], "ada");
+}
+
+/// An external engine can clear every file, so the key of one administrator is not enough to be one.
+#[tokio::test]
+async fn an_administrator_is_no_external_service() {
+    let two = Two::new();
+    let key = "k".repeat(40);
+    let record: ApiKeyRecord = serde_json::from_value(json!({
+        "name": "k", "key_hash": gantry_store::hash_api_key(&key), "acl": ["E"], "created": chrono::Utc::now(),
+    }))
+    .unwrap();
+    let db = two.server.engine.db().clone();
+    db.add_user_api_key("ada", "k", record).unwrap();
+    let engine = json!({
+        "name": "Engine", "version": "1.0.0", "description": "Says that all is well", "stage": "CORE",
+        "category": "Antivirus", "accepts": ".*",
+    })
+    .to_string();
+    let register = |app: axum::Router| {
+        let request = axum::http::Request::put("/api/v1/service/register")
+            .header("authorization", format!("Bearer {key}"))
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(engine.clone()))
+            .unwrap();
+        tower::ServiceExt::oneshot(app, request)
+    };
+    let reply = register(two.server.app.clone()).await.unwrap();
+    assert_eq!(reply.status(), 403);
+    assert!(db.get_service("Engine").unwrap().is_none());
+    let one = two.server.state.clone().with_two_administrators(false);
+    let reply = register(gantry_server::build_router(one)).await.unwrap();
+    assert_eq!(reply.status(), 200);
+}
+
+#[tokio::test]
+async fn the_others_get_a_mail_that_something_waits() {
+    let (address, mails) = mail_server().await;
+    std::env::set_var("GANTRY_NOTIFY_SMTP_ADDR", address);
+    let two = Two::new();
+    for name in ["ada", "eve"] {
+        let set = |user: &mut gantry_models::User| {
+            user.email = Some(format!("{name}@example.org"));
+            Ok(())
+        };
+        two.server
+            .engine
+            .db()
+            .update_existing_user_atomic(name, set)
+            .unwrap();
+    }
+    // The other tests send some too.
+    let ours = || {
+        let mut mails = mails.lock().unwrap().clone();
+        mails.retain(|(to, _)| to.ends_with("@example.org"));
+        mails
+    };
+    for n in 0..3 {
+        let path = format!("/api/v4/cdr/policy/secret-{n}");
+        two.ask("put", &path, &json!({ "description": "x" })).await;
+    }
+    for _ in 0..200 {
+        if !ours().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let mails = ours();
+    assert_eq!(mails.len(), 1, "{mails:?}");
+    let (to, text) = &mails[0];
+    assert_eq!(to, "eve@example.org");
+    assert!(
+        text.contains("ada asks for a change") && !text.contains("secret-"),
+        "{text}"
+    );
+}

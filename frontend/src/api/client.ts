@@ -33,6 +33,7 @@ import type {
   SystemStatusResponse,
   User,
   UserSettings,
+  WaitingChanges,
   WhoAmIResponse,
   Workflow,
 } from './types';
@@ -42,6 +43,9 @@ import { setLargestFile, whyTooLarge } from '../lib/largestFile';
 
 /** Fired when the server says a request needs a sign-in, so the app can check whether the session ended. */
 export const SIGN_IN_NEEDED_EVENT = 'gantry:sign-in-needed';
+
+/** Fired when a change was not made yet, because a second administrator has to approve it. */
+export const CHANGE_WAITS_EVENT = 'gantry:change-waits';
 
 export class ApiError extends Error {
   public readonly statusCode: number;
@@ -150,6 +154,11 @@ export async function apiRequest<T>(url: string, opts: RequestOptions = {}): Pro
       );
       error.retryAfterSecs = Number(res.headers.get('retry-after')) || undefined;
       throw error;
+    }
+    if (code === 202 && (envelope.api_response as { waits_for_approval?: string } | null)?.waits_for_approval) {
+      window.dispatchEvent(new Event(CHANGE_WAITS_EVENT));
+      // It is not done, and it is no mistake either. The page of the changes says the rest.
+      throw new ApiError(202, '', envelope);
     }
     return envelope.api_response;
   }
@@ -469,6 +478,15 @@ export const userApi = {
     apiRequest<{ success: boolean }>(`/api/v4/user/settings/${encodeURIComponent(username)}/`, {
       method: 'POST',
       body: settings,
+    }),
+};
+
+export const changesApi = {
+  list: () => apiRequest<WaitingChanges>('/api/v4/change/'),
+  decide: (id: string, approve: boolean) =>
+    apiRequest<{ success: boolean }>(`/api/v4/change/${encodeURIComponent(id)}/`, {
+      method: 'POST',
+      body: { approve },
     }),
 };
 

@@ -6948,12 +6948,14 @@ impl Datastore {
         outcome: &str,
         mut detail: serde_json::Value,
     ) -> StoreResult<AuditLogEntry> {
-        if let (Some(address), Some(detail)) =
-            (crate::asked_from::address(), detail.as_object_mut())
-        {
-            detail
-                .entry("client_ip")
-                .or_insert_with(|| address.to_string().into());
+        if let Some(detail) = detail.as_object_mut() {
+            let origin = crate::asked_from::origin();
+            let address = origin.address.map(|address| address.to_string());
+            for (name, value) in [("client_ip", address), ("approved_by", origin.approved_by)] {
+                if let Some(value) = value {
+                    detail.entry(name).or_insert(value.into());
+                }
+            }
         }
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;

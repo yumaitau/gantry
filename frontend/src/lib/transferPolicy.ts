@@ -94,3 +94,29 @@ export const FILE_KINDS: ReadonlyArray<readonly [string, string, string?]> = [
   ['programs', 'Programs and scripts'],
   ['other', 'Everything else'],
 ];
+
+/** What `after` no longer protects against, compared with `before`. */
+export function weakened(before: TransferPolicy, after: TransferPolicy): string[] {
+  const lost: string[] = [];
+  const off = (key: keyof TransferPolicy) => before[key] === true && after[key] === false;
+  const on = (key: keyof TransferPolicy) => before[key] === false && after[key] === true;
+  if (on('allow_high_to_low')) lost.push('Files may go to a lower classification.');
+  if (off('require_human_approval_high_to_low'))
+    lost.push('Files that go to a lower classification no longer need approval.');
+  if (after.required_approvals < before.required_approvals)
+    lost.push(
+      `${after.required_approvals} instead of ${before.required_approvals} people have to approve.`
+    );
+  if (off('require_look_before_approval'))
+    lost.push('Reviewers may approve a file without looking at its content.');
+  if (on('allow_urgent_override')) lost.push('Administrators may release files against this policy.');
+  if (off('require_cdr_before_release')) lost.push('Files are released without being cleaned.');
+  if (off('require_dlp_clean')) lost.push('Files with sensitive data are no longer held.');
+  if (off('enforce_content_marking_match')) lost.push('Files that are marked too high are no longer held.');
+  const isAllowed = (kind: string) => before.allowed_kinds.length === 0 || before.allowed_kinds.includes(kind);
+  if (after.allowed_kinds.length === 0 && before.allowed_kinds.length > 0) lost.push('All kinds of files may go through.');
+  const added = FILE_KINDS.filter(([kind]) => after.allowed_kinds.includes(kind) && !isAllowed(kind));
+  if (added.length > 0) lost.push(`More kinds of files may go through: ${added.map(([, label]) => label).join(', ')}.`);
+  if (off('require_signature')) lost.push('Files without a trusted signature may go through.');
+  return lost;
+}

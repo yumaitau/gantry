@@ -36,6 +36,7 @@ pub mod storage_scan;
 pub mod tip_sync;
 pub mod tls;
 pub mod turns;
+pub mod two_administrators;
 pub mod unused_accounts;
 
 use std::time::Duration;
@@ -50,7 +51,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use gantry_models::ApiEnvelope;
-use gantry_store::asked_from::asked_from;
+use gantry_store::asked_from::{asked_from, Origin};
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::normalize_path::NormalizePath;
@@ -255,7 +256,11 @@ async fn security_headers_and_csrf(
         None
     };
 
-    let work = asked_from(client.map(|client| client.0), next.run(req));
+    let origin = Origin {
+        address: client.map(|client| client.0),
+        ..Origin::default()
+    };
+    let work = asked_from(origin, next.run(req));
     let mut resp = match timeout_opt {
         Some(budget) => match tokio::time::timeout(budget, work).await {
             Ok(r) => r,

@@ -1,0 +1,577 @@
+//! Changes to the rules that a second administrator has to approve before Gantry makes them (ISM-0616).
+//!
+//! A handler checks a change as always, and gives the rest of its work to [`agreed`]. With
+//! `--two-administrators`, that work waits here until somebody else approves it. It waits in memory only,
+//! because it can have secrets in it, such as the key of a log server.
+
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use chrono::{DateTime, Utc};
+use gantry_models::User;
+use gantry_store::asked_from::{asked_from, origin, Origin};
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use crate::audit_detail::{flat, without_volatile, HIDDEN};
+use crate::enterprise_auth::generate_state_token;
+use crate::error::{ApiError, ApiResult};
+use crate::notices::tell;
+use crate::state::AppState;
+
+/// How long a change waits.
+const DAYS: i64 = 7;
+/// Whoever asks for a lot at once does not send as many mails.
+const MINUTES_BETWEEN_MAILS: i64 = 10;
+/// Nobody can fill the list, so that the others can always ask for something.
+const MOST_FOR_EACH: usize = 20;
+
+/// What an administrator wants to change, and what the one who approves it has to know.
+pub struct Change {
+    action: &'static str,
+    target: String,
+    after: Value,
+    is_secret: fn(&str) -> bool,
+    compares: Option<&'static [&'static str]>,
+    shows_all: bool,
+    about: Option<String>,
+    classifications: Vec<String>,
+}
+
+impl Change {
+    /// `action` is as in the audit log, such as `cdr.policy.save`. `after` is how it will be, or `null` if
+    /// it will be gone.
+    pub fn new(action: &'static str, target: &str, after: Value) -> Self {
+        Self {
+            action,
+            target: target.to_string(),
+            after,
+            is_secret: |_| false,
+            compares: None,
+            shows_all: false,
+            about: None,
+            classifications: Vec::new(),
+        }
+    }
+
+    /// Which fields are not shown. Whoever approves only sees that they differ.
+    pub fn with_secrets(mut self, is_secret: fn(&str) -> bool) -> Self {
+        self.is_secret = is_secret;
+        self
+    }
+
+    /// Show what stays as it is too, because the name does not say enough.
+    pub fn with_everything(mut self) -> Self {
+        self.shows_all = true;
+        self
+    }
+
+    /// Only these fields must not change until somebody approves it. The person whose account it is can
+    /// change the others alone, and could stop everything with them.
+    pub fn compares_only(mut self, fields: &'static [&'static str]) -> Self {
+        self.compares = Some(fields);
+        self
+    }
+
+    /// Whose account this is about. They cannot refuse it.
+    pub fn about(mut self, username: &str) -> Self {
+        self.about = Some(username.to_string());
+        self
+    }
+
+    /// Only those who may see something with this marking see the change.
+    pub fn classified(mut self, classification: &str) -> Self {
+        self.classifications.push(classification.to_string());
+        self
+    }
+}
+
+/// One value of a setting before and after a change.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Difference {
+    pub field: String,
+    pub from: Value,
+    pub to: Value,
+}
+
+/// What administrators see of a change that waits.
+#[derive(Debug, Clone, Serialize)]
+pub struct WaitingChange {
+    pub id: String,
+    pub action: &'static str,
+    pub target: String,
+    /// `create`, `change`, or `delete`.
+    pub kind: &'static str,
+    pub by: String,
+    pub at: DateTime<Utc>,
+    pub until: DateTime<Utc>,
+    /// Whose account it is about.
+    pub about: Option<String>,
+    pub differences: Vec<Difference>,
+    #[serde(skip)]
+    classifications: Vec<String>,
+}
+
+type Now = Box<dyn Fn() -> ApiResult<Value> + Send>;
+type Work = Pin<Box<dyn Future<Output = ApiResult<()>> + Send>>;
+
+struct Waiting {
+    shown: WaitingChange,
+    /// As it is stored, and not as it is shown.
+    target: String,
+    /// Where it was asked from.
+    origin: Origin,
+    before: Value,
+    compares: Option<&'static [&'static str]>,
+    now: Now,
+    work: Work,
+}
+
+/// The changes that wait.
+#[derive(Default)]
+pub struct Changes {
+    waiting: Mutex<Vec<Waiting>>,
+    /// Held while one is made, so that no other one is in between the last look and the work.
+    turn: Arc<tokio::sync::Mutex<()>>,
+    /// When the others last got a mail about each person who asks.
+    told: Mutex<BTreeMap<String, DateTime<Utc>>>,
+}
+
+impl Changes {
+    fn lock(&self) -> MutexGuard<'_, Vec<Waiting>> {
+        self.waiting.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Do `work` if one administrator is enough. If not, keep it until another one approves it, and return
+/// [`ApiError::Waits`].
+///
+/// `now` returns how things are, or why the change is not possible. It runs again before the change is
+/// made. `change` gets that and says what will be different, or `None` if one administrator is enough.
+/// Neither runs without `--two-administrators`.
+pub async fn agreed<T, W>(
+    state: &AppState,
+    admin: &User,
+    now: impl Fn() -> ApiResult<Value> + Send + 'static,
+    change: impl FnOnce(&Value) -> ApiResult<Option<Change>>,
+    work: W,
+) -> ApiResult<T>
+where
+    W: Future<Output = ApiResult<T>> + Send + 'static,
+{
+    if !state.two_administrators {
+        return work.await;
+    }
+    let before = readable(now())?;
+    let change = change(&before)?
+        .filter(|change| without_volatile(&before) != without_volatile(&change.after));
+    let Some(change) = change else {
+        // Another change can have been made since. Without a second look, what is saved here would bring
+        // back what was before it, and nobody would have approved that.
+        let _turn = state.changes.turn.clone().lock_owned().await;
+        if without_volatile(&readable(now())?) != without_volatile(&before) {
+            return Err(ApiError::Conflict(
+                "This was changed in the meantime. Look at it as it is now".to_string(),
+            ));
+        }
+        return work.await;
+    };
+    let detail = json!({ "action": change.action, "target": change.target });
+    let mut others = state.db().list_users()?;
+    others.retain(|it| it.is_admin && it.is_active && it.username != admin.username);
+    if others.is_empty() {
+        // Nobody could approve it, not even the account of a second administrator.
+        log(
+            state,
+            &admin.username,
+            "change.alone",
+            &change.target,
+            detail,
+        )?;
+        return work.await;
+    }
+    let sees_it = |it: &User| may_see(state, it, &change.classifications);
+    if !others.iter().any(sees_it) {
+        return Err(ApiError::Conflict(
+            "Another administrator has to approve this, and none has the clearance to see it"
+                .to_string(),
+        ));
+    }
+
+    forget_old(state);
+    let at = Utc::now();
+    let shown = WaitingChange {
+        id: generate_state_token()[..16].to_string(),
+        action: change.action,
+        target: visible(&change.target),
+        kind: match (&before, &change.after) {
+            (Value::Null, _) => "create",
+            (_, Value::Null) => "delete",
+            _ => "change",
+        },
+        by: admin.username.clone(),
+        at,
+        until: at + chrono::Duration::days(DAYS),
+        differences: differences(&before, &change),
+        about: change.about,
+        classifications: change.classifications,
+    };
+    {
+        let mut waiting = state.changes.lock();
+        // Whoever asks again means the newer one.
+        waiting.retain(|old| {
+            (old.shown.action, &old.target, &old.shown.by)
+                != (shown.action, &change.target, &shown.by)
+        });
+        if waiting.iter().filter(|it| it.shown.by == shown.by).count() >= MOST_FOR_EACH {
+            return Err(ApiError::Conflict(format!(
+                "{MOST_FOR_EACH} of your changes wait already. Take some of them back first"
+            )));
+        }
+        waiting.push(Waiting {
+            shown: shown.clone(),
+            target: change.target.clone(),
+            origin: origin(),
+            before,
+            compares: change.compares,
+            now: Box::new(now),
+            work: Box::pin(async move { work.await.map(drop) }),
+        });
+    }
+    let detail = json!({ "action": shown.action, "target": change.target, "id": shown.id });
+    if let Err(err) = log(state, &shown.by, "change.ask", &change.target, detail) {
+        state.changes.lock().retain(|it| it.shown.id != shown.id);
+        return Err(err);
+    }
+    others.retain(|it| may_see(state, it, &shown.classifications));
+    tell_the_others(state, others, &shown);
+    Err(ApiError::Waits(shown.id))
+}
+
+/// Mail those who can approve it. It does not say what the change is, because that can be marked.
+fn tell_the_others(state: &AppState, others: Vec<User>, change: &WaitingChange) {
+    {
+        let mut told = state.changes.told.lock().unwrap_or_else(|e| e.into_inner());
+        let pause = chrono::Duration::minutes(MINUTES_BETWEEN_MAILS);
+        if told
+            .get(&change.by)
+            .is_some_and(|last| change.at - *last < pause)
+        {
+            return;
+        }
+        told.insert(change.by.clone(), change.at);
+    }
+    let text = format!(
+        "{} asks for a change to the rules of Gantry, and another administrator has to approve it.\n\n\
+         Open Changes in Gantry to see what would be different. It waits until {}.",
+        visible(&change.by),
+        change.until.format("%-d %B %Y"),
+    );
+    tell(
+        state,
+        others,
+        "change.waits",
+        "A change waits for you",
+        text,
+    );
+}
+
+/// Something that cannot be read, for example after the master key was lost, can still be replaced or
+/// deleted.
+fn readable(now: ApiResult<Value>) -> ApiResult<Value> {
+    match now {
+        Err(ApiError::Internal(_)) => Ok(json!({ "cannot_be_read": true })),
+        now => now,
+    }
+}
+
+/// Drop what somebody asked for, because their access ends or they get a new password: it can have been
+/// somebody else who asked.
+pub fn forget_those_of(state: &AppState, username: &str) {
+    let mut theirs = Vec::new();
+    state.changes.lock().retain(|it| {
+        let is_theirs = it.shown.by == username;
+        if is_theirs {
+            theirs.push((it.target.clone(), detail_of(it)));
+        }
+        !is_theirs
+    });
+    for (target, detail) in theirs {
+        let _ = log(state, "gantry", "change.drop", &target, detail);
+    }
+}
+
+/// The changes that wait and that `admin` may see, the oldest first.
+pub fn waiting(state: &AppState, admin: &User) -> Vec<WaitingChange> {
+    forget_old(state);
+    let waiting = state.changes.lock();
+    let shown = waiting.iter().map(|it| &it.shown);
+    shown
+        .filter(|it| may_see(state, admin, &it.classifications))
+        .cloned()
+        .collect()
+}
+
+/// Make a change that somebody else asked for.
+pub async fn approve(state: &AppState, admin: &User, id: &str) -> ApiResult<()> {
+    let it = take(state, admin, id, |shown| {
+        if shown.by == admin.username {
+            return Err(ApiError::Conflict(
+                "Another administrator has to approve this, because you asked for it".to_string(),
+            ));
+        }
+        Ok(())
+    })?;
+    let (state, approved_by) = (state.clone(), admin.username.clone());
+    // In a task of its own, so that it is not cut short if the connection drops.
+    let done = tokio::spawn(asked_from(origin(), async move {
+        let _turn = state.changes.turn.clone().lock_owned().await;
+        make(&state, approved_by, it).await
+    }));
+    done.await
+        .map_err(|err| ApiError::Internal(format!("a change failed: {err}")))?
+}
+
+async fn make(state: &AppState, approved_by: String, it: Waiting) -> ApiResult<()> {
+    let (detail, asker) = (detail_of(&it), &it.shown.by);
+    let fail = |why: String| {
+        let mut detail = detail.clone();
+        detail["error"] = json!(why);
+        let _ = state.db().append_audit_log(
+            &approved_by,
+            "change.approve",
+            &it.target,
+            "failure",
+            detail,
+        );
+        ApiError::Conflict(format!("{why}. Nothing was changed, so ask for it again"))
+    };
+    let user = state.db().get_user(asker)?;
+    if !user.is_some_and(|user| user.is_admin && user.is_active) {
+        return Err(fail(format!("{asker} is no administrator any more")));
+    }
+    let of_interest = |value: &Value| match (it.compares, value) {
+        (Some(fields), Value::Object(_)) => {
+            fields.iter().map(|field| value[field].clone()).collect()
+        }
+        _ => without_volatile(value),
+    };
+    match readable((it.now)()) {
+        Ok(now) if of_interest(&now) == of_interest(&it.before) => {}
+        Ok(_) => return Err(fail("This was changed in the meantime".to_string())),
+        Err(why) => return Err(fail(why.to_string())),
+    }
+    log(
+        state,
+        &approved_by,
+        "change.approve",
+        &it.target,
+        detail.clone(),
+    )?;
+    let origin = Origin {
+        approved_by: Some(approved_by.clone()),
+        ..it.origin.clone()
+    };
+    match asked_from(origin, it.work).await {
+        Ok(()) => Ok(()),
+        Err(ApiError::Internal(why)) => {
+            let _ = fail("It failed".to_string());
+            Err(ApiError::Internal(why))
+        }
+        Err(why) => Err(fail(why.to_string())),
+    }
+}
+
+/// Drop a change that waits. Whoever asked for it can do that too, but not the person it is about.
+pub fn refuse(state: &AppState, admin: &User, id: &str) -> ApiResult<()> {
+    let it = take(state, admin, id, |shown| {
+        let is_about_them = shown.about.as_ref() == Some(&admin.username);
+        if is_about_them && shown.by != admin.username {
+            return Err(ApiError::Conflict(
+                "This is about your own account, so somebody else has to decide".to_string(),
+            ));
+        }
+        Ok(())
+    })?;
+    let action = match it.shown.by == admin.username {
+        true => "change.withdraw",
+        false => "change.refuse",
+    };
+    log(state, &admin.username, action, &it.target, detail_of(&it))
+}
+
+fn take(
+    state: &AppState,
+    admin: &User,
+    id: &str,
+    check: impl Fn(&WaitingChange) -> ApiResult<()>,
+) -> ApiResult<Waiting> {
+    forget_old(state);
+    let mut waiting = state.changes.lock();
+    let place = waiting
+        .iter()
+        .position(|it| it.shown.id == id && may_see(state, admin, &it.shown.classifications))
+        .ok_or_else(|| {
+            ApiError::NotFound(
+                "This change does not wait any more. Somebody else decided, it is too old, or Gantry was restarted"
+                    .to_string(),
+            )
+        })?;
+    check(&waiting[place].shown)?;
+    Ok(waiting.remove(place))
+}
+
+fn may_see(state: &AppState, admin: &User, classifications: &[String]) -> bool {
+    classifications
+        .iter()
+        .all(|it| state.ensure_accessible(admin, it).is_ok())
+}
+
+fn forget_old(state: &AppState) {
+    let now = Utc::now();
+    let mut old = Vec::new();
+    state.changes.lock().retain(|it| {
+        let is_old = it.shown.until <= now;
+        if is_old {
+            old.push((it.target.clone(), detail_of(it)));
+        }
+        !is_old
+    });
+    for (target, detail) in old {
+        let _ = log(state, "gantry", "change.expire", &target, detail);
+    }
+}
+
+fn detail_of(it: &Waiting) -> Value {
+    json!({
+        "id": it.shown.id, "action": it.shown.action, "target": it.target,
+        "asked_by": it.shown.by, "asked_at": it.shown.at,
+    })
+}
+
+fn log(state: &AppState, who: &str, action: &str, target: &str, detail: Value) -> ApiResult<()> {
+    state
+        .db()
+        .append_audit_log(who, action, target, "success", detail)?;
+    Ok(())
+}
+
+/// What is different, in full, because whoever approves it answers for all of it.
+fn differences(before: &Value, change: &Change) -> Vec<Difference> {
+    let (before, after) = (flat(before), flat(&change.after));
+    let mut fields: Vec<&String> = before.keys().chain(after.keys()).collect();
+    fields.sort();
+    fields.dedup();
+    let show = |field: &str, value: Option<&Value>| {
+        let value = value.cloned().unwrap_or_default();
+        let is_empty = value == json!("") || value == json!([]);
+        // An address is shown without what is secret in it.
+        let is_address = value.as_str().is_some_and(is_address);
+        let has_text = value.is_string() || value.is_array();
+        match (change.is_secret)(field) && has_text && !is_empty && !is_address {
+            true => json!(HIDDEN),
+            false => shown(value),
+        }
+    };
+    fields
+        .into_iter()
+        // What is not there at all has one value without a name.
+        .filter(|field| !field.is_empty())
+        .filter(|field| change.shows_all || before.get(*field) != after.get(*field))
+        .map(|field| Difference {
+            field: visible(field),
+            from: show(field, before.get(field)),
+            to: show(field, after.get(field)),
+        })
+        .collect()
+}
+
+fn shown(value: Value) -> Value {
+    match value {
+        Value::String(text) => json!(visible(&without_password(&text))),
+        Value::Array(items) => items.into_iter().map(shown).collect(),
+        Value::Object(fields) => fields
+            .into_iter()
+            .map(|(name, value)| (visible(&name), shown(value)))
+            .collect(),
+        value => value,
+    }
+}
+
+fn is_address(text: &str) -> bool {
+    text.starts_with("http://") || text.starts_with("https://")
+}
+
+/// An address without the parts that can have a password or key in them, and with a note if there are any.
+fn without_password(text: &str) -> String {
+    if !is_address(text) {
+        return text.to_string();
+    }
+    let Ok(mut url) = reqwest::Url::parse(text) else {
+        return text.to_string();
+    };
+    if url.username().is_empty() && url.password().is_none() && url.query().is_none() {
+        return text.to_string();
+    }
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    url.set_query(None);
+    format!("{url} (with a name, password, or settings that are not shown)")
+}
+
+/// The text with a mark for each character that nobody would see, or that changes the order of others.
+fn visible(text: &str) -> String {
+    let inner = text.trim_matches(' ');
+    if inner.len() != text.len() {
+        let start = text.len() - text.trim_start_matches(' ').len();
+        let end = text.len() - start - inner.len();
+        let mark = |count: usize| "‹space›".repeat(count);
+        return format!("{}{}{}", mark(start), visible(inner), mark(end));
+    }
+    let is_unseen = |c: char| {
+        (c.is_control() && !matches!(c, '\n' | '\t'))
+            || (c.is_whitespace() && !matches!(c, ' ' | '\n' | '\t'))
+            || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
+                | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
+                | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
+    };
+    if !text.contains(is_unseen) {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    for c in text.chars() {
+        match is_unseen(c) {
+            true => out.push_str(&format!("‹U+{:04X}›", u32::from(c))),
+            false => out.push(c),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whoever_approves_sees_what_they_would_not_notice() {
+        assert_eq!(visible("admin\u{202e}nimda"), "admin‹U+202E›nimda");
+        assert_eq!(visible("Zoë's plan\n2"), "Zoë's plan\n2");
+        assert_eq!(visible(" AUSTEO\u{a0} "), "‹space›AUSTEO‹U+00A0›‹space›");
+        assert_eq!(visible("  "), "‹space›‹space›");
+        let address = "https://user:pw@splunk.example.org:8088/in?sig=CANARY";
+        let seen = without_password(address);
+        assert!(
+            seen.starts_with("https://splunk.example.org:8088/in (with"),
+            "{seen}"
+        );
+        // The part before the sign is a name, and not the server.
+        let trick = without_password("https://splunk.example.gov.au@evil.example.org/");
+        assert!(trick.starts_with("https://evil.example.org/"), "{trick}");
+        assert_eq!(
+            without_password("https://a.example.org/x"),
+            "https://a.example.org/x"
+        );
+    }
+}

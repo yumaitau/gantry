@@ -25,6 +25,7 @@ use crate::response::{ok, ApiJson};
 use crate::routes::transfers::caller_can_audit;
 use crate::smtp_gateway::SmtpGatewayStatus;
 use crate::state::AppState;
+use crate::two_administrators::{agreed, Change};
 
 const STORAGE_BYTES_CACHE_TTL: Duration = Duration::from_secs(30);
 
@@ -1281,20 +1282,52 @@ pub async fn add_sink(
         kind,
     };
 
-    let status = state.engine.sinks().add_sink(cfg);
-    let _ = state.db().append_audit_log(
-        &admin.username,
-        "siem.sink.add",
-        &status.id,
-        "success",
-        json!({
-            "name": status.name,
-            "kind": status.kind,
-            "target": status.target,
-            "audit_events": status.audit_events,
-        }),
-    );
-    ok(status)
+    let mut after = json!(cfg);
+    // An empty one is chosen when it is made.
+    if cfg.id.is_empty() {
+        after["id"] = Value::Null;
+    }
+    let target = match cfg.id.as_str() {
+        "" => &cfg.name,
+        id => id,
+    };
+    let change = Change::new("siem.sink.add", target, after).with_secrets(is_secret_of_a_sink);
+    let read = {
+        let (state, id) = (state.clone(), cfg.id.clone());
+        move || Ok(json!(state.engine.sinks().config(&id)))
+    };
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            let status = state.engine.sinks().add_sink(cfg);
+            let _ = state.db().append_audit_log(
+                &admin.username,
+                "siem.sink.add",
+                &status.id,
+                "success",
+                json!({
+                    "name": status.name,
+                    "kind": status.kind,
+                    "target": status.target,
+                    "audit_events": status.audit_events,
+                }),
+            );
+            ok(status)
+        }
+    };
+    agreed(&state, &admin, read, |_| Ok(Some(change)), work).await
+}
+
+fn is_secret_of_a_sink(field: &str) -> bool {
+    let secrets = [
+        "hec_token",
+        "bearer_token",
+        "api_key",
+        "secret_header",
+        "client_secret",
+    ];
+    let name = field.strip_prefix("kind.");
+    name.is_some_and(|name| secrets.contains(&name))
 }
 
 /// `DELETE /api/v4/system/sinks/{id}` (Admin only)
@@ -1303,18 +1336,30 @@ pub async fn delete_sink(
     AdminUser(admin): AdminUser,
     Path(id): Path<String>,
 ) -> ApiResult<ApiJson<Value>> {
-    if state.engine.sinks().remove_sink(&id) {
-        let _ = state.db().append_audit_log(
-            &admin.username,
-            "siem.sink.delete",
-            &id,
-            "success",
-            json!({}),
-        );
-        ok(json!({ "success": true }))
-    } else {
-        Err(ApiError::NotFound(format!("Sink '{id}' not found")))
-    }
+    let change =
+        Change::new("siem.sink.delete", &id, Value::Null).with_secrets(is_secret_of_a_sink);
+    let read = {
+        let (state, id) = (state.clone(), id.clone());
+        move || Ok(json!(state.engine.sinks().config(&id)))
+    };
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            if state.engine.sinks().remove_sink(&id) {
+                let _ = state.db().append_audit_log(
+                    &admin.username,
+                    "siem.sink.delete",
+                    &id,
+                    "success",
+                    json!({}),
+                );
+                ok(json!({ "success": true }))
+            } else {
+                Err(ApiError::NotFound(format!("Sink '{id}' not found")))
+            }
+        }
+    };
+    agreed(&state, &admin, read, |_| Ok(Some(change)), work).await
 }
 
 /// `POST /api/v4/system/sinks/{id}/test` (Admin only)

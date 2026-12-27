@@ -34,7 +34,7 @@ use gantry_services::dlp::DlpPolicy;
 use gantry_services::picture_text::{on_own_thread, without_hurry};
 use gantry_services::safe_name;
 use gantry_services::signatures::{Trusted, TrustedSigner};
-use gantry_store::asked_from::{address, asked_from};
+use gantry_store::asked_from::{asked_from, origin};
 use gantry_store::{
     hash_password, verify_password, BlobStore, Datastore, IdempotencyRecord, OidcStateFull,
     SsoAccount, StoreError, UserMfaRecord,
@@ -64,6 +64,7 @@ use crate::routes::system::{csv_escape_field, AuditReader};
 use crate::routes::user::{access_was_reduced, revoke_what_they_set_up};
 use crate::smtp_gateway::with_extension_of;
 use crate::state::{AppState, SecondFactorFor};
+use crate::two_administrators::{agreed, Change};
 
 const IDEMPOTENCY_TTL_SECS: i64 = 86_400;
 const MAX_IDEMPOTENCY_KEY_LEN: usize = 128;
@@ -1206,11 +1207,7 @@ pub async fn list_directional_policies(
 ) -> ApiResult<ApiJson<Value>> {
     let mut items = merged_directional_policies(&state)?;
     for policy in &mut items {
-        // The policies that come with Gantry have it in another scheme than the one in use.
-        let limit = &mut policy.max_target_classification;
-        if let Ok(shown) = state.markings().normalize_classification(limit, true) {
-            *limit = shown;
-        }
+        in_our_scheme(&state, policy);
     }
     if !caller.is_effective_admin() {
         for p in &mut items {
@@ -1224,6 +1221,23 @@ pub async fn list_directional_policies(
         "items": items,
         "total": total,
     }))
+}
+
+/// The policies that come with Gantry have their limit in another scheme than the one in use.
+fn in_our_scheme(state: &AppState, policy: &mut DirectionalPolicy) {
+    let limit = &mut policy.max_target_classification;
+    if let Ok(shown) = state.markings().normalize_classification(limit, true) {
+        *limit = shown;
+    }
+}
+
+/// A policy for whoever approves a change to it. `null` if there is none.
+fn directional_policy_now(state: &AppState, name: &str) -> ApiResult<Value> {
+    let mut policy = state.db().get_directional_policy(name)?;
+    if let Some(policy) = &mut policy {
+        in_our_scheme(state, policy);
+    }
+    Ok(json!(policy))
 }
 
 /// `PUT /api/v4/transfer/policy/{name}` — Create or update a directional policy (Admin only).
@@ -1319,9 +1333,18 @@ pub async fn put_directional_policy(
         .clamp(1, gantry_models::MAX_REQUIRED_APPROVALS);
     policy.updated_at = Utc::now();
 
-    let before = state.db().get_directional_policy(&policy.name)?;
-    state.db().put_directional_policy(&policy)?;
-    let _ = state.db().append_audit_log(
+    let change = Change::new("directional_policy.save", &policy.name, json!(policy))
+        .with_secrets(|field| field == "decryption_passwords");
+    let now = {
+        let (state, name) = (state.clone(), policy.name.clone());
+        move || directional_policy_now(&state, &name)
+    };
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            let before = state.db().get_directional_policy(&policy.name)?;
+            state.db().put_directional_policy(&policy)?;
+            let _ = state.db().append_audit_log(
         &admin.username,
         "directional_policy.save",
         &policy.name,
@@ -1343,7 +1366,10 @@ pub async fn put_directional_policy(
         ),
     );
 
-    ok(policy)
+            ok(policy)
+        }
+    };
+    agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -1373,33 +1399,66 @@ pub async fn delete_directional_policy(
         .into_iter()
         .find(|policy| policy.name == normalized);
     if let Some(shipped) = shipped {
-        let before = state.db().get_directional_policy(&normalized)?;
-        state.db().put_directional_policy(&shipped)?;
-        let _ = state.db().append_audit_log(
-            &admin.username,
-            "directional_policy.reset",
-            &normalized,
-            "success",
-            with_changes(json!({}), before.as_ref(), &shipped),
-        );
-        return ok(json!({ "deleted": false, "reset": true, "name": normalized }));
+        let mut after = shipped.clone();
+        in_our_scheme(&state, &mut after);
+        let change = Change::new("directional_policy.reset", &normalized, json!(after))
+            .with_secrets(|field| field == "decryption_passwords");
+        let now = {
+            let (state, name) = (state.clone(), normalized.clone());
+            move || directional_policy_now(&state, &name)
+        };
+        let work = {
+            let (state, admin) = (state.clone(), admin.clone());
+            async move {
+                let before = state.db().get_directional_policy(&normalized)?;
+                state.db().put_directional_policy(&shipped)?;
+                let _ = state.db().append_audit_log(
+                    &admin.username,
+                    "directional_policy.reset",
+                    &normalized,
+                    "success",
+                    with_changes(json!({}), before.as_ref(), &shipped),
+                );
+                ok(json!({ "deleted": false, "reset": true, "name": normalized }))
+            }
+        };
+        return agreed(&state, &admin, now, |_| Ok(Some(change)), work).await;
     }
-    refuse_if_connectors_use("directional policy", &normalized, &state, |conn| {
+    no_connector_uses(&state, &normalized)?;
+    let change = Change::new("directional_policy.delete", &normalized, Value::Null)
+        .with_secrets(|field| field == "decryption_passwords");
+    let now = {
+        let (state, name) = (state.clone(), normalized.clone());
+        move || {
+            no_connector_uses(&state, &name)?;
+            directional_policy_now(&state, &name)
+        }
+    };
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            if !state.db().delete_directional_policy(&normalized)? {
+                return Err(ApiError::NotFound(format!(
+                    "Directional policy '{normalized}' not found"
+                )));
+            }
+            let _ = state.db().append_audit_log(
+                &admin.username,
+                "directional_policy.delete",
+                &normalized,
+                "success",
+                json!({}),
+            );
+            ok(json!({ "deleted": true, "name": normalized }))
+        }
+    };
+    agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
+}
+
+fn no_connector_uses(state: &AppState, policy: &str) -> ApiResult<()> {
+    refuse_if_connectors_use("directional policy", policy, state, |conn| {
         &conn.directional_policy_name
-    })?;
-    if !state.db().delete_directional_policy(&normalized)? {
-        return Err(ApiError::NotFound(format!(
-            "Directional policy '{normalized}' not found"
-        )));
-    }
-    let _ = state.db().append_audit_log(
-        &admin.username,
-        "directional_policy.delete",
-        &normalized,
-        "success",
-        json!({}),
-    );
-    ok(json!({ "deleted": true, "name": normalized }))
+    })
 }
 
 /// Refuse to delete a profile or policy that connectors still name, because they would stop.
@@ -1510,7 +1569,7 @@ pub async fn submit_transfer(
         says_why: !is_station,
     };
     // It goes on to the end even if the connection drops. The transfer is in the list then.
-    let check = asked_from(address(), check_and_send(state, caller, sent));
+    let check = asked_from(origin(), check_and_send(state, caller, sent));
     let failed = |_| ApiError::Internal("Checking the file failed".to_string());
     if !answers_at_once {
         return tokio::spawn(check).await.map_err(failed)?;
@@ -3273,7 +3332,7 @@ pub async fn public_share_upload(
 
     // In a task of its own, so that a sender who stops waiting for a slow scan still gets the file
     // across.
-    tokio::spawn(asked_from(address(), async move {
+    tokio::spawn(asked_from(origin(), async move {
         let reply = receive_share_upload(state, share, filename, bytes).await?;
         share_use.spend();
         Ok(reply)
@@ -3694,14 +3753,7 @@ pub async fn put_connector(
             d
         }
     };
-    let exists = policies::gatekeeper_profile(state.db(), &conn.profile_name)
-        .map(drop)
-        .and_then(|()| {
-            policies::directional_policy(state.db(), &conn.directional_policy_name).map(drop)
-        });
-    if let Err(ApiError::NotFound(why)) = exists {
-        return Err(ApiError::BadRequest(why));
-    }
+    rules_exist(&state, &conn)?;
     conn.poll_interval_secs = conn.poll_interval_secs.clamp(5, 86_400);
 
     if matches!(
@@ -3732,37 +3784,68 @@ pub async fn put_connector(
 
     ensure_disjoint_non_nested_dirs(&watch_dir, &output_dir, &quarantine_dir)?;
 
-    // Run history and ownership belong to the server, whatever the client sent.
-    let previous = state.db().get_transfer_connector(&conn.id)?;
-    conn.last_run = previous.as_ref().and_then(|p| p.last_run);
-    conn.files_processed = previous.as_ref().map_or(0, |p| p.files_processed);
-    conn.files_quarantined = previous.as_ref().map_or(0, |p| p.files_quarantined);
-    conn.configured_by = Some(admin.username.clone());
-    conn.last_error = None;
-    conn.updated_at = Utc::now();
-    state.db().put_transfer_connector(&conn)?;
-    let _ = state.db().append_audit_log(
-        &admin.username,
+    let change = Change::new(
         "connector.save",
         &conn.id,
-        "success",
-        with_changes(
-            json!({
-                "name": conn.name,
-                "kind": conn.kind,
-                "enabled": conn.enabled,
-                "watch_subdir": conn.watch_subdir,
-                "output_subdir": conn.output_subdir,
-                "quarantine_subdir": conn.quarantine_subdir,
-                "profile_name": conn.profile_name,
-                "directional_policy_name": conn.directional_policy_name,
-            }),
-            previous.as_ref(),
-            &conn,
-        ),
+        connector_shown(&conn, &admin.username),
     );
+    let now = {
+        let (state, conn) = (state.clone(), conn.clone());
+        move || {
+            rules_exist(&state, &conn)?;
+            connector_now(state.db(), &conn.id)
+        }
+    };
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            // Run history and ownership belong to the server, whatever the client sent.
+            let previous = state.db().get_transfer_connector(&conn.id)?;
+            let mut conn = conn;
+            conn.last_run = previous.as_ref().and_then(|p| p.last_run);
+            conn.files_processed = previous.as_ref().map_or(0, |p| p.files_processed);
+            conn.files_quarantined = previous.as_ref().map_or(0, |p| p.files_quarantined);
+            conn.configured_by = Some(admin.username.clone());
+            conn.last_error = None;
+            conn.updated_at = Utc::now();
+            state.db().put_transfer_connector(&conn)?;
+            let _ = state.db().append_audit_log(
+                &admin.username,
+                "connector.save",
+                &conn.id,
+                "success",
+                with_changes(
+                    json!({
+                        "name": conn.name,
+                        "kind": conn.kind,
+                        "enabled": conn.enabled,
+                        "watch_subdir": conn.watch_subdir,
+                        "output_subdir": conn.output_subdir,
+                        "quarantine_subdir": conn.quarantine_subdir,
+                        "profile_name": conn.profile_name,
+                        "directional_policy_name": conn.directional_policy_name,
+                    }),
+                    previous.as_ref(),
+                    &conn,
+                ),
+            );
 
-    ok(conn)
+            ok(conn)
+        }
+    };
+    agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
+}
+
+fn rules_exist(state: &AppState, conn: &TransferConnector) -> ApiResult<()> {
+    let exists = policies::gatekeeper_profile(state.db(), &conn.profile_name)
+        .map(drop)
+        .and_then(|()| {
+            policies::directional_policy(state.db(), &conn.directional_policy_name).map(drop)
+        });
+    if let Err(ApiError::NotFound(why)) = exists {
+        return Err(ApiError::BadRequest(why));
+    }
+    Ok(())
 }
 
 /// `DELETE /api/v4/transfer/connector/{id}` — Delete a transfer connector (Admin only).
@@ -3772,17 +3855,44 @@ pub async fn delete_connector(
     Path(id): Path<String>,
 ) -> ApiResult<ApiJson<Value>> {
     let trimmed = id.trim();
-    let deleted = state.db().delete_transfer_connector(trimmed)?;
-    let _ = state.db().append_audit_log(
-        &admin.username,
-        "connector.delete",
-        trimmed,
-        "success",
-        json!({ "deleted": deleted }),
-    );
-    ok(json!({
-        "deleted": deleted,
-        "id": trimmed,
+    let change = Change::new("connector.delete", trimmed, Value::Null);
+    let now = {
+        let (db, id) = (state.db().clone(), trimmed.to_string());
+        move || connector_now(&db, &id)
+    };
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            let trimmed = id.trim();
+            let deleted = state.db().delete_transfer_connector(trimmed)?;
+            let _ = state.db().append_audit_log(
+                &admin.username,
+                "connector.delete",
+                trimmed,
+                "success",
+                json!({ "deleted": deleted }),
+            );
+            ok(json!({
+                "deleted": deleted,
+                "id": trimmed,
+            }))
+        }
+    };
+    agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
+}
+
+/// What somebody who approves a change to a connector sees. It works with the rights of whoever set it up.
+fn connector_shown(conn: &TransferConnector, set_up_by: &str) -> Value {
+    let mut shown = json!(conn);
+    shown["works_with_the_rights_of"] = json!(set_up_by);
+    shown
+}
+
+fn connector_now(db: &Datastore, id: &str) -> ApiResult<Value> {
+    let conn = db.get_transfer_connector(id)?;
+    let by = conn.as_ref().and_then(|conn| conn.configured_by.clone());
+    Ok(conn.map_or(Value::Null, |conn| {
+        connector_shown(&conn, by.as_deref().unwrap_or_default())
     }))
 }
 
@@ -5284,30 +5394,41 @@ pub async fn put_sso_provider(
     }
 
     p.updated_at = Utc::now();
-    let before = state.db().get_sso_provider(&p.id)?;
-    state.db().put_sso_provider(&p)?;
-    let _ = state.db().append_audit_log(
-        &admin.username,
-        "sso.save",
-        &p.id,
-        "success",
-        with_changes(
-            json!({
-                "name": p.name,
-                "kind": p.kind,
-                "enabled": p.enabled,
-                "issuer_url": p.issuer_url,
-                "role_mappings": p.role_mappings,
-                "clearance_mappings": p.clearance_mappings,
-                "allow_jit_provisioning": p.allow_jit_provisioning,
-                "enforces_mfa": p.enforces_mfa,
-            }),
-            before.as_ref(),
-            &p,
-        ),
-    );
+    let change = Change::new("sso.save", &p.id, json!(p));
+    let now = {
+        let (db, name) = (state.db().clone(), p.id.clone());
+        move || Ok(json!(db.get_sso_provider(&name)?))
+    };
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            let before = state.db().get_sso_provider(&p.id)?;
+            state.db().put_sso_provider(&p)?;
+            let _ = state.db().append_audit_log(
+                &admin.username,
+                "sso.save",
+                &p.id,
+                "success",
+                with_changes(
+                    json!({
+                        "name": p.name,
+                        "kind": p.kind,
+                        "enabled": p.enabled,
+                        "issuer_url": p.issuer_url,
+                        "role_mappings": p.role_mappings,
+                        "clearance_mappings": p.clearance_mappings,
+                        "allow_jit_provisioning": p.allow_jit_provisioning,
+                        "enforces_mfa": p.enforces_mfa,
+                    }),
+                    before.as_ref(),
+                    &p,
+                ),
+            );
 
-    ok(p)
+            ok(p)
+        }
+    };
+    agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
 }
 
 /// `DELETE /api/v4/auth/sso/providers/{id}` — Delete an OIDC/SSO provider (Admin only).
@@ -5317,18 +5438,30 @@ pub async fn delete_sso_provider(
     Path(id): Path<String>,
 ) -> ApiResult<ApiJson<Value>> {
     let trimmed = id.trim();
-    let deleted = state.db().delete_sso_provider(trimmed)?;
-    let _ = state.db().append_audit_log(
-        &admin.username,
-        "sso.delete",
-        trimmed,
-        "success",
-        json!({ "deleted": deleted }),
-    );
-    ok(json!({
-        "deleted": deleted,
-        "id": trimmed,
-    }))
+    let change = Change::new("sso.delete", trimmed, Value::Null);
+    let now = {
+        let (db, id) = (state.db().clone(), trimmed.to_string());
+        move || Ok(json!(db.get_sso_provider(&id)?))
+    };
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            let trimmed = id.trim();
+            let deleted = state.db().delete_sso_provider(trimmed)?;
+            let _ = state.db().append_audit_log(
+                &admin.username,
+                "sso.delete",
+                trimmed,
+                "success",
+                json!({ "deleted": deleted }),
+            );
+            ok(json!({
+                "deleted": deleted,
+                "id": trimmed,
+            }))
+        }
+    };
+    agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
 }
 
 /// `GET /api/v4/auth/sso/{id}/authorize` — Initiate an OIDC Authorization Code + PKCE (`S256`) flow.

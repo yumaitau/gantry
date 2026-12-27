@@ -31,6 +31,7 @@ use crate::request::{Json, Query};
 use crate::response::{ok, ApiJson};
 use crate::state::AppState;
 use crate::tip_sync;
+use crate::two_administrators::{agreed, Change};
 
 const DEFAULT_TIP_SYNC_MAX: usize = 10_000;
 const HARD_TIP_SYNC_MAX: usize = 50_000;
@@ -203,11 +204,6 @@ pub async fn upsert_tip_connector(
         .filter(|t| !t.is_empty())
         .collect();
     let collection_id = req.collection_id.filter(|s| !s.trim().is_empty());
-    // Another collection has to be fetched from its start.
-    let same_place = existing_cfg.as_ref().filter(|e| {
-        let is_same = e.kind == kind && e.url == url && e.collection_id == collection_id;
-        is_same && e.filter_tags == filter_tags
-    });
     let mut cfg = TipConnectorConfig {
         id: id.clone(),
         name: if req.name.trim().is_empty() {
@@ -236,13 +232,13 @@ pub async fn upsert_tip_connector(
         default_classification: default_cls,
         enable_live_lookup: req.enable_live_lookup,
         enable_outbound_push: req.enable_outbound_push,
-        last_sync_at: same_place.and_then(|e| e.last_sync_at),
+        last_sync_at: None,
         sync_interval_minutes: req
             .sync_interval_minutes
             .or_else(|| existing_cfg.as_ref().map(|e| e.sync_interval_minutes))
             .unwrap_or(0)
             .min(MAX_SYNC_INTERVAL_MINUTES),
-        resume: same_place.and_then(|e| e.resume.clone()),
+        resume: None,
         last_sync_error: None,
     };
 
@@ -254,41 +250,86 @@ pub async fn upsert_tip_connector(
         cfg.password = None;
     }
 
-    let now = Utc::now();
-    let row = TipConnectorRow {
-        id: cfg.id.clone(),
-        name: cfg.name.clone(),
-        kind: cfg.kind.as_str().to_string(),
-        enabled: cfg.enabled,
-        config_json: serde_json::to_string(&cfg)
-            .map_err(|e| ApiError::Internal(format!("Failed serializing TIP config: {e}")))?,
-        updated_at: now,
+    let change =
+        Change::new("intel.tip.upsert", &cfg.id, tip_shown(json!(cfg))).with_secrets(is_secret);
+    let read = {
+        let (db, id) = (state.db().clone(), cfg.id.clone());
+        move || tip_now(&db, &id)
     };
-    state.db().put_tip_connector(&row)?;
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            // A sync goes on where the last one stopped, but another collection has to be fetched from its
+            // start.
+            let row = state.db().get_tip_connector(&cfg.id)?;
+            let stored = row.and_then(|r| serde_json::from_str(&r.config_json).ok());
+            let is_same_place = |old: &TipConnectorConfig| {
+                (&old.kind, &old.url, &old.collection_id, &old.filter_tags)
+                    == (&cfg.kind, &cfg.url, &cfg.collection_id, &cfg.filter_tags)
+            };
+            if let Some(old) = stored.filter(is_same_place) {
+                (cfg.last_sync_at, cfg.resume) = (old.last_sync_at, old.resume);
+            }
+            let now = Utc::now();
+            let row = TipConnectorRow {
+                id: cfg.id.clone(),
+                name: cfg.name.clone(),
+                kind: cfg.kind.as_str().to_string(),
+                enabled: cfg.enabled,
+                config_json: serde_json::to_string(&cfg).map_err(|e| {
+                    ApiError::Internal(format!("Failed serializing TIP config: {e}"))
+                })?,
+                updated_at: now,
+            };
+            state.db().put_tip_connector(&row)?;
 
-    let detail = json!({
-        "kind": cfg.kind.as_str(),
-        "url": cfg.url,
-        "enabled": cfg.enabled,
-        "encrypted_at_rest": state.db().is_encrypted(),
-    });
-    let _ = state.db().append_audit_log(
-        &admin.username,
-        "intel.tip.upsert",
-        &cfg.id,
-        "success",
-        detail.clone(),
-    );
-    let ev = SinkEvent::from_audit(
-        &admin.username,
-        "intel.tip.upsert",
-        &cfg.id,
-        "success",
-        &detail,
-    );
-    state.engine.sinks().enqueue_event(&ev);
+            let detail = json!({
+                "kind": cfg.kind.as_str(),
+                "url": cfg.url,
+                "enabled": cfg.enabled,
+                "encrypted_at_rest": state.db().is_encrypted(),
+            });
+            let _ = state.db().append_audit_log(
+                &admin.username,
+                "intel.tip.upsert",
+                &cfg.id,
+                "success",
+                detail.clone(),
+            );
+            let ev = SinkEvent::from_audit(
+                &admin.username,
+                "intel.tip.upsert",
+                &cfg.id,
+                "success",
+                &detail,
+            );
+            state.engine.sinks().enqueue_event(&ev);
 
-    ok(cfg.to_public(now))
+            ok(cfg.to_public(now))
+        }
+    };
+    agreed(&state, &admin, read, |_| Ok(Some(change)), work).await
+}
+
+fn is_secret(field: &str) -> bool {
+    matches!(field, "api_token" | "password")
+}
+
+/// A platform for threat intelligence, for whoever approves a change to it. How far a sync got is not a
+/// setting.
+fn tip_shown(mut config: Value) -> Value {
+    if let Some(config) = config.as_object_mut() {
+        for name in ["last_sync_at", "last_sync_error", "resume"] {
+            config.remove(name);
+        }
+    }
+    config
+}
+
+fn tip_now(db: &gantry_store::Datastore, id: &str) -> ApiResult<Value> {
+    let row = db.get_tip_connector(id)?;
+    let config = row.map(|row| serde_json::from_str(&row.config_json));
+    Ok(tip_shown(config.transpose()?.unwrap_or_default()))
 }
 
 /// `DELETE /api/v4/intel/tip/{id}` — Remove a TIP connector (Admin).
@@ -297,29 +338,40 @@ pub async fn delete_tip_connector(
     AdminUser(admin): AdminUser,
     Path(id): Path<String>,
 ) -> ApiResult<ApiJson<Value>> {
-    let deleted = state.db().delete_tip_connector(id.trim())?;
-    if !deleted {
-        return Err(ApiError::NotFound(format!(
-            "TIP connector '{id}' not found"
-        )));
-    }
-    let detail = json!({ "deleted": true });
-    let _ = state.db().append_audit_log(
-        &admin.username,
-        "intel.tip.delete",
-        id.trim(),
-        "success",
-        detail.clone(),
-    );
-    let ev = SinkEvent::from_audit(
-        &admin.username,
-        "intel.tip.delete",
-        id.trim(),
-        "success",
-        &detail,
-    );
-    state.engine.sinks().enqueue_event(&ev);
-    ok(json!({ "deleted": true, "id": id.trim() }))
+    let change = Change::new("intel.tip.delete", id.trim(), Value::Null).with_secrets(is_secret);
+    let now = {
+        let (db, id) = (state.db().clone(), id.trim().to_string());
+        move || tip_now(&db, &id)
+    };
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            let deleted = state.db().delete_tip_connector(id.trim())?;
+            if !deleted {
+                return Err(ApiError::NotFound(format!(
+                    "TIP connector '{id}' not found"
+                )));
+            }
+            let detail = json!({ "deleted": true });
+            let _ = state.db().append_audit_log(
+                &admin.username,
+                "intel.tip.delete",
+                id.trim(),
+                "success",
+                detail.clone(),
+            );
+            let ev = SinkEvent::from_audit(
+                &admin.username,
+                "intel.tip.delete",
+                id.trim(),
+                "success",
+                &detail,
+            );
+            state.engine.sinks().enqueue_event(&ev);
+            ok(json!({ "deleted": true, "id": id.trim() }))
+        }
+    };
+    agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
 }
 
 /// `POST /api/v4/intel/tip/{id}/test` — Test connectivity against a TIP connector (Admin).

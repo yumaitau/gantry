@@ -281,6 +281,7 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 | `--ism-password-policy` | `GANTRY_ISM_PASSWORD_POLICY` | Flag / `true`, `false` | `false` | Ask for at least 15 characters, as ISM-0421 does up to PROTECTED. |
 | `--disable-unused-days` | `GANTRY_DISABLE_UNUSED_DAYS` | Days | `0` (never) | Turn off accounts that nobody used for this long. The ISM asks for `45`. |
 | `--confirm-roles-days` | `GANTRY_CONFIRM_ROLES_DAYS` | Days | `0` (never) | Take the roles of administrators, approvers, and auditors after this long, unless another administrator confirms them. The ISM asks for `365`. |
+| `--two-administrators` | `GANTRY_TWO_ADMINISTRATORS` | Flag / `true`, `false` | `false` | A second administrator has to approve each change to policies, accounts, single sign-on, and other rules. |
 | `--sign-in-notice` | `GANTRY_SIGN_IN_NOTICE` | Text, up to 2,000 characters | Unset | What people read before they sign in. |
 | `--tls-min-version` | `GANTRY_TLS_MIN_VERSION` | `1.2`, `1.3` | `1.2` | Oldest version of TLS that clients may use. ISM-1139 asks for `1.3`. |
 
@@ -418,6 +419,35 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 - People whose roles come from single sign-on have no date, because their identity provider sets the roles at each sign-in. That is so if the provider has group mappings. Confirm them there.
 - Gantry mails the administrators 30 and 7 days before somebody loses their roles, if it [can send mail](#gantry_notify_smtp_addr-and-gantry_notify_smtp_from). The page names those who lose them within 30 days.
 - Example: `GANTRY_CONFIRM_ROLES_DAYS=365`
+
+### `--two-administrators` / `GANTRY_TWO_ADMINISTRATORS`
+
+Nobody changes the rules alone, and somebody who gets into the account of one administrator cannot either. A change is checked as always, and then waits under [Changes](console/changes.md) until another administrator approves it.
+
+| Needs two | One is enough |
+| :--- | :--- |
+| Cleaning policies, Gatekeeper profiles, DLP policies, transfer policies | Signatures, workflows, the badlist, and stations |
+| Watched folders and other connectors | Starting a run of one, and scans of storage |
+| Accounts: new ones, roles, clearance, groups, passwords, resetting two-factor authentication, deleting | Names and email addresses, and **turning off an account** that is not an administrator's |
+| Single sign-on | |
+| Services, such as turning off an antivirus engine | |
+| Adding to the safelist, also with the MCP tool, and turning on an entry | Turning off or deleting an entry of the safelist |
+| Destinations for results and the audit log, and threat platforms | Testing them |
+
+- **Have three administrators.** With two, nobody can approve what one of them asks for while the other is away, and an administrator whose account somebody has got into cannot be turned off without that account. With three, that person can neither refuse it nor stop it.
+- **Whoever sets the first password of an administrator can sign in as that person** until they change it, and then approve their own changes. The page says so. Approve such an account only if you know that the person is there to sign in, or use single sign-on for administrators.
+- With only one active administrator, changes are made at once, or there could never be a second one. The audit log then has `change.alone`.
+- Changes wait in memory and not on the disk, because they can have secrets in them. They are lost if Gantry restarts, and dropped after 7 days. Up to 20 of each administrator can wait.
+- Changes are made one at a time. Each is checked again first.
+- What somebody asked for is dropped when they get a new password or lose access, because it can have been somebody else in their account. The audit log has `change.drop`.
+- External services need `GANTRY_SERVICE_API_KEY`. The key of an administrator is not enough for them, because an engine can clear every file.
+- A person has to approve. API keys can ask for changes, and get `202` with the identifier in `waits_for_approval`. They cannot approve any.
+- If something was changed in the meantime, a change that waits is not made, because it would undo that. The same goes if whoever asked for it is no administrator any more.
+- The audit log has `change.ask`, `change.approve`, `change.refuse`, `change.withdraw`, `change.drop`, and `change.expire`. Entries about a change that somebody approved have `approved_by`.
+- Settings of the server, such as this one, are not covered. Whoever can change them, or the files of Gantry, needs nobody else. Keep that away from the people who administer Gantry in the console.
+- Together with `GANTRY_REQUIRE_MFA`, both need a second factor.
+- It does not work with `--no-auth`, and Gantry does not start then.
+- Example: `GANTRY_TWO_ADMINISTRATORS=true`
 
 ### `--sign-in-notice` / `GANTRY_SIGN_IN_NOTICE`
 
@@ -717,7 +747,7 @@ Source: `crates/gantry-core/src/directional.rs` (`validate_callback_url`, `deliv
 ### `GANTRY_NOTIFY_SMTP_ADDR` and `GANTRY_NOTIFY_SMTP_FROM`
 
 - Email is sent only if `GANTRY_NOTIFY_SMTP_ADDR` is set and the recipient has an email address. On submission the recipient is the submitting user; on review it is the original submitter.
-- Administrators with an email address are told if a [backup](../BACKUP_AND_DR.md#let-gantry-make-them) failed, and when they work again, and whose [roles](#--confirm-roles-days--gantry_confirm_roles_days) end within 30 and within 7 days. `GANTRY_NOTIFY_WEBHOOK_URL` gets these as `backup.failed`, `backup.works`, and `roles.end_soon`.
+- Administrators with an email address are told if a [backup](../BACKUP_AND_DR.md#let-gantry-make-them) failed, and when they work again, and whose [roles](#--confirm-roles-days--gantry_confirm_roles_days) end within 30 and within 7 days. With [`GANTRY_TWO_ADMINISTRATORS`](#--two-administrators--gantry_two_administrators), they are also told that a change waits for them, at most every ten minutes for each person who asks. `GANTRY_NOTIFY_WEBHOOK_URL` gets these as `backup.failed`, `backup.works`, `roles.end_soon`, and `change.waits`.
 - The email names the file and its marking. Set `GANTRY_NOTIFY_SMTP_TLS=true` unless the network to the mail server is protected; then nothing is sent if encryption with a trusted certificate is not possible. There is no SMTP AUTH.
 - With the Australian markings, each message has an `X-Protective-Marking` header and a subject marking, written as the Email Protective Marking Standard has them (for example `SEC=OFFICIAL:Sensitive`). `ORIGIN` is the address in `GANTRY_NOTIFY_SMTP_FROM`, so use one that belongs to your agency. With TLP markings, the subject has the marking and there is no header.
 - Example: `GANTRY_NOTIFY_SMTP_ADDR=mailrelay.corp.internal:25`, `GANTRY_NOTIFY_SMTP_FROM=gantry@agency.gov.au`
@@ -1310,6 +1340,7 @@ Counts: 35 server flags (30 with environment variables; 4 hidden internal flags)
 | `--backup-every-hours` / `GANTRY_BACKUP_EVERY_HOURS` | 5 |
 | `--backup-keep` / `GANTRY_BACKUP_KEEP` | 5 |
 | `--confirm-roles-days` / `GANTRY_CONFIRM_ROLES_DAYS` | 5 |
+| `--two-administrators` / `GANTRY_TWO_ADMINISTRATORS` | 5 |
 | `--session-hours` / `GANTRY_SESSION_HOURS` | 5 |
 | `--sign-in-notice` / `GANTRY_SIGN_IN_NOTICE` | 5 |
 | `--tls-min-version` / `GANTRY_TLS_MIN_VERSION` | 5 |

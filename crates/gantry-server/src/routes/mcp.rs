@@ -14,7 +14,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::auth::CallerAuth;
+use crate::error::ApiError;
 use crate::request::RawBody;
+use crate::routes::lists::safelist_agreed;
 use crate::safe_text::{note_reading, stored_file, text_of, Wanted};
 use crate::state::{AppState, SecondFactorFor};
 
@@ -922,8 +924,8 @@ async fn dispatch_tool(
                 .map_err(|e| e.to_string())?;
             serde_json::to_value(res).map_err(|e| e.to_string())
         }
-        "add_badlist" => add_list_entry_mcp(state, caller, args, true),
-        "add_safelist" => add_list_entry_mcp(state, caller, args, false),
+        "add_badlist" => add_list_entry_mcp(state, caller, args, true).await,
+        "add_safelist" => add_list_entry_mcp(state, caller, args, false).await,
         "disarm_file" => {
             let sha = args
                 .get("sha256")
@@ -1240,7 +1242,7 @@ async fn dispatch_tool(
     }
 }
 
-fn add_list_entry_mcp(
+async fn add_list_entry_mcp(
     state: &AppState,
     caller: &CallerAuth,
     args: Value,
@@ -1425,46 +1427,13 @@ fn add_list_entry_mcp(
             json!({ "classification": saved.classification }),
         );
     } else {
-        let saved = state
-            .db()
-            .upsert_safelist_atomic(&id, |existing_opt| {
-                if let Some(mut existing) = existing_opt {
-                    if state
-                        .ensure_accessible(user, &existing.classification)
-                        .is_err()
-                    {
-                        return Err(StoreError::NotFound(format!(
-                            "Safelist entry '{id}' not found"
-                        )));
-                    }
-                    if existing.entry_type != entry_type {
-                        return Err(StoreError::InvalidQuery(
-                            "Cannot merge safelist entry with mismatched entry_type".to_string(),
-                        ));
-                    }
-                    if !existing.sources.contains(&new_source)
-                        && existing.sources.len() < MAX_MCP_LIST_SOURCES
-                    {
-                        existing.sources.push(new_source);
-                    }
-                    let combined = state
-                        .markings()
-                        .max_classification(&existing.classification, &incoming_c12n)
-                        .map_err(|e| {
-                            StoreError::InvalidQuery(format!("Incompatible classification: {e}"))
-                        })?;
-                    if state.ensure_accessible(user, &combined).is_err() {
-                        return Err(StoreError::NotFound(format!(
-                            "Safelist entry '{id}' not found"
-                        )));
-                    }
-                    existing.classification = combined;
-                    existing.enabled = true;
-                    existing.updated = now;
-                    Ok(existing)
-                } else {
-                    Ok(SafelistEntry {
-                        id: id.clone(),
+        let merge = {
+            let (state, user, id) = (state.clone(), user.clone(), id.clone());
+            move |existing: Option<SafelistEntry>| {
+                let missing = || StoreError::NotFound(format!("Safelist entry '{id}' not found"));
+                let Some(mut existing) = existing else {
+                    return Ok(SafelistEntry {
+                        id,
                         entry_type,
                         hashes,
                         tag,
@@ -1476,17 +1445,57 @@ fn add_list_entry_mcp(
                         updated: now,
                         expiry_ts: None,
                         sources: vec![new_source],
-                    })
+                    });
+                };
+                state
+                    .ensure_accessible(&user, &existing.classification)
+                    .map_err(|_| missing())?;
+                if existing.entry_type != entry_type {
+                    return Err(StoreError::InvalidQuery(
+                        "Cannot merge safelist entry with mismatched entry_type".to_string(),
+                    ));
                 }
-            })
-            .map_err(|e| e.to_string())?;
-        let _ = state.db().append_audit_log(
-            &user.username,
-            "mcp.safelist.upsert",
-            &id,
-            "success",
-            json!({ "classification": saved.classification }),
-        );
+                if !existing.sources.contains(&new_source)
+                    && existing.sources.len() < MAX_MCP_LIST_SOURCES
+                {
+                    existing.sources.push(new_source);
+                }
+                let combined = state
+                    .markings()
+                    .max_classification(&existing.classification, &incoming_c12n)
+                    .map_err(|e| {
+                        StoreError::InvalidQuery(format!("Incompatible classification: {e}"))
+                    })?;
+                state
+                    .ensure_accessible(&user, &combined)
+                    .map_err(|_| missing())?;
+                existing.classification = combined;
+                existing.enabled = true;
+                existing.updated = now;
+                Ok(existing)
+            }
+        };
+        let work = {
+            let (state, user) = (state.clone(), user.clone());
+            let (merge, id) = (merge.clone(), id.clone());
+            async move {
+                let saved = state.db().upsert_safelist_atomic(&id, merge);
+                let saved = saved.map_err(|e| ApiError::BadRequest(e.to_string()))?;
+                let _ = state.db().append_audit_log(
+                    &user.username,
+                    "mcp.safelist.upsert",
+                    &id,
+                    "success",
+                    json!({ "classification": saved.classification }),
+                );
+                Ok(())
+            }
+        };
+        let done = safelist_agreed(state, user, "mcp.safelist.upsert", &id, merge, work).await;
+        if let Err(err @ ApiError::Waits(_)) = &done {
+            return Ok(json!({ "id": id, "success": false, "message": err.to_string() }));
+        }
+        done.map_err(|e| e.to_string())?;
     }
 
     Ok(json!({

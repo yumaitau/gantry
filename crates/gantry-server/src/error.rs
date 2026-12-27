@@ -5,6 +5,7 @@ use gantry_core::CoreError;
 use gantry_markings::MarkingsError;
 use gantry_models::ApiEnvelope;
 use gantry_store::StoreError;
+use serde_json::json;
 use thiserror::Error;
 
 /// Unified HTTP/API error type rendered inside the standard Assemblyline v4 `ApiEnvelope`.
@@ -43,6 +44,11 @@ pub enum ApiError {
     #[error("{0}")]
     Timeout(String),
 
+    /// Nothing was changed yet, because a second administrator has to approve it. This has the identifier
+    /// of the change.
+    #[error("Another administrator has to approve this change")]
+    Waits(String),
+
     #[error("{0}")]
     Internal(String),
 }
@@ -60,6 +66,7 @@ impl ApiError {
             ApiError::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
             ApiError::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             ApiError::Timeout(_) => StatusCode::GATEWAY_TIMEOUT,
+            ApiError::Waits(_) => StatusCode::ACCEPTED,
             ApiError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -102,6 +109,14 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let status = self.status_code();
         let message = self.to_string();
+        if let ApiError::Waits(id) = &self {
+            let waits = json!({ "waits_for_approval": id, "message": message });
+            return (
+                status,
+                Json(ApiEnvelope::with_status(status.as_u16(), waits, "")),
+            )
+                .into_response();
+        }
         let client_message = if status == StatusCode::INTERNAL_SERVER_ERROR {
             tracing::error!(status = status.as_u16(), error = %message, "API internal error");
             "Internal server error".to_string()

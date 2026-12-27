@@ -29,6 +29,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   const push = useCallback(
     (kind: ToastKind, message: string) => {
+      if (!message) return;
       const id = nextId++;
       setToasts((prev) => [...prev.slice(-4), { id, kind, message }]);
       window.setTimeout(() => dismiss(id), 4500);

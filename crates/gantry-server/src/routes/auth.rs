@@ -68,6 +68,7 @@ pub async fn whoami(
         "second_factor_missing": second_factor_missing,
         "single_sign_on": single_sign_on,
         "password_min_chars": state.password_rules.least_chars,
+        "two_administrators": state.two_administrators,
     }))
 }
 

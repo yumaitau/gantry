@@ -33,6 +33,7 @@ import { SubmissionDetailPage } from './pages/SubmissionDetailPage';
 import { SubmissionsPage } from './pages/SubmissionsPage';
 import { SubmitPage } from './pages/SubmitPage';
 import { TransfersPage } from './pages/TransfersPage';
+import { ChangesPage } from './pages/ChangesPage';
 import { UsersPage } from './pages/UsersPage';
 import { WorkflowsPage } from './pages/WorkflowsPage';
 
@@ -173,6 +174,14 @@ function AuthGate() {
             element={
               <AdminRoute>
                 <UsersPage />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="changes"
+            element={
+              <AdminRoute>
+                <ChangesPage />
               </AdminRoute>
             }
           />

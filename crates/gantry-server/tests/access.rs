@@ -1,33 +1,17 @@
 //! Who can reach what. Every route in the router is tried, so a new one that does not check who is
 //! asking is found here.
 
+#[path = "support/routes.rs"]
+mod routes;
 #[path = "support/server.rs"]
 mod server;
 
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request};
+use routes::routes;
 use serde_json::{json, Value};
 use server::Server;
 use tower::ServiceExt;
-
-/// The path and method of every route.
-fn routes() -> Vec<(String, &'static str)> {
-    let source = include_str!("../src/routes/mod.rs");
-    let mut found = Vec::new();
-    for route in source.split(".route(").skip(1) {
-        let mut quoted = route.splitn(3, '"');
-        let path = quoted.nth(1).unwrap();
-        let handlers = quoted.next().unwrap();
-        let handlers = handlers.split("\n        .").next().unwrap();
-        for method in ["get", "post", "put", "delete", "patch"] {
-            if handlers.contains(&format!("{method}(")) {
-                found.push((path.to_string(), method));
-            }
-        }
-    }
-    assert!(found.len() > 130, "the router could not be read");
-    found
-}
 
 #[tokio::test]
 async fn only_public_routes_answer_without_signing_in() {

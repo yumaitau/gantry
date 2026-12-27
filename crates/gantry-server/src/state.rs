@@ -21,6 +21,7 @@ use crate::passwords::{PasswordRules, ISM_LEAST_CHARS};
 use crate::routes::transfer_checks::TransferChecks;
 use crate::smtp_gateway::{SmtpGatewayConfig, SmtpGatewayMetrics, SmtpGatewayStatus};
 use crate::turns::Turns;
+use crate::two_administrators::Changes;
 
 /// Default session cookie duration in seconds (24 hours).
 /// At most, people work for this long with one sign-in (ISM-0428).
@@ -124,6 +125,10 @@ pub struct AppState {
     pub transfer_checks: TransferChecks,
     /// How long to remember which files went out.
     pub look_back_days: u32,
+    /// Whether a second administrator has to approve changes to the rules.
+    pub two_administrators: bool,
+    /// The changes that wait for that.
+    pub changes: Arc<Changes>,
     /// Backups that Gantry makes by itself.
     pub backups: Option<Arc<Backups>>,
 }
@@ -191,6 +196,8 @@ impl AppState {
             hunts: Turns::default(),
             transfer_checks: TransferChecks::default(),
             look_back_days: DEFAULT_LOOK_BACK_DAYS,
+            two_administrators: false,
+            changes: Arc::default(),
             backups: None,
         }
     }
@@ -243,6 +250,11 @@ impl AppState {
 
     pub fn with_session_hours(mut self, hours: u32) -> Self {
         self.session_duration_secs = i64::from(hours) * 3_600;
+        self
+    }
+
+    pub fn with_two_administrators(mut self, is_on: bool) -> Self {
+        self.two_administrators = is_on;
         self
     }
 

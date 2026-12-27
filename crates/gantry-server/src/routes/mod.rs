@@ -1,6 +1,7 @@
 pub mod alert;
 pub mod auth;
 pub mod cdr;
+pub mod changes;
 pub mod drives;
 pub mod file;
 pub mod gatekeeper;
@@ -57,6 +58,8 @@ pub fn api_router() -> Router<AppState> {
                 .delete(cdr::delete_policy),
         )
         .route("/api/v4/cdr/policy/{name}/reset", post(cdr::reset_policy))
+        .route("/api/v4/change", get(changes::list))
+        .route("/api/v4/change/{id}", post(changes::decide))
         .route(
             "/api/v4/cdr/protect",
             post(cdr::protect).layer(DefaultBodyLimit::max(crate::upload_limit())),

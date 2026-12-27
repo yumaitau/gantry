@@ -68,6 +68,7 @@ const CONSOLE_ORDER = [
   'console-lists',
   'console-status',
   'console-users',
+  'console-changes',
   'console-account',
   'console-knowledge-centre',
 ];

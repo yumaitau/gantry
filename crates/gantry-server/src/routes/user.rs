@@ -15,6 +15,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::request::Json;
 use crate::response::{ok, ApiJson};
 use crate::state::{AppState, SecondFactorFor};
+use crate::two_administrators::{agreed, forget_those_of, Change};
 use crate::unused_accounts::{has_roles, roles_end_at};
 
 const MAX_USERNAME_BYTES: usize = 256;
@@ -56,6 +57,7 @@ pub(crate) fn revoke_what_they_set_up(
         .delete_user_sessions_except(username, keep_session);
     let _ = state.db().revoke_shares_for_creator(username);
     disable_workflows_for_user(state, username);
+    forget_those_of(state, username);
 }
 
 fn disable_workflows_for_user(state: &AppState, username: &str) {
@@ -316,172 +318,171 @@ pub async fn save_user(
             None
         };
 
-        let clamped_settings = req.settings.map(clamp_user_settings);
-        let req_name = req.name;
-        let req_email = req.email;
-        let req_roles = if is_admin { req.roles } else { None };
-        let req_is_admin = if is_admin { req.is_admin } else { None };
-        let req_is_active = if is_admin { req.is_active } else { None };
-        let req_groups = if is_admin { req.groups } else { None };
+        let change = AccountChange {
+            name: req.name,
+            email: req.email,
+            password_hash: new_password_hash,
+            classification: normalized_classification,
+            roles: req.roles.filter(|_| is_admin),
+            is_admin: req.is_admin.filter(|_| is_admin),
+            is_active: req.is_active.filter(|_| is_admin),
+            groups: req.groups.filter(|_| is_admin),
+            settings: req.settings.map(clamp_user_settings),
+        };
+        let password_changed = change.password_hash.is_some();
         let req_must_change = req.must_change_password;
         let markings = state.markings().clone();
 
-        let mut password_changed = false;
-        let mut revoked_credentials = false;
-        let mut revoked_shares_and_workflows = false;
-        let mut race_abort_reason: Option<&'static str> = None;
+        let mut proposed = existing_snapshot.clone();
+        change.clone().apply(&mut proposed);
+        let now = {
+            let (db, name) = (state.db().clone(), uname.to_string());
+            move || access_now(&db, &name)
+        };
+        let work = {
+            let (state, uname) = (state.clone(), uname.to_string());
+            let caller = caller.clone();
+            async move {
+                let uname = uname.as_str();
+                let mut revoked_credentials = false;
+                let mut revoked_shares_and_workflows = false;
+                let mut race_abort_reason: Option<&'static str> = None;
 
-        // Serialise changes that can remove an administrator, so two of them cannot each see the
-        // other as the one that remains.
-        let _admin_guard = ADMIN_CHANGE_LOCK.lock().await;
-        if req_is_admin == Some(false) || req_is_active == Some(false) {
-            let users = state.db().list_users()?;
-            let is_active_admin = |u: &User| u.is_admin && u.is_active;
-            let target_is_admin = users
-                .iter()
-                .any(|u| u.username == uname && is_active_admin(u));
-            let another_remains = users
-                .iter()
-                .any(|u| u.username != uname && is_active_admin(u));
-            if target_is_admin && !another_remains {
-                return Err(ApiError::Conflict(
-                    "This is the only active administrator; promote another user first".to_string(),
-                ));
-            }
-        }
-
-        let updated_opt = state
-            .db()
-            .update_existing_user_atomic(uname, |u| {
-                // Non-admin self-updates must never succeed if the account was concurrently
-                // deactivated or its password was concurrently reset by an admin.
-                if !is_admin {
-                    if !u.is_active {
-                        race_abort_reason = Some("inactive");
-                        return Err(StoreError::InvalidKey("account_inactive".to_string()));
+                // Serialise changes that can remove an administrator, so two of them cannot each see the
+                // other as the one that remains.
+                let _admin_guard = ADMIN_CHANGE_LOCK.lock().await;
+                if change.is_admin == Some(false) || change.is_active == Some(false) {
+                    let users = state.db().list_users()?;
+                    let is_active_admin = |u: &User| u.is_admin && u.is_active;
+                    let target_is_admin = users
+                        .iter()
+                        .any(|u| u.username == uname && is_active_admin(u));
+                    let another_remains = users
+                        .iter()
+                        .any(|u| u.username != uname && is_active_admin(u));
+                    if target_is_admin && !another_remains {
+                        return Err(ApiError::Conflict(
+                            "This is the only active administrator; promote another user first"
+                                .to_string(),
+                        ));
                     }
-                    if let Some(ref prev_hash) = expected_prev_password_hash {
-                        if u.password_hash != *prev_hash {
-                            race_abort_reason = Some("password_conflict");
-                            return Err(StoreError::InvalidKey(
-                                "concurrent_password_change".to_string(),
-                            ));
+                }
+
+                let updated_opt = state
+                    .db()
+                    .update_existing_user_atomic(uname, |u| {
+                        // Non-admin self-updates must never succeed if the account was concurrently
+                        // deactivated or its password was concurrently reset by an admin.
+                        if !is_admin {
+                            if !u.is_active {
+                                race_abort_reason = Some("inactive");
+                                return Err(StoreError::InvalidKey("account_inactive".to_string()));
+                            }
+                            if let Some(ref prev_hash) = expected_prev_password_hash {
+                                if u.password_hash != *prev_hash {
+                                    race_abort_reason = Some("password_conflict");
+                                    return Err(StoreError::InvalidKey(
+                                        "concurrent_password_change".to_string(),
+                                    ));
+                                }
+                            }
                         }
-                    }
-                }
 
-                let before = u.clone();
+                        let before = u.clone();
+                        // Roles can also end by themselves, at any moment.
+                        if state.two_administrators && rights(u) != rights(&existing_snapshot) {
+                            race_abort_reason = Some("rights");
+                            return Err(StoreError::InvalidKey("concurrent_change".to_string()));
+                        }
 
-                if let Some(name) = req_name {
-                    u.name = name;
-                }
-                if let Some(email) = req_email {
-                    u.email = if email.trim().is_empty() {
-                        None
-                    } else {
-                        Some(email)
-                    };
-                }
-                if let Some(hashed_pw) = new_password_hash {
-                    u.password_hash = hashed_pw;
-                    password_changed = true;
-                }
-                if let Some(c12n) = normalized_classification {
-                    u.classification = c12n;
-                }
-                if let Some(roles) = req_roles {
-                    u.roles = roles;
-                }
-                if let Some(admin_flag) = req_is_admin {
-                    u.is_admin = admin_flag;
-                }
-                if let Some(active_flag) = req_is_active {
-                    u.is_active = active_flag;
-                }
-                if let Some(groups) = req_groups {
-                    u.groups = groups;
-                }
-                if let Some(settings) = clamped_settings {
-                    u.settings = settings;
-                }
+                        change.apply(u);
 
-                if password_changed || access_was_reduced(&before, u, &markings) {
-                    // Clear API keys inside the same IMMEDIATE transaction so pre-existing keys
-                    // cannot survive deactivation, password reset, demotion, or clearance downgrade.
-                    u.api_keys.clear();
-                    revoked_credentials = true;
-                    revoked_shares_and_workflows = true;
-                }
+                        if password_changed || access_was_reduced(&before, u, &markings) {
+                            // Clear API keys inside the same IMMEDIATE transaction so pre-existing keys
+                            // cannot survive deactivation, password reset, demotion, or clearance downgrade.
+                            u.api_keys.clear();
+                            revoked_credentials = true;
+                            revoked_shares_and_workflows = true;
+                        }
 
-                Ok(())
-            })
-            .map_err(|err| match race_abort_reason {
+                        Ok(())
+                    })
+                    .map_err(|err| {
+                        match race_abort_reason {
                 Some("inactive") => ApiError::Unauthorized("User account is disabled".to_string()),
+                Some("rights") => ApiError::Conflict("The account was changed in the meantime. Look at it as it is now".to_string()),
                 Some("password_conflict") => ApiError::Conflict(
                     "Account credentials changed concurrently; please re-authenticate and retry"
                         .to_string(),
                 ),
                 _ => ApiError::from(err),
-            })?;
-
-        let Some(updated_user) = updated_opt else {
-            return Err(ApiError::NotFound(format!("User '{uname}' not found")));
-        };
-
-        if updated_user.is_active && !existing_snapshot.is_active {
-            state.db().note_account_enabled(&updated_user.username)?;
-        }
-        // Whoever gets a role now does not need somebody to confirm it soon. One that they had does not
-        // last longer for it.
-        let is_new = |has: fn(&User) -> bool| has(&updated_user) && !has(&existing_snapshot);
-        if is_new(has_roles) || is_new(|user| user.is_admin) {
-            state.db().confirm_roles(&updated_user.username)?;
-        }
-
-        let is_own = caller.user.username == updated_user.username;
-        if is_own && password_changed {
-            state
-                .db()
-                .set_password_change_due(&updated_user.username, false)?;
-        } else if let (true, false, Some(must_change)) = (is_admin, is_own, req_must_change) {
-            state
-                .db()
-                .set_password_change_due(&updated_user.username, must_change)?;
-        }
-
-        if password_changed && updated_user.username == "admin" {
-            let file = state.data_dir().join(crate::BOOTSTRAP_PASSWORD_FILE);
-            match std::fs::remove_file(&file) {
-                Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
-                    tracing::warn!("could not delete {}: {err}", file.display());
-                }
-                _ => {}
             }
-        }
+                    })?;
 
-        // A user changing their own password from the console keeps the browser session that
-        // made the change; every other session and all API keys are still revoked.
-        let keep_session = if caller.is_session_cookie
-            && caller.user.username == updated_user.username
-            && updated_user.is_active
-        {
-            headers
-                .get(COOKIE)
-                .and_then(|v| v.to_str().ok())
-                .and_then(extract_session_cookie)
-        } else {
-            None
-        };
-        if revoked_credentials {
-            revoke_what_they_set_up(&state, &updated_user.username, keep_session.as_deref());
-        }
+                let Some(updated_user) = updated_opt else {
+                    return Err(ApiError::NotFound(format!("User '{uname}' not found")));
+                };
 
-        let audit_action = if password_changed {
-            "user.password_change"
-        } else {
-            "user.update"
-        };
-        let _ = state.db().append_audit_log(
+                if updated_user.is_active && !existing_snapshot.is_active {
+                    state.db().note_account_enabled(&updated_user.username)?;
+                }
+                // Whoever gets a role now does not need somebody to confirm it soon. One that they had does not
+                // last longer for it.
+                let is_new =
+                    |has: fn(&User) -> bool| has(&updated_user) && !has(&existing_snapshot);
+                if is_new(has_roles) || is_new(|user| user.is_admin) {
+                    state.db().confirm_roles(&updated_user.username)?;
+                }
+
+                let is_own = caller.user.username == updated_user.username;
+                if is_own && password_changed {
+                    state
+                        .db()
+                        .set_password_change_due(&updated_user.username, false)?;
+                } else if let (true, false, Some(must_change)) = (is_admin, is_own, req_must_change)
+                {
+                    state
+                        .db()
+                        .set_password_change_due(&updated_user.username, must_change)?;
+                }
+
+                if password_changed && updated_user.username == "admin" {
+                    let file = state.data_dir().join(crate::BOOTSTRAP_PASSWORD_FILE);
+                    match std::fs::remove_file(&file) {
+                        Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                            tracing::warn!("could not delete {}: {err}", file.display());
+                        }
+                        _ => {}
+                    }
+                }
+
+                // A user changing their own password from the console keeps the browser session that
+                // made the change; every other session and all API keys are still revoked.
+                let keep_session = if caller.is_session_cookie
+                    && caller.user.username == updated_user.username
+                    && updated_user.is_active
+                {
+                    headers
+                        .get(COOKIE)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(extract_session_cookie)
+                } else {
+                    None
+                };
+                if revoked_credentials {
+                    revoke_what_they_set_up(
+                        &state,
+                        &updated_user.username,
+                        keep_session.as_deref(),
+                    );
+                }
+
+                let audit_action = if password_changed {
+                    "user.password_change"
+                } else {
+                    "user.update"
+                };
+                let _ = state.db().append_audit_log(
             &caller.user.username,
             audit_action,
             &updated_user.username,
@@ -497,7 +498,16 @@ pub async fn save_user(
                 "must_change_password": state.db().is_password_change_due(&updated_user.username)?,
             }), Some(&existing_snapshot), &updated_user),
         );
-        return ok(json!({ "success": true }));
+                ok(json!({ "success": true }))
+            }
+        };
+        let of_account = |before: &Value| {
+            let is_due = req_must_change.unwrap_or(before["must_change_password"] == true);
+            let after = access_of(&proposed, is_due);
+            let needs_another = is_admin && is_administration && !one_is_enough(before, &after);
+            Ok(needs_another.then(|| change_of_account("user.update", uname, after)))
+        };
+        return agreed(&state, &caller.user, now, of_account, work).await;
     }
 
     // --- New user creation (admin only) ---
@@ -565,29 +575,127 @@ pub async fn save_user(
         last_login: None,
     };
 
-    // Insert-only so a concurrent create of the same username cannot overwrite the account.
-    state.db().create_user(&user)?;
-    if has_roles(&user) {
-        state.db().confirm_roles(&user.username)?;
-    }
     let must_change = req.must_change_password.unwrap_or(false);
-    state
-        .db()
-        .set_password_change_due(&user.username, must_change)?;
-    let _ = state.db().append_audit_log(
-        &caller.user.username,
-        "user.create",
-        &user.username,
-        "success",
-        json!({
-            "is_admin": user.is_admin,
-            "is_active": user.is_active,
-            "classification": user.classification,
-            "sessions_revoked": false,
-            "must_change_password": must_change,
-        }),
-    );
-    ok(json!({ "success": true }))
+    let change = change_of_account("user.create", uname, access_of(&user, must_change));
+    let now = {
+        let (db, name) = (state.db().clone(), uname.to_string());
+        move || access_now(&db, &name)
+    };
+    let work = {
+        let (state, caller) = (state.clone(), caller.clone());
+        async move {
+            // Insert-only so a concurrent create of the same username cannot overwrite the account.
+            state.db().create_user(&user)?;
+            if has_roles(&user) {
+                state.db().confirm_roles(&user.username)?;
+            }
+            state
+                .db()
+                .set_password_change_due(&user.username, must_change)?;
+            let _ = state.db().append_audit_log(
+                &caller.user.username,
+                "user.create",
+                &user.username,
+                "success",
+                json!({
+                    "is_admin": user.is_admin,
+                    "is_active": user.is_active,
+                    "classification": user.classification,
+                    "sessions_revoked": false,
+                    "must_change_password": must_change,
+                }),
+            );
+            ok(json!({ "success": true }))
+        }
+    };
+    agreed(&state, &caller.user, now, |_| Ok(Some(change)), work).await
+}
+
+/// What a request changes in an account.
+#[derive(Clone)]
+struct AccountChange {
+    name: Option<String>,
+    email: Option<String>,
+    password_hash: Option<String>,
+    classification: Option<String>,
+    roles: Option<Vec<String>>,
+    is_admin: Option<bool>,
+    is_active: Option<bool>,
+    groups: Option<Vec<String>>,
+    settings: Option<UserSettings>,
+}
+
+impl AccountChange {
+    fn apply(self, user: &mut User) {
+        fn set<T>(field: &mut T, new: Option<T>) {
+            if let Some(new) = new {
+                *field = new;
+            }
+        }
+        set(&mut user.name, self.name);
+        let email = self
+            .email
+            .map(|it| Some(it).filter(|it| !it.trim().is_empty()));
+        set(&mut user.email, email);
+        set(&mut user.password_hash, self.password_hash);
+        set(&mut user.classification, self.classification);
+        set(&mut user.roles, self.roles);
+        set(&mut user.is_admin, self.is_admin);
+        set(&mut user.is_active, self.is_active);
+        set(&mut user.groups, self.groups);
+        set(&mut user.settings, self.settings);
+    }
+}
+
+fn rights(user: &User) -> (&str, &[String], &[String], bool, bool) {
+    let (roles, groups) = (&user.roles, &user.groups);
+    (
+        &user.classification,
+        roles,
+        groups,
+        user.is_admin,
+        user.is_active,
+    )
+}
+
+/// People can change their names and passwords alone, so these do not count for whether an account is still
+/// as it was when somebody asked for the change.
+fn change_of_account(action: &'static str, username: &str, after: Value) -> Change {
+    Change::new(action, username, after)
+        .about(username)
+        .with_secrets(|field| field == "password")
+        .compares_only(&["classification", "roles", "groups", "is_admin", "is_active"])
+}
+
+/// What an account may do, for whoever approves a change to it. The password is only in it so that a new
+/// one makes a difference.
+fn access_of(user: &User, must_change_password: bool) -> Value {
+    json!({
+        "name": user.name, "email": user.email, "classification": user.classification,
+        "roles": user.roles, "groups": user.groups, "is_admin": user.is_admin,
+        "is_active": user.is_active, "password": user.password_hash,
+        "must_change_password": must_change_password,
+    })
+}
+
+fn access_now(db: &gantry_store::Datastore, username: &str) -> ApiResult<Value> {
+    let must_change = db.is_password_change_due(username)?;
+    let user = db.get_user(username)?;
+    Ok(user.map_or(Value::Null, |user| access_of(&user, must_change)))
+}
+
+/// Whether one administrator may change an account like this. They can turn off one that is not an
+/// administrator's, in case somebody else has got into it.
+fn one_is_enough(before: &Value, after: &Value) -> bool {
+    let (mut before, mut after) = (before.clone(), after.clone());
+    for account in [&mut before, &mut after] {
+        account["name"] = Value::Null;
+        account["email"] = Value::Null;
+    }
+    if before["is_admin"] == false && after["is_active"] == false {
+        before["is_active"] = json!(false);
+    }
+    before == after
 }
 
 /// `DELETE /api/v4/user/{username}`
@@ -601,19 +709,30 @@ pub async fn delete_user(
             "You cannot delete your own account".to_string(),
         ));
     }
-    let _admin_guard = ADMIN_CHANGE_LOCK.lock().await;
-    let deleted = state.db().delete_user(&username)?;
-    if !deleted {
-        return Err(ApiError::NotFound(format!("User '{username}' not found")));
-    }
-    let _ = state.db().append_audit_log(
-        &admin.username,
-        "user.delete",
-        &username,
-        "success",
-        json!({}),
-    );
-    ok(json!({ "success": true }))
+    let change = change_of_account("user.delete", &username, Value::Null);
+    let now = {
+        let (db, name) = (state.db().clone(), username.clone());
+        move || access_now(&db, &name)
+    };
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            let _admin_guard = ADMIN_CHANGE_LOCK.lock().await;
+            let deleted = state.db().delete_user(&username)?;
+            if !deleted {
+                return Err(ApiError::NotFound(format!("User '{username}' not found")));
+            }
+            let _ = state.db().append_audit_log(
+                &admin.username,
+                "user.delete",
+                &username,
+                "success",
+                json!({}),
+            );
+            ok(json!({ "success": true }))
+        }
+    };
+    agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
 }
 
 /// `DELETE /api/v4/user/{username}/mfa` (AdminUser: recover a locked-out user's MFA enrollment)
@@ -632,17 +751,33 @@ pub async fn reset_user_mfa(
                 .to_string(),
         ));
     }
-    let removed = state.db().delete_user_mfa(&username)?;
-    let _ = state.db().delete_user_sessions(&username);
-    let _ = state.db().revoke_all_user_api_keys(&username);
-    let _ = state.db().append_audit_log(
-        &admin.username,
-        "user.mfa.reset",
-        &username,
-        "success",
-        json!({ "mfa_removed": removed }),
-    );
-    ok(json!({ "success": true, "mfa_removed": removed }))
+    // It also signs them out, so it is never without effect.
+    let shown = |is_on: bool, is_signed_out: bool| json!({ "two_factor_authentication": is_on, "is_signed_out": is_signed_out });
+    let change = change_of_account("user.mfa.reset", &username, shown(false, true))
+        .compares_only(&["two_factor_authentication"])
+        .with_everything();
+    let now = {
+        let (db, name) = (state.db().clone(), username.clone());
+        move || Ok(shown(db.get_user_mfa(&name)?.is_some(), false))
+    };
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            let removed = state.db().delete_user_mfa(&username)?;
+            let _ = state.db().delete_user_sessions(&username);
+            let _ = state.db().revoke_all_user_api_keys(&username);
+            forget_those_of(&state, &username);
+            let _ = state.db().append_audit_log(
+                &admin.username,
+                "user.mfa.reset",
+                &username,
+                "success",
+                json!({ "mfa_removed": removed }),
+            );
+            ok(json!({ "success": true, "mfa_removed": removed }))
+        }
+    };
+    agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
 }
 
 /// `POST /api/v4/user/{username}/confirm-roles`: say that somebody still needs their roles. Nobody can do that

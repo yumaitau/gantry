@@ -2564,6 +2564,13 @@ impl SinkManager {
         status
     }
 
+    /// The settings of a sink, with its secrets.
+    pub fn config(&self, id: &str) -> Option<SinkConfig> {
+        let sinks = self.sinks.read();
+        let sink = sinks.iter().find(|sink| sink.config.id == id);
+        sink.map(|sink| sink.config.clone())
+    }
+
     /// Return delivery metrics and status for a single sink by `id`.
     pub fn get_status(&self, id: &str) -> Option<SinkStatus> {
         let entry = self

@@ -721,6 +721,10 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
         info!(count, file = %file.display(), "read passwords that nobody may choose");
     }
 
+    anyhow::ensure!(
+        !(cfg.two_administrators && cfg.no_auth),
+        "--two-administrators needs people to sign in, so it does not work with --no-auth"
+    );
     let backups = cfg.backup_dir.clone().map(|folder| {
         let settings = BackupSettings {
             folder,
@@ -757,6 +761,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     .with_session_idle_minutes(cfg.session_idle_minutes)
     .with_look_back_days(cfg.look_back_days)
     .with_backups(backups)
+    .with_two_administrators(cfg.two_administrators)
     .with_trusted_proxies(trusted_proxies);
     if let Some((bind, config)) = smtp_running {
         state = state.with_smtp_gateway(bind, config, smtp_metrics);

@@ -1308,6 +1308,52 @@ export const PAGES: DocPage[] = [
   },
 
   // ---------------------------------------------------------------------------
+  // Changes
+  // ---------------------------------------------------------------------------
+  {
+    slug: 'console-changes',
+    group: 'Console reference',
+    title: 'Changes',
+    summary: 'Changes to the rules that a second administrator has to approve. For administrators.',
+    primaryAction: { label: 'Open Changes', to: '/changes' },
+    sections: [
+      {
+        id: 'purpose-and-access',
+        heading: 'Purpose and access',
+        paragraphs: [
+          'With `GANTRY_TWO_ADMINISTRATORS`, a second administrator approves each change to policies, accounts, single sign-on, and other rules before Gantry makes it. The changes that wait for that are on this page. The menu has it under **System**, with the number of changes that wait for you.',
+        ],
+      },
+      {
+        id: 'ask',
+        heading: 'Ask for a change',
+        paragraphs: [
+          'Make the change where you always make it, and save it. Gantry brings you to this page. Nothing has changed yet.',
+          'If Gantry can send mail (`GANTRY_NOTIFY_SMTP_ADDR`), the other administrators get one. Otherwise tell them yourself. **Take back** drops the change. If you save the same thing again, the newer change replaces the older one.',
+        ],
+      },
+      {
+        id: 'decide',
+        heading: 'Decide about a change',
+        paragraphs: [
+          'Under **For you to decide** is what others asked for, with every setting that would be different. Passwords and keys are not shown, only that there is a new one. **Approve** makes the change at once, and **Refuse** drops it. You cannot refuse what is about your own account.',
+          'If somebody gives an account a password, they can sign in with it until the person has changed it. Think of that before you approve a new administrator.',
+          'You cannot approve your own changes. If somebody changed the same thing in the meantime, a change that waits is not made: look at it as it is now, and ask again.',
+          'Changes wait for up to 7 days, and are lost if Gantry restarts.',
+        ],
+      },
+      {
+        id: 'api',
+        heading: 'API',
+        bullets: [
+          '`GET /api/v4/change`: the changes that wait',
+          '`POST /api/v4/change/{id}` with `{"approve": true}` or `{"approve": false}`, for a signed-in browser and not for API keys',
+        ],
+      },
+    ],
+  },
+
+  // ---------------------------------------------------------------------------
   // Account and API keys
   // ---------------------------------------------------------------------------
   {

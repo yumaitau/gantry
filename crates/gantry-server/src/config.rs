@@ -70,6 +70,11 @@ pub struct ServerConfig {
     #[arg(long, env = "GANTRY_REQUIRE_MFA", default_value_t = false)]
     pub require_mfa: bool,
 
+    /// Let a second administrator approve every change to policies, accounts, single sign-on, and other
+    /// rules before Gantry makes it (ISM-0616).
+    #[arg(long, env = "GANTRY_TWO_ADMINISTRATORS", default_value_t = false)]
+    pub two_administrators: bool,
+
     /// Ask for passwords of at least 15 characters, as ISM-0421 does up to PROTECTED.
     #[arg(long, env = "GANTRY_ISM_PASSWORD_POLICY", default_value_t = false)]
     pub ism_password_policy: bool,
