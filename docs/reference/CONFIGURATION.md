@@ -366,7 +366,7 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 
 ### `--require-mfa` / `GANTRY_REQUIRE_MFA`
 
-- Applies to reviewing transfers, every change that only administrators may make, and creating API keys for administrators and approvers. Without a second factor these give HTTP 403, and an audit event `transfer.mfa_required_blocked` or `auth.mfa_required_blocked` is written. For an API key, its owner must have TOTP enabled.
+- Applies to reviewing transfers, every change that only administrators may make, sharing files for download, and creating API keys for administrators and approvers. Without a second factor these give HTTP 403, and an audit event `transfer.mfa_required_blocked` or `auth.mfa_required_blocked` is written. For an API key, its owner must have TOTP enabled.
 - An administrator without a second factor can delete their own submissions only, and files that raised an alert stay.
 - Reading, setting up a second factor, and changing one's own password need none.
 - With single sign-on, the second factor counts if the provider's ID token has `mfa` in `amr`, or if the provider's `enforces_mfa` setting is on.

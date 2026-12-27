@@ -222,9 +222,10 @@ pub async fn save_user(
 
         if let Some(pw) = req.password.as_deref().filter(|p| !p.is_empty()) {
             ensure_password_is_acceptable(&state, uname, pw)?;
-            // Self-service password changes by non-admins (or whenever `current_password` is
-            // supplied) must prove knowledge of the existing password before rotation.
-            let require_current = !is_admin || req.current_password.is_some();
+            // Whoever changes their own password has to know the old one, also an administrator:
+            // somebody else could sit at their screen, or have their cookie.
+            let is_own = caller.user.username == uname;
+            let require_current = is_own || !is_admin || req.current_password.is_some();
             if require_current && !state.no_auth {
                 let supplied_current = req
                     .current_password
@@ -614,6 +615,12 @@ pub async fn reset_user_mfa(
     if !exists {
         return Err(ApiError::NotFound(format!("User '{username}' not found")));
     }
+    if admin.username == username && !state.no_auth {
+        return Err(ApiError::Conflict(
+            "Turn off your own two-factor authentication under Account. If you lost it, another administrator can reset it"
+                .to_string(),
+        ));
+    }
     let removed = state.db().delete_user_mfa(&username)?;
     let _ = state.db().delete_user_sessions(&username);
     let _ = state.db().revoke_all_user_api_keys(&username);
@@ -656,6 +663,9 @@ pub async fn save_user_settings(
         return Err(ApiError::Forbidden(
             "Cannot modify another user's settings".to_string(),
         ));
+    }
+    if caller.user.username != username {
+        state.ensure_second_factor(&caller, SecondFactorFor::Administration, &username)?;
     }
     let clamped = clamp_user_settings(settings);
     let updated = state

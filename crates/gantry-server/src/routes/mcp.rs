@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -15,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::auth::CallerAuth;
+use crate::request::RawBody;
 use crate::safe_text::{note_reading, stored_file, text_of, Wanted};
 use crate::state::{AppState, SecondFactorFor};
 
@@ -96,7 +96,7 @@ pub async fn handle_mcp(
     State(state): State<AppState>,
     caller: CallerAuth,
     headers: HeaderMap,
-    body: Bytes,
+    RawBody(body): RawBody,
 ) -> Response {
     let refuse = |code, why: &str| {
         let error = rpc_error(None, code, why);

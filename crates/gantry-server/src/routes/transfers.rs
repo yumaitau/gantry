@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path as StdPath, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
-use axum::body::{Body, Bytes};
+use axum::body::Body;
 use axum::extract::{FromRequestParts, Path, Request, State};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE, PRAGMA,
@@ -56,7 +56,7 @@ use crate::enterprise_auth;
 use crate::error::{ApiError, ApiResult};
 use crate::look_back::{note_contents, note_copy, note_passage};
 use crate::policies;
-use crate::request::{check_size, file_in_json, Json, OtherBody, Query, Upload};
+use crate::request::{check_size, file_in_json, Json, OtherBody, Query, RawBody, Upload};
 use crate::response::{ok, save_as, ApiJson};
 use crate::routes::auth::MaybeClientIp;
 use crate::routes::system::{csv_escape_field, AuditReader};
@@ -2888,6 +2888,7 @@ pub async fn create_share(
                     .to_string(),
             ));
         }
+        state.ensure_second_factor(&caller, SecondFactorFor::Share, &entity_name)?;
     }
 
     if !caller.is_effective_admin() {
@@ -4801,7 +4802,7 @@ pub async fn mfa_status(
 pub async fn mfa_enroll(
     State(state): State<AppState>,
     caller: CallerAuth,
-    body: Bytes,
+    RawBody(body): RawBody,
 ) -> ApiResult<Response> {
     let user = &caller.user;
     // X-ab4173b4d1, X-4a66dd8d6f, X-2c90d28920: Reject API keys on interactive MFA lifecycle

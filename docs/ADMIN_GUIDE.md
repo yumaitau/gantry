@@ -221,7 +221,7 @@ Each operator (especially `admin` and `approver` accounts) should enroll RFC 623
 4. Enter the 6 digits that the app shows, and click **Turn on** (`POST /api/v4/auth/mfa/verify`).
 5. From then on, signing in asks for a code of the app or a recovery code, with at most 5 attempts in 5 minutes.
 
-With `GANTRY_REQUIRE_MFA=true`, a password is not enough for reviewing transfers, every change that only administrators may make, and creating API keys for administrators and approvers. Whoever signed in without a second factor can look, set up two-factor authentication, and change their own password, and the console tells them so. Set up the second factor of at least two administrators before you turn this on, so that one can help the other after losing a device.
+With `GANTRY_REQUIRE_MFA=true`, a password is not enough for reviewing transfers, every change that only administrators may make, sharing files for download, and creating API keys for administrators and approvers. Whoever signed in without a second factor can look, set up two-factor authentication, and change their own password, and the console tells them so. Set up the second factor of at least two administrators before you turn this on, so that one can help the other after losing a device.
 
 People who use single sign-on do not get asked for a Gantry code, so for them the second factor is up to the identity provider. It counts if the provider's token says so (`mfa` in the `amr` claim), or if you tick **This provider always asks for a second factor** in its settings. Tick it only if the provider enforces that for everybody, because Gantry cannot check. Entra ID leaves `amr` out, so it needs the tick.
 

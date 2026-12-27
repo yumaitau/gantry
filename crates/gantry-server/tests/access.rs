@@ -528,3 +528,103 @@ async fn the_file_with_the_first_password_goes_with_it() {
         assert_eq!(file.exists(), is_there, "{body}");
     }
 }
+
+/// Whoever has a stolen session can send the start of a request, and keep the rest for later.
+#[tokio::test]
+async fn a_request_that_was_kept_open_does_not_count_after_a_new_password() {
+    use axum::body::{Body, Bytes};
+    use tower::ServiceExt;
+
+    let server = Server::new();
+    let boss = server.person("boss", true);
+    let form = "multipart/form-data; boundary=B";
+    let part = "--B\r\nContent-Disposition: form-data; name=\"bin\"; filename=\"a.txt\"\r\n\r\nHi\r\n--B--\r\n";
+    for (path, kind, body) in [
+        (
+            "auth/apikey",
+            "application/json",
+            r#"{"name":"later","acl":["R"]}"#,
+        ),
+        (
+            "user/ghost",
+            "application/json",
+            r#"{"password":"a long enough one","is_admin":true}"#,
+        ),
+        ("transfer/submit", form, part),
+        (
+            "auth/mfa/enroll",
+            "application/json",
+            r#"{"current_password":"x"}"#,
+        ),
+    ] {
+        for is_signed_out in [false, true] {
+            let session = server.engine.db().create_session("boss", 3600).unwrap();
+            let (send, receive) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(4);
+            let body_later = futures::stream::unfold(receive, |mut receive| async {
+                receive.recv().await.map(|piece| (piece, receive))
+            });
+            let request = axum::http::Request::builder()
+                .method("POST")
+                .uri(format!("/api/v4/{path}"))
+                .header("content-type", kind)
+                .header("cookie", format!("gantry_session={}", session.token))
+                .body(Body::from_stream(body_later))
+                .unwrap();
+            let (first, rest) = body.split_at(1);
+            send.send(Ok(Bytes::from(first))).await.unwrap();
+            let reply = tokio::spawn(server.app.clone().oneshot(request));
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            if is_signed_out {
+                server.engine.db().delete_user_sessions("boss").unwrap();
+            }
+            send.send(Ok(Bytes::from(rest))).await.unwrap();
+            drop(send);
+            let reply = reply.await.unwrap().unwrap();
+            let status = reply.status().as_u16();
+            let body = axum::body::to_bytes(reply.into_body(), 1 << 20)
+                .await
+                .unwrap();
+            let said = String::from_utf8_lossy(&body);
+            let is_refused = status == 401 && said.contains("signed out in the meantime");
+            assert_eq!(is_refused, is_signed_out, "{path}: {status} {said}");
+        }
+    }
+    let (status, _) = server
+        .call(&boss, "get", "/api/v4/user/whoami", &Value::Null)
+        .await;
+    assert_eq!(status, 401);
+}
+
+#[tokio::test]
+async fn an_administrator_cannot_take_over_their_own_account_with_a_session() {
+    let server = Server::new();
+    let (boss, _) = (server.person("boss", true), server.person("jo", false));
+    let new = json!({ "password": "blue pumps run quietly" });
+    let own = "/api/v4/user/boss";
+    let (status, why) = server.call(&boss, "post", own, &new).await;
+    assert_eq!(status, 400, "{why}");
+    assert!(why.contains("current_password"), "{why}");
+    let (status, _) = server
+        .call(&boss, "delete", "/api/v4/user/boss/mfa", &json!({}))
+        .await;
+    assert_eq!(status, 409);
+    let (status, why) = server.call(&boss, "post", "/api/v4/user/jo", &new).await;
+    assert_eq!(status, 200, "{why}");
+}
+
+#[tokio::test]
+async fn sharing_and_the_settings_of_others_need_a_second_factor() {
+    let server = Server::with_policy(true);
+    let (boss, _) = (server.person("boss", true), server.person("jo", false));
+    let share = json!({ "entity_name": "Partner", "mode": "read_only", "profile_name": "default" });
+    let settings = json!({ "classification": "TLP:CLEAR" });
+    for (path, body) in [("shares", share), ("user/settings/jo", settings.clone())] {
+        let (status, why) = server
+            .call(&boss, "post", &format!("/api/v4/{path}"), &body)
+            .await;
+        assert_eq!(status, 403, "{path}: {why}");
+        assert!(why.contains("GANTRY_REQUIRE_MFA"), "{path}: {why}");
+    }
+    let own = "/api/v4/user/settings/boss";
+    assert_eq!(server.call(&boss, "post", own, &settings).await.0, 200);
+}

@@ -451,6 +451,10 @@ impl AppState {
                 "Making changes as an administrator",
             ),
             SecondFactorFor::ApiKey => ("auth.mfa_required_blocked", "Creating an API key"),
+            SecondFactorFor::Share => (
+                "auth.mfa_required_blocked",
+                "Sharing files with people outside",
+            ),
         };
         let _ = self.db().append_audit_log(
             username,
@@ -464,7 +468,7 @@ impl AppState {
         let advice = if self.db().has_oidc_identity(username)? {
             "Your identity provider did not say that it asked you for a second factor. Ask an administrator to check the provider's second-factor setting, then sign out and sign in again."
         } else {
-            "Turn on two-factor authentication under Transfers → Folders & identity, then sign out and sign in again."
+            "Set up two-factor authentication under Account, then sign out and sign in again."
         };
         Err(ApiError::Forbidden(format!(
             "{what} needs multi-factor authentication (GANTRY_REQUIRE_MFA). {advice}"
@@ -548,6 +552,8 @@ pub enum SecondFactorFor {
     Administration,
     /// A key of an administrator or an approver can do what they can do.
     ApiKey,
+    /// Files that people outside can download
+    Share,
 }
 
 #[cfg(test)]

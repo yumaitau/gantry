@@ -9,6 +9,7 @@ use gantry_models::{ApiKeyRecord, User, UserSettings, STATION_PREFIX};
 
 use crate::error::ApiError;
 use crate::icap_names::percent_decode;
+use crate::request::StillAllowed;
 use crate::routes::stations;
 use crate::state::{AppState, SecondFactorFor};
 
@@ -234,6 +235,11 @@ impl FromRequestParts<AppState> for AuthUser {
                 {
                     check_api_key_acl_for_request(&rec, parts)?;
                     parts.extensions.insert(ApiKeyAcls(rec.acl.clone()));
+                    let (db, name) = (state.db().clone(), username.to_string());
+                    let key = apikey.to_string();
+                    parts.extensions.insert(StillAllowed::new(move || {
+                        Ok(db.find_user_by_username_and_api_key(&name, &key)?.is_some())
+                    }));
                     let _ = state
                         .db()
                         .touch_api_key_last_used(&rec.key_hash, Utc::now());
@@ -255,6 +261,10 @@ impl FromRequestParts<AppState> for AuthUser {
                 {
                     check_api_key_acl_for_request(&rec, parts)?;
                     parts.extensions.insert(ApiKeyAcls(rec.acl.clone()));
+                    let (db, key) = (state.db().clone(), token.to_string());
+                    parts.extensions.insert(StillAllowed::new(move || {
+                        Ok(db.find_user_by_api_key(&key)?.is_some())
+                    }));
                     let _ = state
                         .db()
                         .touch_api_key_last_used(&rec.key_hash, Utc::now());
@@ -312,6 +322,16 @@ impl FromRequestParts<AppState> for AuthUser {
                                         user.username
                                     )));
                                 }
+                                let db = state.db().clone();
+                                let second_factor = session.second_factor;
+                                parts.extensions.insert(StillAllowed::new(move || {
+                                    let session = db.get_session(&token)?;
+                                    let session =
+                                        session.filter(|it| it.second_factor == second_factor);
+                                    let user = session.map(|it| db.get_user(&it.username));
+                                    let user = user.transpose()?.flatten();
+                                    Ok(user.is_some_and(|user| user.is_active))
+                                }));
                                 parts.extensions.insert(SessionCookieAuth {
                                     second_factor: session.second_factor,
                                     password_change_due: session.password_change_due,

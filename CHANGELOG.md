@@ -89,6 +89,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Submissions from the console raise an alert only if something is found.** Every file raised one before, unless the submitter turned that off. **Raise an alert even if nothing is found** does it for one submission. The API is unchanged.
 
 ### Security
+- **A request that somebody keeps open does not count any more after they were signed out.** Gantry looked at the session or API key when a request began, and the rest could come up to minutes later. It now looks again when the whole request is there.
+- **Administrators need their old password to choose a new one,** like everybody else, and cannot reset their own second factor. Before, somebody with the cookie of an administrator could take over the account for good.
+- **Sharing files for download, and changing the settings of other people, need a second factor** where `GANTRY_REQUIRE_MFA` is on. These two were missing.
 - **A picture from the internet in the description of another one no longer gets through in Markdown.** Only the outer one was made a link.
 - **Common passwords are refused,** such as `Password2026!`, and `GANTRY_PASSWORD_BLOCKLIST` adds lists of stolen ones. Nobody has to use digits and signs any more, which the ISM forbids to ask for. With `GANTRY_ISM_PASSWORD_POLICY`, 15 characters are needed.
 - **Every use of a tool by an AI agent is in the audit log** (`mcp.tool`), with what it was asked for. Only some were before.

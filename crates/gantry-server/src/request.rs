@@ -4,6 +4,8 @@
 //! values is refused, and the answer names it. A file that was sent with `clasification=SECRET`
 //! must not be kept as an unclassified one.
 
+use std::sync::Arc;
+
 use axum::body::Bytes;
 use axum::extract::{FromRequest, FromRequestParts, Multipart, Request};
 use axum::http::header::CONTENT_TYPE;
@@ -64,6 +66,44 @@ const SET_BY_GANTRY: [&str; 30] = [
     "version",
 ];
 
+/// Whether whoever sent a request still may. It is noted when somebody is recognised, and asked again once
+/// the body is there: that can be minutes later, and they can have been signed out since.
+#[derive(Clone)]
+pub struct StillAllowed(Arc<dyn Fn() -> ApiResult<bool> + Send + Sync>);
+
+impl StillAllowed {
+    pub fn new(ask: impl Fn() -> ApiResult<bool> + Send + Sync + 'static) -> Self {
+        Self(Arc::new(ask))
+    }
+
+    fn ensure(allowed: Option<Self>) -> ApiResult<()> {
+        let is_allowed = allowed.map_or(Ok(true), |allowed| (allowed.0)())?;
+        is_allowed.then_some(()).ok_or_else(|| {
+            ApiError::Unauthorized("You were signed out in the meantime. Sign in again".to_string())
+        })
+    }
+}
+
+async fn read_body<S: Send + Sync>(req: Request, state: &S, what: &str) -> ApiResult<Bytes> {
+    let allowed = req.extensions().get().cloned();
+    let body = Bytes::from_request(req, state)
+        .await
+        .map_err(|e| ApiError::unreadable(what, e))?;
+    StillAllowed::ensure(allowed)?;
+    Ok(body)
+}
+
+/// The body of a request as it is. Use this and not [`Bytes`] where somebody has to be signed in.
+pub struct RawBody(pub Bytes);
+
+impl<S: Send + Sync> FromRequest<S> for RawBody {
+    type Rejection = ApiError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, ApiError> {
+        read_body(req, state, "the body").await.map(Self)
+    }
+}
+
 /// The JSON body of a request, like [`axum::Json`], but it refuses fields that are not known, and
 /// its errors look like all others.
 pub struct Json<T>(pub T);
@@ -78,9 +118,7 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for Json<T> {
                 "Send this as JSON, with `Content-Type: application/json`.".to_string(),
             ));
         }
-        let body = Bytes::from_request(req, state)
-            .await
-            .map_err(|e| ApiError::unreadable("the JSON body", e))?;
+        let body = read_body(req, state, "the JSON body").await?;
         Ok(Self(read_json(&body)?))
     }
 }
@@ -212,11 +250,11 @@ impl<T: DeserializeOwned> Upload<T> {
         let mut files = Vec::new();
         let kind = content_type(req.headers());
         if kind == "multipart/form-data" {
+            let allowed = req.extensions().get().cloned();
             read_form(req, state, &mut settings, &mut files).await?;
+            StillAllowed::ensure(allowed)?;
         } else {
-            let body = Bytes::from_request(req, state)
-                .await
-                .map_err(|e| ApiError::unreadable("the body", e))?;
+            let body = read_body(req, state, "the body").await?;
             if other != OtherBody::File && is_json(&kind) {
                 let Pairs(pairs) =
                     serde_json::from_slice(&body).map_err(|e| invalid(e.to_string()))?;
