@@ -130,6 +130,8 @@ export interface User {
   mfa_enabled?: boolean;
   /** Only in the list of users: whether they sign in through an identity provider. */
   single_sign_on?: boolean;
+  /** Only in the list of users: when they lose their roles unless another administrator confirms them. */
+  roles_end_at?: string | null;
 }
 
 export interface SubmissionFile {

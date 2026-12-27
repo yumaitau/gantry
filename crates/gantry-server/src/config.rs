@@ -89,6 +89,11 @@ pub struct ServerConfig {
     #[arg(long, env = "GANTRY_DISABLE_UNUSED_DAYS", default_value_t = 0)]
     pub disable_unused_days: u32,
 
+    /// Take the roles of administrators, approvers, and auditors after this many days, unless another
+    /// administrator confirms that they still need them (ISM-1647 asks for 365). `0` never does.
+    #[arg(long, env = "GANTRY_CONFIRM_ROLES_DAYS", default_value_t = 0)]
+    pub confirm_roles_days: u32,
+
     /// Hours after which people have to sign in again, whatever they did meanwhile (1 to 24).
     #[arg(long, env = "GANTRY_SESSION_HOURS", default_value_t = crate::state::DEFAULT_SESSION_HOURS, value_parser = clap::value_parser!(u32).range(1..=24))]
     pub session_hours: u32,

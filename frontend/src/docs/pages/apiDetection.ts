@@ -475,6 +475,14 @@ curl -sS -H "Authorization: Bearer $GANTRY_APIKEY" "$GANTRY/api/v4/alert?rows=10
             },
             {
               cells: [
+                'POST',
+                '`/api/v4/user/{username}/confirm-roles`',
+                'Say that somebody still needs their roles, if roles end after a time.',
+                'Admin',
+              ],
+            },
+            {
+              cells: [
                 'GET / POST',
                 '`/api/v4/user/settings/{username}`',
                 'Read or replace a user’s settings.',

@@ -15,7 +15,7 @@ If the server needs a second factor (`GANTRY_REQUIRE_MFA`) and you did not use o
 | **Username** | With **Disabled** if the account is not active |
 | **Name** | And the email address |
 | **Clearance** | The highest marking that they can see |
-| **Roles** | `Administrator`, `Approver`, `Auditor`, or `Analyst` for none of these. Hover for all roles that are stored. |
+| **Roles** | `Administrator`, `Approver`, `Auditor`, or `Analyst` for none of these. Hover for all roles that are stored. A date below them says [when they end](#confirm-roles). |
 | **Signs in with** | `Password and code`, `Password only`, or `Single sign-on` |
 | **Last sign-in** | `Never` if they have not signed in yet |
 
@@ -48,6 +48,12 @@ Click the pencil. **New password (optional)** can stay empty.
 If a change takes something away or sets a password, Gantry asks first (**Save and sign out**): they are signed out everywhere, their API keys are deleted, their share links stop working, and workflows that they made are turned off.
 
 The last active administrator cannot lose the role: `This is the only active administrator; promote another user first`.
+
+### Confirm roles
+
+With [`GANTRY_CONFIRM_ROLES_DAYS`](../CONFIGURATION.md#--confirm-roles-days--gantry_confirm_roles_days), administrators, approvers, and auditors lose their roles after that time. The date is below their roles, such as **Until 27 Dec 2027**. It is red in the last 30 days, and the page counts these people at the top.
+
+Click **Confirm** if somebody still needs their roles. They then have the full time again from today. If they do not, take the roles away with the pencil, or let them end. You cannot confirm your own roles: another administrator has to.
 
 ### Delete an account
 
@@ -92,6 +98,7 @@ SAML does not work any more. A provider that an older version saved with it says
 
 - `GET /api/v4/user/list`, `GET`, `POST`, `DELETE /api/v4/user/{username}`: accounts. With `create_only: true`, an existing account is not changed (`409`).
 - `DELETE /api/v4/user/{username}/mfa`: reset the second factor
+- `POST /api/v4/user/{username}/confirm-roles`: confirm that somebody still needs their roles
 - `GET /api/v4/auth/sso/providers`, `PUT`, `DELETE /api/v4/auth/sso/providers/{id}`: providers
 
 An API key needs the `E` permission of an administrator for these.

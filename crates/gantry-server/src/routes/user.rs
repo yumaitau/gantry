@@ -15,6 +15,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::request::Json;
 use crate::response::{ok, ApiJson};
 use crate::state::{AppState, SecondFactorFor};
+use crate::unused_accounts::{has_roles, roles_end_at};
 
 const MAX_USERNAME_BYTES: usize = 256;
 const MAX_PASSWORD_BYTES: usize = 1024;
@@ -81,6 +82,7 @@ pub async fn list_users(
         let mfa = db.get_user_mfa(&user.username)?;
         item["mfa_enabled"] = json!(mfa.is_some_and(|m| m.enabled));
         item["single_sign_on"] = json!(db.has_oidc_identity(&user.username)?);
+        item["roles_end_at"] = json!(roles_end_at(&state, &user)?);
         items.push(item);
     }
     ok(json!({
@@ -429,6 +431,12 @@ pub async fn save_user(
         if updated_user.is_active && !existing_snapshot.is_active {
             state.db().note_account_enabled(&updated_user.username)?;
         }
+        // Whoever gets a role now does not need somebody to confirm it soon. One that they had does not
+        // last longer for it.
+        let is_new = |has: fn(&User) -> bool| has(&updated_user) && !has(&existing_snapshot);
+        if is_new(has_roles) || is_new(|user| user.is_admin) {
+            state.db().confirm_roles(&updated_user.username)?;
+        }
 
         let is_own = caller.user.username == updated_user.username;
         if is_own && password_changed {
@@ -559,6 +567,9 @@ pub async fn save_user(
 
     // Insert-only so a concurrent create of the same username cannot overwrite the account.
     state.db().create_user(&user)?;
+    if has_roles(&user) {
+        state.db().confirm_roles(&user.username)?;
+    }
     let must_change = req.must_change_password.unwrap_or(false);
     state
         .db()
@@ -632,6 +643,40 @@ pub async fn reset_user_mfa(
         json!({ "mfa_removed": removed }),
     );
     ok(json!({ "success": true, "mfa_removed": removed }))
+}
+
+/// `POST /api/v4/user/{username}/confirm-roles`: say that somebody still needs their roles. Nobody can do that
+/// for themselves.
+pub async fn confirm_roles(
+    State(state): State<AppState>,
+    AdminUser(admin): AdminUser,
+    Path(username): Path<String>,
+) -> ApiResult<ApiJson<Value>> {
+    let username = username.trim();
+    let missing = || ApiError::NotFound(format!("User '{username}' not found"));
+    // Not while Gantry takes roles away.
+    let _guard = ADMIN_CHANGE_LOCK.lock().await;
+    let user = state.db().get_user(username)?.ok_or_else(missing)?;
+    if user.username == admin.username {
+        return Err(ApiError::Conflict(
+            "Another administrator has to confirm your roles".to_string(),
+        ));
+    }
+    if !has_roles(&user) {
+        return Err(ApiError::Conflict(format!(
+            "{} is no administrator, approver, or auditor",
+            user.username
+        )));
+    }
+    state.db().confirm_roles(&user.username)?;
+    state.db().append_audit_log(
+        &admin.username,
+        "user.confirm_roles",
+        &user.username,
+        "success",
+        json!({ "is_admin": user.is_admin, "roles": user.roles }),
+    )?;
+    ok(json!({ "roles_end_at": roles_end_at(&state, &user)? }))
 }
 
 /// `GET /api/v4/user/settings/{username}`

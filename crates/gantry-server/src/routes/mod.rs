@@ -473,6 +473,10 @@ pub fn api_router() -> Router<AppState> {
         )
         .route("/api/v4/user/{username}/mfa", delete(user::reset_user_mfa))
         .route(
+            "/api/v4/user/{username}/confirm-roles",
+            post(user::confirm_roles),
+        )
+        .route(
             "/api/v4/user/{username}",
             get(user::get_user)
                 .post(user::save_user)

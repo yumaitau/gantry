@@ -1139,7 +1139,7 @@ export const PAGES: DocPage[] = [
             {
               cells: [
                 '**Roles**',
-                '`Administrator`, `Approver`, `Auditor`, or `Analyst` for none of these. Hover for all roles that are stored.',
+                '`Administrator`, `Approver`, `Auditor`, or `Analyst` for none of these. Hover for all roles that are stored. A date below them says when they end.',
               ],
             },
             { cells: ['**Signs in with**', '`Password and code`, `Password only`, or `Single sign-on`'] },
@@ -1195,6 +1195,7 @@ export const PAGES: DocPage[] = [
           body: 'If a change takes something away or sets a password, Gantry asks first (**Save and sign out**): they are signed out everywhere, their API keys are deleted, their share links stop working, and workflows that they made are turned off.',
         },
         bullets: [
+          'With `GANTRY_CONFIRM_ROLES_DAYS`, administrators, approvers, and auditors lose their roles on the date below them. Click **Confirm** if somebody still needs them. You cannot confirm your own.',
           '**Reset**, next to **Two-factor authentication**, is for somebody who lost their device. Check first that it is really them who is asking. They are signed out, their API keys are deleted, and they can sign in with only their password until they set it up again.',
           'Untick **Account is active** to keep somebody out. Their files and history stay. When they try to sign in, Gantry says that the username or password is wrong.',
           'Your own account only has the name and email here, so that nobody locks themselves out. Change your password on Account.',

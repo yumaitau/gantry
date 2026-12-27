@@ -277,6 +277,7 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 | `--password-blocklist` | `GANTRY_PASSWORD_BLOCKLIST` | File | Unset | More passwords that nobody may choose. The 10,000 most common ones are refused anyway. |
 | `--ism-password-policy` | `GANTRY_ISM_PASSWORD_POLICY` | Flag / `true`, `false` | `false` | Ask for at least 15 characters, as ISM-0421 does up to PROTECTED. |
 | `--disable-unused-days` | `GANTRY_DISABLE_UNUSED_DAYS` | Days | `0` (never) | Turn off accounts that nobody used for this long. The ISM asks for `45`. |
+| `--confirm-roles-days` | `GANTRY_CONFIRM_ROLES_DAYS` | Days | `0` (never) | Take the roles of administrators, approvers, and auditors after this long, unless another administrator confirms them. The ISM asks for `365`. |
 | `--sign-in-notice` | `GANTRY_SIGN_IN_NOTICE` | Text, up to 2,000 characters | Unset | What people read before they sign in. |
 | `--tls-min-version` | `GANTRY_TLS_MIN_VERSION` | `1.2`, `1.3` | `1.2` | Oldest version of TLS that clients may use. ISM-1139 asks for `1.3`. |
 
@@ -398,6 +399,16 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 - The last administrator who can sign in keeps the account, or nobody could turn the others on again.
 - An administrator turns an account on again under **Users**. It then has the same number of days again.
 - Before you set this on a server that has been in use, look at the last sign-ins under **Users**: accounts that are over the limit are turned off within an hour.
+
+### `--confirm-roles-days` / `GANTRY_CONFIRM_ROLES_DAYS`
+
+- Under **Users**, each administrator, approver, and auditor has a date, and **Confirm** next to it gives them the full time again from today. Nobody can confirm their own roles.
+- The time starts when you turn the setting on, and for others when they get a role. Turning the setting off and on again starts it again for everybody.
+- After the date, Gantry takes the roles within an hour. The person can still sign in as an analyst. Their API keys, sessions, share links, and workflows end, as if an administrator had taken the roles. The audit log has `user.roles_ended`, and `user.confirm_roles` for each confirmation.
+- The last administrator keeps the role, or nobody could give it to anybody again. With only one administrator, nobody can confirm theirs.
+- People whose roles come from single sign-on have no date, because their identity provider sets the roles at each sign-in. That is so if the provider has group mappings. Confirm them there.
+- Gantry sends no reminder. The page counts those who lose their roles within 30 days.
+- Example: `GANTRY_CONFIRM_ROLES_DAYS=365`
 
 ### `--sign-in-notice` / `GANTRY_SIGN_IN_NOTICE`
 
@@ -1285,6 +1296,7 @@ Counts: 35 server flags (30 with environment variables; 4 hidden internal flags)
 | `--password-min-chars` / `GANTRY_PASSWORD_MIN_CHARS` | 5 |
 | `--password-blocklist` / `GANTRY_PASSWORD_BLOCKLIST` | 5 |
 | `--disable-unused-days` / `GANTRY_DISABLE_UNUSED_DAYS` | 5 |
+| `--confirm-roles-days` / `GANTRY_CONFIRM_ROLES_DAYS` | 5 |
 | `--session-hours` / `GANTRY_SESSION_HOURS` | 5 |
 | `--sign-in-notice` / `GANTRY_SIGN_IN_NOTICE` | 5 |
 | `--tls-min-version` / `GANTRY_TLS_MIN_VERSION` | 5 |

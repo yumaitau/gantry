@@ -3933,6 +3933,10 @@ impl Datastore {
             "DELETE FROM password_changes_due WHERE username = ?1",
             params![username],
         )?;
+        tx.execute(
+            "DELETE FROM roles_confirmed WHERE username = ?1",
+            params![username],
+        )?;
         let transfer_prefix = format!("transfer:{username}:");
         let direct_prefix = format!("{username}:");
         tx.execute(

@@ -51,6 +51,34 @@ test('an administrator makes somebody an approver, and later closes the account'
   await expect(page.getByText('Invalid username or password')).toBeVisible();
 });
 
+test('an administrator confirms that somebody still needs their roles', async ({ page }) => {
+  const name = `sam_${Date.now()}`;
+  await signIn(page, ADMIN_USER, ADMIN_PASS);
+  await expect(page).not.toHaveURL(/\/login$/);
+  const made = await page.request.post(`/api/v4/user/${name}`, {
+    data: { password: 'A-Long-Password-2026!', roles: ['user', 'auditor'] },
+  });
+  expect(made.ok(), await made.text()).toBe(true);
+  // The server for these tests does not have the setting, so the list says what one with it would.
+  let end = new Date(Date.now() + 5 * 86_400_000).toISOString();
+  await page.route('**/api/v4/user/list/', async (route) => {
+    const reply = await route.fetch();
+    const body = await reply.json();
+    for (const user of body.api_response.items) {
+      if (user.username === name || user.username === ADMIN_USER) user.roles_end_at = end;
+    }
+    await route.fulfill({ response: reply, json: body });
+  });
+  await page.goto('/admin/users');
+  await expect(page.getByText('2 people lose their roles within 30 days')).toBeVisible();
+  // Nobody can confirm their own.
+  await expect(page.getByRole('button', { name: `Confirm the roles of ${ADMIN_USER}`, exact: true })).toHaveCount(0);
+  end = new Date(Date.now() + 365 * 86_400_000).toISOString();
+  await page.getByRole('button', { name: `Confirm the roles of ${name}` }).click();
+  await expect(page.getByText(`${name} keeps their roles`)).toBeVisible();
+  await expect(page.getByText('within 30 days')).toHaveCount(0);
+});
+
 test('nobody can take away their own access by accident', async ({ page }) => {
   await signIn(page, ADMIN_USER, ADMIN_PASS);
   await expect(page).not.toHaveURL(/\/login$/);

@@ -3,7 +3,7 @@ import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { Tabs } from '../components/Tabs';
 import { userApi } from '../api/client';
 import type { User } from '../api/types';
-import { formatRelativeTime } from '../lib/format';
+import { formatDay, formatRelativeTime } from '../lib/format';
 import { rolesInWords } from '../lib/roles';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -12,6 +12,12 @@ import { AccountDialog } from '../components/AccountDialog';
 import { ConfirmModal } from '../components/Modal';
 import { SingleSignOn } from '../components/SingleSignOn';
 import { useUrlValue } from '../hooks/useUrlValue';
+
+const DAY = 24 * 60 * 60 * 1000;
+
+/** Whether roles end within a month, which is when somebody should look at them. */
+const endsSoon = (user: User) =>
+  Boolean(user.roles_end_at) && Date.parse(user.roles_end_at ?? '') < Date.now() + 30 * DAY;
 
 export function UsersPage() {
   const { user: currentUser } = useAuth();
@@ -26,6 +32,8 @@ export function UsersPage() {
   const [editing, setEditing] = useState<{ account: User | null } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const endingSoon = users.filter(endsSoon).length;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -49,6 +57,19 @@ export function UsersPage() {
       return;
     }
     setDeleteTarget(uname);
+  };
+
+  const confirmRoles = async (uname: string) => {
+    setConfirming(uname);
+    try {
+      const { roles_end_at: end } = await userApi.confirmRoles(uname);
+      toast.success(`${uname} keeps their roles${end ? ` until ${formatDay(end)}` : ''}.`);
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'The roles could not be confirmed');
+    } finally {
+      setConfirming(null);
+    }
   };
 
   const confirmDelete = async () => {
@@ -105,6 +126,13 @@ export function UsersPage() {
       {isAboutSignOn ? (
         <SingleSignOn />
       ) : (
+      <div className="space-y-3">
+      {endingSoon > 0 && (
+        <p className="text-xs text-[var(--color-ink-2)]">
+          {endingSoon === 1 ? 'One person loses their roles' : `${endingSoon} people lose their roles`} within
+          30 days unless another administrator confirms that they still need them.
+        </p>
+      )}
       <div className="g-surface overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[640px] text-xs text-left border-collapse">
@@ -139,6 +167,24 @@ export function UsersPage() {
                   </td>
                   <td className="px-4 py-2.5 align-middle text-[var(--color-ink-2)]" title={(u.roles ?? []).join(', ')}>
                     {rolesInWords(u)}
+                    {u.roles_end_at && (
+                      <div className="mt-0.5 flex items-center gap-2 text-[11px] whitespace-nowrap">
+                        <span className={endsSoon(u) ? 'text-[var(--verdict-critical)]' : 'text-[var(--color-muted)]'}>
+                          Until {formatDay(u.roles_end_at)}
+                        </span>
+                        {u.username !== currentUser?.username && (
+                          <button
+                            type="button"
+                            disabled={currentUser?.second_factor_missing || confirming !== null}
+                            onClick={() => void confirmRoles(u.username)}
+                            className="font-medium text-[var(--color-accent)] hover:underline disabled:opacity-50 disabled:no-underline"
+                            aria-label={`Confirm the roles of ${u.username}`}
+                          >
+                            Confirm
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 py-2.5 align-middle text-[var(--color-ink-2)] whitespace-nowrap">
                     {u.single_sign_on ? 'Single sign-on' : u.mfa_enabled ? 'Password and code' : 'Password only'}
@@ -180,6 +226,7 @@ export function UsersPage() {
             </tbody>
           </table>
         </div>
+      </div>
       </div>
       )}
 

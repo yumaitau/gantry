@@ -459,6 +459,10 @@ export const userApi = {
     apiRequest<{ success: boolean }>(`/api/v4/user/${encodeURIComponent(username)}/mfa/`, {
       method: 'DELETE',
     }),
+  confirmRoles: (username: string) =>
+    apiRequest<{ roles_end_at: string | null }>(`/api/v4/user/${encodeURIComponent(username)}/confirm-roles/`, {
+      method: 'POST',
+    }),
   getSettings: (username: string) =>
     apiRequest<UserSettings>(`/api/v4/user/settings/${encodeURIComponent(username)}/`),
   saveSettings: (username: string, settings: UserSettings) =>

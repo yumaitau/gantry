@@ -6,7 +6,7 @@ mod server;
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request};
 use chrono::{Duration, Utc};
-use gantry_server::unused_accounts::turn_off_unused;
+use gantry_server::unused_accounts::{take_unconfirmed_roles, turn_off_unused};
 use serde_json::{json, Value};
 use server::Server;
 use tower::ServiceExt;
@@ -118,6 +118,81 @@ async fn an_account_that_nobody_uses_is_turned_off() {
     assert_eq!(turn_off_unused(&server.state).await.unwrap(), 0);
     assert!(is_active("bob"));
     drop(ada);
+}
+
+#[tokio::test]
+async fn roles_end_unless_somebody_confirms_them() {
+    let mut server = Server::new();
+    let (ada, _) = (server.person("ada", true), server.person("eve", true));
+    server.person("jo", false);
+    let db = server.engine.db().clone();
+    let role = json!({ "roles": ["user", "Approver"] });
+    let (status, why) = server.call(&ada, "post", "/api/v4/user/jo", &role).await;
+    assert_eq!(status, 200, "{why}");
+    let database = server.database();
+    let years_ago = |name: &str| {
+        let conn = rusqlite::Connection::open(&database).unwrap();
+        let old = "UPDATE roles_confirmed SET at = '2020-01-01T00:00:00Z' WHERE username = ?1";
+        assert_eq!(conn.execute(old, [name]).unwrap(), 1, "{name}");
+    };
+    years_ago("jo");
+    // Without the setting nobody loses anything, and turning it on starts the time.
+    assert_eq!(take_unconfirmed_roles(&server.state).await.unwrap(), 0);
+    let state = server.state.clone().with_confirmed_roles(365);
+    server.app = gantry_server::build_router(state.clone());
+
+    assert_eq!(take_unconfirmed_roles(&state).await.unwrap(), 0);
+    years_ago("jo");
+    // Another change to the account is no confirmation.
+    let change = json!({ "name": "Jo Jones" });
+    assert_eq!(
+        server
+            .call(&ada, "post", "/api/v4/user/jo", &change)
+            .await
+            .0,
+        200
+    );
+    assert_eq!(take_unconfirmed_roles(&state).await.unwrap(), 1);
+    let has = |name: &str| {
+        let user = db.get_user(name).unwrap().unwrap();
+        user.is_admin || user.roles.iter().any(|role| role == "Approver")
+    };
+    assert!(!has("jo") && has("ada") && has("eve"));
+    assert_eq!(db.get_user("jo").unwrap().unwrap().roles, ["user"]);
+
+    for name in ["ada", "eve"] {
+        years_ago(name);
+    }
+    let confirm = async |name: &str| {
+        let path = format!("/api/v4/user/{name}/confirm-roles");
+        server.call(&ada, "post", &path, &json!({})).await
+    };
+    let (status, why) = confirm("ada").await;
+    assert_eq!(status, 409, "{why}");
+    assert_eq!(confirm("jo").await.0, 409);
+    let (status, reply) = confirm("eve").await;
+    assert_eq!(status, 200);
+    let end: Value = serde_json::from_str(&reply).unwrap();
+    let end: chrono::DateTime<Utc> = end["api_response"]["roles_end_at"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((364..=365).contains(&(end - Utc::now()).num_days()));
+    let (_, list) = server
+        .call(&ada, "get", "/api/v4/user/list", &Value::Null)
+        .await;
+    assert_eq!(list.matches("\"roles_end_at\":\"").count(), 2, "{list}");
+
+    // Nobody confirmed Ada, and Eve is still there to help.
+    assert_eq!(take_unconfirmed_roles(&state).await.unwrap(), 1);
+    assert!(!has("ada") && has("eve"));
+    // The last one keeps them.
+    years_ago("eve");
+    assert_eq!(take_unconfirmed_roles(&state).await.unwrap(), 0);
+    assert!(has("eve"));
+    let (logged, _) = db.list_audit_logs(10, 0, Some("user.roles_ended")).unwrap();
+    assert_eq!(logged.len(), 2);
 }
 
 #[tokio::test]

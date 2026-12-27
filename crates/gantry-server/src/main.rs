@@ -739,6 +739,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     .with_password_rules(password_rules)
     .with_defence_auth_policy(cfg.require_mfa, cfg.ism_password_policy)
     .with_unused_days(cfg.disable_unused_days)
+    .with_confirmed_roles(cfg.confirm_roles_days)
     .with_session_hours(cfg.session_hours)
     .with_sign_in_notice(cfg.sign_in_notice.as_deref())
     .with_session_idle_minutes(cfg.session_idle_minutes)

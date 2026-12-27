@@ -793,7 +793,7 @@ The password hash is never serialised.
 #### `GET /api/v4/user/list`
 **Auth:** `AdminUser`.
 **Purpose:** List all users.
-**Response:** `{ items: User[], total }`, sorted by username ascending. Each item also has `mfa_enabled` and `single_sign_on`.
+**Response:** `{ items: User[], total }`, sorted by username ascending. Each item also has `mfa_enabled`, `single_sign_on`, and `roles_end_at`: when the person loses their roles unless another administrator confirms them, or `null` if they do not end.
 **Errors:** Standard `AdminUser` errors. 408 after 15 s.
 
 #### `GET /api/v4/user/{username}`
@@ -901,14 +901,29 @@ curl -fsS -X POST https://gantry.example/api/v4/user/jsmith \
 - Appends audit entry `user.delete`.
 
 #### `DELETE /api/v4/user/{username}/mfa`
-**Auth:** `AdminUser`. There is no self-check and no MFA step-up.
+**Auth:** `AdminUser`. Not for your own account.
 **Purpose:** Reset a locked-out user's TOTP enrolment.
 **Path parameters:** `username` (string, required).
 **Response:** `{ "success": true, "mfa_removed": bool }`. `mfa_removed` is `false` if the user had no MFA record.
-**Errors:** 404 `User '{username}' not found`.
+**Errors:**
+- 404 `User '{username}' not found`
+- 409 `Turn off your own two-factor authentication under Account. If you lost it, another administrator can reset it`
+
 **Behaviour notes:**
 - Deletes the MFA record and all of the user's sessions, and revokes all of their API keys.
 - Appends audit entry `user.mfa.reset` with detail `{mfa_removed}`.
+
+#### `POST /api/v4/user/{username}/confirm-roles`
+**Auth:** `AdminUser`. Not for your own account.
+**Purpose:** Say that an administrator, approver, or auditor still needs their roles, if they end after [`GANTRY_CONFIRM_ROLES_DAYS`](CONFIGURATION.md#--confirm-roles-days--gantry_confirm_roles_days).
+**Path parameters:** `username` (string, required).
+**Response:** `{ "roles_end_at": string | null }`. `null` if the roles of this person do not end.
+**Errors:**
+- 404 `User '{username}' not found`
+- 409 `Another administrator has to confirm your roles`
+- 409 `{username} is no administrator, approver, or auditor`
+
+**Behaviour notes:** Appends audit entry `user.confirm_roles` with detail `{is_admin, roles}`.
 
 #### `GET /api/v4/user/settings/{username}`
 **Auth:** `CallerAuth`. Allowed for the user themself or an effective administrator.

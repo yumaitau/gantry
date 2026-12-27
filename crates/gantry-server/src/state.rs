@@ -104,6 +104,8 @@ pub struct AppState {
     pub password_rules: Arc<PasswordRules>,
     /// Days after which an account that nobody uses is turned off. 0 never does.
     pub unused_days: u32,
+    /// Days after which roles end unless somebody confirms them. 0 never does that.
+    pub confirm_roles_days: u32,
     /// What people read before they sign in.
     pub sign_in_notice: Option<Arc<str>>,
     pub oidc_allow_loopback: bool,
@@ -170,6 +172,7 @@ impl AppState {
             ism_password_policy: false,
             password_rules: Arc::new(PasswordRules::default()),
             unused_days: 0,
+            confirm_roles_days: 0,
             sign_in_notice: None,
             oidc_allow_loopback: false,
             api_rate_limiter: ApiRateLimiter::new(0),
@@ -215,6 +218,11 @@ impl AppState {
 
     pub fn with_password_rules(mut self, rules: PasswordRules) -> Self {
         self.password_rules = Arc::new(rules);
+        self
+    }
+
+    pub fn with_confirmed_roles(mut self, days: u32) -> Self {
+        self.confirm_roles_days = days;
         self
     }
 
