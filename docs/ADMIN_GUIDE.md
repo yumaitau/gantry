@@ -748,6 +748,9 @@ Report the spill through your agency's incident process before you start. It may
 | `--tls-min-version` | `GANTRY_TLS_MIN_VERSION` | `1.2` | Oldest version of TLS that clients may use (`1.3` in the ISM) |
 | `--max-file-mib` | `GANTRY_MAX_FILE_MIB` | `100` | Largest file that is taken, in MiB (up to 2048). A server needs about twelve times this in memory for each video |
 | `--look-back-days` | `GANTRY_LOOK_BACK_DAYS` | `365` | Days to remember which files went out, to tell people if one turns out to be malicious (`0` remembers nothing) |
+| `--backup-dir` | `GANTRY_BACKUP_DIR` | *(none)* | Folder for [backups that Gantry makes by itself](BACKUP_AND_DR.md#let-gantry-make-them) |
+| `--backup-every-hours` | `GANTRY_BACKUP_EVERY_HOURS` | `24` | Hours between two backups |
+| `--backup-keep` | `GANTRY_BACKUP_KEEP` | `30` | How many backups to keep (`0` keeps all) |
 | `--ocr-models` | `GANTRY_OCR_MODELS` | *(off; on in the container)* | Folder with the text recognition models, which turns on reading of pictures and scanned pages |
 | `--ocr-seconds` | `GANTRY_OCR_SECONDS` | `30` | Seconds allowed for reading the pictures in one file; a file that needs longer is held |
 | `--require-mfa` | `GANTRY_REQUIRE_MFA` | `false` | Require a second factor for reviewing transfers and for changes by administrators |

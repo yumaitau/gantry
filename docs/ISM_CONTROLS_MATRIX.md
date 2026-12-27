@@ -133,7 +133,7 @@ The mail gateway checks and cleans mail between your mail servers. It is not the
 
 | Control | The ISM says | Gantry | How | Up to you |
 | --- | --- | --- | --- | --- |
-| ISM-1511 | Backups of data, applications and settings are performed and retained in accordance with business criticality and business continuity requirements. | Partly | `gantry --backup` makes a complete one while Gantry runs. | Run it on a schedule, and keep it elsewhere. |
+| ISM-1511 | Backups of data, applications and settings are performed and retained in accordance with business criticality and business continuity requirements. | With a setting | `GANTRY_BACKUP_DIR` makes a complete one every day, checks it, and keeps as many as you say. `gantry --backup` makes one at any time. Gantry can go on working. | Set it, and copy the backups to another place. |
 | ISM-1515 | Restoration of data, applications and settings from backups to a common point in time is tested as part of disaster recovery exercises. | Partly | `gantry --verify-backup` and `--restore` | Try it as a part of your exercises. |
 | ISM-2151 | Backups are stored using a technically enforced immutability mechanism that prevents their modification or deletion for the duration of their retention period. | No |  | Store backups where nobody can change them. |
 

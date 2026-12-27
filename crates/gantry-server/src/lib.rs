@@ -3,6 +3,7 @@
 mod audit_detail;
 pub mod auth;
 pub mod backup;
+pub mod backup_schedule;
 pub mod cdr_sandbox;
 pub mod check_drive;
 pub mod check_model;

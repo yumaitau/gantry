@@ -584,6 +584,16 @@ export interface SystemStatusResponse {
   audit_write_failures?: number;
   /** Whether the newest entry could be written. */
   audit_log_works?: boolean;
+  /** Backups that Gantry makes by itself, if it does. Administrators only. */
+  backups?: {
+    every_hours: number;
+    keep: number;
+    is_running: boolean;
+    last: { name: string; made_at: string; files: number; bytes: number } | null;
+    checked_at: string | null;
+    problem: string | null;
+    failed_at: string | null;
+  } | null;
   metrics?: Record<string, unknown>;
   services_summary?: Array<{
     name: string;

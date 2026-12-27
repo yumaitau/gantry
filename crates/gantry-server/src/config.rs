@@ -293,6 +293,20 @@ pub struct ServerConfig {
     #[arg(long, value_name = "DIRECTORY")]
     pub backup: Option<PathBuf>,
 
+    /// Make backups into this folder while Gantry runs. It must be on another disk than `--data-dir` to
+    /// help if that one breaks.
+    #[arg(long, env = "GANTRY_BACKUP_DIR", value_name = "DIRECTORY")]
+    pub backup_dir: Option<PathBuf>,
+
+    /// Hours between two backups in `--backup-dir`.
+    #[arg(long, env = "GANTRY_BACKUP_EVERY_HOURS", default_value_t = 24, value_parser = clap::value_parser!(u32).range(1..=720))]
+    pub backup_every_hours: u32,
+
+    /// How many backups to keep in `--backup-dir`. Older ones are deleted after a new one was made. `0`
+    /// keeps all.
+    #[arg(long, env = "GANTRY_BACKUP_KEEP", default_value_t = 30)]
+    pub backup_keep: usize,
+
     /// Check a backup made with `--backup`, and exit (`0` if it can be restored, `1` if not).
     #[arg(long, value_name = "BACKUP")]
     pub verify_backup: Option<PathBuf>,

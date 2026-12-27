@@ -244,6 +244,22 @@ pub async fn prometheus_metrics(
         state.db().audit_write_failures()
     ));
 
+    if let Some(backups) = &state.backups {
+        let status = backups.status();
+        let made_at = status.last.map_or(0, |last| last.made_at.timestamp());
+        out.push_str("# HELP gantry_backup_last_success_timestamp_seconds When the newest complete backup was begun. 0 if there is none.\n");
+        out.push_str("# TYPE gantry_backup_last_success_timestamp_seconds gauge\n");
+        out.push_str(&format!(
+            "gantry_backup_last_success_timestamp_seconds {made_at}\n"
+        ));
+        out.push_str("# HELP gantry_backup_failed Whether the last try to make a backup failed.\n");
+        out.push_str("# TYPE gantry_backup_failed gauge\n");
+        out.push_str(&format!(
+            "gantry_backup_failed {}\n",
+            u8::from(status.problem.is_some())
+        ));
+    }
+
     out.push_str("# HELP gantry_records_total Total stored records per datastore collection.\n");
     out.push_str("# TYPE gantry_records_total gauge\n");
     for (collection, val) in [
@@ -776,6 +792,7 @@ pub async fn system_status(
             "master_key_custody": gantry_store::master_key_custody_source(),
             "audit_write_failures": state.db().audit_write_failures(),
             "audit_log_works": state.db().audit_log_works(),
+            "backups": state.backups.as_ref().map(|backups| backups.status()),
             "metrics": {
                 "active_submissions": active_submissions,
                 "external_queue_depth": external_queue_depth,

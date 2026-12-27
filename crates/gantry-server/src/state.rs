@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 
 use crate::auth::CallerAuth;
+use crate::backup_schedule::Backups;
 use crate::client_ip::TrustedProxies;
 use crate::enterprise_auth::{ApiRateLimiter, OidcDiscoveryCache};
 use crate::error::ApiError;
@@ -123,6 +124,8 @@ pub struct AppState {
     pub transfer_checks: TransferChecks,
     /// How long to remember which files went out.
     pub look_back_days: u32,
+    /// Backups that Gantry makes by itself.
+    pub backups: Option<Arc<Backups>>,
 }
 
 fn data_dir_of(engine: &GantryEngine) -> PathBuf {
@@ -188,6 +191,7 @@ impl AppState {
             hunts: Turns::default(),
             transfer_checks: TransferChecks::default(),
             look_back_days: DEFAULT_LOOK_BACK_DAYS,
+            backups: None,
         }
     }
 
@@ -239,6 +243,11 @@ impl AppState {
 
     pub fn with_session_hours(mut self, hours: u32) -> Self {
         self.session_duration_secs = i64::from(hours) * 3_600;
+        self
+    }
+
+    pub fn with_backups(mut self, backups: Option<Backups>) -> Self {
+        self.backups = backups.map(Arc::new);
         self
     }
 

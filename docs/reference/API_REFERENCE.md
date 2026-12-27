@@ -7201,6 +7201,8 @@ curl -fsS -o /dev/null -w '%{http_code}\n' https://gantry.example/readyz
 | `gantry_external_queue_depth` | gauge | none | External worker tasks queued or awaiting completion (`ExternalTaskQueue::queue_depth` = in-flight map size) |
 | `gantry_live_ws_subscribers` | gauge | none | Live WebSocket event subscribers |
 | `gantry_audit_write_failures_total` | counter | none | Audit log entries that could not be written since start-up |
+| `gantry_backup_last_success_timestamp_seconds` | gauge | none | Only with `GANTRY_BACKUP_DIR`: when the newest complete backup was begun, `0` if there is none |
+| `gantry_backup_failed` | gauge | none | Only with `GANTRY_BACKUP_DIR`: `1` if the last try failed |
 | `gantry_records_total` | gauge | `collection` = `submissions`, `files`, `results`, `errors`, `alerts`, `workflows`, `services`, `heuristics`, `signatures`, `badlist`, `safelist`, `users`, `sessions`, `ontologies` | Row counts per table |
 | `gantry_icap_requests_total` | counter | none | ICAP requests handled |
 | `gantry_icap_outcomes_total` | counter | `outcome` = `clean`, `sanitised`, `disallowed`, `error` | ICAP outcomes |
@@ -7247,6 +7249,7 @@ curl -fsS https://gantry.example/metrics
 | `seccomp_supported` | bool | |
 | `audit_write_failures` | integer | Audit log entries that could not be written since start-up |
 | `audit_log_works` | bool | Whether the newest entry could be written |
+| `backups` | object or null | `null` without `GANTRY_BACKUP_DIR`. `{ every_hours, keep, is_running, last, checked_at, problem, failed_at }`, where `last` is `null` or `{ name, made_at, files, bytes }`, and `problem` says why the last try failed |
 | `metrics` | object | `{ active_submissions, external_queue_depth, live_subscribers, active_submission_channels }` |
 | `services_summary` | array | `{ name, stage, category, enabled, version, is_external, runs, errors, avg_ms }` |
 | `queue_depth` | integer | |

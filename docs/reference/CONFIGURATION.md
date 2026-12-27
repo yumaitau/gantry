@@ -270,6 +270,9 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 | `--session-idle-minutes` | `GANTRY_SESSION_IDLE_MINUTES` | Minutes | `15` | Sign people out after this long without activity. `0` sets no limit. |
 | `--max-file-mib` | `GANTRY_MAX_FILE_MIB` | MiB, 1 to 2048 | `100` | Largest file that is taken. |
 | `--look-back-days` | `GANTRY_LOOK_BACK_DAYS` | Days | `365` | Remember this long which files went out, to tell people if one turns out to be malicious. `0` remembers nothing. |
+| `--backup-dir` | `GANTRY_BACKUP_DIR` | Folder | Unset | Make backups into this folder while Gantry runs. |
+| `--backup-every-hours` | `GANTRY_BACKUP_EVERY_HOURS` | Hours, 1 to 720 | `24` | Time between two backups. |
+| `--backup-keep` | `GANTRY_BACKUP_KEEP` | Number | `30` | How many backups to keep. `0` keeps all. |
 | `--ocr-models` | `GANTRY_OCR_MODELS` | Folder | Unset (`/usr/share/gantry/ocr` in the container) | Read the text in pictures and scanned pages, using the models in this folder. |
 | `--ocr-seconds` | `GANTRY_OCR_SECONDS` | Seconds | `30` | Time allowed for the pictures in one file while somebody waits for it. |
 | `--session-hours` | `GANTRY_SESSION_HOURS` | Hours, 1 to 24 | `12` | People sign in again after this long, whatever they did meanwhile. |
@@ -399,6 +402,12 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 - The last administrator who can sign in keeps the account, or nobody could turn the others on again.
 - An administrator turns an account on again under **Users**. It then has the same number of days again.
 - Before you set this on a server that has been in use, look at the last sign-ins under **Users**: accounts that are over the limit are turned off within an hour.
+
+### `--backup-dir` / `GANTRY_BACKUP_DIR`
+
+- With `--backup-every-hours` / `GANTRY_BACKUP_EVERY_HOURS` and `--backup-keep` / `GANTRY_BACKUP_KEEP`. See [Let Gantry make them](../BACKUP_AND_DR.md#let-gantry-make-them).
+- The folder must not be inside `--data-dir`, or Gantry does not start.
+- Example: `GANTRY_BACKUP_DIR=/backups`
 
 ### `--confirm-roles-days` / `GANTRY_CONFIRM_ROLES_DAYS`
 
@@ -1296,6 +1305,9 @@ Counts: 35 server flags (30 with environment variables; 4 hidden internal flags)
 | `--password-min-chars` / `GANTRY_PASSWORD_MIN_CHARS` | 5 |
 | `--password-blocklist` / `GANTRY_PASSWORD_BLOCKLIST` | 5 |
 | `--disable-unused-days` / `GANTRY_DISABLE_UNUSED_DAYS` | 5 |
+| `--backup-dir` / `GANTRY_BACKUP_DIR` | 5 |
+| `--backup-every-hours` / `GANTRY_BACKUP_EVERY_HOURS` | 5 |
+| `--backup-keep` / `GANTRY_BACKUP_KEEP` | 5 |
 | `--confirm-roles-days` / `GANTRY_CONFIRM_ROLES_DAYS` | 5 |
 | `--session-hours` / `GANTRY_SESSION_HOURS` | 5 |
 | `--sign-in-notice` / `GANTRY_SIGN_IN_NOTICE` | 5 |

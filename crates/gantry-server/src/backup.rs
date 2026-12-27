@@ -9,9 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{bail, ensure, Context, Result};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDateTime, Utc};
 use gantry_store::{sync_directory, write_private, Datastore};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -21,6 +22,8 @@ const MANIFEST: &str = "backup.json";
 /// In the format of `sha256sum`, so that a backup can also be checked without Gantry.
 const SUMS: &str = "SHA256SUMS";
 const PREFIX: &str = "gantry-";
+const TIME: &str = "%Y%m%dT%H%M%SZ";
+const PARTIAL: &str = ".partial";
 /// Keys do not belong next to what they encrypt or sign. They may already be in place when a backup
 /// is restored.
 const KEYS: [&str; 2] = ["gantry.master.key", "agency_signing_key.pem"];
@@ -48,6 +51,17 @@ pub struct BackupManifest {
 
 /// Back up `data_dir` into a new directory under `root`, and return that directory.
 pub fn create(data_dir: &Path, root: &Path) -> Result<(PathBuf, BackupManifest)> {
+    create_unless(data_dir, root, true, &AtomicBool::new(false))
+}
+
+/// Like [`create`], but give up soon after `stop` becomes true. Without `share`, every file is copied
+/// again, and none is shared with the last backup.
+pub fn create_unless(
+    data_dir: &Path,
+    root: &Path,
+    share: bool,
+    stop: &AtomicBool,
+) -> Result<(PathBuf, BackupManifest)> {
     let database = data_dir.join(DATABASE);
     ensure!(
         database.is_file(),
@@ -62,15 +76,15 @@ pub fn create(data_dir: &Path, root: &Path) -> Result<(PathBuf, BackupManifest)>
     );
 
     let created_at = Utc::now();
-    let name = format!("{PREFIX}{}", created_at.format("%Y%m%dT%H%M%SZ"));
+    let name = format!("{PREFIX}{}", created_at.format(TIME));
     let finished = root.join(&name);
     ensure!(!finished.exists(), "{} already exists", finished.display());
-    let previous = latest(&root)?;
+    let previous = if share { latest(&root)? } else { None };
     // Only a complete backup gets its name.
-    let partial = root.join(format!(".{name}.partial"));
+    let partial = root.join(format!(".{name}{PARTIAL}"));
     make_private_dir(&partial)?;
 
-    let result = fill(&data_dir, &partial, previous.as_deref(), created_at);
+    let result = fill(&data_dir, &partial, previous.as_deref(), created_at, stop);
     let manifest = match result {
         Ok(manifest) => manifest,
         Err(err) => {
@@ -88,6 +102,7 @@ fn fill(
     target: &Path,
     previous: Option<&Path>,
     created_at: DateTime<Utc>,
+    stop: &AtomicBool,
 ) -> Result<BackupManifest> {
     let database = target.join(DATABASE);
     Datastore::snapshot(data_dir.join(DATABASE), &database)
@@ -107,6 +122,7 @@ fn fill(
     let mut unchanged_files = 0;
     for directory in DIRECTORIES {
         for file in files_in(data_dir, directory)? {
+            go_on_unless(stop)?;
             // A stored file has another name until it is complete.
             if directory == "filestore" && !is_digest(file.rsplit('/').next().unwrap_or("")) {
                 continue;
@@ -181,8 +197,18 @@ fn read_manifest(backup: &Path) -> Result<BackupManifest> {
     Ok(manifest)
 }
 
+fn go_on_unless(stop: &AtomicBool) -> Result<()> {
+    ensure!(!stop.load(Ordering::Relaxed), "it was stopped");
+    Ok(())
+}
+
 /// Check a backup, and return what is wrong with it.
 pub fn verify(backup: &Path) -> Result<(BackupManifest, Vec<String>)> {
+    verify_unless(backup, &AtomicBool::new(false))
+}
+
+/// Like [`verify`], but give up soon after `stop` becomes true.
+pub fn verify_unless(backup: &Path, stop: &AtomicBool) -> Result<(BackupManifest, Vec<String>)> {
     let manifest = read_manifest(backup)?;
     let mut problems = Vec::new();
     if digest(&backup.join(SUMS))? != manifest.sums_sha256 {
@@ -190,6 +216,7 @@ pub fn verify(backup: &Path) -> Result<(BackupManifest, Vec<String>)> {
     }
     let sums = read_sums(backup)?;
     for (file, expected) in &sums {
+        go_on_unless(stop)?;
         match digest(&backup.join(file)) {
             Ok(sum) if sum == *expected => {}
             Ok(_) => problems.push(format!("{file} is damaged")),
@@ -261,6 +288,57 @@ fn has_no_files(path: &Path) -> Result<bool> {
         }
     }
     Ok(true)
+}
+
+/// When the backup in a directory with this name was begun. `None` if Gantry does not name backups so.
+fn begun_at(name: &str) -> Option<DateTime<Utc>> {
+    let time = NaiveDateTime::parse_from_str(name.strip_prefix(PREFIX)?, TIME).ok()?;
+    (format!("{PREFIX}{}", time.format(TIME)) == name).then(|| time.and_utc())
+}
+
+/// Every complete backup under `root`, the oldest first.
+pub fn all(root: &Path) -> Result<Vec<(PathBuf, BackupManifest)>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let is_named_so = entry.file_name().to_str().and_then(begun_at).is_some();
+        // Not a link: whatever it leads to is not ours.
+        if is_named_so && entry.file_type()?.is_dir() {
+            if let Ok(manifest) = read_manifest(&entry.path()) {
+                found.push((entry.path(), manifest));
+            }
+        }
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(found)
+}
+
+/// Delete all complete backups under `root` but the newest `keep`, and what is left of those that were
+/// begun more than a day ago and never completed. Returns the names of the complete ones.
+pub fn delete_old(root: &Path, keep: usize) -> Result<Vec<String>> {
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let begun = name
+            .to_str()
+            .and_then(|name| begun_at(name.strip_prefix('.')?.strip_suffix(PARTIAL)?));
+        let is_left = begun.is_some_and(|at| Utc::now() - at > chrono::Duration::days(1));
+        if is_left && entry.file_type()?.is_dir() {
+            fs::remove_dir_all(entry.path())?;
+        }
+    }
+    let backups = all(root)?;
+    let too_many = backups.len().saturating_sub(keep);
+    let mut deleted = Vec::new();
+    for (directory, _) in &backups[..too_many] {
+        // Without its description, it does not count as a backup if this is interrupted.
+        fs::remove_file(directory.join(MANIFEST))?;
+        fs::remove_dir_all(directory)
+            .with_context(|| format!("could not delete {}", directory.display()))?;
+        let name = directory.file_name().unwrap_or_default();
+        deleted.push(name.to_string_lossy().into_owned());
+    }
+    Ok(deleted)
 }
 
 /// The newest complete backup under `root`.

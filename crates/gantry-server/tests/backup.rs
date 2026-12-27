@@ -8,6 +8,8 @@ use std::sync::Arc;
 use gantry_core::GantryEngine;
 use gantry_models::SubmissionParams;
 use gantry_server::backup;
+use gantry_server::backup_schedule::{back_up, BackupSettings, Backups};
+use gantry_server::AppState;
 use gantry_store::{AtRestCipher, BlobStore, Storage};
 use sha2::{Digest, Sha256};
 
@@ -229,4 +231,102 @@ async fn an_encrypted_backup_names_its_key_and_shows_no_content() {
     let restored = self::engine(&target, Some(cipher));
     let content = restored.filestore().get(&note).await.unwrap().unwrap();
     assert_eq!(content, b"Nobody may read this in a backup");
+}
+
+fn scheduled(data: &Path, folder: &Path, keep: usize) -> Arc<Backups> {
+    let settings = BackupSettings {
+        folder: folder.to_path_buf(),
+        every_hours: 24,
+        keep,
+    };
+    Arc::new(Backups::new(settings, data).unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn gantry_makes_backups_by_itself_and_deletes_old_ones() {
+    let (data, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let folder = other.path().join("backups");
+    let engine = engine(data.path(), None);
+    let note = scan(&engine, "A note").await;
+    let state = AppState::new(engine.clone(), false, None, 500);
+    let old = |name: &str| folder.join(name);
+    let names = || {
+        let found = fs::read_dir(&folder).unwrap();
+        let mut names: Vec<String> = found
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    let in_the_log = || {
+        let (entries, _) = engine
+            .db()
+            .list_audit_logs(1, 0, Some("backup.make"))
+            .unwrap();
+        (entries[0].outcome.clone(), entries[0].detail.clone())
+    };
+
+    let backups = scheduled(data.path(), &folder, 2);
+    assert!(backups.status().last.is_none());
+    assert!(back_up(&state, &backups).await);
+    let first = backups.status().last.unwrap();
+    let (outcome, detail) = in_the_log();
+    assert_eq!(
+        (outcome.as_str(), &detail["is_checked"]),
+        ("success", &true.into())
+    );
+    assert_eq!(detail["sums_sha256"].as_str().unwrap().len(), 64);
+    // Two that are older, one that was never completed, and things that are not backups.
+    for name in ["gantry-20200101T000000Z", "gantry-20210101T000000Z"] {
+        fs::rename(old(&first.name), old(name)).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        assert!(backup::create(data.path(), &folder).is_ok());
+        let made = names();
+        fs::rename(old(made.last().unwrap()), old(&first.name)).unwrap();
+    }
+    for name in [
+        ".gantry-20200102T000000Z.partial",
+        "gantry-notes",
+        "gantry-20190101T000000Z",
+    ] {
+        fs::create_dir(old(name)).unwrap();
+        fs::write(old(name).join("a file"), "x").unwrap();
+    }
+    assert_eq!(names().len(), 6);
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    assert!(back_up(&state, &backups).await);
+    let second = backups.status().last.unwrap();
+    let left = [
+        "gantry-20190101T000000Z",
+        &first.name,
+        &second.name,
+        "gantry-notes",
+    ];
+    assert_eq!(names(), left);
+    let deleted = ["gantry-20200101T000000Z", "gantry-20210101T000000Z"];
+    assert_eq!(in_the_log().1["deleted"], serde_json::json!(deleted));
+
+    // Backups share files that did not change, so one that is damaged would be in all that follow.
+    fs::write(stored(&old(&second.name), &note), "B note").unwrap();
+    let backups = scheduled(data.path(), &folder, 2);
+    assert_eq!(backups.status().last.unwrap().name, second.name);
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    assert!(!back_up(&state, &backups).await);
+    let problem = backups.status().problem.unwrap();
+    assert!(problem.contains("is damaged"), "{problem}");
+    assert_eq!(names(), left, "it neither stays nor pushes out another");
+    assert_eq!(in_the_log().0, "failure");
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    assert!(back_up(&state, &backups).await);
+    let status = backups.status();
+    assert!(status.problem.is_none() && !status.is_running);
+    let whole = backup::verify(&old(&status.last.unwrap().name)).unwrap().1;
+    assert_eq!(whole, [""; 0]);
+
+    let inside = BackupSettings {
+        folder: data.path().join("backups"),
+        every_hours: 24,
+        keep: 2,
+    };
+    assert!(Backups::new(inside, data.path()).is_err());
 }

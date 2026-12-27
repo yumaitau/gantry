@@ -8,10 +8,11 @@ use base64::Engine as _;
 use gantry_core::{EngineConfig, GantryEngine, MailServer};
 use gantry_markings::Preset;
 use gantry_models::{CdrPolicy, API_SERVER_VERSION};
+use gantry_server::backup_schedule::{BackupSettings, Backups};
 use gantry_server::passwords::PasswordRules;
 use gantry_server::{
-    backup, health, look_back, master_key, storage_scan, tip_sync, unused_accounts,
-    BOOTSTRAP_PASSWORD_FILE,
+    backup, backup_schedule, health, look_back, master_key, storage_scan, tip_sync,
+    unused_accounts, BOOTSTRAP_PASSWORD_FILE,
 };
 use gantry_server::{
     build_router, cdr_sandbox, connector_scheduler, load_http_tls_acceptor, load_icap_tls_acceptor,
@@ -719,6 +720,16 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
         info!(count, file = %file.display(), "read passwords that nobody may choose");
     }
 
+    let backups = cfg.backup_dir.clone().map(|folder| {
+        let settings = BackupSettings {
+            folder,
+            every_hours: cfg.backup_every_hours,
+            keep: cfg.backup_keep,
+        };
+        Backups::new(settings, &cfg.data_dir)
+    });
+    let backups = backups.transpose()?;
+
     // It is loaded again below, where a problem could only end in a panic.
     gantry_core::AgencySigningKey::load_or_create(&cfg.data_dir)
         .context("the signing key cannot be used (GANTRY_SIGNING_KEY_PEM, GANTRY_SIGNING_KEY_FILE, or agency_signing_key.pem in the data directory)")?;
@@ -744,6 +755,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     .with_sign_in_notice(cfg.sign_in_notice.as_deref())
     .with_session_idle_minutes(cfg.session_idle_minutes)
     .with_look_back_days(cfg.look_back_days)
+    .with_backups(backups)
     .with_trusted_proxies(trusted_proxies);
     if let Some((bind, config)) = smtp_running {
         state = state.with_smtp_gateway(bind, config, smtp_metrics);
@@ -808,6 +820,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     let look_back_handle = look_back::spawn_look_back(state.clone(), shutdown_tx.subscribe());
     let unused_handle =
         unused_accounts::spawn_unused_accounts(state.clone(), shutdown_tx.subscribe());
+    let backup_handle = backup_schedule::spawn_backups(state.clone(), shutdown_tx.subscribe());
     let storage_handle = storage_scan::spawn_storage_scans(state.clone(), shutdown_tx.subscribe());
     let scheduler_handle = spawn_connector_scheduler(
         state,
@@ -863,6 +876,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     let _ = storage_handle.await;
     let _ = look_back_handle.await;
     let _ = unused_handle.await;
+    let _ = backup_handle.await;
 
     info!("Shutting down background housekeeping...");
     engine.stop_housekeeping().await;

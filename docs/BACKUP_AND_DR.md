@@ -40,6 +40,23 @@ Gantry can keep running. The command makes a new directory, for example `/var/ba
 - **`missing_files`** in `backup.json` lists files that the database names but that were no longer stored. A few can be there if submissions were deleted during the backup.
 - If the machine stops in the middle of a backup, a directory `.gantry-….partial` stays behind. You can delete it.
 
+### Let Gantry make them
+
+Gantry makes backups by itself if you give it a folder. In containers that is the simplest way.
+
+```bash
+GANTRY_BACKUP_DIR=/backups        # on another disk than the data
+GANTRY_BACKUP_EVERY_HOURS=24      # this is the default
+GANTRY_BACKUP_KEEP=30             # older ones are deleted; 0 keeps all
+```
+
+- The first backup is made at the start if the newest one in the folder is older than that, so a restart makes none too many.
+- **Once a day, Gantry reads a new backup again** and compares every file with its digest, as `--verify-backup` does. A backup that fails is deleted, because it could not be restored. The next one copies every file again, in case a file was damaged that the backups share.
+- **Old backups are deleted only after a new one was made.** That includes backups that you made in the same folder with `--backup`. Anything else in the folder stays.
+- **Status** shows administrators when the last backup was made, and says why if one failed. Gantry tries again after an hour. The audit log has `backup.make`, and [metrics](reference/API_REFERENCE.md) have `gantry_backup_last_success_timestamp_seconds` and `gantry_backup_failed`. Let your monitoring tell you if the first is too long ago: that also works if Gantry does not run at all.
+- The entry in the audit log has `sums_sha256`, the digest of `SHA256SUMS`. If the log goes to a SIEM, you can see there whether somebody changed a backup and its digests: `sha256sum SHA256SUMS` must give the same.
+- The folder is still on the same machine, or connected to it. [Take the backups off the machine](#take-it-off-the-machine) too, to a place where nobody can change them.
+
 ### Every hour with systemd
 
 ```ini
@@ -89,6 +106,8 @@ docker compose up -d
 docker compose exec gantry gantry --data-dir /data --backup /backups
 ```
 
+Set `GANTRY_BACKUP_DIR: "/backups"` under `environment` to have them made every day.
+
 ### Take it off the machine
 
 A backup on the same machine does not help when the machine is lost. Copy the finished directory to another place, encrypted, for example:
@@ -100,7 +119,7 @@ tar -cf - gantry-20261225T030000Z | zstd -T0 | age -r "<BACKUP_PUBLIC_KEY>" > /m
 
 ### Delete old backups
 
-Gantry does not delete backups. This removes backups that are older than 30 days:
+Gantry deletes only the backups in `GANTRY_BACKUP_DIR`. This removes backups that are older than 30 days:
 
 ```bash
 find /var/backups/gantry -mindepth 1 -maxdepth 1 -name 'gantry-*' -mtime +30 -exec rm -rf {} +
