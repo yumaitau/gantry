@@ -11,7 +11,7 @@ import { Field, FormError } from './Field';
 import { Modal } from './Modal';
 
 /** The passkeys and security keys of whoever is signed in. */
-export function Passkeys({ onCount }: { onCount: (count: number) => void }) {
+export function Passkeys({ onCount, onChange }: { onCount: (count: number) => void; onChange: () => void }) {
   const toast = useToast();
   const { user, refresh } = useAuth();
   const [mine, setMine] = useState<MyPasskeys | null>(null);
@@ -36,6 +36,8 @@ export function Passkeys({ onCount }: { onCount: (count: number) => void }) {
   const reload = () => {
     void load();
     void refresh();
+    // The API keys can be gone.
+    onChange();
   };
 
   // The identity provider signs these people in, and asks them for what it wants.
@@ -89,7 +91,7 @@ export function Passkeys({ onCount }: { onCount: (count: number) => void }) {
             'Sign in with your passkey to change them. If you lost it, ask an administrator to reset your second factor. '}
           {mine.passkeys.length === 1 &&
             !isLocked &&
-            'Add a second one, on another device. If you lose the only one, an administrator has to help you. '}
+            'Add a second one, on another device. If you lose the only one, you need a recovery code or an administrator. '}
           {mine.passkeys.length === 0 &&
             canAdd &&
             'Sign in with your fingerprint, your face, or a security key, after your password. A fake sign-in page cannot steal it, as it could a code.'}
@@ -320,9 +322,10 @@ function RemovePasskey({
     >
       <form id="remove-passkey" onSubmit={(e) => void remove(e)} className="space-y-4">
         <p className="text-xs text-[var(--color-ink-2)]">
-          It cannot be used to sign in any more, and you are signed out everywhere else.
+          It cannot be used to sign in any more. You are signed out everywhere else, and the API keys that you made
+          stop working.
           {mine.passkeys.length === 1 &&
-            ' It is your only one. After that, your password is enough, unless you use codes from an app, and API keys that you made end.'}
+            ' It is your only one. After that, your password is enough, unless you use codes from an app.'}
         </p>
         {fields}
         <FormError>{error}</FormError>

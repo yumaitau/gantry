@@ -28,9 +28,9 @@ After your password, Gantry asks for a passkey or for a code. A passkey is bette
 1. Click **Add**, give it a **Name**, and enter **Your password**. If you use codes from an app, enter one. If this server needs passkeys and you did not sign in with one, it also needs a **Code from an administrator**.
 2. Click **Continue**, and use your fingerprint, your face, or your security key when the browser asks.
 
-With the first one, you are signed out everywhere else, and your API keys end. From then on, Gantry asks for it at each sign-in, and not for codes. Add a second one on another device: if you lose the only one, an administrator has to help you.
+With the first one, you are signed out everywhere else, and your API keys end. From then on, Gantry asks for it at each sign-in, and not for codes. Add a second one on another device: if you lose the only one, you need a recovery code, or an administrator who helps you.
 
-**Remove** needs your password. If you lost a passkey, sign in with a recovery code to remove it.
+**Remove** needs your password. It also ends your other sessions and your API keys. If you lost a passkey, sign in with another one or a recovery code, add a new one, and then remove the lost one.
 
 If there is no **Add**, the page says why: passkeys work only at the address that the server is set up for (`GANTRY_PUBLIC_URL`). See [Passkeys](../../PASSKEYS.md).
 

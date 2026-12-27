@@ -78,7 +78,7 @@ impl StillAllowed {
         Self(Arc::new(ask))
     }
 
-    fn ensure(allowed: Option<Self>) -> ApiResult<()> {
+    pub(crate) fn ensure(allowed: Option<Self>) -> ApiResult<()> {
         let is_allowed = allowed.map_or(Ok(true), |allowed| (allowed.0)())?;
         is_allowed.then_some(()).ok_or_else(|| {
             ApiError::Unauthorized("You were signed out in the meantime. Sign in again".to_string())

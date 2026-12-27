@@ -94,6 +94,28 @@ fn is_in(conn: &Connection, table: &str, username: &str) -> StoreResult<bool> {
     Ok(conn.query_row(&sql, [username], |row| row.get(0))?)
 }
 
+/// A passkey that somebody signed in with. `before` is what was read at the start, and `after` has its new
+/// counter.
+pub struct UsedPasskey<'a> {
+    pub id: &'a str,
+    pub before: &'a str,
+    pub after: &'a str,
+}
+
+fn has_codes(tx: &Connection, username: &str) -> StoreResult<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM user_mfa WHERE username = ?1 AND enabled = 1)";
+    Ok(tx.query_row(sql, [username], |row| row.get(0))?)
+}
+
+/// Whether an account still has what somebody showed. An administrator can have reset it since.
+fn still_has(tx: &Connection, username: &str, second_factor: SecondFactor) -> StoreResult<bool> {
+    match second_factor {
+        SecondFactor::Passkey => is_in(tx, "passkeys", username),
+        SecondFactor::Code | SecondFactor::RecoveryCode => has_codes(tx, username),
+        SecondFactor::None | SecondFactor::SingleSignOn => Ok(true),
+    }
+}
+
 impl Datastore {
     /// Add a passkey, and replace the session that asked for it. With the first one, everything ends that
     /// was opened without it: the other sessions, and the keys of programs.
@@ -169,18 +191,9 @@ impl Datastore {
         Ok(self.conn()?.query_row(sql, [host], |row| row.get(0))?)
     }
 
-    /// Note that a passkey was used. `data` has its new counter. Returns `false` if it is gone, or if
-    /// another sign-in with it came first: `before` is what was read at the start.
-    pub fn passkey_was_used(&self, id: &str, before: &str, data: &str) -> StoreResult<bool> {
-        let changed = self.conn()?.execute(
-            "UPDATE passkeys SET data = ?3, last_used_at = ?4 WHERE id = ?1 AND data = ?2",
-            params![id, before, data, fmt_dt(Utc::now())],
-        )?;
-        Ok(changed > 0)
-    }
-
-    /// Remove a passkey of an account, and end its sessions except for the one with `token`. If no
-    /// passkey is left, that one counts as one without. Returns the name of the passkey.
+    /// Remove a passkey of an account, and end the keys of programs, which somebody who had the passkey can
+    /// have made, and its sessions except for the one with `token`. If no passkey is left, a session that
+    /// was opened with one counts as one without. Returns the name of the passkey.
     pub fn remove_passkey(
         &self,
         username: &str,
@@ -204,11 +217,14 @@ impl Datastore {
                 "DELETE FROM sessions WHERE username = ?1 AND token <> ?2",
                 params![username, token_hash],
             )?;
+            clear_api_keys(&tx, username)?;
             if !is_in(&tx, "passkeys", username)? {
-                let none = SecondFactor::None as i64;
-                let sql = "UPDATE sessions SET second_factor = ?2 WHERE username = ?1";
-                tx.execute(sql, params![username, none])?;
-                clear_api_keys(&tx, username)?;
+                // Not one that a recovery code opened: its owner lost the passkey, and may have no other
+                // code left to add a new one.
+                let sql = "UPDATE sessions SET second_factor = ?2
+                           WHERE username = ?1 AND second_factor = ?3";
+                let (none, passkey) = (SecondFactor::None as i64, SecondFactor::Passkey as i64);
+                tx.execute(sql, params![username, none, passkey])?;
             }
         }
         tx.commit()?;
@@ -254,7 +270,30 @@ impl Datastore {
         ttl_secs: i64,
         second_factor: SecondFactor,
     ) -> StoreResult<Option<Session>> {
-        use SecondFactor::{Code, None as Nothing, Passkey, RecoveryCode, SingleSignOn};
+        self.open_session_with(username, password_hash, ttl_secs, second_factor, None)
+    }
+
+    /// The same for somebody who used a passkey. Also returns `None` if that one is gone, or if another
+    /// sign-in with it came first. All of that is one step, so a reset comes before it or ends the session.
+    pub fn open_session_with_passkey(
+        &self,
+        username: &str,
+        password_hash: &str,
+        ttl_secs: i64,
+        used: &UsedPasskey<'_>,
+    ) -> StoreResult<Option<Session>> {
+        let passkey = SecondFactor::Passkey;
+        self.open_session_with(username, password_hash, ttl_secs, passkey, Some(used))
+    }
+
+    fn open_session_with(
+        &self,
+        username: &str,
+        password_hash: &str,
+        ttl_secs: i64,
+        second_factor: SecondFactor,
+        used: Option<&UsedPasskey<'_>>,
+    ) -> StoreResult<Option<Session>> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let is_same: bool = tx.query_row(
@@ -263,19 +302,29 @@ impl Datastore {
             [username, password_hash],
             |row| row.get(0),
         )?;
-        let has_codes: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM user_mfa WHERE username = ?1 AND enabled = 1)",
-            [username],
-            |row| row.get(0),
-        )?;
-        let has_passkeys = is_in(&tx, "passkeys", username)?;
         let is_enough = match second_factor {
-            Passkey | RecoveryCode | SingleSignOn => true,
-            Code => !has_passkeys,
-            Nothing => !has_passkeys && !has_codes,
+            SecondFactor::Code => !is_in(&tx, "passkeys", username)?,
+            SecondFactor::None => !is_in(&tx, "passkeys", username)? && !has_codes(&tx, username)?,
+            _ => true,
         };
-        if !is_same || !is_enough {
+        if !is_same || !is_enough || !still_has(&tx, username, second_factor)? {
             return Ok(None);
+        }
+        if let Some(used) = used {
+            let changed = tx.execute(
+                "UPDATE passkeys SET data = ?4, last_used_at = ?5
+                 WHERE id = ?1 AND username = ?2 AND data = ?3",
+                params![
+                    used.id,
+                    username,
+                    used.before,
+                    used.after,
+                    fmt_dt(Utc::now())
+                ],
+            )?;
+            if changed == 0 {
+                return Ok(None);
+            }
         }
         let session = new_session(username, ttl_secs, second_factor);
         insert_session(&tx, &session)?;

@@ -11,7 +11,7 @@ use chrono::Utc;
 use gantry_models::User;
 use gantry_store::{
     hash_api_key, verify_password, AddedBy, AddedPasskey, Datastore, PasskeyRecord, SecondFactor,
-    StoreResult,
+    StoreResult, UsedPasskey,
 };
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -142,7 +142,7 @@ async fn is_owner(
         ));
     }
     let username = &caller.user.username;
-    let rate_key = format!("passkeys:{}", username.to_ascii_lowercase());
+    let rate_key = attempts_of(username);
     if !state.try_consume_login_attempt(&rate_key, MOST_ATTEMPTS) {
         note(state, client, username, what, "rate_limited", json!({}));
         return Err(ApiError::TooManyRequests(
@@ -185,8 +185,11 @@ async fn is_owner(
     if !is_shown {
         return refused("invalid_code", "The code is wrong");
     }
-    state.clear_login_failures(&rate_key);
     Ok(())
+}
+
+fn attempts_of(username: &str) -> String {
+    format!("passkeys:{}", username.to_ascii_lowercase())
 }
 
 fn is_code(state: &AppState, username: &str, code: &str) -> ApiResult<bool> {
@@ -289,6 +292,8 @@ pub async fn start(
         }
         setup_code = Some(hash);
     }
+    // Only now, or somebody could try as many codes from an administrator as they like.
+    state.clear_login_failures(&attempts_of(&user.username));
     let known = state.db().passkeys(&user.username)?;
     if known.len() >= MOST_PASSKEYS {
         return Err(ApiError::Conflict(format!(
@@ -366,6 +371,12 @@ pub async fn finish(
     }
     let token = session_token(&headers).filter(|_| caller.is_session_cookie);
     let token = token.ok_or_else(too_late)?;
+    // Who asked can have had a passkey then, which an administrator has reset since.
+    if needs_setup_code(&state, &caller) && setup_code.is_none() {
+        let reason = json!({ "reason": "account_changed_meanwhile" });
+        note(&state, client, me, WHAT, "failure", reason);
+        return Err(too_late());
+    }
     let made = checker(&state)?.finish_passkey_registration(&added.credential, &question);
     let made = made.map_err(|why| {
         let reason = json!({ "reason": why.to_string() });
@@ -427,6 +438,7 @@ pub async fn remove(
 ) -> ApiResult<ApiJson<Value>> {
     const WHAT: &str = "auth.passkey.remove";
     is_owner(&state, &caller, client, WHAT, &owner).await?;
+    state.clear_login_failures(&attempts_of(&caller.user.username));
     let me = &caller.user.username;
     let token = session_token(&headers).unwrap_or_default();
     let removed = state.db().remove_passkey(me, id.trim(), &token)?;
@@ -517,14 +529,17 @@ pub async fn sign_in(
         .find(|(_, passkey, _)| passkey.cred_id() == checked.cred_id());
     let (id, passkey, before) = used.ok_or_else(|| refused("unknown_passkey"))?;
     passkey.update_credential(&checked);
-    // It can have been removed, or used by a copy of it, in the meantime.
-    let data = serde_json::to_string(passkey)?;
-    if !state.db().passkey_was_used(id, before, &data)? {
-        return Err(refused("passkey_changed_during_login"));
-    }
+    let after = serde_json::to_string(passkey)?;
+    let used = UsedPasskey {
+        id,
+        before,
+        after: &after,
+    };
     let user = state.db().get_user(&username)?;
     let user = user.filter(|user| user.is_active && user.password_hash == password_hash);
     let user = user.ok_or_else(|| refused("account_changed_during_login"))?;
-    let opened = signed_in(&state, &headers, client, &user, SecondFactor::Passkey)?;
+    // The passkey can have been removed, or used by a copy of it, in the meantime.
+    let passkey = SecondFactor::Passkey;
+    let opened = signed_in(&state, &headers, client, &user, passkey, Some(&used))?;
     opened.ok_or_else(|| refused("account_changed_during_login"))
 }

@@ -106,10 +106,14 @@ export function AccountDialog({
   const canHaveCode = me?.passkey_required && !isOwn && !account?.single_sign_on;
   const makeCode = async () => {
     if (!account) return;
+    // A second code would end the first one, and so would a reset.
+    setSaving(true);
     try {
       setSetupCode((await userApi.makePasskeyCode(account.username)).code);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'The code could not be made');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -282,6 +286,7 @@ export function AccountDialog({
                     {canHaveCode && !setupCode && (
                       <button
                         type="button"
+                        disabled={saving}
                         onClick={() => void makeCode()}
                         className="g-btn-secondary h-7! px-2.5! text-[11px]!"
                       >
@@ -291,6 +296,7 @@ export function AccountDialog({
                     {secondFactor && !isOwn && (
                       <button
                         type="button"
+                        disabled={saving}
                         onClick={() => setAsking('reset')}
                         className="g-btn-secondary h-7! px-2.5! text-[11px]!"
                       >

@@ -384,7 +384,7 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 
 - Passkeys and security keys work only at this address. It needs a name and `https://`; only `http://localhost` works without. Nothing may follow the name or the port.
 - If the name changes, existing passkeys stop working. See [Passkeys](../PASSKEYS.md#if-the-address-changes).
-- Without it, nobody can add a passkey, and accounts that have one cannot sign in.
+- Without it, nobody can add a passkey, and accounts that have one can only sign in with a recovery code.
 
 ### `--require-passkey` / `GANTRY_REQUIRE_PASSKEY`
 
@@ -1155,7 +1155,7 @@ Not read by the Gantry server.
 | `GANTRY_API_KEY` | `scripts/cdr-gauntlet.py`; examples in `README.md` | Unset | Bearer API key (`--api-key` default). |
 | `GANTRY_BENCH_PYPDF_MEM_MB` | `scripts/benchmark-suite.py` | `1024` | Memory guard for the pypdf comparison. |
 | `GANTRY_BENCH_PYPDF_TIMEOUT_S` | `scripts/benchmark-suite.py` | `120` | Timeout for the pypdf comparison. |
-| `GANTRY_E2E_BASE_URL` | `frontend/playwright.config.ts` | `http://127.0.0.1:18095` | Base URL for browser tests. |
+| `GANTRY_E2E_BASE_URL` | `frontend/playwright.config.ts` | `http://127.0.0.1:18095` | Base URL for browser tests. For those about passkeys, start Gantry with `GANTRY_PUBLIC_URL=http://localhost:<port>`, with the same port. |
 | `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` | `frontend/playwright.config.ts` | Unset | Chromium binary for tests. |
 | `CI` | `frontend/playwright.config.ts` | Unset | When set, one retry per test. |
 

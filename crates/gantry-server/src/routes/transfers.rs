@@ -4968,7 +4968,8 @@ pub async fn mfa_verify(
     let _ = state.db().delete_user_sessions(&user.username);
     let rotated_session = if !state.no_auth {
         let second_factor = match caller.session_second_factor {
-            SecondFactor::Passkey => SecondFactor::Passkey,
+            // These count for more.
+            it @ (SecondFactor::Passkey | SecondFactor::SingleSignOn) => it,
             _ => SecondFactor::Code,
         };
         let (name, hash) = (&user.username, &user.password_hash);
@@ -4991,6 +4992,12 @@ pub async fn mfa_verify(
             "session_rotated": rotated_session.is_some(),
         }),
     );
+    if rotated_session.is_none() && !state.no_auth {
+        return Err(ApiError::Unauthorized(
+            "The codes are on now, but your account was changed in the meantime. Sign in again"
+                .to_string(),
+        ));
+    }
 
     let mut resp = ok_no_store(MfaStatusResponse {
         enabled: activated.enabled,
@@ -5031,6 +5038,9 @@ pub async fn mfa_disable(
                 .to_string(),
         ));
     }
+
+    // Or somebody who lost their passkey would lose their recovery codes too, and be locked out.
+    passkeys::ensure_passkey_was_used(&state, &caller)?;
 
     let rate_key = format!("mfa_disable:{}", user.username.to_ascii_lowercase());
     if !state.try_consume_login_attempt(&rate_key, MAX_MFA_ATTEMPTS) {
@@ -5102,6 +5112,18 @@ pub async fn mfa_disable(
             }
 
             state.db().delete_user_mfa(&user.username)?;
+            // Programs with a key that was made after such a code do not have one behind them any more.
+            state
+                .db()
+                .update_existing_user_atomic(&user.username, |user| {
+                    for key in user.api_keys.values_mut() {
+                        let made_with = key.second_factor.unwrap_or_default();
+                        if matches!(made_with, SecondFactor::Code | SecondFactor::RecoveryCode) {
+                            key.second_factor = Some(SecondFactor::None);
+                        }
+                    }
+                    Ok(())
+                })?;
             // X-4a66dd8d6f: Revoke all other active sessions when MFA is disabled.
             let current_cookie = headers
                 .get(COOKIE)

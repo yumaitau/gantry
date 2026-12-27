@@ -691,6 +691,7 @@ fn transfer_share_and_identity_paths() -> Value {
             "post": {
                 "tags": ["Authentication & Users"],
                 "summary": "Second step of signing in, with the answer of a passkey",
+                "security": [],
                 "responses": { "200": { "description": "Session details, with the `gantry_session` cookie" }, "401": { "description": "The answer does not fit, or came too late" } }
             }
         },

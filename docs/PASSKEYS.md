@@ -37,8 +37,9 @@ Before you turn this on, look under **Users** at who has a passkey already. Thos
 
 ## If somebody loses their passkey
 
-- With another passkey, they sign in with that, and remove the lost one under **Account**.
-- With a recovery code, they sign in, remove the lost passkey, and add a new one. Where passkeys are a must, that needs a code from an administrator too.
+- With another passkey, they sign in with that, and remove the lost one under **Account**. That also ends their API keys and other sessions, because somebody who has the lost one can have made some.
+- With a recovery code, they sign in, add a new passkey, and then remove the lost one. Where passkeys are a must, adding one needs a code from an administrator too.
+- If somebody else could know the password as well, they change it.
 - Otherwise, an administrator checks who is asking, opens **Users**, the pencil, and clicks **Reset**. It takes all passkeys and codes from the account, signs it out everywhere, and ends its API keys. If somebody else could know the password, set a new one as well.
 - If no administrator is left: `gantry --data-dir /data --remove-second-factor admin`, on the server.
 
@@ -46,7 +47,7 @@ Administrators cannot reset their own second factor. Somebody who sits down at t
 
 ## If the address changes
 
-Passkeys do not move to another name. After a change of the host in `GANTRY_PUBLIC_URL`, the log says at the start how many do not work, and their owners cannot sign in until an administrator resets them. Nobody gets in with less. Give out new ones before you move, or keep the name.
+Passkeys do not move to another name. After a change of the host in `GANTRY_PUBLIC_URL`, the log says at the start how many do not work, and their owners cannot sign in with them. A recovery code still works; without one, an administrator has to reset them. Nobody gets in with less. Give out new ones before you move, or keep the name.
 
 Another port or path does not matter to passkeys, but the address has to be the one in the browser.
 
@@ -54,6 +55,6 @@ Another port or path does not matter to passkeys, but the address has to be the 
 
 - The address, the question that it asked, the signature, and that the owner touched the device and unlocked it (user verification). Each answer counts once. If a device counts its uses, a copy of it is noticed.
 - **Not which make of device it is.** Passkeys that a phone or a password manager copies to other devices count too. If you need keys that never leave the hardware, hand them out yourselves, or use single sign-on with a provider that checks it.
-- Whoever has the cookie of a session is signed in without a passkey until it ends. An administrator's can also make other accounts. See [the settings for sessions](reference/CONFIGURATION.md#--session-hours--gantry_session_hours).
+- Whoever has the cookie of a session is signed in without a passkey until it ends. An administrator's can also make other accounts. **With the password as well, they can add a passkey of their own,** and remove the owner's: Gantry does not ask for the passkey again. After such a theft, reset the account and set a new password. See [the settings for sessions](reference/CONFIGURATION.md#--session-hours--gantry_session_hours).
 - **Looking needs no passkey, also where they are a must.** Somebody who signed in with the password alone sees what the account may see: a reviewer the transfers that wait, and an administrator the accounts and settings. If that is too much, use single sign-on, and turn off the accounts with a password.
 - The audit log has every passkey that was added, removed, or refused, what each sign-in was done with (`second_factor`), and the address of the computer.

@@ -782,7 +782,7 @@ Sources: `crates/gantry-server/src/routes/user.rs` (user management) and `routes
 **Errors:** `400` if it took too long, or the device's answer does not fit; `401` if the password or the session changed in the meantime; `409` if the passkey is in use.
 
 #### `POST /api/v4/auth/passkeys/{id}/remove`
-**Body:** as for `start`, without `setup_code`. **Response:** `{ removed: true }`. All other sessions end, and with the last passkey, the API keys too.
+**Body:** as for `start`, without `setup_code`. **Response:** `{ removed: true }`. All other sessions and the API keys of the account end.
 
 #### `POST /api/v4/user/{username}/passkey-code`
 **Auth:** `AdminUser`, for another account.

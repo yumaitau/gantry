@@ -3,9 +3,10 @@ use axum::http::header::{CACHE_CONTROL, COOKIE, PRAGMA, SET_COOKIE};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use axum::Extension;
 use chrono::Utc;
 use gantry_models::{ApiKeyRecord, User};
-use gantry_store::{hash_api_key, verify_password, SecondFactor, Session};
+use gantry_store::{hash_api_key, verify_password, SecondFactor, Session, UsedPasskey};
 use rand::Rng;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -14,7 +15,7 @@ use super::passkeys;
 use crate::auth::{extract_session_cookie, CallerAuth, SESSION_COOKIE_NAME};
 use crate::client_ip::ClientIp;
 use crate::error::{ApiError, ApiResult};
-use crate::request::Json;
+use crate::request::{Json, StillAllowed};
 use crate::response::{ok, ApiJson};
 use crate::routes::system::{build_classification_payload, build_system_config};
 use crate::routes::transfers::caller_can_approve;
@@ -308,7 +309,7 @@ pub async fn login(
     state.clear_login_failures(&pair_rate_key);
     state.give_back_login_attempt(&ip_rate_key);
 
-    let opened = signed_in(&state, &headers, client, &user, second_factor)?;
+    let opened = signed_in(&state, &headers, client, &user, second_factor, None)?;
     opened.ok_or_else(|| {
         audit(
             &user.username,
@@ -327,16 +328,20 @@ pub(super) fn signed_in(
     client: Option<ClientIp>,
     user: &User,
     second_factor: SecondFactor,
+    passkey: Option<&UsedPasskey<'_>>,
 ) -> ApiResult<Option<Response>> {
-    let opened = state.db().open_session(
-        &user.username,
-        &user.password_hash,
-        state.session_duration_secs,
-        second_factor,
-    )?;
+    let (name, hash) = (&user.username, &user.password_hash);
+    let (db, seconds) = (state.db(), state.session_duration_secs);
+    let opened = match passkey {
+        Some(used) => db.open_session_with_passkey(name, hash, seconds, used)?,
+        None => db.open_session(name, hash, seconds, second_factor)?,
+    };
     let Some(session) = opened else {
         return Ok(None);
     };
+    // Checking a password takes a while, and their role can have changed.
+    let now = db.get_user(name)?;
+    let is_admin = now.is_some_and(|user| user.is_admin);
     let cookie = cookie_for(state, headers, &session)?;
     // Atomically update ONLY `last_login` (never full-row `put_user` with a stale snapshot).
     let _ = state
@@ -348,12 +353,12 @@ pub(super) fn signed_in(
         &user.username,
         "success",
         json!({
-            "is_admin": user.is_admin,
+            "is_admin": is_admin,
             "second_factor": second_factor,
             "client_ip": client.map(|c| c.0),
         }),
     );
-    let privileges: Vec<&str> = if user.is_admin {
+    let privileges: Vec<&str> = if is_admin {
         vec!["R", "W", "E", "C"]
     } else {
         vec!["R", "W"]
@@ -462,6 +467,7 @@ fn normalize_requested_acls(raw_acls: Vec<String>) -> ApiResult<Vec<String>> {
 pub async fn create_apikey(
     State(state): State<AppState>,
     caller: CallerAuth,
+    allowed: Option<Extension<StillAllowed>>,
     Json(req): Json<CreateApiKeyRequest>,
 ) -> ApiResult<Response> {
     let name = req.name.trim();
@@ -536,6 +542,13 @@ pub async fn create_apikey(
         return Err(ApiError::Unauthorized(
             "Account is no longer active".to_string(),
         ));
+    }
+    // A reset ends all keys. One that was stored right after it must not stay.
+    if let Err(ended) = StillAllowed::ensure(allowed.map(|it| it.0)) {
+        state
+            .db()
+            .remove_user_api_key(&caller.user.username, name)?;
+        return Err(ended);
     }
 
     let _ = state.db().append_audit_log(

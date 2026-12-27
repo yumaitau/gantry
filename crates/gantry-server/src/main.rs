@@ -778,7 +778,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
             let others = engine.db().passkeys_for_other_hosts(passkeys.host())?;
             if others > 0 {
                 warn!(
-                    "{others} passkeys were made for another address than GANTRY_PUBLIC_URL and do not work. Their owners cannot sign in until an administrator resets them"
+                    "{others} passkeys were made for another address than GANTRY_PUBLIC_URL and do not work. Their owners need a recovery code to sign in, or an administrator who resets them"
                 );
             }
             passkeys

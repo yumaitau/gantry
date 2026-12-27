@@ -323,7 +323,7 @@ export function AccountPage() {
         </form>
       </section>
 
-      <Passkeys onCount={setPasskeyCount} />
+      <Passkeys onCount={setPasskeyCount} onChange={() => void loadProfile()} />
       <SecondFactor hasPasskey={passkeyCount > 0} needsPasskey={user?.passkey_required} />
 
       {/* API Keys Generator & Ledger */}

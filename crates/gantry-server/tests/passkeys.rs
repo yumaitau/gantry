@@ -11,7 +11,8 @@ use gantry_server::passkeys::Passkeys;
 use gantry_server::routes::passkeys::new_setup_code;
 use gantry_server::{build_router, AppState};
 use gantry_store::{
-    hash_password, AddedBy, AddedPasskey, PasskeyRecord, SecondFactor, Storage, UserMfaRecord,
+    hash_password, AddedBy, AddedPasskey, PasskeyRecord, SecondFactor, Storage, UsedPasskey,
+    UserMfaRecord,
 };
 use ring::rand::SystemRandom;
 use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING};
@@ -613,4 +614,102 @@ async fn an_answer_can_only_be_as_long_as_one_is() {
     let long = json!({ "id": "x".repeat(20_000), "credential": {} });
     let Reply(status, ..) = gantry.call("", "POST", "auth/login/passkey", long).await;
     assert!(status == 400 || status == 413, "{status}");
+}
+
+/// Whoever had a passkey, and lost it to a reset, does not get in with what they began before it.
+#[tokio::test]
+async fn a_reset_ends_what_was_begun_before_it() {
+    let gantry = Gantry::new(Some(ADDRESS), true);
+    let db = gantry.engine.db();
+    let code = new_setup_code(db, "ada").unwrap();
+    let ada = session_with(&gantry, "ada", SecondFactor::None);
+    let ada = gantry
+        .add_with(&ada, &mut Key::new(1), json!({ "setup_code": code }))
+        .await;
+    let Reply(status, asked, _) = gantry.start(&ada, json!({})).await;
+    assert_eq!(status, 200, "{asked}");
+    db.reset_second_factor("ada").unwrap();
+
+    let ada = session(&gantry, "ada").await;
+    let asked = &asked["api_response"];
+    let answer = json!({
+        "id": asked["id"], "name": "Mine", "credential": Key::new(2).made(&asked["options"]),
+    });
+    let Reply(status, reply, _) = gantry
+        .call(&ada, "POST", "auth/passkeys/finish", answer)
+        .await;
+    assert_eq!(status, 400, "{reply}");
+    assert!(db.passkeys("ada").unwrap().is_empty());
+
+    // Nor does a sign-in that was checked before the reset.
+    let hash = db.get_user("ada").unwrap().unwrap().password_hash;
+    for second_factor in [SecondFactor::Passkey, SecondFactor::RecoveryCode] {
+        let opened = db.open_session("ada", &hash, 600, second_factor).unwrap();
+        assert!(opened.is_none(), "{second_factor:?}");
+    }
+}
+
+/// Their phone had the passkey and the codes, and there is one recovery code left.
+#[tokio::test]
+async fn one_recovery_code_is_enough_after_a_lost_phone() {
+    let gantry = Gantry::new(Some(ADDRESS), false);
+    let db = gantry.engine.db();
+    let ada = session(&gantry, "ada").await;
+    gantry.add(&ada, &mut Key::new(1)).await;
+    gantry.with_codes("ada");
+    let lost = db.passkeys("ada").unwrap().remove(0).id;
+    let recovery = json!({ "recovery_code": "AAAA-BBBB-CCCC" });
+    let Reply(status, reply, ada) = gantry.login("ada", recovery).await;
+    assert_eq!(status, 200, "{reply}");
+    let ada = ada.unwrap();
+
+    // Without the codes, nothing would be left to sign in with.
+    let off = json!({ "current_password": PASSWORD, "recovery_code": "DDDD-EEEE-FFFF" });
+    let Reply(status, reply, _) = gantry.call(&ada, "POST", "auth/mfa/disable", off).await;
+    assert_eq!(status, 403, "{reply}");
+
+    let owner = json!({ "current_password": PASSWORD });
+    let path = format!("auth/passkeys/{lost}/remove");
+    let Reply(status, reply, _) = gantry.call(&ada, "POST", &path, owner).await;
+    assert_eq!(status, 200, "{reply}");
+    gantry.add(&ada, &mut Key::new(2)).await;
+}
+
+/// The passkey that somebody signs in with is taken away while they do.
+#[tokio::test]
+async fn a_passkey_that_is_gone_opens_nothing() {
+    let gantry = Gantry::new(Some(ADDRESS), false);
+    let db = gantry.engine.db();
+    let ada = session(&gantry, "ada").await;
+    let ada = gantry.add(&ada, &mut Key::new(1)).await;
+    gantry.add(&ada, &mut Key::new(2)).await;
+    let hash = db.get_user("ada").unwrap().unwrap().password_hash;
+    let first = db.passkeys("ada").unwrap().remove(0);
+    let open = |id: &str, before: &str| {
+        let used = UsedPasskey {
+            id,
+            before,
+            after: "{}",
+        };
+        db.open_session_with_passkey("ada", &hash, 600, &used)
+            .unwrap()
+            .is_some()
+    };
+    // Another one is left, but it was not that one.
+    assert!(!open("pk-gone", &first.data));
+    assert!(!open(&first.id, "used by a copy"));
+    assert!(open(&first.id, &first.data));
+    assert!(!open(&first.id, &first.data), "once");
+}
+
+/// Codes from an administrator cannot be tried without end.
+#[tokio::test]
+async fn wrong_codes_from_an_administrator_are_counted() {
+    let gantry = Gantry::new(Some(ADDRESS), true);
+    let ada = session(&gantry, "ada").await;
+    let mut found = Vec::new();
+    for _ in 0..11 {
+        found.push(gantry.start(&ada, json!({ "setup_code": "AAAA" })).await.0);
+    }
+    assert_eq!((found[0], found[10]), (401, 429), "{found:?}");
 }
