@@ -37,7 +37,7 @@ use gantry_services::signatures::{Trusted, TrustedSigner};
 use gantry_store::asked_from::{address, asked_from};
 use gantry_store::{
     hash_password, verify_password, BlobStore, Datastore, IdempotencyRecord, OidcStateFull,
-    SsoAccount, StoreError, UserMfaRecord,
+    SecondFactor, SsoAccount, StoreError, UserMfaRecord,
 };
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
@@ -47,7 +47,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::{stations, transfer_checks};
+use super::{passkeys, stations, transfer_checks};
 use crate::audit_detail::{with_arrival, with_changes};
 use crate::auth::{extract_session_cookie, AdminUser, AuthUser, CallerAuth, SESSION_COOKIE_NAME};
 use crate::cdr_sandbox::protect_bytes_with_isolation;
@@ -4793,7 +4793,7 @@ pub async fn mfa_status(
         },
         None => MfaStatusResponse::default(),
     };
-    status.signed_in_with_mfa = caller.session_second_factor;
+    status.signed_in_with_mfa = caller.session_second_factor.is_any();
     status.single_sign_on = state.db().has_oidc_identity(&user.username)?;
     ok(status)
 }
@@ -4815,6 +4815,7 @@ pub async fn mfa_enroll(
         ));
     }
 
+    passkeys::ensure_passkey_was_used(&state, &caller)?;
     // Council H1: Never silently overwrite an active MFA enrollment without proof.
     if state
         .db()
@@ -4911,6 +4912,7 @@ pub async fn mfa_verify(
         ));
     }
 
+    passkeys::ensure_passkey_was_used(&state, &caller)?;
     // X-a4e86ec30a: Rate-limit TOTP verification probes in an isolated bucket.
     let rate_key = format!("mfa_verify:{}", user.username.to_ascii_lowercase());
     if !state.try_consume_login_attempt(&rate_key, MAX_MFA_ATTEMPTS) {
@@ -4965,11 +4967,15 @@ pub async fn mfa_verify(
         .unwrap_or(0);
     let _ = state.db().delete_user_sessions(&user.username);
     let rotated_session = if !state.no_auth {
-        Some(
-            state
-                .db()
-                .create_session_with(&user.username, state.session_duration_secs, true)?,
-        )
+        let second_factor = match caller.session_second_factor {
+            SecondFactor::Passkey => SecondFactor::Passkey,
+            _ => SecondFactor::Code,
+        };
+        let (name, hash) = (&user.username, &user.password_hash);
+        let seconds = state.session_duration_secs;
+        state
+            .db()
+            .open_session(name, hash, seconds, second_factor)?
     } else {
         None
     };
@@ -5927,7 +5933,11 @@ async fn complete_oidc_login(
     }
 
     // 8. Issue hashed Gantry session cookie & clear single-use binding cookie.
-    let second_factor = verified.second_factor || provider.enforces_mfa;
+    let had_second_factor = verified.second_factor || provider.enforces_mfa;
+    let second_factor = match had_second_factor {
+        true => SecondFactor::SingleSignOn,
+        false => SecondFactor::None,
+    };
     let session = state.db().create_session_with(
         &user_record.username,
         state.session_duration_secs,
@@ -5939,7 +5949,7 @@ async fn complete_oidc_login(
         &provider.id,
         "success",
         json!({ "access_reduced": access_reduced,
-            "second_factor": second_factor,
+            "second_factor": had_second_factor,
             "issuer": verified.issuer,
             "subject": verified.subject,
             "is_admin": user_record.is_admin,

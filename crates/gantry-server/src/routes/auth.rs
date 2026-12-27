@@ -4,12 +4,13 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
-use gantry_models::ApiKeyRecord;
-use gantry_store::{hash_api_key, verify_password};
+use gantry_models::{ApiKeyRecord, User};
+use gantry_store::{hash_api_key, verify_password, SecondFactor, Session};
 use rand::Rng;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::passkeys;
 use crate::auth::{extract_session_cookie, CallerAuth, SESSION_COOKIE_NAME};
 use crate::client_ip::ClientIp;
 use crate::error::{ApiError, ApiResult};
@@ -66,6 +67,7 @@ pub async fn whoami(
         "session_idle_secs": state.session_idle_secs,
         "password_change_due": caller.password_change_due,
         "second_factor_missing": second_factor_missing,
+        "passkey_required": state.require_passkey,
         "single_sign_on": single_sign_on,
         "password_min_chars": state.password_rules.least_chars,
     }))
@@ -107,8 +109,16 @@ pub async fn login(
     State(state): State<AppState>,
     MaybeClientIp(client): MaybeClientIp,
     headers: HeaderMap,
-    Json(req): Json<LoginRequest>,
+    Json(mut req): Json<LoginRequest>,
 ) -> ApiResult<Response> {
+    if req
+        .recovery_code
+        .as_deref()
+        .is_some_and(|code| !code.trim().is_empty())
+    {
+        // One of the two. With a passkey, a code of an app does not count.
+        req.totp_code = None;
+    }
     let username = req.user.trim();
     if username.is_empty() || req.password.is_empty() {
         return Err(ApiError::BadRequest(
@@ -195,8 +205,38 @@ pub async fn login(
     }
 
     // Enforce TOTP MFA / single-use recovery code when enabled on the account.
-    let mut second_factor = false;
-    if let Some(mfa) = state.db().get_user_mfa(&user.username)? {
+    let mut second_factor = SecondFactor::None;
+    let codes = state.db().get_user_mfa(&user.username)?;
+    let passkeys = state.db().passkeys(&user.username)?;
+    if !passkeys.is_empty() {
+        let recovery_codes = codes.as_ref().filter(|codes| codes.enabled);
+        let has_recovery_codes = recovery_codes.is_some_and(|it| !it.recovery_hashes.is_empty());
+        let is_recovery = has_recovery_codes
+            && req
+                .recovery_code
+                .as_deref()
+                .is_some_and(|code| !code.trim().is_empty());
+        // A code can be asked for by a false page. That would make the passkey worth nothing.
+        if !is_recovery {
+            state.clear_login_failures(&pair_rate_key);
+            state.give_back_login_attempt(&ip_rate_key);
+            let question = passkeys::ask_to_sign_in(&state, client, &user, passkeys);
+            let question = question.inspect_err(|why| {
+                let reason = json!({ "reason": why.to_string() });
+                audit(&user.username, "passkey_unavailable", reason);
+            })?;
+            audit(&user.username, "passkey_challenge", json!({}));
+            let envelope = gantry_models::ApiEnvelope::with_status(
+                StatusCode::UNAUTHORIZED.as_u16(),
+                json!({ "passkey_required": question, "has_recovery_codes": has_recovery_codes }),
+                "Use your passkey or security key to sign in",
+            );
+            let mut resp = (StatusCode::UNAUTHORIZED, axum::Json(envelope)).into_response();
+            attach_no_store_headers(&mut resp);
+            return Ok(resp);
+        }
+    }
+    if let Some(mfa) = codes {
         if mfa.enabled {
             let supplied_totp = req
                 .totp_code
@@ -257,75 +297,103 @@ pub async fn login(
                 ));
             }
             state.clear_login_failures(&mfa_rate_key);
-            second_factor = true;
+            second_factor = match supplied_totp {
+                Some(_) => SecondFactor::Code,
+                None => SecondFactor::RecoveryCode,
+            };
         }
-    }
-
-    // Re-fetch and verify the user is still active and credentials did not rotate concurrently
-    // during Argon2id/MFA verification so an in-flight login cannot mint a session post-revocation.
-    let Some(fresh_user) = state.db().get_user(&user.username)? else {
-        return Err(ApiError::Unauthorized(
-            "Invalid username or password".to_string(),
-        ));
-    };
-    if !fresh_user.is_active || fresh_user.password_hash != user.password_hash {
-        audit(
-            &fresh_user.username,
-            "failure",
-            json!({ "reason": "account_changed_during_login" }),
-        );
-        return Err(ApiError::Unauthorized(
-            "Invalid username or password".to_string(),
-        ));
     }
 
     // An office behind one address signs in many times in the morning. Only failures count for long.
     state.clear_login_failures(&pair_rate_key);
     state.give_back_login_attempt(&ip_rate_key);
 
-    let session = state.db().create_session_with(
-        &fresh_user.username,
+    let opened = signed_in(&state, &headers, client, &user, second_factor)?;
+    opened.ok_or_else(|| {
+        audit(
+            &user.username,
+            "failure",
+            json!({ "reason": "account_changed_during_login" }),
+        );
+        ApiError::Unauthorized("Invalid username or password".to_string())
+    })
+}
+
+/// Open a session for somebody who proved who they are. Returns `None` if their account was changed since
+/// `user` was read.
+pub(super) fn signed_in(
+    state: &AppState,
+    headers: &HeaderMap,
+    client: Option<ClientIp>,
+    user: &User,
+    second_factor: SecondFactor,
+) -> ApiResult<Option<Response>> {
+    let opened = state.db().open_session(
+        &user.username,
+        &user.password_hash,
         state.session_duration_secs,
         second_factor,
     )?;
+    let Some(session) = opened else {
+        return Ok(None);
+    };
+    let cookie = cookie_for(state, headers, &session)?;
     // Atomically update ONLY `last_login` (never full-row `put_user` with a stale snapshot).
     let _ = state
         .db()
-        .update_user_last_login(&fresh_user.username, Utc::now());
-    audit(
-        &fresh_user.username,
+        .update_user_last_login(&user.username, Utc::now());
+    let _ = state.db().append_audit_log(
+        &user.username,
+        "auth.login",
+        &user.username,
         "success",
-        json!({ "is_admin": fresh_user.is_admin }),
+        json!({
+            "is_admin": user.is_admin,
+            "second_factor": second_factor,
+            "client_ip": client.map(|c| c.0),
+        }),
     );
-
-    let privileges: Vec<&str> = if fresh_user.is_admin {
+    let privileges: Vec<&str> = if user.is_admin {
         vec!["R", "W", "E", "C"]
     } else {
         vec!["R", "W"]
     };
-
     let body = ApiJson::ok(json!({
-        "username": fresh_user.username,
+        "username": user.username,
         "privileges": privileges,
         "session_duration": state.session_duration_secs,
         "password_change_due": session.password_change_due,
     }));
-
     let mut resp = body.into_response();
     attach_no_store_headers(&mut resp);
-    let secure_attr = if request_is_https(&headers, &state) {
-        "; Secure"
-    } else {
-        ""
+    resp.headers_mut().append(SET_COOKIE, cookie);
+    Ok(Some(resp))
+}
+
+/// The cookie with which the browser stays signed in.
+pub(super) fn cookie_for(
+    state: &AppState,
+    headers: &HeaderMap,
+    session: &Session,
+) -> ApiResult<HeaderValue> {
+    let seconds = state.session_duration_secs;
+    let secure_attr = match request_is_https(headers, state) {
+        true => "; Secure",
+        false => "",
     };
     let cookie = format!(
-        "{SESSION_COOKIE_NAME}={}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{secure_attr}",
-        session.token, state.session_duration_secs
+        "{SESSION_COOKIE_NAME}={}; Path=/; HttpOnly; SameSite=Lax; Max-Age={seconds}{secure_attr}",
+        session.token
     );
-    if let Ok(val) = HeaderValue::from_str(&cookie) {
-        resp.headers_mut().append(SET_COOKIE, val);
-    }
-    Ok(resp)
+    let cookie = HeaderValue::from_str(&cookie);
+    cookie.map_err(|e| ApiError::Internal(format!("Session cookie: {e}")))
+}
+
+/// The session that a request was made in.
+pub(super) fn session_token(headers: &HeaderMap) -> Option<String> {
+    let cookies = headers.get_all(COOKIE).iter();
+    let mut cookies = cookies.filter_map(|cookie| cookie.to_str().ok());
+    cookies.find_map(extract_session_cookie)
 }
 
 /// `POST /api/v4/auth/logout`
@@ -456,6 +524,7 @@ pub async fn create_apikey(
         created: Utc::now(),
         last_used: None,
         expiry_ts: None,
+        second_factor: caller.second_factor(),
     };
 
     // Atomic transactional insertion conditioned on the user still existing and being active

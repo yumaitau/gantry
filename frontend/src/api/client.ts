@@ -35,7 +35,10 @@ import type {
   UserSettings,
   WhoAmIResponse,
   Workflow,
+  MyPasskeys,
+  PasskeyRecord,
 } from './types';
+import type { NewPasskeyOptions } from '../lib/passkeys';
 
 import { describeActivity } from '../lib/activity';
 import { setLargestFile, whyTooLarge } from '../lib/largestFile';
@@ -189,6 +192,22 @@ export const authApi = {
       body,
     });
   },
+  /** The second step of signing in, with the answer of a passkey. */
+  loginWithPasskey: (id: string, credential: unknown) =>
+    apiRequest<LoginResponse>('/api/v4/auth/login/passkey', { method: 'POST', body: { id, credential } }),
+  passkeys: () => apiRequest<MyPasskeys>('/api/v4/auth/passkeys'),
+  startPasskey: (owner: { current_password: string; code?: string; setup_code?: string }) =>
+    apiRequest<{ id: string; options: NewPasskeyOptions }>('/api/v4/auth/passkeys/start', {
+      method: 'POST',
+      body: owner,
+    }),
+  finishPasskey: (id: string, name: string, credential: unknown) =>
+    apiRequest<PasskeyRecord>('/api/v4/auth/passkeys/finish', { method: 'POST', body: { id, name, credential } }),
+  removePasskey: (id: string, owner: { current_password: string; code?: string }) =>
+    apiRequest<unknown>(`/api/v4/auth/passkeys/${encodeURIComponent(id)}/remove`, {
+      method: 'POST',
+      body: owner,
+    }),
   logout: () => apiRequest<unknown>('/api/v4/auth/logout/', { method: 'POST' }),
   /** Tell the server that somebody is at the screen, though nothing they did sent a request. */
   reportInput: () =>
@@ -454,6 +473,10 @@ export const userApi = {
   delete: (username: string) =>
     apiRequest<{ success: boolean }>(`/api/v4/user/${encodeURIComponent(username)}/`, {
       method: 'DELETE',
+    }),
+  makePasskeyCode: (username: string) =>
+    apiRequest<{ code: string; hours: number }>(`/api/v4/user/${encodeURIComponent(username)}/passkey-code`, {
+      method: 'POST',
     }),
   resetMfa: (username: string) =>
     apiRequest<{ success: boolean }>(`/api/v4/user/${encodeURIComponent(username)}/mfa/`, {

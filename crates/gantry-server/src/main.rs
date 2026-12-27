@@ -172,6 +172,42 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
+    if let Some(username) = cfg
+        .remove_second_factor
+        .as_ref()
+        .or(cfg.passkey_code.as_ref())
+    {
+        let path = cfg.data_dir.join("gantry.db");
+        let place = cfg.data_dir.display();
+        anyhow::ensure!(path.is_file(), "There is no Gantry in {place}");
+        let db = gantry_store::Datastore::open(&path)?;
+        let user = db.get_user(username.trim())?;
+        let user = user.with_context(|| format!("There is no account {username}"))?;
+        let log = |action: &str, detail| {
+            db.append_audit_log("server", action, &user.username, "success", detail)
+        };
+        if cfg.remove_second_factor.is_some() {
+            let (had_codes, passkeys) = db.reset_second_factor(&user.username)?;
+            log(
+                "user.mfa.reset",
+                serde_json::json!({ "mfa_removed": had_codes, "passkeys_removed": passkeys }),
+            )?;
+            eprintln!(
+                "{} can sign in with the password alone now. Their sessions and API keys ended.",
+                user.username
+            );
+        } else {
+            let code = gantry_server::routes::passkeys::new_setup_code(&db, &user.username)?;
+            log("user.passkey_code", serde_json::json!({}))?;
+            println!("{code}");
+            eprintln!(
+                "{} can add their first passkey with it within a day, under Account.",
+                user.username
+            );
+        }
+        return Ok(());
+    }
+
     if let Some(path) = &cfg.check_model {
         std::process::exit(gantry_server::check_model::check(path)?);
     }
@@ -734,6 +770,24 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     // It is loaded again below, where a problem could only end in a panic.
     gantry_core::AgencySigningKey::load_or_create(&cfg.data_dir)
         .context("the signing key cannot be used (GANTRY_SIGNING_KEY_PEM, GANTRY_SIGNING_KEY_FILE, or agency_signing_key.pem in the data directory)")?;
+    let passkeys = match cfg.public_url.as_deref().map(str::trim) {
+        Some(address) if !address.is_empty() => {
+            let passkeys = gantry_server::passkeys::Passkeys::at(address);
+            let passkeys =
+                passkeys.map_err(|why| anyhow::anyhow!("GANTRY_PUBLIC_URL is wrong: {why}"))?;
+            let others = engine.db().passkeys_for_other_hosts(passkeys.host())?;
+            if others > 0 {
+                warn!(
+                    "{others} passkeys were made for another address than GANTRY_PUBLIC_URL and do not work. Their owners cannot sign in until an administrator resets them"
+                );
+            }
+            passkeys
+        }
+        _ if cfg.require_passkey => {
+            anyhow::bail!("GANTRY_REQUIRE_PASSKEY needs GANTRY_PUBLIC_URL")
+        }
+        _ => Default::default(),
+    };
     let mut state = AppState::new(
         engine.clone(),
         cfg.no_auth,
@@ -750,6 +804,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     .with_enterprise_controls(cfg.api_rate_limit_rpm, cfg.callback_secret.clone())
     .with_password_rules(password_rules)
     .with_defence_auth_policy(cfg.require_mfa, cfg.ism_password_policy)
+    .with_passkeys(passkeys, cfg.require_passkey)
     .with_unused_days(cfg.disable_unused_days)
     .with_confirmed_roles(cfg.confirm_roles_days)
     .with_session_hours(cfg.session_hours)

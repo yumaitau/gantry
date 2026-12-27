@@ -687,6 +687,50 @@ fn transfer_share_and_identity_paths() -> Value {
                 "responses": { "200": { "description": "Hardened attachment download" }, "401": { "description": "Invalid or missing passphrase" }, "403": { "description": "Revoked, expired, mode disallowed, or lockout" } }
             }
         },
+        "/api/v4/auth/login/passkey": {
+            "post": {
+                "tags": ["Authentication & Users"],
+                "summary": "Second step of signing in, with the answer of a passkey",
+                "responses": { "200": { "description": "Session details, with the `gantry_session` cookie" }, "401": { "description": "The answer does not fit, or came too late" } }
+            }
+        },
+        "/api/v4/auth/passkeys": {
+            "get": {
+                "tags": ["Authentication & Users"],
+                "summary": "Passkeys of the current user, where they work, and what is needed to change them",
+                "responses": { "200": { "description": "`passkeys`, `address`, `is_required`, `needs`, and `needs_setup_code`" } }
+            }
+        },
+        "/api/v4/auth/passkeys/start": {
+            "post": {
+                "tags": ["Authentication & Users"],
+                "summary": "Ask for a new passkey (browser session and password)",
+                "responses": { "200": { "description": "`id` and `options`" }, "401": { "description": "The password or a code is wrong" }, "409": { "description": "Gantry does not know its address (`GANTRY_PUBLIC_URL`)" } }
+            }
+        },
+        "/api/v4/auth/passkeys/finish": {
+            "post": {
+                "tags": ["Authentication & Users"],
+                "summary": "Keep the passkey that the device made",
+                "responses": { "200": { "description": "The passkey, with a new `gantry_session` cookie" }, "409": { "description": "The passkey is in use" } }
+            }
+        },
+        "/api/v4/auth/passkeys/{id}/remove": {
+            "post": {
+                "tags": ["Authentication & Users"],
+                "summary": "Remove a passkey (browser session and password)",
+                "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "`removed`" }, "404": { "description": "No such passkey" } }
+            }
+        },
+        "/api/v4/user/{username}/passkey-code": {
+            "post": {
+                "tags": ["Authentication & Users"],
+                "summary": "Make a code with which somebody can add a passkey (admin)",
+                "parameters": [{ "name": "username", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "`code` and `hours`" }, "409": { "description": "For the own account" } }
+            }
+        },
         "/api/v4/auth/mfa/status": {
             "get": {
                 "tags": ["Authentication & Users"],

@@ -13,6 +13,7 @@ mod hunts;
 pub mod log_checks;
 mod look_back;
 mod looks;
+mod passkeys;
 pub mod query;
 mod query_dates;
 mod rekey;
@@ -43,8 +44,10 @@ pub use datastore::{
 pub use error::{StoreError, StoreResult};
 pub use events::EventHub;
 pub use filestore::{BlobStore, LocalFileStore};
+pub use gantry_models::SecondFactor;
 pub use hunts::StoredFile;
 pub use look_back::LookBackMatch;
+pub use passkeys::{AddedBy, AddedPasskey, PasskeyRecord};
 pub use query::{
     compile_ast, compile_query, compile_sort, parse_query, CompareOp, CompiledQuery, FieldDef,
     FieldType, QueryAst, SqlValue, TableSchema,
@@ -1030,7 +1033,7 @@ mod tests {
                 username: "admin".to_string(),
                 created_at: past - Duration::hours(1),
                 expires_at: past,
-                second_factor: false,
+                second_factor: SecondFactor::None,
                 password_change_due: false,
             })
             .unwrap();
@@ -1083,6 +1086,7 @@ mod tests {
                 created: Utc::now(),
                 last_used: None,
                 expiry_ts: None,
+                second_factor: None,
             },
         );
         db.put_user(&admin).unwrap();
@@ -1326,6 +1330,7 @@ mod tests {
             created: Utc::now(),
             last_used: None,
             expiry_ts: None,
+            second_factor: None,
         };
         assert!(db
             .add_user_api_key("dup", "ci", key("first-raw-key"))
@@ -1401,10 +1406,14 @@ mod tests {
 
         let db = Datastore::open(&path).unwrap();
         let used = |token: &String| db.get_session(token).unwrap().unwrap().second_factor;
-        assert_eq!(tokens.each_ref().map(used), [true, false, false]);
+        let none = SecondFactor::None;
+        assert_eq!(
+            tokens.each_ref().map(used),
+            [SecondFactor::Code, none, none]
+        );
         // Turning it off means that the next review needs it to be set up again.
         db.delete_user_mfa("with-code").unwrap();
-        assert!(!used(&tokens[0]));
+        assert_eq!(used(&tokens[0]), none);
     }
 
     #[test]
@@ -1499,7 +1508,7 @@ mod tests {
                 username: "alice".to_string(),
                 created_at: Utc::now() - Duration::minutes(minutes_ago),
                 expires_at: Utc::now() + Duration::hours(8),
-                second_factor: false,
+                second_factor: SecondFactor::None,
                 password_change_due: false,
             };
             db.put_session(&session).unwrap();
@@ -1567,6 +1576,7 @@ mod tests {
                 created: Utc::now(),
                 last_used: None,
                 expiry_ts: None,
+                second_factor: None,
             },
         );
         let user = gantry_models::User {

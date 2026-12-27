@@ -12,6 +12,7 @@ use crate::icap_names::percent_decode;
 use crate::request::StillAllowed;
 use crate::routes::stations;
 use crate::state::{AppState, SecondFactorFor};
+use gantry_store::SecondFactor;
 
 /// Name of the HTTP-only session cookie set by `POST /api/v4/auth/login/`.
 pub const SESSION_COOKIE_NAME: &str = "gantry_session";
@@ -51,9 +52,13 @@ impl ApiKeyAcls {
 /// Internal request extension marking that `AuthUser` authenticated via `gantry_session` cookie.
 #[derive(Debug, Clone, Copy)]
 struct SessionCookieAuth {
-    second_factor: bool,
+    second_factor: SecondFactor,
     password_change_due: bool,
 }
+
+/// What the owner of an API key had signed in with when they made it, if that was noted.
+#[derive(Debug, Clone, Copy)]
+struct KeyMadeWith(Option<SecondFactor>);
 
 /// Authenticated caller with principal metadata (API-key ACLs and session-cookie origin).
 #[derive(Debug, Clone)]
@@ -61,13 +66,23 @@ pub struct CallerAuth {
     pub user: User,
     pub api_key_acls: Option<Vec<String>>,
     pub is_session_cookie: bool,
-    /// Whether a second factor was used to start this browser session.
-    pub session_second_factor: bool,
+    /// Which second factor was used to start this browser session.
+    pub session_second_factor: SecondFactor,
+    /// Which one its owner had used when they made this API key. `None` if that was not noted.
+    pub key_second_factor: Option<SecondFactor>,
     /// Whether the caller has to choose a new password before doing anything else.
     pub password_change_due: bool,
 }
 
 impl CallerAuth {
+    /// What was used to sign in, here or when the API key was made. `None` if that was not noted.
+    pub fn second_factor(&self) -> Option<SecondFactor> {
+        match self.is_session_cookie {
+            true => Some(self.session_second_factor),
+            false => self.key_second_factor,
+        }
+    }
+
     pub fn is_effective_admin(&self) -> bool {
         self.user.is_admin
             && self
@@ -235,6 +250,7 @@ impl FromRequestParts<AppState> for AuthUser {
                 {
                     check_api_key_acl_for_request(&rec, parts)?;
                     parts.extensions.insert(ApiKeyAcls(rec.acl.clone()));
+                    parts.extensions.insert(KeyMadeWith(rec.second_factor));
                     let (db, name) = (state.db().clone(), username.to_string());
                     let key = apikey.to_string();
                     parts.extensions.insert(StillAllowed::new(move || {
@@ -261,6 +277,7 @@ impl FromRequestParts<AppState> for AuthUser {
                 {
                     check_api_key_acl_for_request(&rec, parts)?;
                     parts.extensions.insert(ApiKeyAcls(rec.acl.clone()));
+                    parts.extensions.insert(KeyMadeWith(rec.second_factor));
                     let (db, key) = (state.db().clone(), token.to_string());
                     parts.extensions.insert(StillAllowed::new(move || {
                         Ok(db.find_user_by_api_key(&key)?.is_some())
@@ -370,7 +387,11 @@ impl FromRequestParts<AppState> for CallerAuth {
             user,
             api_key_acls,
             is_session_cookie: session.is_some(),
-            session_second_factor: session.is_some_and(|s| s.second_factor),
+            session_second_factor: session.map_or(SecondFactor::None, |s| s.second_factor),
+            key_second_factor: parts
+                .extensions
+                .get::<KeyMadeWith>()
+                .and_then(|made| made.0),
             password_change_due: session.is_some_and(|s| s.password_change_due),
         })
     }
