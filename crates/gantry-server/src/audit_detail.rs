@@ -1,6 +1,6 @@
 //! What the audit log says about a change to a setting.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use gantry_models::TransferQuarantineItem;
 use serde::Serialize;
@@ -9,7 +9,8 @@ use serde_json::{json, Map, Value};
 /// How many changed fields one entry lists.
 const MAX_CHANGES: usize = 60;
 const MAX_VALUE_CHARS: usize = 200;
-/// These always change, or say nothing about how Gantry behaves.
+/// These always change, or say nothing about how Gantry behaves. That goes for the fields of a setting
+/// itself: deeper inside, a name can be one that somebody chose, such as that of a group.
 const LEFT_OUT: &[&str] = &[
     "updated",
     "updated_at",
@@ -133,18 +134,26 @@ fn flat<T: Serialize>(setting: &T) -> BTreeMap<String, Value> {
         };
         match value {
             Value::Object(fields) => {
+                let is_setting = path.is_empty();
+                let is_key = path.starts_with("api_keys.");
                 for (name, value) in fields {
-                    if !LEFT_OUT.contains(&name.as_str()) {
+                    let is_left_out = is_setting && LEFT_OUT.contains(&name.as_str());
+                    if !is_left_out && !(is_key && name == "last_used") {
                         add(join(&name), value, out);
                     }
                 }
             }
             Value::Array(items) if items.iter().any(Value::is_object) => {
+                let mut names = BTreeSet::new();
                 for (index, item) in items.into_iter().enumerate() {
                     let name = ["id", "name"]
                         .iter()
                         .find_map(|key| item.get(key)?.as_str());
-                    let name = name.map_or_else(|| index.to_string(), str::to_string);
+                    let mut name = name.map_or_else(|| index.to_string(), str::to_string);
+                    // One must not hide another.
+                    if !names.insert(name.clone()) {
+                        name = format!("{name} ({index})");
+                    }
                     add(join(&name), item, out);
                 }
             }
@@ -165,6 +174,28 @@ fn flat<T: Serialize>(setting: &T) -> BTreeMap<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_that_somebody_chose_do_not_hide_a_change() {
+        let changes = |before: Value, after: Value| {
+            with_changes(json!({}), Some(&before), &after)["changes"].take()
+        };
+        let groups = |names: Value| json!({ "role_mappings": names, "stats": { "runs": 1 } });
+        let after = groups(json!({ "stats": ["admin"], "updated": ["user"] }));
+        let found = changes(groups(json!({})), after);
+        let found: Vec<&String> = found.as_object().unwrap().keys().collect();
+        assert_eq!(found, ["role_mappings.stats", "role_mappings.updated"]);
+
+        let rules = |second: &str| json!({ "rules": [{ "name": "a", "on": "yes" }, { "name": "a", "on": second }] });
+        let found = changes(rules("yes"), rules("no"));
+        assert_eq!(
+            found,
+            json!({ "rules.a (1).on": { "from": "yes", "to": "no" } })
+        );
+
+        let used = |at: &str| json!({ "api_keys": { "ci": { "last_used": at, "acl": ["R"] } } });
+        assert_eq!(changes(used("today"), used("now")), json!({}));
+    }
 
     #[test]
     fn only_what_changed_is_listed_and_no_secrets() {
