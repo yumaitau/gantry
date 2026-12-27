@@ -1,12 +1,15 @@
 //! Signatures of files that OpenSSL signed. Poppler's `pdfsig` agrees about the PDF files.
 
 use std::io::{Cursor, Write};
+use std::time::Instant;
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use chrono::{DateTime, Duration, Utc};
-use gantry_models::{CdrPolicy, FileSignature, SignatureState};
+use gantry_models::{CdrPolicy, FileSignature, SignatureKind, SignatureState};
 use gantry_services::cdr::extract_mime_parts;
 use gantry_services::protect_bytes;
-use gantry_services::signatures::{signatures_of, Trusted};
+use gantry_services::signatures::{is_signature, signatures_of, Trusted};
 use SignatureState::{AddedTo, Broken, Fits, NotChecked};
 
 const CA: &str = include_str!("fixtures/signatures/ca.pem");
@@ -22,8 +25,16 @@ fn now() -> DateTime<Utc> {
     "2027-01-10T00:00:00Z".parse().unwrap()
 }
 
+fn read_as(name: &str, file: &[u8], pem: &str) -> Vec<FileSignature> {
+    signatures_of("a", name, file, &Trusted::read(pem).unwrap(), now())
+}
+
 fn read(file: &[u8], pem: &str) -> Vec<FileSignature> {
-    signatures_of("a", file, &Trusted::read(pem).unwrap(), now())
+    let name = match file.starts_with(b"From") || file.starts_with(b"To") {
+        true => "a.eml",
+        false => "a.pdf",
+    };
+    read_as(name, file, pem)
 }
 
 fn one(file: &[u8], pem: &str) -> FileSignature {
@@ -111,7 +122,7 @@ fn anybody_can_write_a_name_into_a_certificate() {
     }
     let trusted = Trusted::read(CA).unwrap();
     let late = now() + Duration::days(365 * 40);
-    let late = signatures_of("a", file!("signed.pdf"), &trusted, late);
+    let late = signatures_of("a", "a.pdf", file!("signed.pdf"), &trusted, late);
     assert!(!late[0].is_trusted);
     assert!(late[0].problem.as_ref().unwrap().contains("good until"));
 }
@@ -231,4 +242,155 @@ fn only_certificates_can_be_trusted() {
         let found = Trusted::read(text).unwrap_err();
         assert!(found.contains(why), "{found}");
     }
+}
+
+/// Another mail with `part` in it
+fn mail_with(part: &[u8]) -> Vec<u8> {
+    let start = "From: Jane Citizen <jane@example.gov.au>\r\nTo: b@y.test\r\nSubject: Pay this\r\n\
+                 MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=OUT\r\n\r\n--OUT\r\n\
+                 Content-Type: text/plain\r\n\r\nPay to my new account\r\n--OUT\r\n";
+    [start.as_bytes(), part, b"\r\n--OUT--\r\n"].concat()
+}
+
+/// A mail without the lines that say who sent it to whom
+fn content_of(mail: &[u8]) -> &[u8] {
+    let mark = b"Content-Type: multipart/signed";
+    let at = mail.windows(mark.len()).position(|part| part == mark);
+    &mail[at.unwrap()..]
+}
+
+#[test]
+fn an_old_signed_mail_in_a_new_one_signs_only_itself() {
+    let old = file!("detached.eml");
+    let found = one(&mail_with(content_of(old)), CA);
+    assert_eq!((found.state, found.kind), (AddedTo, SignatureKind::Mail));
+    let forwarded = [b"Content-Type: message/rfc822\r\n\r\n", old].concat();
+    assert_eq!(read(&mail_with(&forwarded), CA), []);
+}
+
+#[test]
+fn only_a_file_that_opens_as_a_mail_can_be_a_signed_one() {
+    let mail = replaced(
+        file!("detached.eml"),
+        "This is an S/MIME signed message",
+        "<html><body>Pay to my new account</body></html>",
+    );
+    assert_eq!(one(&mail, CA).state, Fits);
+    for name in ["a.html", "a.md", "a.csv", "a.svg"] {
+        assert_eq!(read_as(name, &mail, CA), [], "{name}");
+    }
+}
+
+#[test]
+fn what_stands_next_to_a_signature_does_not_count() {
+    let mail = file!("detached.eml");
+    // The second part is a page.
+    let kind = "Content-Type: application/pkcs7-signature";
+    let page = replaced(mail, kind, "Content-Type: text/html");
+    assert_eq!(read(&page, CA), []);
+    // Something follows the signature.
+    let text = String::from_utf8(mail.to_vec()).unwrap();
+    let (before, rest) = text.split_once("filename=\"smime.p7s\"\n\n").unwrap();
+    let (signature, _) = rest.split_once("\n\n").unwrap();
+    let mut der = STANDARD.decode(signature.replace('\n', "")).unwrap();
+    let with = |der: &[u8]| {
+        let text = STANDARD.encode(der);
+        let boundary = text_after(before, "boundary=\"");
+        format!("{before}filename=\"smime.p7s\"\n\n{text}\n\n--{boundary}--\n")
+    };
+    assert_eq!(one(with(&der).as_bytes(), CA).state, Fits);
+    der.extend_from_slice(b"<html>Pay to my new account</html>");
+    assert_eq!(one(with(&der).as_bytes(), CA).state, NotChecked);
+    assert!(!is_signature(&der));
+}
+
+fn text_after<'a>(text: &'a str, mark: &str) -> &'a str {
+    let (_, rest) = text.split_once(mark).unwrap();
+    rest.split_once('"').unwrap().0
+}
+
+#[test]
+fn a_signature_without_attributes_could_be_one_of_something_else() {
+    for file in [file!("noattr.pdf"), file!("noattr.eml")] {
+        let found = one(file, CA);
+        assert_eq!((found.state, found.is_trusted), (NotChecked, false));
+    }
+}
+
+#[test]
+fn a_mail_has_to_say_clearly_who_it_is_from() {
+    let mail = file!("detached.eml");
+    let from = "From: Jane Citizen <jane@example.gov.au>";
+    let trusted = |new: &str| one(&replaced(mail, from, new), CA).is_trusted;
+    for good in [
+        from,
+        "From: jane@example.gov.au",
+        "From: \"Citizen, Jane (Pumps)\" <Jane@Example.gov.au>",
+        "From: =?utf-8?q?J=C3=A4ne?= <jane@example.gov.au>",
+    ] {
+        assert!(trusted(good), "{good}");
+    }
+    for bad in [
+        "From: Minister <minister@example.gov.au>, Jane <jane@example.gov.au>",
+        "From: minister@example.gov.au (<jane@example.gov.au>",
+        "From: minister@example.gov.au =?utf-8?q?=3Cjane=40example.gov.au=3E?=",
+        "From: minister@example.gov.au <jane@example.gov.au>",
+        "From: Jane <jane@example.gov.au>\nFrom: Minister <minister@example.gov.au>",
+        "X-From: jane@example.gov.au",
+    ] {
+        assert!(!trusted(bad), "{bad}");
+    }
+    // The authority did not say that this address is hers, but she wrote it into her name.
+    let found = one(file!("subject-mail.eml"), CA);
+    assert_eq!((found.state, found.is_trusted), (Fits, false));
+    assert!(found.problem.unwrap().contains("does not say which mail"));
+}
+
+#[test]
+fn what_gantry_cannot_check_is_not_called_changed() {
+    // RSA-PSS with less salt than usual
+    assert_eq!(one(file!("pss20.eml"), CA).state, NotChecked);
+    let old = replaced(
+        file!("signed.pdf"),
+        "/adbe.pkcs7.detached",
+        "/adbe.pkcs7.sha1    ",
+    );
+    assert_eq!(one(&old, CA).state, NotChecked);
+    // A field that nobody signed yet
+    let signed = file!("signed.pdf");
+    let mark = b"/ByteRange [";
+    let at = signed.windows(mark.len()).position(|w| w == mark).unwrap() + mark.len();
+    let mut empty = signed.to_vec();
+    for byte in empty[at..].iter_mut().take_while(|byte| **byte != b']') {
+        if byte.is_ascii_digit() {
+            *byte = b'0';
+        }
+    }
+    assert_eq!(read(&empty, CA), []);
+}
+
+#[test]
+fn thousands_of_signatures_do_not_take_long() {
+    let mut file = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Contents <".to_vec();
+    let start = file.len() - 1;
+    file.resize(file.len() + (4 << 20), b'0');
+    let end = file.len() + 1;
+    file.extend_from_slice(b"> >>\nendobj\n2 0 obj\n[");
+    for n in 0..20_000 {
+        let one = format!("<</Contents()/ByteRange[0 {start} {end} {n}]>>");
+        file.extend_from_slice(one.as_bytes());
+    }
+    let table = file.len() + "]\nendobj\n".len();
+    let rest = format!(
+        "]\nendobj\nxref\n0 3\n0000000000 65535 f \n{:010} 00000 n \n{:010} 00000 n \n\
+         trailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n",
+        9,
+        end + "> >>\nendobj\n".len() - 1,
+    );
+    file.extend_from_slice(rest.as_bytes());
+    let started = Instant::now();
+    let found = read(&file, CA);
+    assert!((1..=21).contains(&found.len()), "{}", found.len());
+    let took = started.elapsed();
+    assert!(took.as_secs() < 60, "{took:?}");
 }

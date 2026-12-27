@@ -181,6 +181,14 @@ mod tests {
             b"\r\n--C--\r\n".to_vec(),
         ];
         assert_eq!(reasons(forwarded.concat()).len(), 1);
+        // One that starts like a signature, and goes on as a program
+        let empty = "MIACAQExADALBgkqhkiG9w0BBwExAAAA";
+        let hidden = String::from_utf8(mail("a.p7s", "x")).unwrap();
+        let hidden = hidden.replace(
+            "\r\n\r\nx\r\n",
+            &format!("\r\nContent-Transfer-Encoding: base64\r\n\r\n{empty}\r\n"),
+        );
+        assert_eq!(reasons(hidden.into_bytes()).len(), 1);
         assert!(why_not("a.zip", &outer, &[], "p").is_empty());
         let only_text = why_not("a.zip", &outer, &[FileKind::Text], "p");
         assert_eq!(only_text.len(), 3, "{only_text:?}");

@@ -3,7 +3,7 @@ import type { FileSignature } from '../api/types';
 import { formatTimestamp } from '../lib/format';
 
 /** What to say first, and how it looks. */
-function verdict({ state, is_trusted, signer }: FileSignature) {
+function verdict({ state, is_trusted, signer, kind }: FileSignature) {
   switch (state) {
     case 'broken':
       return { Icon: AlertTriangle, color: 'text-[var(--verdict-critical)]', title: 'The signature does not match the file' };
@@ -14,7 +14,11 @@ function verdict({ state, is_trusted, signer }: FileSignature) {
     return { Icon: CircleHelp, color: 'text-[var(--verdict-suspicious)]', title: 'Signer not confirmed' };
   return state === 'fits'
     ? { Icon: CheckCircle2, color: 'text-[var(--verdict-safe)]', title: `Signed by ${signer}` }
-    : { Icon: FilePlus2, color: 'text-[var(--verdict-suspicious)]', title: `Signed by ${signer}, and added to later` };
+    : {
+        Icon: FilePlus2,
+        color: 'text-[var(--verdict-suspicious)]',
+        title: `Signed by ${signer}, ${kind === 'mail' ? 'but only a part of it' : 'and added to later'}`,
+      };
 }
 
 const UNCHANGED: Record<FileSignature['kind'], string> = {
@@ -41,7 +45,9 @@ function details({ state, is_trusted, signer, issuer, kind, problem }: FileSigna
         ...(is_trusted ? [] : [`The certificate says ${signer}. Anybody can write that name.`, ...doubt]),
         state === 'fits'
           ? UNCHANGED[kind]
-          : 'What was added can change what the pages show, and this signature does not cover it.',
+          : kind === 'mail'
+            ? 'Everything else in the mail can be from somebody else.'
+            : 'What was added can change what the pages show, and this signature does not cover it.',
         ...(is_trusted ? [`The policy trusts this signer. Certificate by ${issuer}.`] : []),
       ];
   }
@@ -85,7 +91,7 @@ export function FileSignatures({
                   {details(signature).map((text) => (
                     <p key={text}>{text}</p>
                   ))}
-                  {signature.signed_at && signature.state !== 'broken' && (
+                  {signature.signed_at && (signature.state === 'fits' || signature.state === 'added_to') && (
                     <p className="text-[11px] text-[var(--color-muted)]">
                       Time given by the signer: {formatTimestamp(signature.signed_at)}
                     </p>

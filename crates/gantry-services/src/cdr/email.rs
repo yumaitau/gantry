@@ -408,20 +408,26 @@ fn is_disguised_binary(bytes: &[u8]) -> bool {
 
 /// A part of a mail that somebody signed.
 pub(crate) struct SignedPart<'a> {
-    /// The address that the mail says it is from
-    pub sender: String,
+    /// The address that the mail says it is from, or `None` if it does not say one clearly
+    pub sender: Option<String>,
     /// `None` if it is inside the signature
     pub content: Option<&'a [u8]>,
     pub signature: Vec<u8>,
+    /// Whether this is all of the text and the attachments. Otherwise, somebody could put a mail that was
+    /// signed long ago into another one.
+    pub is_whole: bool,
 }
 
 const SIGNATURE_TYPES: &[&str] = &[
     "application/pkcs7-signature",
     "application/x-pkcs7-signature",
 ];
+const PGP_SIGNATURE: &str = "application/pgp-signature";
 const SIGNED_CONTENT_TYPES: &[&str] = &["application/pkcs7-mime", "application/x-pkcs7-mime"];
+const MOST_SIGNED_PARTS: usize = 20;
 
-/// The signed parts of a mail. Those of mails in it are not among them.
+/// The signed parts of a mail. Those of mails in it are not among them. There are none in a mail that
+/// cannot be read to the end.
 pub(crate) fn signed_parts(mail: &[u8]) -> Vec<SignedPart<'_>> {
     let start = &mail[..mail.len().min(MAX_HEADER_BYTES + 4)];
     let headers = find_header_body_split(start).and_then(|(end, _)| {
@@ -431,57 +437,94 @@ pub(crate) fn signed_parts(mail: &[u8]) -> Vec<SignedPart<'_>> {
     let Some(headers) = headers else {
         return Vec::new();
     };
-    let from = decode_encoded_words(find_header(&headers, "from").unwrap_or_default());
-    let address = from
-        .rsplit_once('<')
-        .map_or(from.as_str(), |(_, rest)| rest);
-    let sender = address.trim_end_matches('>').trim();
+    let from: Vec<&ParsedHeader> = headers
+        .iter()
+        .filter(|header| header.name.eq_ignore_ascii_case("from"))
+        .collect();
+    let sender = match from[..] {
+        [from] => only_address(&from.value),
+        _ => None,
+    };
     let mut found = Vec::new();
-    // What cannot be read is held for that.
-    let _ = find_signed_parts(mail, true, 0, sender, &mut found);
-    found
+    match find_signed_parts(mail, 0, sender.as_deref(), &mut found) {
+        Ok(()) => found,
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The address in `Jane <jane@example.gov.au>`. `None` if there is more than one, or if a mail program
+/// could take something else for it.
+fn only_address(value: &str) -> Option<String> {
+    let mut plain = String::new();
+    let (mut is_quoted, mut is_escaped) = (false, false);
+    for letter in value.chars() {
+        match letter {
+            _ if is_escaped => is_escaped = false,
+            '\\' if is_quoted => is_escaped = true,
+            '"' => is_quoted = !is_quoted,
+            _ if is_quoted => {}
+            // More addresses, comments, and groups
+            ',' | ';' | ':' | '(' | ')' => return None,
+            _ => plain.push(letter),
+        }
+    }
+    let plain = plain.trim();
+    let address = match plain.split_once('<') {
+        Some((name, rest)) if !name.contains('@') => rest.strip_suffix('>')?,
+        Some(_) => return None,
+        None => plain,
+    };
+    let is_letter = |c: char| c.is_ascii_graphic() && !"<>\"\\".contains(c);
+    let is_one = address.matches('@').count() == 1 && address.chars().all(is_letter);
+    (is_one && !address.contains("=?")).then(|| address.to_string())
 }
 
 fn find_signed_parts<'a>(
     entity: &'a [u8],
-    is_message: bool,
     depth: u32,
-    sender: &str,
+    sender: Option<&str>,
     found: &mut Vec<SignedPart<'a>>,
 ) -> Result<(), &'static str> {
     if depth > MAX_MIME_WALK_DEPTH {
         return Err("MIME nesting too deep");
     }
-    let parsed = match is_message {
-        true => parse_message(entity)?,
-        false => parse_body_part(entity)?,
+    let parsed = match depth {
+        0 => parse_message(entity)?,
+        _ => parse_body_part(entity)?,
     };
     let kind = find_header(&parsed.headers, "content-type").unwrap_or("text/plain");
     let (kind, params) = parse_mime_header_params_strict(kind, true)?;
+    let mut signed = None;
     if kind.starts_with("multipart/") {
         let boundary = get_param(&params, "boundary").ok_or("multipart without a boundary")?;
         let (_, parts) = split_multipart_body(parsed.body, boundary)?;
-        if kind == "multipart/signed" {
-            if let [content, signature] = parts[..] {
-                found.push(SignedPart {
-                    sender: sender.to_string(),
-                    content: Some(content),
-                    signature: body_of_part(&parse_body_part(signature)?)?,
-                });
+        if let ("multipart/signed", [content, signature]) = (kind.as_str(), &parts[..]) {
+            let signature = parse_body_part(signature)?;
+            let kind = find_header(&signature.headers, "content-type").unwrap_or("text/plain");
+            let (kind, _) = parse_mime_header_params_strict(kind, true)?;
+            if SIGNATURE_TYPES.contains(&kind.as_str()) || kind == PGP_SIGNATURE {
+                signed = Some((Some(*content), body_of_part(&signature)?));
             }
         }
         for part in parts {
-            find_signed_parts(part, false, depth + 1, sender, found)?;
+            find_signed_parts(part, depth + 1, sender, found)?;
         }
     } else if SIGNED_CONTENT_TYPES.contains(&kind.as_str()) {
         let signature = body_of_part(&parsed)?;
         if signatures::content_of(&signature).is_some() {
-            found.push(SignedPart {
-                sender: sender.to_string(),
-                content: None,
-                signature,
-            });
+            signed = Some((None, signature));
         }
+    }
+    if let Some((content, signature)) = signed {
+        if found.len() >= MOST_SIGNED_PARTS {
+            return Err("too many signatures");
+        }
+        found.push(SignedPart {
+            sender: sender.map(str::to_string),
+            content,
+            signature,
+            is_whole: depth == 0,
+        });
     }
     Ok(())
 }

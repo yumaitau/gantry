@@ -11,6 +11,7 @@ const DEEPEST: usize = 6;
 const MOST_FILES: usize = 5_000;
 
 pub(crate) struct FileWithin<'a> {
+    pub name: &'a str,
     /// Its name, after those of the archives and mails that it is in
     pub place: &'a str,
     pub kind: FileKind,
@@ -54,6 +55,7 @@ impl Walk<'_> {
         let file_type = identify_bytes_with_name(bytes, Some(name)).file_type;
         let kind = kind_of(&file_type, name, bytes);
         (self.visit)(FileWithin {
+            name,
             place,
             kind,
             bytes,

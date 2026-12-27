@@ -31,7 +31,7 @@ pub(crate) fn look_at(
     // For each file whether it is signed as the policy wants, or is in one that is.
     let mut is_covered: Vec<bool> = Vec::new();
     let is_complete = every_file(name, bytes, &mut |file| {
-        let found = signatures_of(file.place, file.bytes, &trusted, now);
+        let found = signatures_of(file.place, file.name, file.bytes, &trusted, now);
         let is_good = |one: &FileSignature| one.is_trusted && one.state == SignatureState::Fits;
         let covered = found.iter().any(is_good) || file.within.is_some_and(|n| is_covered[n]);
         is_covered.push(covered);

@@ -1,0 +1,57 @@
+To: sam@example.gov.au
+From: Jane Citizen <jane@example.gov.au>
+Subject: The plan
+MIME-Version: 1.0
+Content-Type: multipart/signed; protocol="application/pkcs7-signature"; micalg="sha-256"; boundary="----8BF68769C31CB9719E217E94003AE855"
+
+This is an S/MIME signed message
+
+------8BF68769C31CB9719E217E94003AE855
+Content-Type: multipart/mixed; boundary="b1"
+
+--b1
+Content-Type: text/plain; charset=utf-8
+
+The plan is attached.
+--b1
+Content-Type: text/csv; name="plan.csv"
+Content-Disposition: attachment; filename="plan.csv"
+
+a,b
+1,2
+--b1--
+
+------8BF68769C31CB9719E217E94003AE855
+Content-Type: application/pkcs7-signature; name="smime.p7s"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="smime.p7s"
+
+MIIE0gYJKoZIhvcNAQcCoIIEwzCCBL8CAQExDTALBglghkgBZQMEAgEwCwYJKoZI
+hvcNAQcBoIIDGjCCAxYwggF+oAMCAQICFDQEr+kxhRu29rlQnp4i3rQp+RiJMA0G
+CSqGSIb3DQEBCwUAMEwxCzAJBgNVBAYTAkFVMRswGQYDVQQKDBJFeGFtcGxlIERl
+cGFydG1lbnQxIDAeBgNVBAMMF0V4YW1wbGUgRGVwYXJ0bWVudCBSb290MB4XDTI2
+MTIyNzAwNDQ0NFoXDTQ2MTIyMjAwNDQ0NFowZTELMAkGA1UEBhMCQVUxGzAZBgNV
+BAoMEkV4YW1wbGUgRGVwYXJ0bWVudDEVMBMGA1UEAwwMSmFuZSBDaXRpemVuMSIw
+IAYJKoZIhvcNAQkBFhNqYW5lQGV4YW1wbGUuZ292LmF1MFkwEwYHKoZIzj0CAQYI
+KoZIzj0DAQcDQgAESRHlNp3mwWd0Wg/cq0GuBMDOkZXrHPlDLbLpJquL3hW/6oRZ
+bOIRuqMTDSyw0Tdfyf7bBvFdWNwxnZrQYNP+1aMiMCAwCQYDVR0TBAIwADATBgNV
+HSUEDDAKBggrBgEFBQcDBDANBgkqhkiG9w0BAQsFAAOCAYEAcIcZirzKmVyOkAGH
+w8Y8bNDFLRI+PuEax5q4zf2oGLNo0oHSme5g/juzRxncf6KvDrAgrBo9jJM0took
+PnVpxZmzJ6vJzj00pjb38rU4cMomMxjhOdk2ylf/ZNdMkiUxbMhGCL9tRanR3Op8
+DHX2qDop9lO6JWUdxpZZRkpLKDH8DLq2cpo68INVAdmHKC6bLtC+GwJo0LCNAwPm
+HmZaQtTnRfzl9ZO7g4hPEartuFxcffYhZi9+cRhkKznefJO4NgGUqVhY/qeOBQFG
+1FMmn7Huf0dl0LVg5e88gmKrqL5pUxXPrseKCqx5xB7+oFtYXnhrZGk9qGUhSK8Y
+ABZWBSddm0NagaMDmKsaFOyPyLJ2eilVyalPyMAYhDVe1MifYoFYTIIQ1Em98GZE
+HvH2HqwXFLoRvj9ej9DBKnTU+/Wv01EcZB7uoCeTFa5BGlGjX1363RK0d2lsD/Tl
+02dDKcFTO3NuCOuppCyQDls6IfAjwLEwMJ0MFD8E/eaqx5QxMYIBfjCCAXoCAQEw
+ZDBMMQswCQYDVQQGEwJBVTEbMBkGA1UECgwSRXhhbXBsZSBEZXBhcnRtZW50MSAw
+HgYDVQQDDBdFeGFtcGxlIERlcGFydG1lbnQgUm9vdAIUNASv6TGFG7b2uVCeniLe
+tCn5GIkwCwYJYIZIAWUDBAIBoIGtMBgGCSqGSIb3DQEJAzELBgkqhkiG9w0BBwEw
+HAYJKoZIhvcNAQkFMQ8XDTI2MTIyNzAwNDQ0NFowLwYJKoZIhvcNAQkEMSIEIK79
+TD/lrNADYKMgHy6Q7Tw3iblx6PoSjEpJTpC7vOdoMEIGCSqGSIb3DQEJDzE1MDMw
+CwYJYIZIAWUDBAEqMAsGCWCGSAFlAwQBFjALBglghkgBZQMEAQIwCgYIKoZIhvcN
+AwcwCgYIKoZIzj0EAwIERjBEAiAZbIQMAVUlDg4hkw8JNNVH2zJA90I2VMHKBGI2
+27RoZQIgbK6t4bryp1DJWfP+/TmwcKkrURcFl9smPOFso1uqqvs=
+
+------8BF68769C31CB9719E217E94003AE855--
+

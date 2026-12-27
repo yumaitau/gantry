@@ -13,12 +13,15 @@ use gantry_models::{FileSignature, SignatureKind, SignatureState};
 
 pub use certificate::{Trusted, TrustedSigner};
 
-use crate::cdr::signed_parts;
+use crate::cdr::{is_mail, signed_parts};
 use certificate::Certificate;
 use cms::{Checked, Signed};
 
 /// In one file, without those in it.
-const MOST: usize = 100;
+const MOST: usize = 20;
+/// How much is hashed for the signatures of a PDF, on top of eight times the file. Each one is about all of
+/// the file.
+const MOST_HASHED: usize = 256 << 20;
 const UNKNOWN: &str = "Somebody unknown";
 
 /// What was signed in a mail, if the signature has it inside.
@@ -32,9 +35,10 @@ pub fn is_signature(bytes: &[u8]) -> bool {
         && Signed::read(bytes).is_some_and(|signed| signed.content.is_none())
 }
 
-/// The signatures of a PDF file or a mail, but not of the files in it. `place` says where it is.
+/// The signatures of the file `name`, but not of the files in it. `place` says where it is.
 pub fn signatures_of(
     place: &str,
+    name: &str,
     file: &[u8],
     trusted: &Trusted,
     now: DateTime<Utc>,
@@ -74,31 +78,39 @@ pub fn signatures_of(
     const NOT_READ: &str = "Gantry cannot read this signature";
 
     let mut found = Vec::new();
-    for place in pdf::places(file) {
-        let Some(bytes) = place.signed else {
+    let kind = SignatureKind::Pdf;
+    let mut left = MOST_HASHED.saturating_add(file.len().saturating_mul(8));
+    for (number, range) in pdf::ranges(file).into_iter().enumerate() {
+        if number >= MOST || range.end > left {
+            let problem = "There are more signatures in the file than Gantry reads";
+            found.push(unreadable(kind, SignatureState::NotChecked, problem));
+            break;
+        }
+        left -= range.end;
+        if range.is_old {
+            let problem = "It was made with an old method that can be forged";
+            found.push(unreadable(kind, SignatureState::NotChecked, problem));
+            continue;
+        }
+        let Some(bytes) = range.bytes(file) else {
             let problem = "The file does not say correctly what was signed";
-            found.push(unreadable(
-                SignatureKind::Pdf,
-                SignatureState::Broken,
-                problem,
-            ));
+            found.push(unreadable(kind, SignatureState::Broken, problem));
             continue;
         };
         let Some(signed) = Signed::read(&bytes.signature) else {
-            found.push(unreadable(
-                SignatureKind::Pdf,
-                SignatureState::NotChecked,
-                NOT_READ,
-            ));
+            found.push(unreadable(kind, SignatureState::NotChecked, NOT_READ));
             continue;
         };
-        for mut checked in signed.check(&bytes.pieces) {
+        // One in a PDF is by one person.
+        for mut checked in signed.check(&bytes.pieces, 1) {
             if bytes.is_added_to && checked.state == SignatureState::Fits {
                 checked.state = SignatureState::AddedTo;
             }
-            found.push(about(SignatureKind::Pdf, checked, &signed.certificates));
+            found.push(about(kind, checked, &signed.certificates));
         }
     }
+    // The oldest first
+    found.reverse();
     for der in office::certificates(file) {
         let checked = Checked {
             certificate: Certificate::read(&der),
@@ -108,39 +120,60 @@ pub fn signatures_of(
         };
         found.push(about(SignatureKind::Office, checked, &[]));
     }
+    if !is_mail(file, name) {
+        return found;
+    }
+    let kind = SignatureKind::Mail;
     for part in signed_parts(file) {
         let Some(signed) = Signed::read(&part.signature) else {
-            found.push(unreadable(
-                SignatureKind::Mail,
-                SignatureState::NotChecked,
-                NOT_READ,
-            ));
+            let problem = match part.signature.starts_with(b"-----BEGIN PGP") {
+                true => "It is one of OpenPGP, which Gantry cannot check",
+                false => NOT_READ,
+            };
+            found.push(unreadable(kind, SignatureState::NotChecked, problem));
             continue;
         };
         let content = part.content.or(signed.content.as_deref()).unwrap_or(&[]);
-        let mut all = signed.check(&[content]);
+        let mut all = signed.check(&[content], MOST);
         // What is signed has other ends of lines than what some mail servers pass on.
         if all.iter().any(|one| one.state == SignatureState::Broken) {
-            all = signed.check(&[&with_line_ends(content)]);
+            all = signed.check(&[&with_line_ends(content)], MOST);
         }
-        for checked in all {
-            let mut signature = about(SignatureKind::Mail, checked, &signed.certificates);
-            let is_sender = |email: &String| email.eq_ignore_ascii_case(&part.sender);
-            if signature.is_trusted && !signature.emails.iter().any(is_sender) {
+        for mut checked in all {
+            if !part.is_whole && checked.state == SignatureState::Fits {
+                checked.state = SignatureState::AddedTo;
+            }
+            let mut signature = about(kind, checked, &signed.certificates);
+            let doubt = signature
+                .is_trusted
+                .then(|| doubt_about_sender(&signature.emails, part.sender.as_deref()));
+            if let Some(Some(doubt)) = doubt {
                 signature.is_trusted = false;
-                signature.problem = Some(match signature.emails.first() {
-                    Some(email) => format!(
-                        "The mail says that it is from {}, and the certificate is for {email}",
-                        part.sender
-                    ),
-                    None => "The certificate does not say which mail address it is for".to_string(),
-                });
+                signature.problem = Some(doubt);
             }
             found.push(signature);
         }
     }
-    found.truncate(MOST);
     found
+}
+
+/// Why a signature is not one of whoever sent the mail, if that is so.
+fn doubt_about_sender(emails: &[String], sender: Option<&str>) -> Option<String> {
+    let Some(sender) = sender else {
+        return Some("The mail does not say clearly which address it is from".to_string());
+    };
+    if emails
+        .iter()
+        .any(|email| email.eq_ignore_ascii_case(sender))
+    {
+        return None;
+    }
+    Some(match emails.first() {
+        Some(email) => {
+            format!("The mail says that it is from {sender}, and the certificate is for {email}")
+        }
+        None => "The certificate does not say which mail address it is for".to_string(),
+    })
 }
 
 /// The text with a carriage return and a line feed at the end of each line, as mails are signed.

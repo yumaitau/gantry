@@ -17,7 +17,6 @@ use crate::without_invisible_characters;
 
 const COMMON_NAME: &[u8] = &[0x55, 4, 3];
 const ORGANISATION: &[u8] = &[0x55, 4, 10];
-const EMAIL: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 1, 9, 1];
 const KEY_IDENTIFIER: &[u8] = &[0x55, 0x1D, 14];
 const KEY_USAGE: &[u8] = &[0x55, 0x1D, 15];
 const OTHER_NAMES: &[u8] = &[0x55, 0x1D, 17];
@@ -27,6 +26,9 @@ const RSA: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 1, 1, 1];
 const MAIL: &[u8] = &[0x2B, 6, 1, 5, 5, 7, 3, 4];
 const LONGEST_NAME: usize = 200;
 const MOST_EMAILS: usize = 10;
+const MOST_TRUSTED: usize = 100;
+/// In one signature
+const MOST_CERTIFICATES: usize = 20;
 /// What a certificate that signs files or mails is for: mails, documents (by RFC 9336, Microsoft, and
 /// Adobe), people who sign in, and everything.
 const PURPOSES: &[&[usize]] = &[
@@ -100,6 +102,8 @@ impl<'a> Certificate<'a> {
         described(&self.issuer)
     }
 
+    /// The mail addresses that the authority vouches for. One that is only in the name of the owner does not
+    /// count: an authority that may make certificates for one organisation could write any there.
     pub fn emails(&self) -> Vec<String> {
         let others = self.extension(OTHER_NAMES).into_iter();
         // An address has the number 1 among the kinds of names.
@@ -108,7 +112,6 @@ impl<'a> Certificate<'a> {
             .filter(|name| name.tag == 0x81);
         let mut emails: Vec<String> = others
             .map(|name| shown(&String::from_utf8_lossy(name.value)))
-            .chain(names_in(&self.subject, EMAIL))
             .filter(|email| !email.is_empty())
             .collect();
         emails.sort();
@@ -159,12 +162,12 @@ fn names_in(name: &Tlv, kind: &[u8]) -> Vec<String> {
 
 fn described(name: &Tlv) -> String {
     let first = |kind| names_in(name, kind).into_iter().find(|n| !n.is_empty());
-    match (first(COMMON_NAME), first(ORGANISATION), first(EMAIL)) {
-        (Some(person), Some(organisation), _) if person != organisation => {
+    match (first(COMMON_NAME), first(ORGANISATION)) {
+        (Some(person), Some(organisation)) if person != organisation => {
             format!("{person} ({organisation})")
         }
-        (Some(name), ..) | (None, Some(name), _) | (None, None, Some(name)) => name,
-        (None, None, None) => "Somebody without a name".to_string(),
+        (Some(name), _) | (None, Some(name)) => name,
+        (None, None) => "Somebody without a name".to_string(),
     }
 }
 
@@ -247,6 +250,9 @@ impl Trusted {
                 "There is no certificate in it. One starts with -----BEGIN CERTIFICATE-----"
                     .to_string(),
             );
+        }
+        if found.len() > MOST_TRUSTED {
+            return Err(format!("A policy can trust {MOST_TRUSTED} certificates"));
         }
         for (n, der) in found.iter().enumerate() {
             let is_good = Certificate::read(der).is_some_and(|c| c.der.len() == der.len())
@@ -331,7 +337,10 @@ impl Trusted {
         // The check takes any of these for an authority. The owner of a certificate for one person could
         // make others with it.
         let is_authority = |der: &&CertificateDer| {
-            Certificate::read(der).is_some_and(|certificate| certificate.is_authority())
+            let certificate = Certificate::read(der).filter(Certificate::is_authority);
+            // It does not look at how long that one is good either.
+            let validity = certificate.and_then(|certificate| certificate.validity);
+            validity.is_some_and(|(from, to)| from <= now && now <= to)
         };
         let anchors = self.0.iter().filter(is_authority);
         let anchors = anchors.map(webpki::anchor_from_trusted_cert);
@@ -376,6 +385,7 @@ impl ExtendedKeyUsageValidator for ForSigning {
 /// The certificates in the list of a signature.
 pub fn certificates_in(list: Values<'_>) -> Vec<&[u8]> {
     list.filter(|value| value.tag == tlv::SEQUENCE)
+        .take(MOST_CERTIFICATES)
         .map(|value| value.whole)
         .collect()
 }

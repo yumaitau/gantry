@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 
 use chrono::{DateTime, Utc};
-use gantry_models::SignatureState;
+use gantry_models::{SignatureKind, SignatureState};
 use gantry_services::cdr::without_signatures;
 use gantry_services::extract_mime_parts;
 use gantry_services::signatures::{signatures_of, Trusted};
@@ -31,7 +31,7 @@ fn known() -> &'static Known {
     static KNOWN: OnceLock<Known> = OnceLock::new();
     KNOWN.get_or_init(|| {
         let mut pdfs = Vec::new();
-        for file in [file!("signed.pdf"), file!("twice.pdf"), file!("keyid.pdf")] {
+        for file in [file!("signed.pdf"), file!("twice.pdf"), file!("keyid.pdf"), file!("noattr.pdf")] {
             let mark = b"/Contents <";
             let places = file.windows(mark.len()).enumerate();
             let places = places.filter(|(_, part)| part == mark);
@@ -48,7 +48,15 @@ fn known() -> &'static Known {
 
 fuzz_target!(|file: &[u8]| {
     let known = known();
-    for found in signatures_of("a", file, &known.trusted, known.now) {
+    // A web page can start like a mail.
+    assert!(signatures_of("a", "a.html", file, &known.trusted, known.now)
+        .iter()
+        .all(|found| found.kind != SignatureKind::Mail));
+    let name = match file.starts_with(b"%PDF") {
+        true => "a.pdf",
+        false => "a.eml",
+    };
+    for found in signatures_of("a", name, file, &known.trusted, known.now) {
         if !found.is_trusted {
             continue;
         }

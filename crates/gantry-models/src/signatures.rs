@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 pub enum SignatureState {
     /// Nothing was changed since.
     Fits,
-    /// The part that was signed is unchanged, and something follows it, such as another signature. That can
-    /// change what the pages of a PDF show.
+    /// The part that was signed is unchanged, but it is not all. Something follows it in a PDF, such as
+    /// another signature, and can change what the pages show. Or a mail has other parts.
     AddedTo,
     /// It does not fit: somebody changed the file after it was signed, or made the signature up.
     Broken,

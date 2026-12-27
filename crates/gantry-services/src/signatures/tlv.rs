@@ -13,6 +13,7 @@ pub const SET: u8 = 0x31;
 /// The parts that a format numbers instead of naming their type
 pub const PART_0: u8 = 0xA0;
 pub const PART_1: u8 = 0xA1;
+pub const PART_2: u8 = 0xA2;
 pub const PART_3: u8 = 0xA3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
