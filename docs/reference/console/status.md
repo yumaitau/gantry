@@ -75,7 +75,7 @@ Send verdicts, alerts, and the audit log to a SIEM such as Sentinel, Splunk, or 
 1. Click **Add destination** and choose the **Kind**.
 2. Enter a **Name**.
 3. Choose which results are sent. **Results from a score of** 500, the value at first, sends malicious files only, and 0 sends everything.
-4. Tick **Also send the audit log** if you want that. It sends every entry, whatever the score, with account names and the addresses that people sign in from, but without file names.
+4. Tick **Also send the audit log** if you want that. It sends every entry, whatever the score, with account names and the addresses of the computers that people use, but without file names.
 5. Fill in the fields of the kind:
 
    | Kind | What it needs |

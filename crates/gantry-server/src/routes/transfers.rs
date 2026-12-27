@@ -34,6 +34,7 @@ use gantry_services::dlp::DlpPolicy;
 use gantry_services::picture_text::{on_own_thread, without_hurry};
 use gantry_services::safe_name;
 use gantry_services::signatures::{Trusted, TrustedSigner};
+use gantry_store::asked_from::{address, asked_from};
 use gantry_store::{
     hash_password, verify_password, BlobStore, Datastore, IdempotencyRecord, OidcStateFull,
     SsoAccount, StoreError, UserMfaRecord,
@@ -1509,7 +1510,7 @@ pub async fn submit_transfer(
         says_why: !is_station,
     };
     // It goes on to the end even if the connection drops. The transfer is in the list then.
-    let check = check_and_send(state, caller, sent);
+    let check = asked_from(address(), check_and_send(state, caller, sent));
     let failed = |_| ApiError::Internal("Checking the file failed".to_string());
     if !answers_at_once {
         return tokio::spawn(check).await.map_err(failed)?;
@@ -3272,11 +3273,11 @@ pub async fn public_share_upload(
 
     // In a task of its own, so that a sender who stops waiting for a slow scan still gets the file
     // across.
-    tokio::spawn(async move {
+    tokio::spawn(asked_from(address(), async move {
         let reply = receive_share_upload(state, share, filename, bytes).await?;
         share_use.spend();
         Ok(reply)
-    })
+    }))
     .await
     .map_err(|e| ApiError::Internal(format!("Share upload task failed: {e}")))?
 }

@@ -3,8 +3,15 @@
 #[path = "support/server.rs"]
 mod server;
 
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use axum::body::{to_bytes, Body};
+use axum::extract::ConnectInfo;
+use axum::http::{header, Request};
 use serde_json::{json, Value};
 use server::Server;
+use tower::ServiceExt;
 
 #[tokio::test]
 async fn a_changed_setting_is_recorded_with_both_values() {
@@ -77,4 +84,59 @@ async fn a_changed_setting_is_recorded_with_both_values() {
     assert_eq!(detail["changes"]["required_approvals"]["to"], 3);
     assert_eq!(detail["changes"]["dirty_words"]["to"], "[hidden]");
     assert!(!detail.to_string().contains("CANARY"), "{detail}");
+}
+
+#[tokio::test]
+async fn every_entry_says_which_computer_asked() {
+    let server = Server::new();
+    let boss = server.person("boss", true);
+    let send = async |path: &str, body: Value| {
+        let mut request = Request::post(path)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::COOKIE, &boss)
+            .header("prefer", "respond-async")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let from: SocketAddr = "[::ffff:203.0.113.9]:4000".parse().unwrap();
+        request.extensions_mut().insert(ConnectInfo(from));
+        let reply = server.app.clone().oneshot(request).await.unwrap();
+        let status = reply.status();
+        let reply = to_bytes(reply.into_body(), 1 << 20).await.unwrap();
+        let reply: Value = serde_json::from_slice(&reply).unwrap();
+        assert!(status.is_success(), "{path}: {reply}");
+        reply["api_response"].clone()
+    };
+    let address_of = |action: &str| {
+        let (found, _) = server
+            .engine
+            .db()
+            .list_audit_logs(1, 0, Some(action))
+            .unwrap();
+        found.first().map(|entry| entry.detail["client_ip"].clone())
+    };
+    let jo = json!({ "password": "three quiet otters", "classification": "TLP:CLEAR" });
+    send("/api/v4/user/jo", jo).await;
+    assert_eq!(address_of("user.create"), Some(json!("203.0.113.9")));
+
+    // The checks of files go on in tasks of their own.
+    let file = json!({
+        "filename": "note.txt", "content_base64": "SGVsbG8=", "policy": "one-way-low-to-high",
+        "classification": "TLP:CLEAR", "target_classification": "TLP:GREEN",
+    });
+    send("/api/v4/transfer/submit", file).await;
+    for _ in 0..300 {
+        if address_of("transfer.submit").is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(address_of("transfer.submit"), Some(json!("203.0.113.9")));
+
+    // What Gantry does by itself has none.
+    let own = server
+        .engine
+        .db()
+        .append_audit_log("gantry", "test", "", "success", json!({}));
+    assert_eq!(own.unwrap().detail, json!({}));
+    assert!(server.engine.db().verify_audit_chain().unwrap().valid);
 }

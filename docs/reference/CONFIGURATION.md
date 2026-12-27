@@ -328,7 +328,7 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 - The header is ignored from every other address, because anyone can send it. For the same reason, a range that covers every address is refused.
 - The proxy must add to `X-Forwarded-For` or replace it. Most do by default.
 - IPv6 addresses are counted by /64 network, since one connection can have a whole /64 to itself.
-- The address also appears as `client_ip` in the audit log for sign-ins.
+- The address is `client_ip` in the audit log, in each entry about something that a person or a program asked for. Without this setting, it is the address of the proxy.
 
 ### `--session-idle-minutes` / `GANTRY_SESSION_IDLE_MINUTES`
 

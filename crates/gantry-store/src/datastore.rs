@@ -6946,8 +6946,15 @@ impl Datastore {
         action: &str,
         target: &str,
         outcome: &str,
-        detail: serde_json::Value,
+        mut detail: serde_json::Value,
     ) -> StoreResult<AuditLogEntry> {
+        if let (Some(address), Some(detail)) =
+            (crate::asked_from::address(), detail.as_object_mut())
+        {
+            detail
+                .entry("client_ip")
+                .or_insert_with(|| address.to_string().into());
+        }
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let raw_now = Utc::now();

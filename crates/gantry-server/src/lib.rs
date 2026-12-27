@@ -48,6 +48,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use gantry_models::ApiEnvelope;
+use gantry_store::asked_from::asked_from;
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::normalize_path::NormalizePath;
@@ -122,7 +123,8 @@ pub(crate) fn is_allowed_origin(
 /// 1. API rate limiting for each client address (see [`client_ip`]).
 /// 2. CSRF `Origin` validation for cookie-authenticated or `--no-auth` state-changing requests.
 /// 3. Request execution/body timeouts to mitigate slowloris body-drip attacks.
-/// 4. Standard HTTP security headers (`X-Content-Type-Options`, `X-Frame-Options`,
+/// 4. The address of the client in every entry of the audit log.
+/// 5. Standard HTTP security headers (`X-Content-Type-Options`, `X-Frame-Options`,
 ///    `Referrer-Policy`, `Permissions-Policy`, and `Content-Security-Policy`).
 async fn security_headers_and_csrf(
     State(state): State<AppState>,
@@ -251,8 +253,9 @@ async fn security_headers_and_csrf(
         None
     };
 
+    let work = asked_from(client.map(|client| client.0), next.run(req));
     let mut resp = match timeout_opt {
-        Some(budget) => match tokio::time::timeout(budget, next.run(req)).await {
+        Some(budget) => match tokio::time::timeout(budget, work).await {
             Ok(r) => r,
             Err(_) => {
                 let env = ApiEnvelope::error(
@@ -262,7 +265,7 @@ async fn security_headers_and_csrf(
                 (StatusCode::REQUEST_TIMEOUT, Json(env)).into_response()
             }
         },
-        None => next.run(req).await,
+        None => work.await,
     };
     let headers = resp.headers_mut();
     if let Some(dec) = rate_decision {
