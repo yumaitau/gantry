@@ -13,9 +13,9 @@ use gantry_models::{
     Alert, AlertPriority, AlertStatus, AnalysisError, AnalysisResult, ApiKeyRecord, BadlistEntry,
     CdrPolicy, DirectionalPolicy, DirectoryConfig, ErrorType, ExternalShare, FileInfo,
     GatekeeperProfile, Heuristic, ListEntryType, ListSource, OntologyRecord, ResultSection,
-    SafelistEntry, SearchResult, ServiceSpec, Signature, SignatureStatus, SsoProviderConfig,
-    Submission, SubmissionState, TransferConnector, TransferQuarantineItem, User, UserSettings,
-    Workflow,
+    SafelistEntry, SearchResult, SecondFactor, ServiceSpec, Signature, SignatureStatus,
+    SsoProviderConfig, Submission, SubmissionState, TransferConnector, TransferQuarantineItem,
+    User, UserSettings, Workflow,
 };
 use r2d2::{Pool, PooledConnection};
 use r2d2_sqlite::SqliteConnectionManager;
@@ -57,8 +57,8 @@ pub struct Session {
     pub username: String,
     pub created_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
-    /// Whether a second factor was used to sign in, here or at the identity provider.
-    pub second_factor: bool,
+    /// Which second factor was used to sign in, here or at the identity provider.
+    pub second_factor: SecondFactor,
     /// The password was chosen by somebody else, and must be changed before anything else is done.
     /// Set when a session is read.
     pub password_change_due: bool,
@@ -1083,6 +1083,70 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
+/// A session that is not stored yet.
+pub(crate) fn new_session(username: &str, ttl_secs: i64, second_factor: SecondFactor) -> Session {
+    let raw_now = Utc::now();
+    let now = DateTime::from_timestamp_micros(raw_now.timestamp_micros()).unwrap_or(raw_now);
+    Session {
+        token: generate_session_token(),
+        username: username.to_string(),
+        created_at: now,
+        expires_at: now + ChronoDuration::seconds(ttl_secs.max(1)),
+        second_factor,
+        password_change_due: false,
+    }
+}
+
+pub(crate) fn insert_session(conn: &rusqlite::Connection, session: &Session) -> StoreResult<()> {
+    let token_hash = hash_api_key(&session.token);
+    conn.execute(
+        "INSERT INTO sessions (token, username, created_at, expires_at, last_active_at, second_factor)
+         VALUES (?1, ?2, ?3, ?4, ?3, ?5)
+         ON CONFLICT(token) DO UPDATE SET
+            username = excluded.username,
+            created_at = excluded.created_at,
+            expires_at = excluded.expires_at,
+            last_active_at = excluded.last_active_at,
+            second_factor = excluded.second_factor",
+        params![
+            token_hash,
+            session.username,
+            fmt_dt(session.created_at),
+            fmt_dt(session.expires_at),
+            session.second_factor as i64,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Take all keys for programs from an account. Returns how many there were.
+pub(crate) fn clear_api_keys(conn: &rusqlite::Connection, username: &str) -> StoreResult<usize> {
+    let deleted_indexed = conn.execute(
+        "DELETE FROM api_keys WHERE username = ?1",
+        params![username],
+    )?;
+    let row: Option<(String, String, String)> = conn
+        .query_row(
+            "SELECT data, password_hash, api_key_hashes_json
+             FROM users WHERE username = ?1",
+            params![username],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let mut revoked = deleted_indexed;
+    if let Some((d, ph, kh)) = row {
+        let mut user = hydrate_user(&d, ph, &kh)?;
+        revoked = revoked.max(user.api_keys.len());
+        user.api_keys.clear();
+        let data = serde_json::to_string(&user)?;
+        conn.execute(
+            "UPDATE users SET api_key_hashes_json = '{}', data = ?1 WHERE username = ?2",
+            params![data, username],
+        )?;
+    }
+    Ok(revoked)
+}
+
 fn generate_session_token() -> String {
     let mut bytes = [0u8; 32];
     UnwrapErr(SysRng).fill_bytes(&mut bytes);
@@ -1413,6 +1477,7 @@ impl Datastore {
         conn.execute_batch(crate::stations::TABLES)?;
         conn.execute_batch(crate::accounts::TABLES)?;
         conn.execute_batch(crate::log_checks::TABLES)?;
+        conn.execute_batch(crate::passkeys::TABLES)?;
         migrate_access_lvl_columns(&mut conn)?;
         migrate_oidc_states_columns(&mut conn)?;
         migrate_sessions_last_active(&mut conn)?;
@@ -3930,6 +3995,10 @@ impl Datastore {
             params![username],
         )?;
         tx.execute(
+            "DELETE FROM passkeys WHERE username = ?1",
+            params![username],
+        )?;
+        tx.execute(
             "DELETE FROM password_changes_due WHERE username = ?1",
             params![username],
         )?;
@@ -4118,29 +4187,7 @@ impl Datastore {
     pub fn revoke_all_user_api_keys(&self, username: &str) -> StoreResult<usize> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let deleted_indexed = tx.execute(
-            "DELETE FROM api_keys WHERE username = ?1",
-            params![username],
-        )?;
-        let row: Option<(String, String, String)> = tx
-            .query_row(
-                "SELECT data, password_hash, api_key_hashes_json
-                 FROM users WHERE username = ?1",
-                params![username],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?;
-        let mut revoked = deleted_indexed;
-        if let Some((d, ph, kh)) = row {
-            let mut user = hydrate_user(&d, ph, &kh)?;
-            revoked = revoked.max(user.api_keys.len());
-            user.api_keys.clear();
-            let data = serde_json::to_string(&user)?;
-            tx.execute(
-                "UPDATE users SET api_key_hashes_json = '{}', data = ?1 WHERE username = ?2",
-                params![data, username],
-            )?;
-        }
+        let revoked = clear_api_keys(&tx, username)?;
         tx.commit()?;
         Ok(revoked)
     }
@@ -4480,25 +4527,19 @@ impl Datastore {
     // ------------------------------------------------------------------------
 
     pub fn create_session(&self, username: &str, ttl_secs: i64) -> StoreResult<Session> {
-        self.create_session_with(username, ttl_secs, false)
+        self.create_session_with(username, ttl_secs, SecondFactor::None)
     }
 
-    /// Like [`Self::create_session`], recording whether a second factor was used.
+    /// Like [`Self::create_session`], recording which second factor was used.
     pub fn create_session_with(
         &self,
         username: &str,
         ttl_secs: i64,
-        second_factor: bool,
+        second_factor: SecondFactor,
     ) -> StoreResult<Session> {
-        let raw_now = Utc::now();
-        let now = DateTime::from_timestamp_micros(raw_now.timestamp_micros()).unwrap_or(raw_now);
         let session = Session {
-            token: generate_session_token(),
-            username: username.to_string(),
-            created_at: now,
-            expires_at: now + ChronoDuration::seconds(ttl_secs.max(1)),
-            second_factor,
             password_change_due: self.is_password_change_due(username)?,
+            ..new_session(username, ttl_secs, second_factor)
         };
         self.put_session(&session)?;
         Ok(session)
@@ -4528,24 +4569,7 @@ impl Datastore {
 
     pub fn put_session(&self, session: &Session) -> StoreResult<()> {
         let conn = self.conn()?;
-        let token_hash = hash_api_key(&session.token);
-        conn.execute(
-            "INSERT INTO sessions (token, username, created_at, expires_at, last_active_at, second_factor)
-             VALUES (?1, ?2, ?3, ?4, ?3, ?5)
-             ON CONFLICT(token) DO UPDATE SET
-                username = excluded.username,
-                created_at = excluded.created_at,
-                expires_at = excluded.expires_at,
-                last_active_at = excluded.last_active_at,
-                second_factor = excluded.second_factor",
-            params![
-                token_hash,
-                session.username,
-                fmt_dt(session.created_at),
-                fmt_dt(session.expires_at),
-                session.second_factor,
-            ],
-        )?;
+        insert_session(&conn, session)?;
         Ok(())
     }
 
@@ -4554,7 +4578,7 @@ impl Datastore {
     pub fn get_session(&self, token: &str) -> StoreResult<Option<Session>> {
         let conn = self.conn()?;
         let token_hash = hash_api_key(token);
-        let row: Option<(String, String, String, String, bool, bool)> = conn
+        let row: Option<(String, String, String, String, i64, bool)> = conn
             .query_row(
                 &format!(
                     "SELECT token, username, created_at, expires_at, second_factor, {PASSWORD_CHANGE_DUE}
@@ -4592,7 +4616,7 @@ impl Datastore {
             username,
             created_at,
             expires_at,
-            second_factor,
+            second_factor: SecondFactor::from_number(second_factor),
             password_change_due,
         }))
     }
@@ -6440,8 +6464,9 @@ impl Datastore {
             "DELETE FROM user_mfa WHERE username = ?1",
             params![username],
         )?;
+        // Those that were opened with a code. A passkey still counts.
         tx.execute(
-            "UPDATE sessions SET second_factor = 0 WHERE username = ?1",
+            "UPDATE sessions SET second_factor = 0 WHERE username = ?1 AND second_factor IN (1, 4)",
             params![username],
         )?;
         tx.commit()?;

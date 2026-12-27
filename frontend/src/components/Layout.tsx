@@ -463,9 +463,11 @@ export function Layout() {
                     <>
                       Set up{' '}
                       <Link to="/account" className="font-medium underline">
-                        two-factor authentication
+                        {user.passkey_required ? 'a passkey or a security key' : 'two-factor authentication'}
                       </Link>
-                      , then sign out and sign in again.
+                      {user.passkey_required
+                        ? '. You need a code from an administrator for it.'
+                        : ', then sign out and sign in again.'}
                     </>
                   )}
                 </p>

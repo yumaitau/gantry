@@ -1,10 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertCircle, Info, Moon, Sun } from 'lucide-react';
 import { ApiError, authApi } from '../api/client';
 import type { SsoProviderSummary } from '../api/types';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { proveWithPasskey } from '../lib/passkeys';
+import type { PasskeyOptions } from '../lib/passkeys';
 
 function isMfaRequiredError(err: unknown): boolean {
   if (!(err instanceof ApiError) || err.statusCode !== 401) return false;
@@ -15,6 +17,19 @@ function isMfaRequiredError(err: unknown): boolean {
     return true;
   }
   return false;
+}
+
+interface PasskeyQuestion {
+  id: string;
+  options: PasskeyOptions;
+}
+
+/** What the server asks a passkey, if the account has one. The password was right then. */
+function passkeyQuestionOf(err: unknown): { question: PasskeyQuestion; hasRecoveryCodes: boolean } | null {
+  if (!(err instanceof ApiError) || err.statusCode !== 401) return null;
+  const raw = err.raw as { api_response?: { passkey_required?: PasskeyQuestion; has_recovery_codes?: boolean } } | null;
+  const question = raw?.api_response?.passkey_required;
+  return question ? { question, hasRecoveryCodes: raw?.api_response?.has_recovery_codes === true } : null;
 }
 
 const SSO_FAILED =
@@ -34,12 +49,22 @@ function takeSsoError(): string | null {
 }
 
 export function LoginPage() {
-  const { login, signedOutNotice } = useAuth();
+  const { login, refresh, signedOutNotice } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [mfaStep, setMfaStep] = useState(false);
   const [useRecovery, setUseRecovery] = useState(false);
+  /** Whether the account has a passkey, and what else would do. */
+  const [passkey, setPasskey] = useState<{ hasRecoveryCodes: boolean } | null>(null);
+  const [isWaiting, setIsWaiting] = useState(false);
+  const waiting = useRef<AbortController | null>(null);
+  // Whoever types another name is not signed in as the first one any more.
+  const stopWaiting = () => {
+    waiting.current?.abort();
+    setPasskey(null);
+  };
+  useEffect(() => () => waiting.current?.abort(), []);
   const [mfaCode, setMfaCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -77,6 +102,26 @@ export function LoginPage() {
     }
   };
 
+  const askPasskey = async (question: PasskeyQuestion, hasRecoveryCodes: boolean) => {
+    setPasskey({ hasRecoveryCodes });
+    setMfaStep(false);
+    setIsWaiting(true);
+    waiting.current?.abort();
+    const controller = new AbortController();
+    waiting.current = controller;
+    try {
+      const proof = await proveWithPasskey(question.options, controller.signal);
+      if (controller.signal.aborted) return;
+      await authApi.loginWithPasskey(question.id, proof);
+      await refresh();
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setError(err instanceof Error ? err.message : 'The passkey did not work');
+    } finally {
+      if (waiting.current === controller) setIsWaiting(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!username.trim() || !password) {
@@ -101,7 +146,10 @@ export function LoginPage() {
         : undefined;
       await login(username.trim(), password, mfaPayload);
     } catch (err) {
-      if (isMfaRequiredError(err)) {
+      const asked = passkeyQuestionOf(err);
+      if (asked) {
+        await askPasskey(asked.question, asked.hasRecoveryCodes);
+      } else if (isMfaRequiredError(err)) {
         setMfaStep(true);
         setMfaCode('');
         setError(null);
@@ -191,7 +239,10 @@ export function LoginPage() {
                   type="text"
                   autoComplete="username"
                   value={username}
-                  onChange={(e) => setUsername(e.target.value)}
+                  onChange={(e) => {
+                    setUsername(e.target.value);
+                    stopWaiting();
+                  }}
                   className="g-input"
                 />
               </div>
@@ -210,6 +261,7 @@ export function LoginPage() {
                   value={password}
                   onChange={(e) => {
                     setPassword(e.target.value);
+                    stopWaiting();
                     if (mfaStep) {
                       setMfaStep(false);
                       setMfaCode('');
@@ -219,6 +271,30 @@ export function LoginPage() {
                   placeholder="Enter password"
                 />
               </div>
+
+              {passkey && !mfaStep && (
+                <div className="pt-3 border-t border-[var(--color-rule)] space-y-1.5 text-xs text-[var(--color-ink-2)]">
+                  <p role="status">
+                    {isWaiting
+                      ? 'Use your passkey or security key now.'
+                      : 'This account needs its passkey or security key.'}
+                  </p>
+                  {passkey.hasRecoveryCodes && !isWaiting && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMfaStep(true);
+                        setUseRecovery(true);
+                        setMfaCode('');
+                        setError(null);
+                      }}
+                      className="text-[var(--color-link)] hover:underline cursor-pointer"
+                    >
+                      Use recovery code
+                    </button>
+                  )}
+                </div>
+              )}
 
               {mfaStep && (
                 <div className="pt-3 border-t border-[var(--color-rule)] space-y-2.5">
@@ -232,13 +308,14 @@ export function LoginPage() {
                     <button
                       type="button"
                       onClick={() => {
+                        if (passkey) setMfaStep(false);
                         setUseRecovery((prev) => !prev);
                         setMfaCode('');
                         setError(null);
                       }}
                       className="text-xs text-[var(--color-link)] hover:underline cursor-pointer"
                     >
-                      {useRecovery ? 'Use 6-digit code' : 'Use recovery code'}
+                      {passkey ? 'Use passkey' : useRecovery ? 'Use 6-digit code' : 'Use recovery code'}
                     </button>
                   </div>
                   <input
@@ -262,11 +339,15 @@ export function LoginPage() {
             </div>
 
             <button type="submit" disabled={submitting} className="g-btn-primary w-full">
-              {submitting
+              {isWaiting
+                ? 'Waiting for your device…'
+                : submitting
                 ? 'Signing in…'
                 : mfaStep
                   ? 'Verify and sign in'
-                  : 'Sign in'}
+                  : passkey
+                    ? 'Try the passkey again'
+                    : 'Sign in'}
             </button>
           </form>
 

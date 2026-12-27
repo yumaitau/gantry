@@ -74,6 +74,7 @@ aws-lc-rs = "1.20"
 zeroize = "1"
 tokio-rustls = "0.26"
 rustls-pki-types = { version = "1.12", features = ["std"] }
+webauthn-rs = { version = "0.6.2", default-features = false }
 rustls-webpki = { version = "0.103", default-features = false, features = ["std", "ring"] }
 webpki-roots = "1"
 regex = "1"

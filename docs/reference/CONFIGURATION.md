@@ -266,6 +266,8 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 | `--metrics-public` | `GANTRY_METRICS_PUBLIC` | Flag / `true`, `false` | `false` | Allow unauthenticated `GET /metrics`. |
 | `--api-rate-limit-rpm` | `GANTRY_API_RATE_LIMIT_RPM` | Unsigned 32-bit integer | `600` | Requests per minute per client IP. `0` disables rate limiting. |
 | `--require-mfa` | `GANTRY_REQUIRE_MFA` | Flag / `true`, `false` | `false` | Require a second factor for reviewing transfers and for changes by administrators. |
+| `--public-url` | `GANTRY_PUBLIC_URL` | URL | Unset | Address of the console in the browser, such as `https://gantry.agency.gov.au`. Passkeys need it. |
+| `--require-passkey` | `GANTRY_REQUIRE_PASSKEY` | Flag / `true`, `false` | `false` | Require a passkey for reviewing transfers and for changes by administrators. |
 | `--trusted-proxies` | `GANTRY_TRUSTED_PROXIES` | Addresses and CIDR ranges, comma-separated | Unset | Load balancers and reverse proxies whose `X-Forwarded-For` header is believed. |
 | `--session-idle-minutes` | `GANTRY_SESSION_IDLE_MINUTES` | Minutes | `15` | Sign people out after this long without activity. `0` sets no limit. |
 | `--max-file-mib` | `GANTRY_MAX_FILE_MIB` | MiB, 1 to 2048 | `100` | Largest file that is taken. |
@@ -371,13 +373,25 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 
 ### `--require-mfa` / `GANTRY_REQUIRE_MFA`
 
-- Applies to reviewing transfers, every change that only administrators may make, sharing files for download, and creating API keys for administrators and approvers. Without a second factor these give HTTP 403, and an audit event `transfer.mfa_required_blocked` or `auth.mfa_required_blocked` is written. For an API key, its owner must have TOTP enabled.
+- Applies to reviewing transfers, every change that only administrators may make, sharing files for download, and creating API keys for administrators and approvers. Without a second factor these give HTTP 403, and an audit event `transfer.mfa_required_blocked` or `auth.mfa_required_blocked` is written. For an API key, it counts what its owner had signed in with when they made it.
 - An administrator without a second factor can delete their own submissions only, and files that raised an alert stay.
 - Reading, setting up a second factor, and changing one's own password need none.
 - With single sign-on, the second factor counts if the provider's ID token has `mfa` in `amr`, or if the provider's `enforces_mfa` setting is on.
 - Not enforced when `--no-auth` is on.
 - Users enrol MFA from the console (see §20).
 - Example: `GANTRY_REQUIRE_MFA=true`
+
+### `--public-url` / `GANTRY_PUBLIC_URL`
+
+- Passkeys and security keys work only at this address. It needs a name and `https://`; only `http://localhost` works without. Nothing may follow the name or the port.
+- If the name changes, existing passkeys stop working. See [Passkeys](../PASSKEYS.md#if-the-address-changes).
+- Without it, nobody can add a passkey, and accounts that have one can only sign in with a recovery code.
+
+### `--require-passkey` / `GANTRY_REQUIRE_PASSKEY`
+
+- Like `--require-mfa`, but codes from an app do not count (ISM-1682). Single sign-on with a second factor does.
+- Whoever did not sign in with a passkey needs a code from an administrator to add one, or from `--passkey-code`.
+- Needs `--public-url`. Gantry does not start without it.
 
 ### `--session-hours` / `GANTRY_SESSION_HOURS`
 
@@ -428,7 +442,7 @@ Nobody changes the rules alone, and somebody who gets into the account of one ad
 | :--- | :--- |
 | Cleaning policies, Gatekeeper profiles, DLP policies, transfer policies | Signatures, workflows, the badlist, and stations |
 | Watched folders and other connectors | Starting a run of one, and scans of storage |
-| Accounts: new ones, roles, clearance, groups, passwords, resetting two-factor authentication, deleting | Names, email addresses of people who are no administrators, and **turning off an account** that is not an administrator's |
+| Accounts: new ones, roles, clearance, groups, passwords, resetting two-factor authentication, codes for passkeys, deleting | Names, email addresses of people who are no administrators, and **turning off an account** that is not an administrator's |
 | Single sign-on | |
 | Services, such as turning off an antivirus engine | |
 | Adding to the safelist, also with the MCP tool, and turning on an entry | Turning off or deleting an entry of the safelist |
@@ -596,7 +610,7 @@ Example: `GANTRY_CDR_SANDBOX=false` (development only)
 
 ## 8. One-shot command-line modes
 
-These flags run a task and exit instead of starting the server. They have no environment variables. Gantry checks them in this order: `--cdr-worker`, `--parser-worker`, `--sandbox-selftest`, `--verify-audit-log`, `--backup`, `--check-model`, `--check-drive`, `--convert-model`, `--verify-backup`, `--restore`, `--change-master-key`, `--healthcheck`.
+These flags run a task and exit instead of starting the server. They have no environment variables. Gantry checks them in this order: `--cdr-worker`, `--parser-worker`, `--sandbox-selftest`, `--verify-audit-log`, `--backup`, `--remove-second-factor`, `--passkey-code`, `--check-model`, `--check-drive`, `--convert-model`, `--verify-backup`, `--restore`, `--change-master-key`, `--healthcheck`.
 
 | Flag | Value | Exit codes | Description |
 | :--- | :--- | :--- | :--- |
@@ -605,6 +619,8 @@ These flags run a task and exit instead of starting the server. They have no env
 | `--backup <DIRECTORY>` | Directory for backups | `0` complete; `1` failed | Backs up `--data-dir` into a new directory under this one while Gantry runs, and prints what is in it as JSON. The keys are not included. See `docs/BACKUP_AND_DR.md`. |
 | `--verify-backup <BACKUP>` | One backup | `0` can be restored; `1` cannot | Compares every file of the backup with its digest, and checks its database and audit log. Changes nothing. |
 | `--restore <BACKUP>` | One backup | `0` restored; `1` failed | Checks the backup and restores it into `--data-dir`, which must be empty except for the two key files. |
+| `--passkey-code <USERNAME>` | An account | `0` made; `1` failed | Prints a code with which the account can add a passkey within a day. Gantry can keep running. See [Passkeys](../PASSKEYS.md#make-them-a-must). |
+| `--remove-second-factor <USERNAME>` | An account | `0` removed; `1` failed | Takes the codes and all passkeys from an account, and ends its sessions and API keys. Gantry can keep running. |
 | `--check-model <PATH>` | An AI model, or a folder | `0` nothing found; `2` something found, or a file could not be checked | Says what each AI model is and what it can do, without running it. There is no limit on the size. See [AI models](../AI_MODELS.md). |
 | `--check-drive <FOLDER> --public-key <FILE>` | A drive, and the public key as PEM | `0` everything is as Gantry released it; `2` something was changed, added, or taken away, or there is no valid list; `1` the drive or key cannot be read | Compares a drive with the signed lists that Gantry put on it. Needs no server. See [Files from USB drives](../DRIVES.md). |
 | `--public-key <FILE>` | A PEM file | | Only for `--check-drive`: the public key of the Gantry that released the files, from `GET /api/v4/drive/public-key`. |
@@ -1170,7 +1186,7 @@ Not read by the Gantry server.
 | `GANTRY_API_KEY` | `scripts/cdr-gauntlet.py`; examples in `README.md` | Unset | Bearer API key (`--api-key` default). |
 | `GANTRY_BENCH_PYPDF_MEM_MB` | `scripts/benchmark-suite.py` | `1024` | Memory guard for the pypdf comparison. |
 | `GANTRY_BENCH_PYPDF_TIMEOUT_S` | `scripts/benchmark-suite.py` | `120` | Timeout for the pypdf comparison. |
-| `GANTRY_E2E_BASE_URL` | `frontend/playwright.config.ts` | `http://127.0.0.1:18095` | Base URL for browser tests. |
+| `GANTRY_E2E_BASE_URL` | `frontend/playwright.config.ts` | `http://127.0.0.1:18095` | Base URL for browser tests. For those about passkeys, start Gantry with `GANTRY_PUBLIC_URL=http://localhost:<port>`, with the same port. |
 | `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` | `frontend/playwright.config.ts` | Unset | Chromium binary for tests. |
 | `CI` | `frontend/playwright.config.ts` | Unset | When set, one retry per test. |
 
@@ -1350,7 +1366,11 @@ Counts: 35 server flags (30 with environment variables; 4 hidden internal flags)
 | `--metrics-public` / `GANTRY_METRICS_PUBLIC` | 5 |
 | `--no-auth` / `GANTRY_NO_AUTH` | 2 |
 | `--parser-worker` | 7 |
+| `--passkey-code` | 8 |
+| `--public-url` / `GANTRY_PUBLIC_URL` | 5 |
+| `--remove-second-factor` | 8 |
 | `--require-mfa` / `GANTRY_REQUIRE_MFA` | 5 |
+| `--require-passkey` / `GANTRY_REQUIRE_PASSKEY` | 5 |
 | `--sandbox-selftest`, `--sandbox-selftest-probe` | 7, 8 |
 | `--service-api-key` / `GANTRY_SERVICE_API_KEY` | 5 |
 | `--smtp-bind` / `GANTRY_SMTP_BIND` | 10 |

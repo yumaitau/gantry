@@ -95,6 +95,8 @@ export interface WhoAmIResponse {
   password_change_due?: boolean;
   /** They may administer or review, but the server wants a second factor for that. */
   second_factor_missing?: boolean;
+  /** Whether only passkeys count as the second factor of an account here. */
+  passkey_required?: boolean;
   /** Whether they sign in through an identity provider. */
   single_sign_on?: boolean;
   /** Whether the server enforces the strict password rule (`GANTRY_ISM_PASSWORD_POLICY`). */
@@ -152,6 +154,8 @@ export interface User {
   last_login?: string;
   /** Only in the list of users. */
   mfa_enabled?: boolean;
+  /** How many. */
+  passkeys?: number;
   /** Only in the list of users: whether they sign in through an identity provider. */
   single_sign_on?: boolean;
   /** Only in the list of users: when they lose their roles unless another administrator confirms them. */
@@ -1360,6 +1364,27 @@ export interface SignedDriveList {
 }
 
 /** A transfer that an auditor looks at, in a check of the log. */
+/** A passkey or a security key of an account. */
+export interface PasskeyRecord {
+  id: string;
+  name: string;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+export interface MyPasskeys {
+  passkeys: PasskeyRecord[];
+  /** Where passkeys work, or null if Gantry does not know its address. */
+  address: string | null;
+  /** Whether reviewers and administrators need one. */
+  is_required: boolean;
+  /** What has to be shown besides the password before one is added or removed. With `passkey`, the caller has
+   * to sign in with one first. */
+  needs: 'nothing' | 'code' | 'recovery_code' | 'passkey';
+  /** Whether a new one needs a code from an administrator. */
+  needs_setup_code: boolean;
+}
+
 /** A signature that a file had when it came. */
 export interface FileSignature {
   /** The file, after the archives and mails that it is in. */

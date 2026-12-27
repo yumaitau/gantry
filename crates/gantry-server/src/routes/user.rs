@@ -83,6 +83,7 @@ pub async fn list_users(
         let mut item = serde_json::to_value(&user)?;
         let mfa = db.get_user_mfa(&user.username)?;
         item["mfa_enabled"] = json!(mfa.is_some_and(|m| m.enabled));
+        item["passkeys"] = json!(db.passkeys(&user.username)?.len());
         item["single_sign_on"] = json!(db.has_oidc_identity(&user.username)?);
         item["roles_end_at"] = json!(roles_end_at(&state, &user)?);
         items.push(item);
@@ -447,7 +448,7 @@ pub async fn save_user(
                 }
 
                 if password_changed {
-                    let by = Some(caller.user.username.as_str()).filter(|_| !is_own);
+                    let by = (!is_own).then_some(caller.user.username.as_str());
                     state.db().note_password_given(uname, by)?;
                 }
 
@@ -676,7 +677,7 @@ fn rights(user: &User) -> (&str, &[String], &[String], bool, bool) {
 
 /// People can change their names and passwords alone, so these do not count for whether an account is still
 /// as it was when somebody asked for the change.
-fn change_of_account(action: &'static str, username: &str, after: Value) -> Change {
+pub(super) fn change_of_account(action: &'static str, username: &str, after: Value) -> Change {
     Change::new(action, username, after)
         .about(username)
         // What it is already can matter more than what is different, such as being an administrator's.
@@ -767,7 +768,7 @@ pub async fn reset_user_mfa(
     let user = state.db().get_user(&username)?.ok_or_else(missing)?;
     if admin.username == username && !state.no_auth {
         return Err(ApiError::Conflict(
-            "Turn off your own two-factor authentication under Account. If you lost it, another administrator can reset it"
+            "Change your own second factor under Account. If you lost it, another administrator can reset it, or `gantry --remove-second-factor` on the server"
                 .to_string(),
         ));
     }
@@ -783,7 +784,7 @@ pub async fn reset_user_mfa(
     let now = {
         let (db, name) = (state.db().clone(), username.clone());
         move || {
-            let is_on = db.get_user_mfa(&name)?.is_some();
+            let is_on = db.get_user_mfa(&name)?.is_some() || !db.passkeys(&name)?.is_empty();
             let user = db.get_user(&name)?;
             Ok(user.map_or(Value::Null, |user| shown(&user, is_on, false)))
         }
@@ -791,18 +792,16 @@ pub async fn reset_user_mfa(
     let work = {
         let (state, admin) = (state.clone(), admin.clone());
         async move {
-            let removed = state.db().delete_user_mfa(&username)?;
-            let _ = state.db().delete_user_sessions(&username);
-            let _ = state.db().revoke_all_user_api_keys(&username);
+            let (removed, passkeys) = state.db().reset_second_factor(&username)?;
             forget_those_of(&state, &username);
             let _ = state.db().append_audit_log(
                 &admin.username,
                 "user.mfa.reset",
                 &username,
                 "success",
-                json!({ "mfa_removed": removed }),
+                json!({ "mfa_removed": removed, "passkeys_removed": passkeys }),
             );
-            ok(json!({ "success": true, "mfa_removed": removed }))
+            ok(json!({ "success": true, "mfa_removed": removed, "passkeys_removed": passkeys }))
         }
     };
     agreed(&state, &admin, now, |_| Ok(Some(change)), work).await

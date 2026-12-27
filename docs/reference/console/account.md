@@ -1,10 +1,10 @@
 # Account
 
-> Route: `/account` · Source: `frontend/src/pages/AccountPage.tsx`, `frontend/src/components/SecondFactor.tsx` · Access: any signed-in user, for their own account
+> Route: `/account` · Source: `frontend/src/pages/AccountPage.tsx`, `frontend/src/components/{Passkeys,SecondFactor}.tsx` · Access: any signed-in user, for their own account
 
 ## Purpose and access
 
-See your profile, choose a light or dark theme, change your password, set up two-factor authentication, and make API keys. Open it from the menu under your name, at the top right.
+See your profile, choose a light or dark theme, change your password, set up a passkey or codes from an app, and make API keys. Open it from the menu under your name, at the top right.
 
 **Profile** shows your username, name, clearance, and role: `Administrator`, `Approver`, `Auditor`, or `Analyst` for somebody who has none of these. Only an administrator can change them, on [Users](users.md).
 
@@ -20,6 +20,21 @@ You stay signed in here. You are signed out on your other devices, all of your A
 People who use single sign-on change their password at their identity provider. With `--no-auth`, the form is off, and says "Gantry runs without sign-in".
 
 ## Two-factor authentication
+
+After your password, Gantry asks for a passkey or for a code. A passkey is better, because false pages cannot ask for it.
+
+### Passkeys and security keys
+
+1. Click **Add**, give it a **Name**, and enter **Your password**. If you use codes from an app, enter one. If this server needs passkeys and you did not sign in with one, it also needs a **Code from an administrator**.
+2. Click **Continue**, and use your fingerprint, your face, or your security key when the browser asks.
+
+With the first one, you are signed out everywhere else, and your API keys end. From then on, Gantry asks for it at each sign-in, and not for codes. Add a second one on another device: if you lose the only one, you need a recovery code, or an administrator who helps you.
+
+**Remove** needs your password. It also ends your other sessions and your API keys. If you lost a passkey, sign in with another one or a recovery code, add a new one, and then remove the lost one.
+
+If there is no **Add**, the page says why: passkeys work only at the address that the server is set up for (`GANTRY_PUBLIC_URL`). See [Passkeys](../../PASSKEYS.md).
+
+### Codes from an app
 
 After your password, Gantry asks for a code from an app on your phone.
 

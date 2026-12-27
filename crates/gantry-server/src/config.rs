@@ -75,6 +75,27 @@ pub struct ServerConfig {
     #[arg(long, env = "GANTRY_TWO_ADMINISTRATORS", default_value_t = false)]
     pub two_administrators: bool,
 
+    /// Address of the console in the browser, for example `https://gantry.agency.gov.au`. Passkeys and
+    /// security keys work only there, and need it.
+    #[arg(long, env = "GANTRY_PUBLIC_URL")]
+    pub public_url: Option<String>,
+
+    /// Require a passkey or a security key, or single sign-on with a second factor, for reviewing
+    /// transfers and for changes by administrators (ISM-1682). Whoever did not sign in with a passkey
+    /// needs a code from an administrator to add one then. Needs `--public-url`.
+    #[arg(long, env = "GANTRY_REQUIRE_PASSKEY", default_value_t = false)]
+    pub require_passkey: bool,
+
+    /// Make a code with which an account can add a passkey within a day, and exit. With
+    /// `--require-passkey`, the first administrator needs one. Others get theirs from an administrator.
+    #[arg(long, value_name = "USERNAME")]
+    pub passkey_code: Option<String>,
+
+    /// Take the codes and all passkeys from an account, for somebody who lost them, and exit. All of its
+    /// sessions and API keys end.
+    #[arg(long, value_name = "USERNAME")]
+    pub remove_second_factor: Option<String>,
+
     /// Ask for passwords of at least 15 characters, as ISM-0421 does up to PROTECTED.
     #[arg(long, env = "GANTRY_ISM_PASSWORD_POLICY", default_value_t = false)]
     pub ism_password_policy: bool,

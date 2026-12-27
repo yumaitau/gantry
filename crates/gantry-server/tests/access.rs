@@ -25,6 +25,8 @@ async fn only_public_routes_answer_without_signing_in() {
         "/api/v4/auth/sso/providers",
         "/api/v4/auth/oidc/{id}/authorize",
         "/api/v4/auth/login",
+        // Asks for the answer to a question that comes only after the password
+        "/api/v4/auth/login/passkey",
         "/api/v4/auth/logout",
         // Asks for the code in the link of a station
         "/api/v4/station/open",
@@ -265,7 +267,7 @@ async fn an_administrator_needs_a_second_factor_for_every_change() {
     let both = server
         .engine
         .db()
-        .create_session_with("boss", 3600, true)
+        .create_session_with("boss", 3600, gantry_store::SecondFactor::Code)
         .unwrap();
     let both = format!("gantry_session={}", both.token);
     let missing = |reply: &str| reply.contains("needs multi-factor authentication");

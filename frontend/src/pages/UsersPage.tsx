@@ -200,7 +200,13 @@ export function UsersPage() {
                     <ClassificationBadge classification={u.classification} size="xs" />
                   </td>
                   <td className="px-4 py-2.5 align-middle text-[var(--color-ink-2)] whitespace-nowrap">
-                    {u.single_sign_on ? 'Single sign-on' : u.mfa_enabled ? 'Password and code' : 'Password only'}
+                    {u.single_sign_on
+                      ? 'Single sign-on'
+                      : u.passkeys
+                        ? 'Password and passkey'
+                        : u.mfa_enabled
+                          ? 'Password and code'
+                          : 'Password only'}
                   </td>
                   <td className="px-4 py-2.5 align-middle text-right tabular-nums text-[var(--color-muted)] whitespace-nowrap">
                     {u.last_login ? formatRelativeTime(u.last_login) : 'Never'}

@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **WebM, Matroska, Ogg, and FLAC recordings are cleaned.** Browsers, screen recorders, OBS, and voice messages make these, and every one was held. Every picture and sound stays as it is. Titles, names, places, chapters, subtitles, attached files, and data that no player shows go. A recording of a browser gets its length, so that players can jump in it. See [Video, sound, and pictures of phones](docs/RECORDINGS.md).
+- **Sign in with passkeys and security keys,** which false pages cannot ask for (ISM-1682). Set `GANTRY_PUBLIC_URL`, and everybody can add one under **Account**. `GANTRY_REQUIRE_PASSKEY` makes them a must for reviewers and administrators. `gantry --passkey-code` helps the first administrator, and `gantry --remove-second-factor` one who lost everything. See [Passkeys](docs/PASSKEYS.md).
 - **Signatures of PDF files and mails are checked** before cleaning removes them (ISM-0677). A file that does not match its signature is held. Each transfer and its receipt say who signed, and a transfer policy can let only files through that are signed by people whom it trusts. See [Signed files](docs/SIGNED_FILES.md).
 - **Checksums are compared.** Lists such as `SHA256SUMS` in an archive are checked against the files next to them, and whoever sends a file can enter the SHA-256 that its sender gave. A file that does not match is held or refused.
 - **Signed mails get through.** Every mail with an S/MIME signature was held, because nothing could clean the signature. It is now checked and taken out, and the mail arrives as an ordinary one.
@@ -99,6 +100,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A request that somebody keeps open does not count any more after they were signed out.** Gantry looked at the session or API key when a request began, and the rest could come up to minutes later. It now looks again when the whole request is there.
 - **Administrators need their old password to choose a new one,** like everybody else, and cannot reset their own second factor. Before, somebody with the cookie of an administrator could take over the account for good.
 - **Sharing files for download, and changing the settings of other people, need a second factor** where `GANTRY_REQUIRE_MFA` is on. These two were missing.
+- **An API key counts as what its owner had signed in with when they made it.** Before, it was enough that the owner had set up codes later.
 - **A picture from the internet in the description of another one no longer gets through in Markdown.** Only the outer one was made a link.
 - **Common passwords are refused,** such as `Password2026!`, and `GANTRY_PASSWORD_BLOCKLIST` adds lists of stolen ones. Nobody has to use digits and signs any more, which the ISM forbids to ask for. With `GANTRY_ISM_PASSWORD_POLICY`, 15 characters are needed.
 - **Every use of a tool by an AI agent is in the audit log** (`mcp.tool`), with what it was asked for. Only some were before.

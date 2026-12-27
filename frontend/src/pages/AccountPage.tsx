@@ -9,6 +9,7 @@ import { ClassificationBadge } from '../components/ClassificationBadge';
 import { CopyButton } from '../components/CopyButton';
 import { ConfirmModal, Modal } from '../components/Modal';
 import { CheckField, Field } from '../components/Field';
+import { Passkeys } from '../components/Passkeys';
 import { SecondFactor } from '../components/SecondFactor';
 import { useConfirm } from '../hooks/useConfirm';
 import { passwordRule, rolesInWords } from '../lib/roles';
@@ -30,6 +31,7 @@ export function AccountPage() {
   const { confirm, confirmDialog } = useConfirm();
 
   const [profile, setProfile] = useState<User | null>(null);
+  const [passkeyCount, setPasskeyCount] = useState(0);
   const [keyName, setKeyName] = useState('');
   const [acl, setAcl] = useState<string[]>(['R']);
   const [creating, setCreating] = useState(false);
@@ -321,7 +323,8 @@ export function AccountPage() {
         </form>
       </section>
 
-      <SecondFactor />
+      <Passkeys onCount={setPasskeyCount} onChange={() => void loadProfile()} />
+      <SecondFactor hasPasskey={passkeyCount > 0} needsPasskey={user?.passkey_required} />
 
       {/* API Keys Generator & Ledger */}
       <section className="g-surface overflow-hidden">

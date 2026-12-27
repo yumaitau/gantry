@@ -88,7 +88,7 @@ pub use transfer::{
     SsoProviderConfig, TransferConnector, TransferDirection, TransferQuarantineItem,
     MAX_REQUIRED_APPROVALS, ROLE_ADMIN, ROLE_APPROVER, ROLE_AUDITOR, ROLE_SUBMITTER, ROLE_USER,
 };
-pub use user::{ApiKeyRecord, User, UserSettings};
+pub use user::{ApiKeyRecord, SecondFactor, User, UserSettings};
 
 #[cfg(test)]
 mod tests {
@@ -129,6 +129,7 @@ mod tests {
                 created: Utc::now(),
                 last_used: None,
                 expiry_ts: None,
+                second_factor: None,
             },
         );
         let user = User {
