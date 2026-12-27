@@ -447,7 +447,7 @@ pub async fn save_user(
                 }
 
                 if password_changed {
-                    let by = Some(caller.user.username.as_str()).filter(|_| !is_own);
+                    let by = (!is_own).then_some(caller.user.username.as_str());
                     state.db().note_password_given(uname, by)?;
                 }
 
