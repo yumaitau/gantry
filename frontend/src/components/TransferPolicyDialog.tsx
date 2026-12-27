@@ -48,7 +48,7 @@ function weakened(before: TransferPolicy, after: TransferPolicy): string[] {
   if (after.allowed_kinds.length === 0 && before.allowed_kinds.length > 0) lost.push('All kinds of files may go through.');
   const added = FILE_KINDS.filter(([kind]) => after.allowed_kinds.includes(kind) && !isAllowed(kind));
   if (added.length > 0) lost.push(`More kinds of files may go through: ${added.map(([, label]) => label).join(', ')}.`);
-  if (off('require_signature')) lost.push('Files that nobody signed may go through.');
+  if (off('require_signature')) lost.push('Files without a trusted signature may go through.');
   return lost;
 }
 
@@ -457,7 +457,7 @@ export function TransferPolicyDialog({
 
           <Section title="Signatures">
             <p className="text-[11px] text-[var(--color-muted)]">
-              Gantry checks the signatures of PDF files and S/MIME mails, and holds a file that does not fit its
+              Gantry checks the signatures of PDF files and S/MIME mails, and holds a file that does not match its
               signature. Cleaning removes signatures, so the transfer and its receipt say who signed.
             </p>
             <TrustedSigners
@@ -465,8 +465,8 @@ export function TransferPolicyDialog({
               onChange={(all) => set('trusted_signers', all.map((signer) => signer.pem).join('\n'))}
             />
             <CheckField
-              label="Only signed files may go through"
-              hint="Somebody has to have signed the file whom one of these certificates vouches for. In an archive, that counts for every file. Others are held, and only an administrator can release them, if that is allowed under Approval."
+              label="Only files with a trusted signature may go through"
+              hint="This works only for PDF files, and for S/MIME mails with their attachments. All other files are held, also signed Word files. In an archive, every file needs its own signature. Only an administrator can release them, if that is allowed under Approval."
               checked={draft.require_signature}
               onChange={(v) => set('require_signature', v)}
             />

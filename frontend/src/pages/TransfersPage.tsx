@@ -104,7 +104,9 @@ interface TransferQuarantineItem {
   sponsor: string | null;
   reasons: string[];
   reason_details: string[];
-  signatures: FileSignature[];
+  /** Null if nobody looked for any. */
+  signatures: FileSignature[] | null;
+  file_type: string;
   urgent: boolean;
   retention_purpose: string;
   expires_at: string | null;
@@ -281,7 +283,8 @@ function normalizeQuarantineItem(raw: unknown): TransferQuarantineItem {
     sponsor: asNullableString(o.sponsor),
     reasons: asStringArray(o.reasons),
     reason_details: asStringArray(o.reason_details),
-    signatures: Array.isArray(o.signatures) ? (o.signatures as FileSignature[]) : [],
+    signatures: Array.isArray(o.signatures) ? (o.signatures as FileSignature[]) : null,
+    file_type: asString(o.file_type, ''),
     urgent: asBoolean(o.urgent, false),
     retention_purpose: asString(o.retention_purpose, ''),
     expires_at: asNullableString(o.expires_at),
@@ -1080,8 +1083,6 @@ function QuarantineQueueTab({
                   )}
                 </dl>
 
-                <FileSignatures signatures={selectedItem.signatures} filename={selectedItem.filename} />
-
                 {(selectedItem.reasons.length > 0 || selectedItem.reason_details.length > 0) && (
                   <div className="pt-3 border-t border-[var(--color-rule)] space-y-1.5">
                     <h3 className="font-semibold text-[var(--color-ink)]">Why it is held</h3>
@@ -1095,6 +1096,13 @@ function QuarantineQueueTab({
                     </ul>
                   </div>
                 )}
+
+                <FileSignatures
+                  signatures={selectedItem.signatures}
+                  filename={selectedItem.filename}
+                  fileType={selectedItem.file_type}
+                  isCleaned={selectedItem.is_cleaned}
+                />
               </div>
 
               {/* Action Section by Status */}

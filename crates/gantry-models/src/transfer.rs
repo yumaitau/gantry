@@ -993,9 +993,10 @@ pub struct TransferQuarantineItem {
     /// Highest protective marking or MIP label detected inside the file content (if any).
     #[serde(default)]
     pub highest_detected_marking: Option<String>,
-    /// Who signed the file, or files in it, before it came
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub signatures: Vec<FileSignature>,
+    /// Who signed the file, or files in it, before it came. `None` if nobody looked: before Gantry did
+    /// that, and in a PDF that was locked.
+    #[serde(default)]
+    pub signatures: Option<Vec<FileSignature>>,
 }
 
 impl TransferQuarantineItem {

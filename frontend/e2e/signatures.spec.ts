@@ -29,7 +29,7 @@ test('a policy trusts signers, and a transfer says who signed the file', async (
   const name = `signed-${Date.now()}`;
   await dialog.getByLabel('Name', { exact: true }).fill(name);
   await dialog.getByLabel('Start with the settings of').selectOption('external-exchange');
-  await dialog.getByLabel('Only signed files may go through').check();
+  await dialog.getByLabel('Only files with a trusted signature may go through').check();
   await dialog.getByRole('button', { name: 'Create policy' }).click();
   await expect(dialog.getByRole('alert')).toHaveText('Add a certificate that says whose signatures count.');
 
@@ -41,21 +41,21 @@ test('a policy trusts signers, and a transfer says who signed the file', async (
   const der = Buffer.from(pem.replace(/-----[^-]+-----|\s/g, ''), 'base64');
   await certificates.setInputFiles({ name: 'root.cer', mimeType: 'application/x-x509-ca-cert', buffer: der });
   const root = dialog.getByRole('listitem').filter({ hasText: 'Example Department Root' });
-  await expect(root).toContainText('And everybody whose certificate it made');
+  await expect(root).toContainText('Trusts everybody whose certificate it made.');
   await dialog.getByRole('button', { name: 'Create policy' }).click();
   await expect(dialog).toHaveCount(0);
 
   const good = await send(page, name, 'plan.pdf', signed);
   await page.goto(`/transfers?id=${good}`);
   const details = page.getByRole('complementary').filter({ hasText: 'Transfer ID' });
-  await expect(details.getByRole('heading', { name: 'Signatures' })).toBeVisible();
-  await expect(details).toContainText('Jane Citizen (Example Department)');
-  await expect(details).toContainText('Nothing was changed since.');
+  await expect(details.getByRole('heading', { name: 'Signatures on the file as it came' })).toBeVisible();
+  await expect(details).toContainText('Signed by Jane Citizen (Example Department)');
+  await expect(details).toContainText('The file was not changed after it was signed.');
 
   const changed = Buffer.from(signed);
   changed[signed.indexOf('12,000')] = '9'.charCodeAt(0);
   const bad = await send(page, name, 'plan.pdf', changed);
   await page.goto(`/transfers?id=${bad}`);
-  await expect(details).toContainText('Supposed to be by Jane Citizen');
-  await expect(details).toContainText('It does not fit.');
+  await expect(details).toContainText('Do not rely on the name in it: Jane Citizen');
+  await expect(details).toContainText('The signature does not match the file');
 });

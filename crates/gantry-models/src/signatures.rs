@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 pub enum SignatureState {
     /// Nothing was changed since.
     Fits,
-    /// What was signed is unchanged, and something was added after it, such as another signature.
+    /// The part that was signed is unchanged, and something follows it, such as another signature. That can
+    /// change what the pages of a PDF show.
     AddedTo,
     /// It does not fit: somebody changed the file after it was signed, or made the signature up.
     Broken,
@@ -17,11 +18,23 @@ pub enum SignatureState {
     NotChecked,
 }
 
+/// What a signature is on, which says what it covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignatureKind {
+    Pdf,
+    /// It covers the text and the attachments, but not the subject, the date, and the receivers.
+    Mail,
+    /// Gantry finds these, but does not check them.
+    Office,
+}
+
 /// One signature of a person or an organisation in a file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileSignature {
     /// The file, and the archives and mails that it is in
     pub place: String,
+    pub kind: SignatureKind,
     /// The name in the certificate. Everybody can write any name into one, or take that of somebody else, so
     /// this says who signed only if `is_trusted`.
     pub signer: String,

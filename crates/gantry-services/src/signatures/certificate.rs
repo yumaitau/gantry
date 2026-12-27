@@ -172,8 +172,8 @@ fn text(value: &Tlv) -> String {
     match value.tag {
         // Two bytes for each letter
         0x1E => {
-            let letters = value.value.chunks_exact(2);
-            let letters = letters.map(|pair| u16::from_be_bytes([pair[0], pair[1]]));
+            let (letters, _) = value.value.as_chunks::<2>();
+            let letters = letters.iter().map(|pair| u16::from_be_bytes(*pair));
             String::from_utf16_lossy(&letters.collect::<Vec<u16>>())
         }
         0x14 => value.value.iter().map(|byte| char::from(*byte)).collect(),

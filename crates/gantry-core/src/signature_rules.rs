@@ -46,8 +46,7 @@ pub(crate) fn look_at(
         }
         for one in found {
             if is_broken(&one) {
-                out.broken
-                    .push(format!("'{}', signature of {}", one.place, one.signer));
+                out.broken.push(format!("'{}'", one.place));
             }
             if out.found.len() < MOST {
                 out.found.push(one);
@@ -72,10 +71,12 @@ impl Signatures {
             reasons
         };
         let mut reasons = named(&self.broken, &|file| {
-            format!("Changed after it was signed, or the signature is not real: {file}")
+            format!("The signature in {file} does not match the file")
         });
         reasons.extend(named(&self.unsigned, &|file| {
-            format!("Policy '{policy}' lets only files through that are signed by somebody whom it trusts. This one is not: {file}")
+            format!(
+                "Policy '{policy}' needs a signature that it trusts, and there is none in {file}"
+            )
         }));
         reasons
     }
@@ -145,7 +146,7 @@ mod tests {
         let mut changed = SIGNED.to_vec();
         changed[at] = b'9';
         let found = looked_at("a.zip", &zip(&[("b.pdf", &changed)]), false);
-        let reason = "Changed after it was signed, or the signature is not real: 'a.zip → b.pdf', signature of Jane Citizen (Example Department)";
+        let reason = "The signature in 'a.zip → b.pdf' does not match the file";
         assert_eq!(found.reasons("p"), [reason]);
         assert_eq!(found.found.len(), 1);
     }

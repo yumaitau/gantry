@@ -160,7 +160,7 @@ export const PAGES: DocPage[] = [
         id: 'ask-for-signatures',
         heading: 'Let only signed files through',
         paragraphs: [
-          'Gantry checks the signatures of PDF files and S/MIME mails, and holds a file that does not fit its signature. Cleaning removes signatures, so the transfer and its receipt say who signed. Office files are not checked.',
+          'Gantry checks the signatures of PDF files and S/MIME mails, and holds a file that does not match its signature. Cleaning removes signatures, so the transfer and its receipt say who signed. Office files are not checked.',
           'Everybody can make a certificate with any name in it. So a policy has to say whose signatures count.',
         ],
         steps: [
@@ -172,11 +172,11 @@ export const PAGES: DocPage[] = [
           },
           {
             title: 'Under Signatures, click Add certificate',
-            body: 'Choose the certificate of an authority, such as the root of your department, or of one person. With an authority, everybody counts whose certificate it made.',
+            body: 'Choose the certificate of an authority, such as the root of your department, or of one person. With an authority, Gantry trusts everybody whose certificate it made. Compare the fingerprint with one that you got from the owner in another way.',
           },
           {
-            title: 'Tick Only signed files may go through',
-            body: 'Without this, unsigned files go through as before. In an archive, every file has to be signed.',
+            title: 'Tick Only files with a trusted signature may go through',
+            body: 'Without this, other files go through as before. With it, Gantry holds everything that is not a signed PDF file or mail, also signed Word files. In an archive, every file has to be signed.',
           },
           { title: 'Click Save', body: '' },
         ],
@@ -358,8 +358,8 @@ export const PAGES: DocPage[] = [
             { cells: ['Has a word on the list', '`dirty_word_match`'] },
             { cells: ['Has a caveat that is not allowed', '`caveat_blocked`'] },
             { cells: ['A kind of file that is not allowed', '`kind_not_allowed`'] },
-            { cells: ['Does not fit its signature', '`signature_broken`'] },
-            { cells: ['Not signed by somebody whom the policy trusts', '`signature_missing`'] },
+            { cells: ['The signature does not match the file', '`signature_broken`'] },
+            { cells: ['No signature that the policy trusts', '`signature_missing`'] },
             { cells: ['Data does not fit its schema', '`structured_data_invalid`'] },
           ],
         },
@@ -608,7 +608,7 @@ export const PAGES: DocPage[] = [
             {
               cells: [
                 '**Signatures**',
-                'Certificates that this policy trusts (`trusted_signers`), and whether only signed files may go through (`require_signature`)',
+                'Certificates that this policy trusts (`trusted_signers`), and whether only files with a trusted signature may go through (`require_signature`)',
               ],
             },
             {

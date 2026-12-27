@@ -55,8 +55,11 @@ export function TrustedSigners({
               <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                 <p className="text-[var(--color-ink)]">{signer.name}</p>
                 <p className="text-[11px] text-[var(--color-muted)]">
-                  {signer.is_authority ? 'And everybody whose certificate it made' : 'Only this signer'}
-                  {signer.good_until && `, until ${formatDay(signer.good_until)}`}
+                  {signer.is_authority ? 'Trusts everybody whose certificate it made.' : 'Trusts only this signer.'}
+                  {signer.good_until && ` Valid until ${formatDay(signer.good_until)}.`}
+                </p>
+                <p className="text-[11px] text-[var(--color-muted)]">
+                  Fingerprint (SHA-256): <span className="font-mono">{signer.sha256}</span>
                 </p>
               </div>
               <button
@@ -73,6 +76,12 @@ export function TrustedSigners({
             </li>
           ))}
         </ul>
+      )}
+      {signers.length > 0 && (
+        <p className="text-[11px] text-[var(--color-muted)]">
+          Compare each fingerprint with one that you got from the owner in another way. Gantry does not ask
+          whether a certificate was withdrawn. If one was, remove it here.
+        </p>
       )}
       <input
         ref={input}

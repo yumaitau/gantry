@@ -73,7 +73,7 @@ pub use service::{
     is_secret_name, ServiceConfig, ServiceParam, ServiceParamType, ServiceSpec, ServiceStage,
     ServiceStats,
 };
-pub use signatures::{FileSignature, SignatureState};
+pub use signatures::{FileSignature, SignatureKind, SignatureState};
 pub use storage::{StorageObject, StorageRun, StorageScan, StoreAction};
 pub use submission::{
     FileTreeNode, ServiceSelection, Submission, SubmissionFile, SubmissionFull, SubmissionParams,

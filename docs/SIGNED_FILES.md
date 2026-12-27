@@ -8,21 +8,26 @@ Under **Transfers**, each transfer lists the signatures of the file and of the f
 
 | It says | What that means | What happens |
 | --- | --- | --- |
-| **Nothing was changed since** | The file is as it was when it was signed. | It goes on as usual. |
-| **Something was added after that** | What was signed is unchanged. PDF programs add to the end of a file, for example a second signature or a filled in form. | It goes on as usual. |
-| **It does not fit** | The file was changed after it was signed, or somebody made the signature up. | The file is held (`signature_broken`), with every policy. |
-| **Gantry could not check it** | It was made with a method that can be forged (SHA-1, MD5, or RSA keys under 2,048 bits), or with one that Gantry does not know. | It goes on as usual, but does not count as signed. |
+| **Signed by …** | The file is as it was when it was signed, and the policy trusts the signer. | It goes on as usual. |
+| **Signed by …, and added to later** | The part that was signed is unchanged, but something follows it: a second signature, a filled in form, or something else. In a PDF, that can change what the pages show. | It goes on as usual, but does not count as signed. |
+| **Signer not confirmed** | The file is as it was when it was signed, but the policy does not trust the certificate. | It goes on as usual, but does not count as signed. |
+| **The signature does not match the file** | The file was changed after it was signed, or the signature is forged. | The file is held (`signature_broken`), with every policy. |
+| **Signature not checked** | It was made with a method that can be forged (SHA-1, MD5, or RSA keys under 2,048 bits), with one that Gantry does not know, or it is in an Office file. | It goes on as usual, but does not count as signed. |
 
-That a file fits its signature does not say who signed it. Everybody can make a certificate with the name of a minister in it. So Gantry writes "By somebody who calls themselves …" until a policy says whom it trusts.
+**Signer not confirmed** is what most signatures get until a policy says whom it trusts. Everybody can make a certificate with the name of a minister in it.
+
+A signature on a mail covers its text and attachments. It does not cover the subject, the date, and the receivers.
 
 ## Say whose signatures count
 
 Open **Transfers**, **Policies**, and a policy. Under **Signatures**, click **Add certificate**, and choose a file (`.pem`, `.crt`, `.cer`, or `.der`):
 
-- **The certificate of an authority**, such as the root of your department or of a partner. Everybody counts whose certificate it made, also through another authority in between, if that one is in the signature.
+- **The certificate of an authority**, such as the root of your department or of a partner. Gantry trusts everybody whose certificate it made, also through another authority in between, if that one is in the signature.
 - **The certificate of one person or organisation.** Only that one counts.
 
-**Only signed files may go through** then holds everything else (`signature_missing`). In an archive, every file has to be signed. The attachments of a signed mail are a part of what was signed. A PDF counts only if the last signature covers all of it.
+Anybody can make a certificate with any name, so compare the fingerprint that Gantry shows with one that you got from the owner in another way, such as by phone.
+
+**Only files with a trusted signature may go through** then holds everything else (`signature_missing`), also Word files and others that Gantry cannot check. In an archive, every file has to be signed. The attachments of a signed mail are a part of what was signed. A PDF counts only if a signature covers all of it.
 
 A certificate counts while it is valid, by the clock of Gantry, and only if it is made for signatures: those of web servers are not, even from the same authority. In a mail, it has to be for the address that the mail says it is from.
 

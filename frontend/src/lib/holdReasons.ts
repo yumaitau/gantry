@@ -19,8 +19,8 @@ const REASONS: Record<string, string> = {
   caveat_blocked: 'Has a caveat that is not allowed',
   structured_data_invalid: 'Data does not fit its schema',
   kind_not_allowed: 'A kind of file that is not allowed',
-  signature_broken: 'Does not fit its signature',
-  signature_missing: 'Not signed by somebody whom the policy trusts',
+  signature_broken: 'The signature does not match the file',
+  signature_missing: 'No signature that the policy trusts',
 };
 
 const words = (code: string) => REASONS[code] ?? inWords(code);

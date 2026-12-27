@@ -1328,6 +1328,7 @@ export interface SignedDriveList {
 export interface FileSignature {
   /** The file, after the archives and mails that it is in. */
   place: string;
+  kind: 'pdf' | 'mail' | 'office';
   /** The name in the certificate. Anybody can write any name there, so it counts only if `is_trusted`. */
   signer: string;
   issuer: string;

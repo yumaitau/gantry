@@ -1176,7 +1176,8 @@ async fn quarantine_smtp_message(
         classification: message_cls.to_string(),
         target_classification: target_cls.to_string(),
         highest_detected_marking: report.highest_detected_marking.clone(),
-        signatures: report.signatures.clone(),
+        signatures: (!reasons.contains(&QuarantineReason::EncryptedArchive))
+            .then(|| report.signatures.clone()),
         direction: TransferDirection::ExternalIngress,
         policy_name: dir_policy.name.clone(),
         profile_name: profile.name.clone(),

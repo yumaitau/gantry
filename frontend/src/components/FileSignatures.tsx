@@ -1,61 +1,104 @@
-import { CheckCircle2, CircleHelp, AlertTriangle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CircleHelp, FilePlus2 } from 'lucide-react';
 import type { FileSignature } from '../api/types';
 import { formatTimestamp } from '../lib/format';
 
-/** What Gantry found out about the file. */
-const FOUND: Record<FileSignature['state'], string> = {
-  fits: 'Nothing was changed since.',
-  added_to: 'Something was added after that. What was signed is unchanged.',
-  broken: 'It does not fit. The file was changed after it was signed, or the signature is not real.',
-  not_checked: 'Gantry could not check it.',
-};
-
-function look({ state, is_trusted }: FileSignature) {
-  if (state === 'broken') return { Icon: AlertTriangle, color: 'text-[var(--verdict-critical)]' };
-  if (state === 'fits' && is_trusted) return { Icon: CheckCircle2, color: 'text-[var(--verdict-safe)]' };
-  return { Icon: CircleHelp, color: 'text-[var(--color-muted)]' };
+/** What to say first, and how it looks. */
+function verdict({ state, is_trusted, signer }: FileSignature) {
+  switch (state) {
+    case 'broken':
+      return { Icon: AlertTriangle, color: 'text-[var(--verdict-critical)]', title: 'The signature does not match the file' };
+    case 'not_checked':
+      return { Icon: CircleHelp, color: 'text-[var(--color-muted)]', title: 'Signature not checked' };
+  }
+  if (!is_trusted)
+    return { Icon: CircleHelp, color: 'text-[var(--verdict-suspicious)]', title: 'Signer not confirmed' };
+  return state === 'fits'
+    ? { Icon: CheckCircle2, color: 'text-[var(--verdict-safe)]', title: `Signed by ${signer}` }
+    : { Icon: FilePlus2, color: 'text-[var(--verdict-suspicious)]', title: `Signed by ${signer}, and added to later` };
 }
 
-function name({ signer, state, is_trusted }: FileSignature) {
-  if (is_trusted) return signer;
-  if (state === 'broken' || state === 'not_checked') return `Supposed to be by ${signer}`;
-  return `By somebody who calls themselves ${signer}`;
+const UNCHANGED: Record<FileSignature['kind'], string> = {
+  pdf: 'The file was not changed after it was signed.',
+  mail: 'The text and the attachments were not changed after they were signed. The signature does not cover the subject, the date, and the receivers.',
+  office: '',
+};
+
+/** The sentences below that. */
+function details({ state, is_trusted, signer, issuer, kind, problem }: FileSignature): string[] {
+  const doubt = problem ? [`${problem}.`] : [];
+  switch (state) {
+    case 'broken':
+      return [
+        'The file was changed after it was signed, or the signature is forged.',
+        ...doubt,
+        `Do not rely on the name in it: ${signer}.`,
+      ];
+    case 'not_checked':
+      return [...doubt, `The name in it is ${signer}.`];
+    case 'added_to':
+    case 'fits':
+      return [
+        ...(is_trusted ? [] : [`The certificate says ${signer}. Anybody can write that name.`, ...doubt]),
+        state === 'fits'
+          ? UNCHANGED[kind]
+          : 'What was added can change what the pages show, and this signature does not cover it.',
+        ...(is_trusted ? [`The policy trusts this signer. Certificate by ${issuer}.`] : []),
+      ];
+  }
 }
 
 /** Who signed a file, and the files in it, before it came. */
-export function FileSignatures({ signatures, filename }: { signatures: FileSignature[]; filename: string }) {
-  if (signatures.length === 0) return null;
+export function FileSignatures({
+  signatures,
+  filename,
+  fileType,
+  isCleaned,
+}: {
+  /** Null if nobody looked for any. */
+  signatures: FileSignature[] | null;
+  filename: string;
+  fileType: string;
+  isCleaned: boolean;
+}) {
+  const canBeSigned = fileType === 'document/pdf' || fileType === 'document/email';
+  if (!signatures?.length && !canBeSigned) return null;
   return (
     <div className="pt-3 border-t border-[var(--color-rule)] space-y-1.5">
-      <h3 className="font-semibold text-[var(--color-ink)]">Signatures</h3>
-      <ul className="space-y-2">
-        {signatures.map((signature, at) => {
-          const { Icon, color } = look(signature);
-          return (
-            <li key={at} className="flex items-start gap-2 [overflow-wrap:anywhere]">
-              <Icon className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${color}`} strokeWidth={1.75} aria-hidden />
-              <div className="min-w-0">
-                <p className="text-[var(--color-ink)]">
-                  {name(signature)}
-                  {signature.signed_at && (
-                    <span className="text-[var(--color-muted)]">, {formatTimestamp(signature.signed_at)}</span>
+      <h3 className="font-semibold text-[var(--color-ink)]">Signatures on the file as it came</h3>
+      {!signatures?.length && (
+        <p className="text-[var(--color-ink-2)]">
+          {signatures ? 'None found. If you expected one, ask the sender.' : 'Not checked.'}
+        </p>
+      )}
+      {signatures && signatures.length > 0 && (
+        <ul className="space-y-3">
+          {signatures.map((signature, at) => {
+            const { Icon, color, title } = verdict(signature);
+            return (
+              <li key={at} className="flex items-start gap-2 [overflow-wrap:anywhere]">
+                <Icon className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${color}`} strokeWidth={1.75} aria-hidden />
+                <div className="min-w-0 space-y-0.5 text-[var(--color-ink-2)]">
+                  <p className={`font-medium ${signature.state === 'broken' ? color : 'text-[var(--color-ink)]'}`}>
+                    {title}
+                  </p>
+                  {signature.place !== filename && <p>In {signature.place}</p>}
+                  {details(signature).map((text) => (
+                    <p key={text}>{text}</p>
+                  ))}
+                  {signature.signed_at && signature.state !== 'broken' && (
+                    <p className="text-[11px] text-[var(--color-muted)]">
+                      Time given by the signer: {formatTimestamp(signature.signed_at)}
+                    </p>
                   )}
-                </p>
-                {signature.place !== filename && (
-                  <p className="text-[11px] text-[var(--color-muted)]">{signature.place}</p>
-                )}
-                <p className={signature.state === 'broken' ? `font-medium ${color}` : 'text-[var(--color-ink-2)]'}>
-                  {FOUND[signature.state]}
-                </p>
-                {signature.problem && <p className="text-[var(--color-ink-2)]">{signature.problem}.</p>}
-                {signature.is_trusted && (
-                  <p className="text-[11px] text-[var(--color-muted)]">Certificate by {signature.issuer}</p>
-                )}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {signatures && signatures.length > 0 && isCleaned && (
+        <p className="text-[11px] text-[var(--color-muted)]">The cleaned copy has no signature.</p>
+      )}
     </div>
   );
 }

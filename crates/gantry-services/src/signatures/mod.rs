@@ -9,7 +9,7 @@ mod pdf;
 mod tlv;
 
 use chrono::{DateTime, Utc};
-use gantry_models::{FileSignature, SignatureState};
+use gantry_models::{FileSignature, SignatureKind, SignatureState};
 
 pub use certificate::{Trusted, TrustedSigner};
 
@@ -39,7 +39,7 @@ pub fn signatures_of(
     trusted: &Trusted,
     now: DateTime<Utc>,
 ) -> Vec<FileSignature> {
-    let about = |checked: Checked, others: &[&[u8]]| {
+    let about = |kind, checked: Checked, others: &[&[u8]]| {
         let certificate = checked.certificate.as_ref();
         // Anybody can put the certificate of somebody else next to a signature that is none.
         let is_real = matches!(
@@ -50,6 +50,7 @@ pub fn signatures_of(
         let doubt = certificate_of_signer.and_then(|it| trusted.problem_with(it, others, now));
         FileSignature {
             place: place.to_string(),
+            kind,
             signer: certificate.map_or(UNKNOWN.to_string(), |it| it.owner()),
             issuer: certificate.map_or(UNKNOWN.to_string(), |it| it.issuer_name()),
             emails: certificate.map_or(Vec::new(), |it| it.emails()),
@@ -59,8 +60,9 @@ pub fn signatures_of(
             problem: checked.problem.map(str::to_string).or(doubt),
         }
     };
-    let unreadable = |state, problem: &str| FileSignature {
+    let unreadable = |kind, state, problem: &str| FileSignature {
         place: place.to_string(),
+        kind,
         signer: UNKNOWN.to_string(),
         issuer: UNKNOWN.to_string(),
         emails: Vec::new(),
@@ -75,18 +77,26 @@ pub fn signatures_of(
     for place in pdf::places(file) {
         let Some(bytes) = place.signed else {
             let problem = "The file does not say correctly what was signed";
-            found.push(unreadable(SignatureState::Broken, problem));
+            found.push(unreadable(
+                SignatureKind::Pdf,
+                SignatureState::Broken,
+                problem,
+            ));
             continue;
         };
         let Some(signed) = Signed::read(&bytes.signature) else {
-            found.push(unreadable(SignatureState::NotChecked, NOT_READ));
+            found.push(unreadable(
+                SignatureKind::Pdf,
+                SignatureState::NotChecked,
+                NOT_READ,
+            ));
             continue;
         };
         for mut checked in signed.check(&bytes.pieces) {
             if bytes.is_added_to && checked.state == SignatureState::Fits {
                 checked.state = SignatureState::AddedTo;
             }
-            found.push(about(checked, &signed.certificates));
+            found.push(about(SignatureKind::Pdf, checked, &signed.certificates));
         }
     }
     for der in office::certificates(file) {
@@ -96,11 +106,15 @@ pub fn signatures_of(
             state: SignatureState::NotChecked,
             problem: Some("Gantry finds signatures in Office files, but does not check them"),
         };
-        found.push(about(checked, &[]));
+        found.push(about(SignatureKind::Office, checked, &[]));
     }
     for part in signed_parts(file) {
         let Some(signed) = Signed::read(&part.signature) else {
-            found.push(unreadable(SignatureState::NotChecked, NOT_READ));
+            found.push(unreadable(
+                SignatureKind::Mail,
+                SignatureState::NotChecked,
+                NOT_READ,
+            ));
             continue;
         };
         let content = part.content.or(signed.content.as_deref()).unwrap_or(&[]);
@@ -110,7 +124,7 @@ pub fn signatures_of(
             all = signed.check(&[&with_line_ends(content)]);
         }
         for checked in all {
-            let mut signature = about(checked, &signed.certificates);
+            let mut signature = about(SignatureKind::Mail, checked, &signed.certificates);
             let is_sender = |email: &String| email.eq_ignore_ascii_case(&part.sender);
             if signature.is_trusted && !signature.emails.iter().any(is_sender) {
                 signature.is_trusted = false;

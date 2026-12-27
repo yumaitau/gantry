@@ -473,7 +473,7 @@ Connectors pick up files automatically and put each one through decryption, mark
 
 ### Files that somebody signed
 
-Gantry checks the signatures of PDF files and S/MIME mails, and holds a file that does not fit its signature. A transfer policy can say whose signatures count, and let nothing else through. See [Signed files](SIGNED_FILES.md).
+Gantry checks the signatures of PDF files and S/MIME mails, and holds a file that does not match its signature. A transfer policy can say whose signatures count, and let nothing else through. See [Signed files](SIGNED_FILES.md).
 
 ### The monthly look at the log
 

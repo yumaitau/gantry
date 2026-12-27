@@ -25,10 +25,10 @@ use gantry_core::{
 };
 use gantry_models::{
     check_separation_of_duties, ApiEnvelope, ApprovalDecision, CdrOutcome, CdrPolicy,
-    DirectionalEvalResult, DirectionalPolicy, DirectoryConfig, ExternalShare, GatekeeperProfile,
-    MfaStatusResponse, Passage, ProcessingResultCode, QuarantineReason, QuarantineStatus,
-    ShareMode, ShareUploadedFile, SsoProviderConfig, TransferConnector, TransferDirection,
-    TransferQuarantineItem, User,
+    DirectionalEvalResult, DirectionalPolicy, DirectoryConfig, ExternalShare, FileSignature,
+    GatekeeperProfile, MfaStatusResponse, Passage, ProcessingResultCode, QuarantineReason,
+    QuarantineStatus, ShareMode, ShareUploadedFile, SsoProviderConfig, TransferConnector,
+    TransferDirection, TransferQuarantineItem, User,
 };
 use gantry_services::dlp::DlpPolicy;
 use gantry_services::picture_text::{on_own_thread, without_hurry};
@@ -683,6 +683,15 @@ fn redact_content_report_for_non_admin(
         }
     }
     r
+}
+
+/// A PDF that was unlocked is another file than the one that somebody signed, so nobody can tell.
+fn found_signatures(
+    report: &ContentInspectionReport,
+    was_locked: bool,
+) -> Option<Vec<FileSignature>> {
+    let is_pdf = report.format_inspected == "pdf";
+    (!(was_locked && is_pdf)).then(|| report.signatures.clone())
 }
 
 fn extract_idempotency_key(req: &Request) -> ApiResult<Option<String>> {
@@ -1731,6 +1740,7 @@ async fn check_and_send(
         )
         .await?;
     let was_decrypted = matches!(decrypt_outcome, DecryptOutcome::Decrypted { .. });
+    let was_locked = !matches!(decrypt_outcome, DecryptOutcome::NotEncrypted);
     let effective_sha = if was_decrypted {
         let sha = sha256_hex(&effective_bytes);
         state.filestore().put(&sha, &effective_bytes).await?;
@@ -1878,7 +1888,7 @@ async fn check_and_send(
         classification,
         target_classification,
         highest_detected_marking: content_report.highest_detected_marking.clone(),
-        signatures: content_report.signatures.clone(),
+        signatures: found_signatures(&content_report, was_locked),
         direction: dir_eval.direction,
         policy_name: dir_policy.name.clone(),
         profile_name: profile.name.clone(),
@@ -3283,6 +3293,7 @@ async fn receive_share_upload(
         )
         .await?;
     let was_decrypted = matches!(decrypt_outcome, DecryptOutcome::Decrypted { .. });
+    let was_locked = !matches!(decrypt_outcome, DecryptOutcome::NotEncrypted);
     let effective_sha = if was_decrypted {
         let sha = sha256_hex(&effective_bytes);
         state.filestore().put(&sha, &effective_bytes).await?;
@@ -3404,7 +3415,7 @@ async fn receive_share_upload(
             classification: share.classification.clone(),
             target_classification: share.classification.clone(),
             highest_detected_marking: content_report.highest_detected_marking.clone(),
-            signatures: content_report.signatures.clone(),
+            signatures: found_signatures(&content_report, was_locked),
             direction: TransferDirection::ExternalIngress,
             policy_name: dir_policy.name.clone(),
             profile_name: profile.name.clone(),
@@ -4299,6 +4310,7 @@ async fn sweep_connector_locked(
                 }
             };
         let was_decrypted = matches!(decrypt_outcome, DecryptOutcome::Decrypted { .. });
+        let was_locked = !matches!(decrypt_outcome, DecryptOutcome::NotEncrypted);
         let effective_sha = if was_decrypted {
             let sha = sha256_hex(&effective_bytes);
             let _ = state.filestore().put(&sha, &effective_bytes).await;
@@ -4479,7 +4491,7 @@ async fn sweep_connector_locked(
                 classification: effective_classification.clone(),
                 target_classification: target_classification.clone(),
                 highest_detected_marking: content_report.highest_detected_marking.clone(),
-                signatures: content_report.signatures.clone(),
+                signatures: found_signatures(&content_report, was_locked),
                 direction: dir_eval.direction,
                 policy_name: dir_policy.name.clone(),
                 profile_name: profile.name.clone(),
@@ -4581,7 +4593,7 @@ async fn sweep_connector_locked(
                 classification: effective_classification.clone(),
                 target_classification: target_classification.clone(),
                 highest_detected_marking: content_report.highest_detected_marking.clone(),
-                signatures: content_report.signatures.clone(),
+                signatures: found_signatures(&content_report, was_locked),
                 direction: dir_eval.direction,
                 policy_name: dir_policy.name.clone(),
                 profile_name: profile.name.clone(),
@@ -6052,7 +6064,7 @@ pub async fn get_transfer_receipt(
     let urgent_override = item.approvals.iter().any(|a| a.urgent_override);
 
     let manifest = ReleaseReceiptManifest {
-        source_signatures: item.signatures.clone(),
+        source_signatures: item.signatures.clone().unwrap_or_default(),
         schema_version: "1.0".to_string(),
         transfer_id: item.id.clone(),
         sequence_number: None,
@@ -6612,7 +6624,7 @@ pub async fn package_diode_transfer(
     let seq = state.db().next_diode_send_sequence(&channel_id)?;
     let approvers = item.distinct_approvers();
     let manifest = ReleaseReceiptManifest {
-        source_signatures: item.signatures.clone(),
+        source_signatures: item.signatures.clone().unwrap_or_default(),
         schema_version: "1.0".to_string(),
         transfer_id: item.id.clone(),
         sequence_number: Some(seq),
@@ -6839,6 +6851,7 @@ pub async fn ingest_diode_bundle(
         )));
     }
     let was_decrypted = matches!(dec_outcome, DecryptOutcome::Decrypted { .. });
+    let was_locked = !matches!(dec_outcome, DecryptOutcome::NotEncrypted);
 
     // Pass-2 content inspection & Gatekeeper verification on the receiving high side.
 
@@ -6932,7 +6945,7 @@ pub async fn ingest_diode_bundle(
         classification: source_classification.clone(),
         target_classification: target_classification.clone(),
         highest_detected_marking: content_report.highest_detected_marking.clone(),
-        signatures: content_report.signatures.clone(),
+        signatures: found_signatures(&content_report, was_locked),
         direction: TransferDirection::LowToHigh,
         policy_name: dir_policy.name.clone(),
         profile_name,

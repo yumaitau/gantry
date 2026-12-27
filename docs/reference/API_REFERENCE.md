@@ -5169,7 +5169,7 @@ Preset values that differ from the serde defaults:
 | `classification` | string | `"TLP:CLEAR"` | Normalised declared source classification. Lifted to the stored classification if the same SHA-256 already exists in the file registry. |
 | `target_classification` | string | `"TLP:CLEAR"` | Normalised. Defaults to `classification`. |
 | `highest_detected_marking` | string \| null | `null` | Highest protective marking or MIP label found inside the file. |
-| `signatures` | array | left out | Who signed the file, or files in it, before it came: `{ place, signer, issuer, emails, signed_at, state, is_trusted, problem }`. `state` is `fits`, `added_to`, `broken`, or `not_checked`. `signer` counts only with `is_trusted`: everybody can write any name into a certificate. See [Signed files](../SIGNED_FILES.md). |
+| `signatures` | array \| null | `null` | Who signed the file, or files in it, before it came. `null` if nobody looked, as for a PDF that was locked. Each has `{ place, kind, signer, issuer, emails, signed_at, state, is_trusted, problem }`. `kind` is `pdf`, `mail`, or `office`. `state` is `fits`, `added_to`, `broken`, or `not_checked`. `signer` counts only with `is_trusted`: everybody can write any name into a certificate. See [Signed files](../SIGNED_FILES.md). |
 | `direction` | enum | `low_to_high` | `one_way_low_to_high`, `bi_directional`, `low_to_high`, `high_to_low`, `lateral`, `external_ingress`, `external_egress`. |
 | `policy_name` | string | `""` | Governing directional policy. |
 | `profile_name` | string | `""` | Gatekeeper profile. |

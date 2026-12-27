@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Signatures of PDF files and mails are checked** before cleaning removes them (ISM-0677). A file that does not fit its signature is held. Each transfer and its receipt say who signed, and a transfer policy can let only files through that are signed by people whom it trusts. See [Signed files](docs/SIGNED_FILES.md).
+- **Signatures of PDF files and mails are checked** before cleaning removes them (ISM-0677). A file that does not match its signature is held. Each transfer and its receipt say who signed, and a transfer policy can let only files through that are signed by people whom it trusts. See [Signed files](docs/SIGNED_FILES.md).
 - **Signed mails get through.** Every mail with an S/MIME signature was held, because nothing could clean the signature. It is now checked and taken out, and the mail arrives as an ordinary one.
 - **Gantry leads auditors through the monthly look at the log of transfers.** The ISM asks for it (ISM-1294, ISM-0660, and ISM-1523). Under **Transfers**, **Log checks**, Gantry compares every transfer with the audit log and the rules, and shows what does not fit, exceptions, changes to the rules, and a sample. Nobody can judge their own transfers, and the result is a signed report. See [Checking the log of transfers](docs/LOG_CHECKS.md).
 - **A transfer policy can let only some kinds of files through,** such as PDF files, documents, and pictures. The content counts, and not the name, and every file in an archive, a mail, or a document has to be of an allowed kind too. The mail gateway and the ICAP gateway follow it as well. The ISM asks for such a filter (ISM-0649).
