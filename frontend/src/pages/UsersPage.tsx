@@ -14,6 +14,8 @@ import { SingleSignOn } from '../components/SingleSignOn';
 import { useUrlValue } from '../hooks/useUrlValue';
 
 const DAY = 24 * 60 * 60 * 1000;
+/** How many people whose roles end soon are named above the table. */
+const MOST_NAMES = 5;
 
 /** Whether roles end within a month, which is when somebody should look at them. */
 const endsSoon = (user: User) =>
@@ -33,7 +35,9 @@ export function UsersPage() {
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
-  const endingSoon = users.filter(endsSoon).length;
+  /** Whom somebody confirmed on this page just now. */
+  const [confirmed, setConfirmed] = useState<string[]>([]);
+  const endingSoon = users.filter(endsSoon);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -64,6 +68,7 @@ export function UsersPage() {
     try {
       const { roles_end_at: end } = await userApi.confirmRoles(uname);
       toast.success(`${uname} keeps their roles${end ? ` until ${formatDay(end)}` : ''}.`);
+      setConfirmed((names) => [...names, uname]);
       await load();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'The roles could not be confirmed');
@@ -127,10 +132,15 @@ export function UsersPage() {
         <SingleSignOn />
       ) : (
       <div className="space-y-3">
-      {endingSoon > 0 && (
+      {endingSoon.length > 0 && (
         <p className="text-xs text-[var(--color-ink-2)]">
-          {endingSoon === 1 ? 'One person loses their roles' : `${endingSoon} people lose their roles`} within
-          30 days unless another administrator confirms that they still need them.
+          Roles end soon:{' '}
+          {endingSoon
+            .slice(0, MOST_NAMES)
+            .map((u) => `${u.username} on ${formatDay(u.roles_end_at ?? '')}`)
+            .join(', ')}
+          {endingSoon.length > MOST_NAMES && `, and ${endingSoon.length - MOST_NAMES} more`}. Confirm those who still
+          need them. Nobody can confirm their own.
         </p>
       )}
       <div className="g-surface overflow-hidden">
@@ -139,9 +149,9 @@ export function UsersPage() {
             <thead>
               <tr className="border-b border-[var(--color-rule)] text-[11px] font-medium text-[var(--color-muted)]">
                 <th className="px-4 py-2.5 font-medium">Username</th>
+                <th className="px-4 py-2.5 font-medium">Roles</th>
                 <th className="px-4 py-2.5 font-medium">Name</th>
                 <th className="px-4 py-2.5 font-medium">Clearance</th>
-                <th className="px-4 py-2.5 font-medium">Roles</th>
                 <th className="px-4 py-2.5 font-medium">Signs in with</th>
                 <th className="px-4 py-2.5 font-medium text-right">Last sign-in</th>
                 <th className="px-4 py-2.5">
@@ -158,13 +168,6 @@ export function UsersPage() {
                       <span className="ml-3 font-normal text-[var(--verdict-critical)]">Disabled</span>
                     )}
                   </td>
-                  <td className="px-4 py-2.5 align-middle">
-                    <div className="text-[var(--color-ink)]">{u.name}</div>
-                    {u.email && <div className="text-[11px] text-[var(--color-muted)]">{u.email}</div>}
-                  </td>
-                  <td className="px-4 py-2.5 align-middle whitespace-nowrap">
-                    <ClassificationBadge classification={u.classification} size="xs" />
-                  </td>
                   <td className="px-4 py-2.5 align-middle text-[var(--color-ink-2)]" title={(u.roles ?? []).join(', ')}>
                     {rolesInWords(u)}
                     {u.roles_end_at && (
@@ -172,12 +175,15 @@ export function UsersPage() {
                         <span className={endsSoon(u) ? 'text-[var(--verdict-critical)]' : 'text-[var(--color-muted)]'}>
                           Until {formatDay(u.roles_end_at)}
                         </span>
-                        {u.username !== currentUser?.username && (
+                        {confirmed.includes(u.username) && (
+                          <span className="text-[var(--verdict-safe)]">Confirmed</span>
+                        )}
+                        {u.username !== currentUser?.username && !confirmed.includes(u.username) && (
                           <button
                             type="button"
                             disabled={currentUser?.second_factor_missing || confirming !== null}
                             onClick={() => void confirmRoles(u.username)}
-                            className="font-medium text-[var(--color-accent)] hover:underline disabled:opacity-50 disabled:no-underline"
+                            className="g-btn-secondary h-6! px-2! text-[11px]!"
                             aria-label={`Confirm the roles of ${u.username}`}
                           >
                             Confirm
@@ -185,6 +191,13 @@ export function UsersPage() {
                         )}
                       </div>
                     )}
+                  </td>
+                  <td className="px-4 py-2.5 align-middle">
+                    <div className="text-[var(--color-ink)]">{u.name}</div>
+                    {u.email && <div className="text-[11px] text-[var(--color-muted)]">{u.email}</div>}
+                  </td>
+                  <td className="px-4 py-2.5 align-middle whitespace-nowrap">
+                    <ClassificationBadge classification={u.classification} size="xs" />
                   </td>
                   <td className="px-4 py-2.5 align-middle text-[var(--color-ink-2)] whitespace-nowrap">
                     {u.single_sign_on ? 'Single sign-on' : u.mfa_enabled ? 'Password and code' : 'Password only'}

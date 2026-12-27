@@ -870,7 +870,7 @@ export const PAGES: DocPage[] = [
                 'The server, and how much its stored files take up',
               ],
             },
-            { cells: ['**Last backup**', 'Only for administrators, if Gantry makes backups (`GANTRY_BACKUP_DIR`). If the last one failed, an alert at the top says why.'] },
+            { cells: ['**Last good backup**', 'Only for administrators, if Gantry makes backups (`GANTRY_BACKUP_DIR`). If the last one failed, an alert at the top says why.'] },
             { cells: ['**Files waiting**', 'Only there when files wait to be scanned'] },
             { cells: ['**Sandbox**', '**On**, or in red **Off: files are opened in the server itself**'] },
           ],

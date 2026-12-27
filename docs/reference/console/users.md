@@ -13,9 +13,9 @@ If the server needs a second factor (`GANTRY_REQUIRE_MFA`) and you did not use o
 | Column | Content |
 | --- | --- |
 | **Username** | With **Disabled** if the account is not active |
+| **Roles** | `Administrator`, `Approver`, `Auditor`, or `Analyst` for none of these. Hover for all roles that are stored. A date below them says [when they end](#confirm-roles). |
 | **Name** | And the email address |
 | **Clearance** | The highest marking that they can see |
-| **Roles** | `Administrator`, `Approver`, `Auditor`, or `Analyst` for none of these. Hover for all roles that are stored. A date below them says [when they end](#confirm-roles). |
 | **Signs in with** | `Password and code`, `Password only`, or `Single sign-on` |
 | **Last sign-in** | `Never` if they have not signed in yet |
 
@@ -51,7 +51,7 @@ The last active administrator cannot lose the role: `This is the only active adm
 
 ### Confirm roles
 
-With [`GANTRY_CONFIRM_ROLES_DAYS`](../CONFIGURATION.md#--confirm-roles-days--gantry_confirm_roles_days), administrators, approvers, and auditors lose their roles after that time. The date is below their roles, such as **Until 27 Dec 2027**. It is red in the last 30 days, and the page counts these people at the top. If Gantry can send mail, it tells the administrators 30 and 7 days before.
+With [`GANTRY_CONFIRM_ROLES_DAYS`](../CONFIGURATION.md#--confirm-roles-days--gantry_confirm_roles_days), administrators, approvers, and auditors lose their roles after that time. The date is below their roles, such as **Until 27 Dec 2027**. It is red in the last 30 days, and the page names these people at the top. If Gantry can send mail, it tells the administrators 30 and 7 days before.
 
 Click **Confirm** if somebody still needs their roles. They then have the full time again from today. If they do not, take the roles away with the pencil, or let them end. You cannot confirm your own roles: another administrator has to.
 

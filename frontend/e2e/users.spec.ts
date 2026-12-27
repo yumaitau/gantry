@@ -70,13 +70,18 @@ test('an administrator confirms that somebody still needs their roles', async ({
     await route.fulfill({ response: reply, json: body });
   });
   await page.goto('/admin/users');
-  await expect(page.getByText('2 people lose their roles within 30 days')).toBeVisible();
+  const notice = page.getByText('Roles end soon:');
+  await expect(notice).toContainText(`${ADMIN_USER} on `);
+  await expect(notice).toContainText(`${name} on `);
   // Nobody can confirm their own.
   await expect(page.getByRole('button', { name: `Confirm the roles of ${ADMIN_USER}`, exact: true })).toHaveCount(0);
   end = new Date(Date.now() + 365 * 86_400_000).toISOString();
   await page.getByRole('button', { name: `Confirm the roles of ${name}` }).click();
   await expect(page.getByText(`${name} keeps their roles`)).toBeVisible();
-  await expect(page.getByText('within 30 days')).toHaveCount(0);
+  await expect(notice).toHaveCount(0);
+  // It says so, instead of asking again.
+  await expect(page.getByRole('row', { name })).toContainText('Confirmed');
+  await expect(page.getByRole('button', { name: `Confirm the roles of ${name}` })).toHaveCount(0);
 });
 
 test('nobody can take away their own access by accident', async ({ page }) => {

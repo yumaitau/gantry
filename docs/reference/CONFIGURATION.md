@@ -416,7 +416,7 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 - After the date, Gantry takes the roles within an hour. The person can still sign in as an analyst. Their API keys, sessions, share links, and workflows end, as if an administrator had taken the roles. The audit log has `user.roles_ended`, and `user.confirm_roles` for each confirmation.
 - The last administrator keeps the role, or nobody could give it to anybody again. With only one administrator, nobody can confirm theirs.
 - People whose roles come from single sign-on have no date, because their identity provider sets the roles at each sign-in. That is so if the provider has group mappings. Confirm them there.
-- Gantry mails the administrators 30 and 7 days before somebody loses their roles, if it [can send mail](#gantry_notify_smtp_addr-and-gantry_notify_smtp_from). The page counts those who lose them within 30 days.
+- Gantry mails the administrators 30 and 7 days before somebody loses their roles, if it [can send mail](#gantry_notify_smtp_addr-and-gantry_notify_smtp_from). The page names those who lose them within 30 days.
 - Example: `GANTRY_CONFIRM_ROLES_DAYS=365`
 
 ### `--sign-in-notice` / `GANTRY_SIGN_IN_NOTICE`

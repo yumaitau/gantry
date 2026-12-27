@@ -548,10 +548,10 @@ export function StatusPage() {
           role="alert"
           className="g-surface px-4 py-2.5 text-xs text-[var(--verdict-critical)] border-[var(--verdict-critical)] break-words"
         >
-          The last backup failed {formatRelativeTime(status.backups.failed_at)}: {status.backups.problem}.{' '}
           {status.backups.last
-            ? `The newest good one is from ${formatTimestamp(status.backups.last.made_at)}.`
-            : 'There is no other one.'}
+            ? `The newest good backup is from ${formatTimestamp(status.backups.last.made_at)}. `
+            : 'Gantry has no backup. '}
+          The last attempt failed {formatRelativeTime(status.backups.failed_at)}: {status.backups.problem}.
         </p>
       )}
 
@@ -564,7 +564,7 @@ export function StatusPage() {
         <Fact name="Running for">{formatUptime(status?.uptime_secs)}</Fact>
         {status?.storage_bytes != null && <Fact name="Storage">{bytesToSize(status.storage_bytes)}</Fact>}
         {status?.backups && (
-          <Fact name="Last backup">
+          <Fact name="Last good backup">
             {status.backups.last ? (
               <span title={`${status.backups.last.name}, ${status.backups.last.files.toLocaleString()} files`}>
                 {formatRelativeTime(status.backups.last.made_at)}, {bytesToSize(status.backups.last.bytes)}
@@ -572,7 +572,7 @@ export function StatusPage() {
             ) : status.backups.is_running ? (
               'Being made'
             ) : (
-              'None yet'
+              'None'
             )}
           </Fact>
         )}
