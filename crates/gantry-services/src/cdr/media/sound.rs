@@ -6,7 +6,7 @@ use super::boxes::{be16, be32};
 use super::Found;
 
 /// The length of a tag at the start of `data`, if there is one.
-fn tag(data: &[u8]) -> Option<usize> {
+pub(super) fn tag(data: &[u8]) -> Option<usize> {
     if data.starts_with(b"ID3") {
         // Four numbers of seven bits.
         let size = data

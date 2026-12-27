@@ -9,18 +9,22 @@ Nothing is compressed again. Every picture and every sound stays as it is, so a 
 | Files | Formats inside |
 | --- | --- |
 | MP4, MOV, M4A, M4V, 3GP, also in fragments, as screen recorders write them | H.264, H.265, AV1, VP8, VP9, MPEG-4, ProRes, MJPEG; AAC, MP3, AC-3, Opus, FLAC, ALAC, AMR, and sound without compression |
+| WebM and Matroska (MKV, MKA), as browsers, screen recorders, and OBS write them | VP8, VP9, AV1, H.264, H.265; Opus, Vorbis, AAC, MP3, AC-3, DTS, FLAC, and sound without compression |
+| Ogg (OGG, OGA, OPUS), such as voice messages | Opus, Vorbis, FLAC |
+| FLAC | |
 | HEIC and AVIF pictures | H.265, AV1, H.264, and JPEG, also in tiles |
 | MP3 | |
 | WAV | PCM, floating point, A-law, µ-law, ADPCM, GSM |
 
 The same goes for recordings in PowerPoint, Word, and OpenDocument files, in EPUB books, in archives, and in mails. One that cannot be cleaned is left out of a document or a book, and the rest of it can still be released.
 
-AVI, Matroska, WebM, Ogg, and FLAC files, encrypted recordings, and formats that are not in the table cannot be cleaned. A transfer with one is held like any other file that Gantry does not know.
+AVI and WMV files, encrypted recordings, and formats that are not in the table cannot be cleaned. A transfer with one is held like any other file that Gantry does not know.
 
 ## What does not get through
 
 - **Notes** on the place, the time, the device, the author, the title, and the program. That includes the Exif data of HEIC and AVIF pictures.
-- **Other tracks:** subtitles, chapters, places for each moment, and time codes.
+- **Other tracks:** subtitles, chapters, places for each moment, time codes, and files that are attached to a Matroska file, such as fonts.
+- **What is transparent.** Chrome records a web page or a drawing in two layers, and the second says where one can look through. Only the first stays.
 - **Other pictures** in a HEIC file, such as a small one from before the last change, depth maps, and the second picture for bright screens. The colours of a profile are replaced by their numbers.
 - **Notes inside the video.** H.264 and H.265 have room for messages between the pictures. Encoders write their settings there, some cameras more, and nobody sees it.
 - **Data that no index names,** wherever it is in the file.
@@ -32,7 +36,12 @@ If an index points outside the recording, or two parts are in the same place, th
 
 - **What the pictures show, and what the sound says.** Gantry does not look at a video or listen to it. A transfer policy can ask a person to approve them.
 - **What was cut away.** Many phones and editors only note where a video starts and ends, and what part of a picture is shown. The rest is still in the file. Gantry says so with `MEDIA-CUT`, and leaves it. Export the recording again to get rid of it.
+- **What is there of a recording that was cut off.** If a recorder was switched off, a WebM, Matroska, or Ogg file ends in the middle. Gantry keeps the pictures and sounds that are whole.
 - **The data for the decoder.** Gantry checks how it is divided, and does not decode it. A fault in a player that a damaged picture sets off is not fixed by this. AV1 and VP9 can have notes between the pictures too, and those stay.
+
+## What gets better
+
+Browsers do not write how long a recording is, and players cannot jump in it. Gantry writes a new index for WebM and Matroska files with the length and the place of each part, so that they can.
 
 ## Large recordings
 

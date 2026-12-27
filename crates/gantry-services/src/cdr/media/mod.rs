@@ -2,9 +2,14 @@
 //! and the sound, as they are, so their quality stays the same.
 
 mod boxes;
+mod codecs;
+mod ebml;
+mod flac;
 mod fragments;
 mod heif;
+mod matroska;
 mod mp4;
+mod ogg;
 mod sound;
 mod units;
 
@@ -117,6 +122,10 @@ pub(crate) enum Media {
     Picture,
     Mp3,
     Wav,
+    /// Matroska and WebM
+    Matroska,
+    Ogg,
+    Flac,
 }
 
 pub(crate) fn kind_of(bytes: &[u8]) -> Option<Media> {
@@ -126,6 +135,9 @@ pub(crate) fn kind_of(bytes: &[u8]) -> Option<Media> {
         "image/heif" | "image/avif" => Some(Media::Picture),
         "audio/mpeg" => Some(Media::Mp3),
         "audio/wav" => Some(Media::Wav),
+        "video/matroska" => Some(Media::Matroska),
+        "audio/ogg" => Some(Media::Ogg),
+        "audio/flac" => Some(Media::Flac),
         _ => None,
     }
 }
@@ -138,6 +150,9 @@ pub fn recording_notes(file: &[u8]) -> Option<Vec<u8>> {
         Media::Picture => heif::places(file).ok()?,
         Media::Mp3 => sound::places_in_mp3(file),
         Media::Wav => sound::places_in_wav(file)?,
+        Media::Matroska => matroska::places(file).ok()?,
+        Media::Ogg => ogg::places(file)?,
+        Media::Flac => flac::places(file)?,
     };
     media.sort_unstable();
     let (mut notes, mut at) = (Vec::new(), 0);
@@ -166,6 +181,10 @@ impl Media {
             },
             Media::Mp3 => "audio/mpeg",
             Media::Wav => "audio/wav",
+            Media::Matroska if matroska::is_webm(bytes) => "video/webm",
+            Media::Matroska => "video/x-matroska",
+            Media::Ogg => "audio/ogg",
+            Media::Flac => "audio/flac",
         }
     }
 }
@@ -192,6 +211,9 @@ pub(crate) fn protect_media(
         Media::Picture => heif::clean(bytes, rules, &mut found),
         Media::Mp3 => sound::clean_mp3(bytes, &mut found),
         Media::Wav => sound::clean_wav(bytes, &mut found),
+        Media::Matroska => matroska::clean(bytes, rules, &mut found, &is_late),
+        Media::Ogg => ogg::clean(bytes, &mut found),
+        Media::Flac => flac::clean(bytes, &mut found),
     };
     let mut collector = ReportCollector::new();
     found.report(&mut collector, policy, safe_name);

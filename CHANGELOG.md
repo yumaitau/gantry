@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **WebM, Matroska, Ogg, and FLAC recordings are cleaned.** Browsers, screen recorders, OBS, and voice messages make these, and every one was held. Every picture and sound stays as it is. Titles, names, places, chapters, subtitles, attached files, and data that no player shows go. A recording of a browser gets its length, so that players can jump in it. See [Video, sound, and pictures of phones](docs/RECORDINGS.md).
 - **Signatures of PDF files and mails are checked** before cleaning removes them (ISM-0677). A file that does not match its signature is held. Each transfer and its receipt say who signed, and a transfer policy can let only files through that are signed by people whom it trusts. See [Signed files](docs/SIGNED_FILES.md).
 - **Checksums are compared.** Lists such as `SHA256SUMS` in an archive are checked against the files next to them, and whoever sends a file can enter the SHA-256 that its sender gave. A file that does not match is held or refused.
 - **Signed mails get through.** Every mail with an S/MIME signature was held, because nothing could clean the signature. It is now checked and taken out, and the mail arrives as an ordinary one.

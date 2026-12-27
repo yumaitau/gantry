@@ -7,7 +7,7 @@ use std::io::{Cursor, Read, Write};
 use gantry_models::{CdrAnalysisReport, CdrOutcome, CdrPolicy, PolicyAction};
 use gantry_services::cdr::protect_bytes;
 
-const FILES: [&str; 9] = [
+const FILES: [&str; 15] = [
     "camera.mp4",
     "phone.mov",
     "fragments.mp4",
@@ -16,6 +16,12 @@ const FILES: [&str; 9] = [
     "voice.wav",
     "photo.heic",
     "photo.avif",
+    "screen.webm",
+    "meeting.mkv",
+    "chrome.mkv",
+    "voice.ogg",
+    "song.ogg",
+    "music.flac",
     "camera.MP4",
 ];
 
@@ -84,8 +90,13 @@ fn nothing_but_pictures_and_sound_is_left() {
             b"LIST",
             b"ID3",
             b"TAG",
+            b"text/plain",
+            b"Chrome",
+            b"PNG",
         ] {
-            let note_is_there = has(&out, note);
+            // Two bytes can be anywhere in sound.
+            let is_place = note.len() == 2 && !name.starts_with("photo");
+            let note_is_there = !is_place && has(&out, note);
             assert!(
                 !note_is_there,
                 "{:?} is in {name}",
@@ -295,7 +306,7 @@ fn damaged_files_do_no_harm() {
         seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
         (seed >> 8) as usize % below
     };
-    for name in &FILES[..8] {
+    for name in &FILES[..14] {
         let file = fixture(name);
         for end in (0..file.len()).step_by(file.len() / 60 + 1) {
             clean(&file[..end], name);
@@ -321,7 +332,7 @@ fn damaged_files_do_no_harm() {
 
 #[test]
 fn the_notes_are_all_but_the_pictures_and_the_sound() {
-    for name in &FILES[..8] {
+    for name in &FILES[..14] {
         let file = fixture(name);
         let notes = gantry_services::recording_notes(&file).unwrap();
         assert!(notes.len() < file.len(), "{name}");
@@ -436,4 +447,114 @@ fn a_book_has_only_what_books_are_made_of() {
     assert_eq!(names, expected);
     assert!(!has(&after[5].1, b"Alex Example"));
     assert!(has(&after[4].1, b"v.mp4") && !has(&after[4].1, b"plan.docx"));
+}
+
+/// Where an element of a Matroska file with this name starts, and where its body does.
+fn element(file: &[u8], id: &[u8]) -> (usize, usize) {
+    let at = file.windows(id.len()).position(|part| part == id).unwrap();
+    let length = file[at + id.len()].leading_zeros() as usize + 1;
+    (at, at + id.len() + length)
+}
+
+const CLUSTER: &[u8] = b"\x1F\x43\xB6\x75";
+const SEGMENT: &[u8] = b"\x18\x53\x80\x67";
+
+#[test]
+fn a_recording_that_was_cut_off_keeps_what_is_there() {
+    // Chrome never says how long a recording is, and the last picture is not whole here.
+    for name in ["chrome.mkv", "meeting.mkv", "screen.webm"] {
+        let file = fixture(name);
+        let whole = clean(&file, name).1.unwrap();
+        let short = &file[..file.len() * 2 / 3];
+        let (report, out) = clean(short, name);
+        let out = out.unwrap_or_else(|| panic!("{name}: {:?}", report.issue_items));
+        assert!(out.len() < whole.len(), "{name}");
+        let (_, from) = element(&out, CLUSTER);
+        assert!(whole[from..].starts_with(&out[from..from + 40]) || name == "screen.webm");
+    }
+    // An index with the length and the place of each second makes it possible to jump.
+    let out = clean(&fixture("chrome.mkv"), "chrome.mkv").1.unwrap();
+    let (_, at) = element(&out, b"\x44\x89");
+    let length = f64::from_be_bytes(out[at..at + 8].try_into().unwrap());
+    assert!((500.0..2_000.0).contains(&length), "{length} ms");
+    // Its name is in the list at the start too.
+    let cues = out.windows(4).rposition(|part| part == b"\x1C\x53\xBB\x6B");
+    assert!(cues.unwrap() > element(&out, CLUSTER).0);
+}
+
+#[test]
+fn what_is_hidden_in_other_recordings_does_not_get_through() {
+    let secret = b"the plans for the north gate".repeat(8);
+    for name in [
+        "meeting.mkv",
+        "screen.webm",
+        "voice.ogg",
+        "song.ogg",
+        "music.flac",
+    ] {
+        let mut file = fixture(name);
+        file.extend(&secret);
+        let (report, out) = clean(&file, name);
+        let out = out.unwrap_or_else(|| panic!("{name}: {:?}", report.issue_items));
+        assert!(!has(&out, b"the plans"), "{name}");
+        assert_eq!(out, clean(&fixture(name), name).1.unwrap(), "{name}");
+        assert!(codes(&report).contains(&"MEDIA-HIDDEN"), "{name}");
+        let notes = gantry_services::recording_notes(&file).unwrap();
+        assert!(
+            has(&notes, b"the plans"),
+            "{name}: markings are looked for in it"
+        );
+    }
+    // Between two pages of an Ogg file, and in a page that is damaged
+    let file = fixture("voice.ogg");
+    let pages: Vec<usize> = (0..file.len())
+        .filter(|at| file[*at..].starts_with(b"OggS"))
+        .collect();
+    let mut between = file.clone();
+    between.splice(pages[1]..pages[1], secret.clone());
+    assert_eq!(clean(&between, "a.ogg").1, clean(&file, "a.ogg").1);
+}
+
+#[test]
+fn other_recordings_with_two_starts_or_an_unknown_format_are_refused() {
+    let file = fixture("screen.webm");
+    let twice = [&file[..], &file].concat();
+    let (report, out) = clean(&twice, "a.webm");
+    // A player shows the first. What follows is not part of it.
+    assert_eq!(out, clean(&file, "a.webm").1, "{:?}", report.issue_items);
+    assert!(codes(&report).contains(&"MEDIA-HIDDEN"));
+
+    let (at, _) = element(&file, b"\x86\x85V_VP9");
+    let mut unknown = file.clone();
+    unknown[at + 2..at + 7].copy_from_slice(b"V_XYZ");
+    let (report, out) = clean(&unknown, "a.webm");
+    assert_eq!((report.outcome, out), (CdrOutcome::Unsupported, None));
+    let why = &report.issue_items[0].description;
+    assert!(why.contains("the format 'V_XYZ'"), "{why}");
+
+    let ogg = fixture("voice.ogg");
+    let (report, out) = clean(&ogg[..60], "a.ogg");
+    assert_eq!((report.outcome, out), (CdrOutcome::Disallowed, None));
+    let head = element(&file, SEGMENT).0;
+    assert!(clean(&file[..head + 20], "a.webm").1.is_none());
+}
+
+#[test]
+fn a_policy_can_keep_notes_and_subtitles_in_matroska() {
+    let mut policy = CdrPolicy::default();
+    policy.media.metadata = PolicyAction::Allow;
+    policy.media.other_tracks = PolicyAction::Allow;
+    let out = clean_with(&fixture("meeting.mkv"), "a.mkv", &policy)
+        .1
+        .unwrap();
+    for kept in [
+        &b"Site visit"[..],
+        b"Alex Example",
+        b"north gate",
+        b"text/plain",
+    ] {
+        assert!(has(&out, kept), "{:?}", String::from_utf8_lossy(kept));
+    }
+    let same = clean_with(&out, "a.mkv", &policy).1.unwrap();
+    assert_eq!(same, out);
 }

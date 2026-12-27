@@ -11,17 +11,25 @@ pub(super) enum Codec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Units {
     pub codec: Codec,
-    /// Bytes of the size in front of each.
+    /// Bytes of the size in front of each. 0 if each starts with a mark instead, as Chrome writes them.
     pub size_bytes: usize,
 }
 
 impl Units {
     /// From the box with the settings of a decoder, `avcC` or `hvcC`.
     pub fn of(kind: &[u8; 4], settings: &[u8]) -> Option<Self> {
-        let (codec, at) = match kind {
-            b"avcC" => (Codec::H264, 4),
-            b"hvcC" => (Codec::H265, 21),
+        let codec = match kind {
+            b"avcC" => Codec::H264,
+            b"hvcC" => Codec::H265,
             _ => return None,
+        };
+        Self::with_settings(codec, settings)
+    }
+
+    pub fn with_settings(codec: Codec, settings: &[u8]) -> Option<Self> {
+        let at = match codec {
+            Codec::H264 => 4,
+            Codec::H265 => 21,
         };
         let size_bytes = usize::from(settings.get(at)? & 3) + 1;
         Some(Self { codec, size_bytes })
@@ -42,6 +50,9 @@ impl Units {
     /// others there were.
     pub fn copy(self, sample: &[u8], out: &mut Vec<u8>) -> Result<usize, String> {
         let broken = || "A picture of the video is damaged".to_string();
+        if self.size_bytes == 0 {
+            return self.copy_marked(sample, out).ok_or_else(broken);
+        }
         let (mut at, mut left_out) = (0, 0);
         while at < sample.len() {
             let head = sample.get(at..at + self.size_bytes).ok_or_else(broken)?;
@@ -55,6 +66,33 @@ impl Units {
             at = end;
         }
         Ok(left_out)
+    }
+
+    /// The same for units that start with the bytes 0, 0, 1.
+    fn copy_marked(self, sample: &[u8], out: &mut Vec<u8>) -> Option<usize> {
+        const MARK: [u8; 3] = [0, 0, 1];
+        let mut rest = sample;
+        let before = rest.windows(3).position(|part| part == MARK)?;
+        if rest[..before].iter().any(|byte| *byte != 0) {
+            return None;
+        }
+        rest = &rest[before + 3..];
+        let from = out.len();
+        loop {
+            let next = rest.windows(3).position(|part| part == MARK);
+            let unit = &rest[..next.unwrap_or(rest.len())];
+            // Zeros behind a unit belong to the next mark.
+            let zeros = unit.iter().rev().take_while(|byte| **byte == 0).count();
+            let unit = &unit[..unit.len() - zeros];
+            if self.is_picture(unit) {
+                out.extend([0, 0, 0, 1]);
+                out.extend(unit);
+            }
+            let Some(next) = next else {
+                return Some(sample.len().saturating_sub(out.len() - from));
+            };
+            rest = &rest[next + 3..];
+        }
     }
 
     /// The settings of the decoder without units that are not part of the picture, and without anything
@@ -131,6 +169,17 @@ mod tests {
         assert_eq!(units.copy(&sample, &mut out), Ok(8));
         assert_eq!(out, [0, 2, 0x65, 7]);
         assert!(units.copy(&[0, 9, 0x65], &mut out).is_err());
+        let marked = Units {
+            size_bytes: 0,
+            ..units
+        };
+        let sample = [
+            0, 0, 1, 6, 5, 9, 0, 0, 0, 1, 0x65, 7, 0, 3, 0, 0, 0, 1, 12, 1,
+        ];
+        out.clear();
+        assert_eq!(marked.copy(&sample, &mut out), Ok(12));
+        assert_eq!(out, [0, 0, 0, 1, 0x65, 7, 0, 3]);
+        assert!(marked.copy(&[7, 0, 0, 1, 0x65], &mut out).is_err());
         let units = Units {
             codec: Codec::H265,
             size_bytes: 1,
