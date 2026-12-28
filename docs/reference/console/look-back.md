@@ -26,9 +26,9 @@ A file becomes known as malicious when
 - one of its hashes gets on the badlist, by hand, from a feed, or from a threat intelligence platform, or
 - a later scan of the same file gets 500 points or more from one service. Points that an engine gives because it could not scan do not count.
 
-**Nobody else gets the file from then on:** it cannot be downloaded, copied to a drive, delivered by a connector, or packed for a diode any more, whether as a transfer or through a share. The signed receipt stays available. If it was known when a reviewer released the file, it stays available too. If it becomes known while a transfer waits for review, only an administrator can approve it, with an urgent override.
+**Nobody else gets the file from then on:** it cannot be downloaded, copied to a drive, delivered by a connector, or packed for a diode any more, whether as a transfer or through a share. The signed receipt stays available. If it was known when a reviewer released the file, it stays available too. That counts for each file by itself: malware in the original says nothing about the cleaned copy, or about another file in the same archive. If it becomes known while a transfer waits for review, only an administrator can approve it, with an urgent override.
 
-If a scan was wrong, put the SHA-256 of the file on the safelist, and people get it again. Turning an entry of the badlist off does the same for that. Turning it on again, or a feed that lists the file once more after the entry had ended, counts as new.
+If a scan was wrong, put the SHA-256 of the file that it was about on the safelist, which can be one inside an archive, and people get it again. Turning an entry of the badlist off does the same for that. Turning it on again, or a feed that lists the file once more after the entry had ended, counts as new.
 
 Gantry looks every 15 seconds. The first time it runs with this version, it also looks at transfers that were released before; for those it knows only the SHA-256 of the whole file.
 

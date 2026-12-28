@@ -288,6 +288,7 @@ async fn a_file_that_is_listed_while_it_is_scanned_is_held() {
         let zip = zip.finish().unwrap().into_inner();
         let done = scan(&engine, "pack.zip", &zip, "TLP:CLEAR").await;
         assert_eq!(done.known_malware, is_held, "{done:?}");
+        assert_eq!(done.malware.len(), usize::from(is_held));
         let why = done.hold_reason.unwrap_or_default();
         assert_eq!(why.contains("got on the badlist"), is_held, "{why}");
     }
@@ -336,6 +337,7 @@ async fn detections_uninspectable_contents_and_missing_engines_are_reported() {
 
     let eicar = scan(&engine, "test.com", EICAR, "TLP:CLEAR").await;
     assert_eq!(eicar.hold_reason, None);
+    assert!(eicar.started.is_some());
     assert!(eicar.score >= 500, "{eicar:?}");
 
     let empty = scan(&engine, "empty.txt", b"", "TLP:CLEAR").await;

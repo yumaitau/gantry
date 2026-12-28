@@ -64,15 +64,17 @@ CREATE TABLE IF NOT EXISTS became_malicious (
     ref TEXT NOT NULL,
     at TEXT NOT NULL,
     sha256 TEXT,
+    score INTEGER,
     PRIMARY KEY (kind, ref)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_became_malicious_at ON became_malicious(at);
 CREATE INDEX IF NOT EXISTS idx_became_malicious_sha256 ON became_malicious(sha256);
 CREATE TRIGGER IF NOT EXISTS note_what_became_malicious AFTER INSERT ON look_back_queue BEGIN
-    INSERT INTO became_malicious (kind, ref, at, sha256)
+    INSERT INTO became_malicious (kind, ref, at, sha256, score)
     VALUES (NEW.kind, NEW.ref, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
-        CASE NEW.kind WHEN 'result' THEN (SELECT lower(sha256) FROM results WHERE key = NEW.ref) END)
-    ON CONFLICT DO UPDATE SET at = excluded.at, sha256 = excluded.sha256;
+        CASE NEW.kind WHEN 'result' THEN (SELECT lower(sha256) FROM results WHERE key = NEW.ref) END,
+        CASE NEW.kind WHEN 'result' THEN (SELECT score FROM results WHERE key = NEW.ref) END)
+    ON CONFLICT DO UPDATE SET at = excluded.at, sha256 = excluded.sha256, score = excluded.score;
 END;
 -- A feed that lists something again after the entry had ended.
 CREATE TRIGGER IF NOT EXISTS bad_file_extended AFTER UPDATE OF expiry_ts ON badlist
@@ -186,8 +188,8 @@ pub(crate) fn prepare(conn: &mut Connection) -> StoreResult<()> {
              SELECT 'badlist', id, COALESCE(json_extract(data, '$.added'), updated) FROM badlist
              WHERE enabled = 1 AND json_valid(data)
              ON CONFLICT DO UPDATE SET at = excluded.at;
-             INSERT INTO became_malicious (kind, ref, at, sha256)
-             SELECT 'result', r.key, r.created, lower(r.sha256) FROM results r
+             INSERT INTO became_malicious (kind, ref, at, sha256, score)
+             SELECT 'result', r.key, r.created, lower(r.sha256), r.score FROM results r
              WHERE r.score >= 500 AND (r.score - COALESCE((
         SELECT SUM(CASE WHEN j.key = 'heuristic' AND j.type = 'object'
                 AND json_extract(j.value, '$.heur_id') IN ('CLAMAV-2', 'ICAPAV-3', 'MDCORE-3', 'MDE-2')
@@ -217,7 +219,13 @@ fn passage(row: &Row) -> rusqlite::Result<Passage> {
 /// Why a file is known as malicious, and since when.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnownAsMalicious {
+    /// Which of the files that somebody asked about.
+    pub outer_sha256: String,
+    /// It, or the file in it that is malicious.
+    pub sha256: String,
     pub reason: LookBackReason,
+    /// Of the result.
+    pub score: Option<i64>,
     pub at: DateTime<Utc>,
 }
 
@@ -388,17 +396,17 @@ impl Datastore {
                     WHERE outer_sha256 = lower(?1)
              ),
              listed AS (
-                SELECT b.id, b.enabled, b.expiry_ts
+                SELECT mine.sha256, b.id, b.enabled, b.expiry_ts
                     FROM mine JOIN badlist b ON b.hash_sha256 = mine.sha256
-                UNION SELECT b.id, b.enabled, b.expiry_ts
+                UNION SELECT mine.sha256, b.id, b.enabled, b.expiry_ts
                     FROM mine JOIN badlist b ON b.hash_sha1 = mine.sha1
-                UNION SELECT b.id, b.enabled, b.expiry_ts
+                UNION SELECT mine.sha256, b.id, b.enabled, b.expiry_ts
                     FROM mine JOIN badlist b ON b.hash_md5 = mine.md5
              )
-             SELECT m.kind, m.ref, m.at FROM listed
+             SELECT m.kind, m.ref, m.at, listed.sha256, NULL FROM listed
                 JOIN became_malicious m ON m.kind = 'badlist' AND m.ref = listed.id
                 WHERE listed.enabled = 1 AND (listed.expiry_ts IS NULL OR listed.expiry_ts > ?2)
-             UNION SELECT m.kind, m.ref, m.at FROM mine
+             UNION SELECT m.kind, m.ref, m.at, mine.sha256, m.score FROM mine
                 JOIN became_malicious m ON m.sha256 = mine.sha256
                 WHERE NOT EXISTS (SELECT 1 FROM safelist s WHERE s.hash_sha256 = mine.sha256
                     AND s.enabled = 1 AND (s.expiry_ts IS NULL OR s.expiry_ts > ?2))",
@@ -407,20 +415,25 @@ impl Datastore {
         for file in files {
             let rows = query.query_map(params![file, fmt_dt(Utc::now())], |r| {
                 let (kind, reference): (String, String) = (r.get(0)?, r.get(1)?);
-                Ok((LookBackReason { kind, reference }, r.get::<_, String>(2)?))
+                let at: String = r.get(2)?;
+                Ok(KnownAsMalicious {
+                    outer_sha256: file.to_ascii_lowercase(),
+                    sha256: r.get(3)?,
+                    reason: LookBackReason { kind, reference },
+                    score: r.get(4)?,
+                    // One without a readable time counts as new.
+                    at: parse_dt(&at).unwrap_or(DateTime::<Utc>::MAX_UTC),
+                })
             })?;
             for row in rows {
-                let (reason, at) = row?;
-                // One without a readable time counts as new.
-                let at = parse_dt(&at).unwrap_or(DateTime::<Utc>::MAX_UTC);
-                known.push(KnownAsMalicious { reason, at });
+                known.push(row?);
             }
         }
         Ok(known)
     }
 
-    /// The entry of the badlist that names one of these files, if it was made after `since`. The files need not be
-    /// stored.
+    /// The first of these files that an entry of the badlist names which was made after `since`. The files need
+    /// not be stored.
     pub fn badlisted_since(
         &self,
         files: &[ContainedFile],
@@ -428,7 +441,7 @@ impl Datastore {
     ) -> StoreResult<Option<String>> {
         let conn = self.conn()?;
         let mut query = conn.prepare_cached(
-            "SELECT b.id, b.hash_sha256, b.hash_sha1, b.hash_md5 FROM became_malicious m
+            "SELECT b.hash_sha256, b.hash_sha1, b.hash_md5 FROM became_malicious m
              INDEXED BY idx_became_malicious_at
              JOIN badlist b ON b.id = m.ref WHERE m.kind = 'badlist' AND m.at >= ?1
              AND b.enabled = 1 AND (b.expiry_ts IS NULL OR b.expiry_ts > ?2)",
@@ -436,19 +449,19 @@ impl Datastore {
         // The database notes the time in milliseconds.
         let since = since.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
         let rows = query.query_map(params![since, fmt_dt(Utc::now())], |r| {
-            let hashes: [Option<String>; 3] = [r.get(1)?, r.get(2)?, r.get(3)?];
-            Ok((r.get::<_, String>(0)?, hashes))
+            Ok([r.get(0)?, r.get(1)?, r.get(2)?])
         })?;
         for row in rows {
-            let (id, [sha256, sha1, md5]) = row?;
+            let [sha256, sha1, md5]: [Option<String>; 3] = row?;
             let same = |listed: &Option<String>, hash: &str| {
                 let listed = listed.as_deref();
                 listed.is_some_and(|it| !it.is_empty() && it.eq_ignore_ascii_case(hash))
             };
-            if files.iter().any(|file| {
+            let named = files.iter().find(|file| {
                 same(&sha256, &file.sha256) || same(&sha1, &file.sha1) || same(&md5, &file.md5)
-            }) {
-                return Ok(Some(id));
+            });
+            if let Some(file) = named {
+                return Ok(Some(file.sha256.clone()));
             }
         }
         Ok(None)

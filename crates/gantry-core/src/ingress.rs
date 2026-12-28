@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::dispatcher::{compute_expiry_ts, file_info_from_ident, EphemeralDispatchResult};
 use crate::error::{CoreError, CoreResult};
 use crate::ingester::GantryEngine;
-use crate::release_scan::EngineRun;
+use crate::release_scan::{names_known_malware, EngineRun};
 
 fn default_ingress_timeout_secs() -> u64 {
     30
@@ -152,6 +152,9 @@ pub struct StrelkaScanEvent {
     /// The hashes of the file and of all that was unpacked from it.
     #[serde(skip)]
     pub contents: Vec<ContainedFile>,
+    /// The SHA-256 of those that are known malware.
+    #[serde(skip)]
+    pub malware: BTreeSet<String>,
 }
 
 /// The files that a scan saw, without pictures and text that Gantry itself made of them.
@@ -436,6 +439,7 @@ impl GantryEngine {
         let mut attack_ids_set = BTreeSet::new();
         let mut tags_sets: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut any_filtered = false;
+        let mut malware = BTreeSet::new();
         let mut visible_per_file_scores: BTreeMap<String, i32> = BTreeMap::new();
 
         for res in results_map.values() {
@@ -449,6 +453,9 @@ impl GantryEngine {
                 continue;
             }
             services_set.insert(res.service_name.clone());
+            if names_known_malware(&res.sections) {
+                malware.insert(res.sha256.to_ascii_lowercase());
+            }
             let res_visible_score = collect_result_visible_summary(
                 markings,
                 &effective_caller_c12n,
@@ -516,6 +523,7 @@ impl GantryEngine {
             classification: completed.classification,
             metadata,
             contents,
+            malware,
         })
     }
 

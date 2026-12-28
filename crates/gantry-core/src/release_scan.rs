@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::{DateTime, Utc};
 use gantry_models::{
     AnalysisError, AnalysisResult, ContainedFile, ErrorType, GatekeeperAction, GatekeeperDecision,
-    Submission,
+    ResultSection, Submission,
 };
 use gantry_services::ScanEngineAvailability;
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,17 @@ const KNOWN_MALWARE_HEURISTICS: &[&str] = &["SB-1", "CLAMAV-1", "MDE-1"];
 /// Heuristics an engine raises to say it could not scan. Fail-closed modes report an outage this
 /// way instead of returning an error.
 const SCAN_FAILED_HEURISTICS: &[&str] = &["CLAMAV-2", "ICAPAV-3", "MDCORE-3", "MDE-2"];
+
+/// So that the evidence of a transfer stays small. What is left out counts as not known.
+const MOST_MALWARE_NAMED: usize = 200;
+
+pub(crate) fn names_known_malware(sections: &[ResultSection]) -> bool {
+    sections.iter().any(|section| {
+        let heuristic = section.heuristic.as_ref();
+        heuristic.is_some_and(|it| KNOWN_MALWARE_HEURISTICS.contains(&it.heur_id.as_str()))
+            || names_known_malware(&section.subsections)
+    })
+}
 
 const ANTIVIRUS_CATEGORY: &str = "Antivirus";
 const MAX_REPORTED_REASONS: usize = 8;
@@ -117,6 +128,12 @@ pub struct ReleaseScan {
     pub score: i32,
     /// A known-malware hash or antivirus signature matched, rather than a behavioural heuristic.
     pub known_malware: bool,
+    /// The SHA-256 of the files that are, which can be inside of the scanned one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub malware: Vec<String>,
+    /// When it began. What became known later may not be in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started: Option<DateTime<Utc>>,
     pub engines: Vec<EngineRun>,
     /// `Some` when the file must not be released on the strength of this scan.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -139,6 +156,8 @@ impl ReleaseScan {
             complete: false,
             score: 0,
             known_malware: false,
+            malware: Vec::new(),
+            started: None,
             engines: Vec::new(),
             hold_reason: Some(reason.into()),
             retryable: false,
@@ -167,6 +186,13 @@ impl ReleaseScan {
                 .heuristics
                 .iter()
                 .any(|h| KNOWN_MALWARE_HEURISTICS.contains(&h.as_str())),
+            malware: event
+                .malware
+                .iter()
+                .take(MOST_MALWARE_NAMED)
+                .cloned()
+                .collect(),
+            started: None,
             engines: scan.engines.clone(),
             retryable: !scan.complete && scan.outage,
             slow: !scan.complete && scan.slow,
@@ -243,6 +269,7 @@ impl GantryEngine {
         match self.scan_without_a_trace(req).await {
             Ok(event) => {
                 let mut scan = ReleaseScan::from_event(&event);
+                scan.started = Some(started);
                 self.note_new_on_badlist(&mut scan, started);
                 if let Some(ref reason) = scan.hold_reason {
                     warn!(%source, sha256 = %event.file.sha256, reason, "release scan held file");
@@ -271,8 +298,9 @@ impl GantryEngine {
     fn note_new_on_badlist(&self, scan: &mut ReleaseScan, started: DateTime<Utc>) {
         let why = match self.db().badlisted_since(&scan.contents, started) {
             Ok(None) => return,
-            Ok(Some(_)) => {
+            Ok(Some(sha256)) => {
                 scan.known_malware = true;
+                scan.malware.push(sha256);
                 "The file got on the badlist while it was scanned".to_string()
             }
             Err(err) => format!("The badlist could not be read ({err}); held for manual review"),

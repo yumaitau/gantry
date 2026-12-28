@@ -256,39 +256,143 @@ async fn a_held_transfer_counts_once_it_is_approved() {
     assert_eq!(went_out["passages"][0]["transfer_id"], id, "{answer}");
 }
 
-/// A scan with many points says less than a list, and a signature says as much.
+/// What a scan or a reviewer knew about one file says nothing about another, and points say less than a name.
 #[tokio::test]
-async fn what_the_scan_of_a_transfer_said_is_no_news() {
-    let server = Server::new();
-    let admin = server.person("ada", true);
-    let db = server.engine.db();
-    let policy = "one-way-low-to-high";
-    let (id, _) = transfer(&server, &admin, "list.csv", LIST.as_bytes(), policy).await;
-    let file = format!("/api/v4/transfer/quarantine/{id}/download");
-    let get = async || server.call(&admin, "get", &file, &Value::Null).await.0;
-    let says = |complete: bool, score: i32, known_malware: bool| {
-        let mut item = db.get_quarantine_item(&id).unwrap().unwrap();
-        item.gatekeeper_summary["malware_evidence"] =
-            json!({ "complete": complete, "score": score, "known_malware": known_malware });
-        db.put_quarantine_item(&item).unwrap();
-    };
-    let hash = sha256(LIST.as_bytes());
-    let result = json!({
-        "key": "later", "sha256": hash, "service_name": "NewEngine", "service_version": "1",
-        "classification": "TLP:CLEAR", "created": Utc::now(), "score": 1000, "sections": [],
-    });
-    db.put_result(&serde_json::from_value(result).unwrap())
-        .unwrap();
-    says(true, 600, false);
-    assert_eq!(get().await, 200);
-    // An engine that is down gives points too.
-    says(false, 1000, false);
-    assert_eq!(get().await, 403);
-    put_bad(&server, json!({ "sha256": hash }), "Emotet");
-    says(true, 600, false);
-    assert_eq!(get().await, 403);
-    says(true, 1000, true);
-    assert_eq!(get().await, 200);
+async fn what_was_known_about_a_released_file_is_no_news() {
+    let now = Utc::now();
+    let ago = |hours: i64| now - chrono::Duration::hours(hours);
+    let (original, copy, inside) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+    let named = |sha: &String| json!({ "complete": true, "score": 1000, "known_malware": true, "malware": [sha] });
+    let points = |score: i32| json!({ "complete": true, "score": score, "known_malware": false });
+    let list = |sha: &String| (sha.clone(), "badlist", 0);
+    let result = |sha: &String, score: i32| (sha.clone(), "result", score);
+    let mut older_result = points(0);
+    older_result["started"] = json!(now + chrono::Duration::hours(1));
+    for (case, evidence, is_approved, has_copy, news, is_handed_over) in [
+        ("listed", points(0), true, false, list(&original), false),
+        (
+            "named",
+            named(&original),
+            true,
+            false,
+            list(&original),
+            true,
+        ),
+        ("inside", named(&inside), true, false, list(&inside), true),
+        (
+            "another",
+            named(&original),
+            true,
+            false,
+            list(&inside),
+            false,
+        ),
+        ("copy", named(&original), true, true, list(&copy), false),
+        (
+            "cleaned",
+            named(&original),
+            true,
+            true,
+            list(&original),
+            true,
+        ),
+        (
+            "points",
+            points(600),
+            true,
+            false,
+            result(&original, 600),
+            true,
+        ),
+        (
+            "more",
+            points(600),
+            true,
+            false,
+            result(&original, 1000),
+            false,
+        ),
+        (
+            "only points",
+            points(600),
+            true,
+            false,
+            list(&original),
+            false,
+        ),
+        (
+            "nobody",
+            points(600),
+            false,
+            false,
+            result(&original, 600),
+            false,
+        ),
+        (
+            "older",
+            older_result,
+            false,
+            false,
+            result(&original, 600),
+            true,
+        ),
+        (
+            "no evidence",
+            Value::Null,
+            true,
+            false,
+            list(&original),
+            false,
+        ),
+    ] {
+        let server = Server::new();
+        let admin = server.person("ada", true);
+        let db = server.engine.db();
+        for sha in [&original, &copy] {
+            let contained = json!([{ "sha256": inside, "sha1": "", "md5": "", "name": "x" }]);
+            // Only the original has it.
+            if sha == &original {
+                db.note_contents(sha, &serde_json::from_value::<Vec<_>>(contained).unwrap())
+                    .unwrap();
+            }
+        }
+        let approvals = if is_approved {
+            json!([{ "reviewer": "rae", "action": "approve", "decided_at": ago(1) }])
+        } else {
+            json!([])
+        };
+        let item = json!({
+            "id": "tx-1", "filename": "a.zip", "sha256": original, "submitter": "ada",
+            "clean_sha256": if has_copy { &copy } else { &original },
+            "status": "approved_released", "direction": "low_to_high",
+            "policy_name": "one-way-low-to-high", "classification": "TLP:CLEAR",
+            "target_classification": "TLP:CLEAR", "created_at": ago(2), "approvals": approvals,
+            "gatekeeper_summary": { "malware_evidence": evidence },
+        });
+        db.put_quarantine_item(&serde_json::from_value(item).unwrap())
+            .unwrap();
+        let (sha, kind, score) = news;
+        if kind == "badlist" {
+            put_bad(&server, json!({ "sha256": sha }), "Emotet");
+        } else {
+            let result = json!({
+                "key": "later", "sha256": sha, "service_name": "NewEngine", "sections": [],
+                "service_version": "1", "classification": "TLP:CLEAR", "created": now,
+                "score": score,
+            });
+            db.put_result(&serde_json::from_value(result).unwrap())
+                .unwrap();
+        }
+        // There is no file, so one that may go out is not found.
+        let file = "/api/v4/transfer/quarantine/tx-1/download";
+        let (status, reply) = server.call(&admin, "get", file, &Value::Null).await;
+        if is_handed_over {
+            assert_eq!(status, 404, "{case}: {reply}");
+        } else {
+            assert_eq!(status, 403, "{case}: {reply}");
+            assert!(reply.contains("known as malicious"), "{case}: {reply}");
+        }
+    }
 }
 
 /// The reviewer sees the scan from when the file came, and has to know what became known since.

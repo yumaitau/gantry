@@ -2799,34 +2799,51 @@ fn malicious_since_release(
 }
 
 /// Why `files` are known as malicious, if neither the scan of the transfer said so, nor could the reviewer know who
-/// released it at `released_at`.
+/// released it at `decided_at`. Each file counts for itself: that there was malware in the original says nothing
+/// about the cleaned copy, or about another file in it.
 fn news_since(
     state: &AppState,
     item: &TransferQuarantineItem,
     files: &[&str],
-    released_at: Option<DateTime<Utc>>,
+    decided_at: Option<DateTime<Utc>>,
 ) -> ApiResult<Option<LookBackReason>> {
     let known = state.db().known_as_malicious(files)?;
     let is_listed = |it: &KnownAsMalicious| it.reason.kind == "badlist";
-    let was_known = |it: &KnownAsMalicious| released_at.is_some_and(|at| it.at <= at);
+    let was_known = |it: &KnownAsMalicious| decided_at.is_some_and(|at| it.at <= at);
     let scan = &item.gatekeeper_summary["malware_evidence"];
-    let knew_malware =
-        scan["known_malware"] == true || known.iter().any(|it| is_listed(it) && was_known(it));
-    // Points of a scan say less than a list, so somebody who knew only those did not know about the list.
-    let score = scan["score"].as_i64().unwrap_or(0);
-    let knew_score = knew_malware
-        || (scan["complete"] == true && score >= i64::from(gantry_store::look_back::MALICIOUS))
-        || known
-            .iter()
-            .any(|it| was_known(it) || (!is_listed(it) && it.at <= item.created_at));
-    let is_news = |it: &KnownAsMalicious| {
-        !if is_listed(it) {
-            knew_malware
-        } else {
-            knew_score
-        }
+    let started = scan["started"].as_str().and_then(|at| at.parse().ok());
+    let started: DateTime<Utc> = started.unwrap_or(item.created_at);
+    let named = scan["malware"].as_array();
+    // Nobody saw the points of a transfer that was released automatically. Points that an engine gave because it
+    // could not scan are in there too, if the scan is not complete.
+    let is_seen = decided_at.is_some() || item.status != QuarantineStatus::ApprovedReleased;
+    let points = if is_seen && scan["complete"] == true {
+        scan["score"].as_i64().unwrap_or(0)
+    } else {
+        0
     };
-    Ok(known.into_iter().find(is_news).map(|it| it.reason))
+    let said_the_scan = |it: &KnownAsMalicious| {
+        let is_original = it.outer_sha256.eq_ignore_ascii_case(&item.sha256);
+        let is_named = match named {
+            Some(named) => named.iter().any(|sha| *sha == it.sha256),
+            // From an older version.
+            None => scan["known_malware"] == true && it.sha256 == it.outer_sha256,
+        };
+        is_original && (is_named || it.score.is_some_and(|score| score <= points))
+    };
+    let is_covered = |it: &KnownAsMalicious| {
+        let is_same = |other: &&KnownAsMalicious| {
+            other.outer_sha256 == it.outer_sha256 && other.sha256 == it.sha256
+        };
+        said_the_scan(it)
+            || was_known(it)
+            // The scan has its own opinion about older results.
+            || (!is_listed(it) && it.at <= started)
+            // Another list names the same file.
+            || known.iter().filter(is_same).any(|it| is_listed(it) && was_known(it))
+    };
+    let news = known.iter().find(|it| !is_covered(it));
+    Ok(news.map(|it| it.reason.clone()))
 }
 
 /// Decide which stored blob may leave for an approved transfer, re-checking expiry and the live
