@@ -10,6 +10,7 @@ mod geopackage;
 mod html_svg;
 mod image;
 mod kml;
+mod mail_text;
 mod markdown;
 mod media;
 pub(crate) use cad::cad_text;
@@ -794,6 +795,7 @@ const ROUTINE_REMOVALS: &[&str] = &[
     "PDF-SIG",
     "REMOTE-CONTENT",
     "RTF-META",
+    "EML-ENCODING",
     "TXT-ENCODING",
 ];
 

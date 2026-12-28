@@ -12,7 +12,8 @@ use sha2::{Digest, Sha256};
 
 use crate::{signatures, tnef};
 
-use super::calendar_text::{record_unseen, strip_ansi_and_invisible};
+use super::calendar_text::record_unseen;
+use super::mail_text::{without_unseen, Cleaned};
 use super::text_encoding::{cp1252_char, decode_utf16_strict};
 use super::{
     file_name, is_timed_out, make_item, percent_encoded, protect_bytes_with_depth,
@@ -386,133 +387,6 @@ fn has_turned_name(ct: &[(String, String)], cd: &[(String, String)]) -> bool {
     names
         .iter()
         .any(|name| name.contains(file_name::turns_text))
-}
-
-/// The text of a mail without what a terminal acts on, and what hides text or changes its order. Returns how
-/// much there was of each, and whether the text was changed to UTF-8, or `None` if there was nothing.
-fn without_unseen(body: &[u8], charset: Option<&str>) -> Option<(Vec<u8>, (u32, u32, u32), bool)> {
-    let clean = |text: &str, is_changed: bool| {
-        // The mark at the start says that the text is UTF-8.
-        let unmarked = text.strip_prefix('\u{FEFF}').unwrap_or(text);
-        let mark = &text[..text.len() - unmarked.len()];
-        let (clean, bidi, invisible, codes) = strip_ansi_and_invisible(unmarked);
-        let found = (bidi, invisible, codes);
-        let clean = format!("{mark}{clean}").into_bytes();
-        (found != (0, 0, 0)).then_some((clean, found, is_changed))
-    };
-    // Two bytes for each letter, whatever the label says. One of them alone can look like a terminal code.
-    if body.starts_with(&[0xFF, 0xFE]) || body.starts_with(&[0xFE, 0xFF]) {
-        let text = transcode_mime_charset_to_utf8(body.to_vec(), Some("utf-16")).ok()?;
-        return clean(std::str::from_utf8(&text.0).ok()?, true);
-    }
-    let label = charset.unwrap_or_default().trim().to_ascii_lowercase();
-    // Old Japanese, Chinese, and Korean mails change between alphabets with the same character that
-    // starts a terminal code, and do not always say so. They have no letters beyond ASCII otherwise.
-    let is_shifted = body.is_ascii()
-        && (0..body.len())
-            .any(|at| body[at] == 0x1B && body.get(at + 1) == Some(&b'$') && is_shift(body, at));
-    if is_shifted {
-        let (clean, codes) = without_terminal_codes(body, true);
-        return (codes > 0).then_some((clean, (0, 0, codes), false));
-    }
-    let is_utf8 = label.contains("utf") && label.contains('8');
-    let charset = charset.filter(|_| !is_utf8);
-    let decoded = transcode_mime_charset_to_utf8(body.to_vec(), charset);
-    if let Ok((text, true)) = &decoded {
-        return clean(std::str::from_utf8(text).ok()?, true);
-    }
-    if let Ok(text) = std::str::from_utf8(body) {
-        return clean(text, decoded.is_err());
-    }
-    let (rest, codes) = without_terminal_codes(body, false);
-    // One wrong byte must not keep the rest from being looked at. Programs show it as Windows does.
-    let has_unseen =
-        |part: std::str::Utf8Chunk<'_>| strip_ansi_and_invisible(part.valid()).0 != part.valid();
-    if decoded.is_ok() && rest.utf8_chunks().any(has_unseen) {
-        let mut text = String::with_capacity(rest.len());
-        for part in rest.utf8_chunks() {
-            text.push_str(part.valid());
-            text.extend(part.invalid().iter().map(|byte| cp1252_char(*byte)));
-        }
-        let (bytes, (bidi, invisible, more), _) = clean(&text, true)?;
-        return Some((bytes, (bidi, invisible, codes + more), true));
-    }
-    // In these alphabets, one byte does what two characters do elsewhere.
-    let is_one_byte = label.starts_with("iso-8859") && rest.contains(&0x9B);
-    let more = rest
-        .iter()
-        .filter(|_| is_one_byte)
-        .filter(|byte| **byte == 0x9B)
-        .count();
-    let rest: Vec<u8> = rest
-        .into_iter()
-        .filter(|byte| !is_one_byte || *byte != 0x9B)
-        .collect();
-    let codes = codes + u32::try_from(more).unwrap_or(u32::MAX);
-    (codes > 0).then_some((rest, (0, 0, codes), false))
-}
-
-/// Whether the text changes to another alphabet at `at` (ISO-2022).
-fn is_shift(body: &[u8], at: usize) -> bool {
-    let next = |n: usize| body.get(at + n).copied().unwrap_or_default();
-    match (body[at], next(1), next(2)) {
-        (0x1B, b'$', b'(' | b')' | b'*' | b'+') => (b'@'..=b'_').contains(&next(3)),
-        (0x1B, b'$', b'@' | b'A' | b'B') => true,
-        (0x1B, b'(', b'B' | b'J' | b'I' | b'H') => true,
-        (0x1B, b'.', b'A' | b'F') => true,
-        (0x1B, b'N' | b'O', _) => true,
-        (0x0E | 0x0F, ..) => true,
-        _ => false,
-    }
-}
-
-fn is_terminal_code(byte: u8) -> bool {
-    byte.is_ascii_control() && !matches!(byte, b'\t' | b'\n' | b'\r' | 0)
-}
-
-/// For text in an alphabet that Gantry does not read. All of them write the characters of terminal codes like
-/// ASCII does.
-fn without_terminal_codes(body: &[u8], is_shifted: bool) -> (Vec<u8>, u32) {
-    let mut out = Vec::with_capacity(body.len());
-    let (mut count, mut at) = (0u32, 0);
-    while at < body.len() {
-        let byte = body[at];
-        let next = body.get(at + 1).copied().unwrap_or_default();
-        at += 1;
-        if !is_terminal_code(byte) || (is_shifted && is_shift(body, at - 1)) {
-            out.push(byte);
-            continue;
-        }
-        count += 1;
-        if byte != 0x1B {
-            continue;
-        }
-        match next {
-            b'[' => {
-                at += 1;
-                let rest = &body[at..];
-                at += rest
-                    .iter()
-                    .take_while(|it| (b' '..=b'?').contains(it))
-                    .count();
-                at += usize::from(body.get(at).is_some_and(|it| (b'@'..=b'~').contains(it)));
-            }
-            b']' => {
-                at += 1;
-                // Without an end in its line, only its start goes.
-                let ends = |it: &u8| matches!(it, 0x07 | 0x1B | b'\n' | b'\r');
-                let end = body[at..].iter().position(ends).map(|n| at + n);
-                match end.map(|end| (end, body[end], body.get(end + 1))) {
-                    Some((end, 0x07, _)) => at = end + 1,
-                    Some((end, 0x1B, Some(b'\\'))) => at = end + 2,
-                    _ => {}
-                }
-            }
-            b' '..=b'~' => at += 1,
-            _ => {}
-        }
-    }
-    (out, count)
 }
 
 /// True when a part labelled `text/plain` actually holds a binary or container format.
@@ -2304,16 +2178,21 @@ fn process_mime_entity(
 
         // Mail programs do not show what is around the parts, but a terminal does. What follows the last one
         // goes when the mail is written again.
-        let codes = |bytes: &[u8]| without_terminal_codes(bytes, false).1;
-        let inside: u32 = parts.iter().map(|part| codes(part)).sum();
-        let around = codes(parsed.body).saturating_sub(inside);
-        let unseen = without_unseen(&preamble, None);
-        if around > 0 || unseen.is_some() {
-            let (bidi, invisible, before) = unseen.as_ref().map_or((0, 0, 0), |it| it.1);
-            let found = (bidi, invisible, around.max(before));
-            record_unseen(ctx.collector, location_prefix, found);
-            preamble = unseen.map_or(preamble, |it| it.0);
+        let after = parts.last().map_or(0, |last| {
+            last.as_ptr() as usize + last.len() - parsed.body.as_ptr() as usize
+        });
+        let before = without_unseen(&preamble, None);
+        let after = without_unseen(&parsed.body[after..], None).filter(|_| !parts.is_empty());
+        let mut counts = (0, 0, 0);
+        for found in [&before, &after].into_iter().flatten() {
+            counts.0 += found.counts.0;
+            counts.1 += found.counts.1;
+            counts.2 += found.counts.2;
             entity_modified = true;
+        }
+        record_unseen(ctx.collector, location_prefix, counts);
+        if let Some(before) = before {
+            preamble = before.body;
         }
 
         if !entity_modified && !any_part_modified {
@@ -2489,14 +2368,27 @@ fn process_mime_entity(
     if is_body_text {
         let decoded = decode_transfer_encoding(parsed.body, &cte).unwrap_or_default();
         let charset = get_param(&ct_params, "charset");
-        if let Some((clean, found, is_utf8)) = without_unseen(&decoded, charset) {
-            record_unseen(ctx.collector, location_prefix, found);
+        if let Some(Cleaned {
+            body,
+            counts,
+            is_utf8,
+        }) = without_unseen(&decoded, charset)
+        {
+            record_unseen(ctx.collector, location_prefix, counts);
             if is_utf8 {
+                ctx.collector.record_remedy(
+                    6037,
+                    "EML-ENCODING",
+                    "email.structure",
+                    location_prefix,
+                    "Text of the mail written as UTF-8, so that every program reads the same",
+                    "low",
+                );
                 let value =
                     format_content_type_with_param(&content_type, &ct_params, "charset", "utf-8");
                 set_or_replace_header(&mut kept_headers, "Content-Type", value);
             }
-            let (encoded, new_cte) = reencode_body_for_cte(&clean, &cte);
+            let (encoded, new_cte) = reencode_body_for_cte(&body, &cte);
             if let Some(name) = new_cte {
                 let name = name.to_string();
                 set_or_replace_header(&mut kept_headers, "Content-Transfer-Encoding", name);
@@ -3621,11 +3513,7 @@ mod tests {
                 b"\x82\xb1\x1b[31m\x82\xf1",
                 b"\x82\xb1\x82\xf1",
             ),
-            (
-                "; charset=windows-1252",
-                b"caf\xe9\x1b[2J",
-                "caf\u{e9}".as_bytes(),
-            ),
+            ("; charset=windows-1252", b"caf\xe9\x1b[2J", b"caf\xe9"),
         ] {
             let (out, codes) = cleaned(&mail(charset, body));
             assert!(
@@ -3635,74 +3523,5 @@ mod tests {
             assert_eq!(codes, ["TXT-ANSI-ESCAPE"], "{charset}");
             assert_eq!(cleaned(&out).0, out);
         }
-    }
-
-    #[test]
-    fn nobody_turns_the_cleaning_of_a_mail_off() {
-        let mail = |charset: &str, body: &[u8]| {
-            let head =
-                "From: a@example.org\r\nTo: b@example.org\r\nSubject: Hi\r\nMIME-Version: 1.0\r\n";
-            let body = base64::engine::general_purpose::STANDARD.encode(body);
-            format!("{head}Content-Type: text/plain{charset}\r\nContent-Transfer-Encoding: base64\r\n\r\n{body}\r\n")
-        };
-        let text = |out: &[u8]| {
-            let part = extract_mime_parts(out).unwrap().remove(0);
-            String::from_utf8(part.bytes).unwrap()
-        };
-        let utf16 = |text: &str| {
-            let units = text.encode_utf16().flat_map(u16::to_le_bytes);
-            [0xFF, 0xFE].into_iter().chain(units).collect::<Vec<u8>>()
-        };
-        // Letters of two bytes, one of which alone would be a terminal code.
-        let russian =
-            "\u{41f}\u{440}\u{438}\u{432}\u{435}\u{442}, it\u{2019}s \u{5e9}\u{5dc}\u{5d5}\u{5dd}";
-        for charset in [
-            "",
-            "; charset=unicode",
-            "; charset=ucs-2",
-            "; charset=utf-8",
-            "; charset=utf-16",
-        ] {
-            let good = mail(charset, &utf16(russian));
-            let (out, codes) = cleaned(good.as_bytes());
-            assert!(
-                out == good.as_bytes() && codes.is_empty(),
-                "{charset}: {codes:?}"
-            );
-            let bad = mail(charset, &utf16(&format!("{russian}\x1b[2J\u{202e}")));
-            assert_eq!(text(&cleaned(bad.as_bytes()).0), russian, "{charset}");
-        }
-        // An odd byte at the end cannot be read, and is no reason to change the rest.
-        let odd = mail("; charset=utf-16", &[utf16(russian), vec![b'x']].concat());
-        assert_eq!(cleaned(odd.as_bytes()).0, odd.as_bytes());
-
-        let unseen = "a\u{202e}b\u{200b}c\u{9b}2Jd\x1b[2Je";
-        let wrong = [unseen.as_bytes(), b"\xff"].concat();
-        let shift = format!("{unseen}\x1b$B\x1b(B");
-        // The first half of a letter, and the second one behind something that goes.
-        let halves = b"a\xe2\x07\x80\xaeb";
-        for (charset, body) in [
-            ("; charset=utf-8", wrong.as_slice()),
-            ("", &wrong),
-            ("; charset=utf-8", shift.as_bytes()),
-            ("; charset=iso-2022-jp", shift.as_bytes()),
-            ("; charset=unicode-1-1-utf-8", unseen.as_bytes()),
-            ("; charset=x-unknown", unseen.as_bytes()),
-            ("; charset=utf_8", &wrong),
-            ("", halves),
-        ] {
-            let mail = mail(charset, body);
-            let (out, _) = cleaned(mail.as_bytes());
-            let text = text(&out);
-            let is_left = |c: char| {
-                c == '\u{202e}' || c == '\u{200b}' || (c.is_control() && !c.is_whitespace())
-            };
-            assert!(!text.contains(is_left), "{charset}: {text:?}");
-            assert_eq!(cleaned(&out).0, out, "{charset}");
-        }
-        let mail = mail("; charset=iso-8859-2", b"\xb9\x9b2J\xb9");
-        let out = cleaned(mail.as_bytes()).0;
-        assert_eq!(cleaned(&out).0, out);
-        assert_eq!(extract_mime_parts(&out).unwrap()[0].bytes, b"\xb92J\xb9");
     }
 }

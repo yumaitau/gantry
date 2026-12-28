@@ -118,8 +118,15 @@ pub(super) fn strip_ansi_and_invisible(input: &str) -> (String, u32, u32, u32) {
                             _ => {}
                         }
                     }
+                    // As in `ESC ( B`, which changes the letters of a terminal
+                    ' '..='/' => {
+                        while chars.get(i).is_some_and(|c| (' '..='/').contains(c)) {
+                            i += 1;
+                        }
+                        i += usize::from(chars.get(i).is_some_and(|c| ('0'..='~').contains(c)));
+                    }
                     // The second character of a short sequence, but never the end of a line.
-                    ' '..='~' => {
+                    '0'..='~' => {
                         i += 1;
                     }
                     _ => {}
