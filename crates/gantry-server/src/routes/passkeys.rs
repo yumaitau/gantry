@@ -27,7 +27,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::passkeys::{number_of, read, About, Question};
 use crate::request::Json;
 use crate::response::{ok, ApiJson};
-use crate::routes::user::change_of_account;
+use crate::routes::user::{change_of_account, who_can_know, who_chose};
 use crate::state::AppState;
 use crate::two_administrators::{agreed, forget_those_of, ForTheOther};
 
@@ -260,30 +260,27 @@ pub async fn make_setup_code(
                 .to_string(),
         ));
     }
-    let shown = |user: &User, can_add: bool, knows: &Value| {
+    let shown = |user: &User, can_add: bool, chose: (Option<String>, Option<String>)| {
+        let (knows, before) = chose;
         json!({
             "can_add_a_passkey_with_a_code": can_add, "is_admin": user.is_admin,
             "roles": user.roles, "knows_the_password": knows,
+            "chose_the_password_before": before,
         })
     };
-    let knows = json!(state.db().password_given_by(&user.username)?);
-    // Whoever asks can have chosen the password, so the other one gets the code. That one must not have
-    // chosen it, even if it was changed since: somebody without a passkey can change it with the old one.
+    let after = shown(&user, true, who_chose(state.db(), &user.username)?);
+    // Whoever asks can have chosen the password, so the other one gets the code, who must not have.
     let for_the_other = ForTheOther::default();
-    let who_chose = {
-        let (db, name) = (state.db().clone(), user.username.clone());
-        move || Ok(db.password_last_given_by(&name)?)
-    };
-    let change = change_of_account("user.passkey_code", username, shown(&user, true, &knows))
+    let change = change_of_account("user.passkey_code", username, after)
         .compares_only(&["is_admin"])
-        .not_by(who_chose)
+        .not_by(who_can_know(&state, &user.username))
         .leaves(&for_the_other);
     let now = {
         let (db, name) = (state.db().clone(), user.username.clone());
         move || {
-            let knows = json!(db.password_given_by(&name)?);
+            let chose = who_chose(&db, &name)?;
             let user = db.get_user(&name)?;
-            Ok(user.map_or(Value::Null, |user| shown(&user, false, &knows)))
+            Ok(user.map_or(Value::Null, |user| shown(&user, false, chose)))
         }
     };
     let work = {
@@ -455,6 +452,10 @@ pub async fn finish(
         "id": record.id, "name": record.name, "is_first": is_first,
         "with_setup_code": setup_code.is_some(),
     });
+    if is_first {
+        // The other sessions ended, and somebody else can have asked in one of them.
+        forget_those_of(&state, me);
+    }
     note(&state, client, me, WHAT, "success", detail);
     let mut resp = ApiJson::ok(shown(&record)).into_response();
     attach_no_store_headers(&mut resp);

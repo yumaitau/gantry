@@ -406,11 +406,10 @@ async fn make(state: &AppState, approved_by: String, it: Waiting) -> ApiResult<(
         }
     }
     if let Some(who_knows) = &it.who_knows {
-        // That the owner has changed it since does no harm.
         let knows = who_knows()?;
-        if knows.is_some() && knows != it.knew {
+        if knows.is_some() && (knows != it.knew || knows.as_ref() == Some(&approved_by)) {
             return Err(fail(
-                "Somebody else chose the password of this account in the meantime".to_string(),
+                "An administrator chose the password of this account in the meantime".to_string(),
             ));
         }
     }

@@ -514,17 +514,23 @@ pub async fn save_user(
         };
         let of_account = |before: &Value| {
             let is_due = req_must_change.unwrap_or(before["must_change_password"] == true);
-            let knows = match password_changed {
-                true => json!(caller.user.username),
-                false => before["knows_the_password"].clone(),
-            };
-            let after = access_of(&proposed, is_due, &knows);
+            let mut after = access_of(
+                &proposed,
+                is_due,
+                &Some(caller.user.username.clone()),
+                &None,
+            );
+            if !password_changed {
+                for field in WHO_CHOSE_IT {
+                    after[field] = before[field].clone();
+                }
+            }
             let needs_another = is_admin && is_administration && !one_is_enough(before, &after);
             let change = change_of_account("user.update", uname, after);
             // A new password ends what somebody knows, and nobody can use an account that is off.
             let is_theirs = proposed.is_active && !password_changed;
             let change = match is_theirs {
-                true => change.not_by(who_knows(&state, uname)),
+                true => change.not_by(who_can_know(&state, uname)),
                 false => change,
             };
             Ok(needs_another.then_some(change))
@@ -601,7 +607,12 @@ pub async fn save_user(
     let change = change_of_account(
         "user.create",
         uname,
-        access_of(&user, must_change, &json!(caller.user.username)),
+        access_of(
+            &user,
+            must_change,
+            &Some(caller.user.username.clone()),
+            &None,
+        ),
     );
     let now = {
         let (db, name) = (state.db().clone(), uname.to_string());
@@ -700,26 +711,50 @@ pub(super) fn change_of_account(action: &'static str, username: &str, after: Val
 
 /// What an account may do, for whoever approves a change to it. The password is only in it so that a new
 /// one makes a difference.
-fn access_of(user: &User, must_change_password: bool, knows_the_password: &Value) -> Value {
+fn access_of(
+    user: &User,
+    must_change_password: bool,
+    knows: &Option<String>,
+    chose_before: &Option<String>,
+) -> Value {
     json!({
         "name": user.name, "email": user.email, "classification": user.classification,
         "roles": user.roles, "groups": user.groups, "is_admin": user.is_admin,
         "is_active": user.is_active, "password": user.password_hash,
-        "must_change_password": must_change_password, "knows_the_password": knows_the_password,
+        "must_change_password": must_change_password, "knows_the_password": knows,
+        "chose_the_password_before": chose_before,
     })
 }
 
-/// Who else can sign in to an account, because they chose its password.
-fn who_knows(state: &AppState, username: &str) -> impl Fn() -> ApiResult<Option<String>> {
+const WHO_CHOSE_IT: [&str; 2] = ["knows_the_password", "chose_the_password_before"];
+
+/// Who else knows the password of an account, and who else chose the one before if it was changed since.
+pub(super) fn who_chose(
+    db: &gantry_store::Datastore,
+    username: &str,
+) -> ApiResult<(Option<String>, Option<String>)> {
+    let knows = db.password_given_by(username)?;
+    let last = db.password_last_given_by(username)?;
+    let before = last.filter(|_| knows.is_none());
+    Ok((knows, before))
+}
+
+/// Who else can sign in to an account, because they chose its password. It does not matter if it was changed
+/// since: they can have signed in and done that themselves.
+pub(super) fn who_can_know(
+    state: &AppState,
+    username: &str,
+) -> impl Fn() -> ApiResult<Option<String>> {
     let (db, name) = (state.db().clone(), username.to_string());
-    move || Ok(db.password_given_by(&name)?)
+    move || Ok(db.password_last_given_by(&name)?)
 }
 
 fn access_now(db: &gantry_store::Datastore, username: &str) -> ApiResult<Value> {
     let must_change = db.is_password_change_due(username)?;
-    let knows = json!(db.password_given_by(username)?);
+    let (knows, before) = who_chose(db, username)?;
     let user = db.get_user(username)?;
-    Ok(user.map_or(Value::Null, |user| access_of(&user, must_change, &knows)))
+    let access = |user: User| access_of(&user, must_change, &knows, &before);
+    Ok(user.map_or(Value::Null, access))
 }
 
 /// Whether one administrator may change an account like this. They can turn off one that is not an
@@ -791,24 +826,26 @@ pub async fn reset_user_mfa(
         ));
     }
     // It also signs them out, so it is never without effect.
-    let shown = |user: &User, is_on: bool, is_signed_out: bool, knows: Option<String>| {
-        json!({
-            "two_factor_authentication": is_on, "is_signed_out": is_signed_out,
-            "is_admin": user.is_admin, "roles": user.roles, "knows_the_password": knows,
-        })
-    };
-    let knows = state.db().password_given_by(&username)?;
-    let after = shown(&user, false, true, knows);
+    let shown =
+        |user: &User, is_on: bool, is_signed_out: bool, chose: (Option<String>, Option<String>)| {
+            let (knows, before) = chose;
+            json!({
+                "two_factor_authentication": is_on, "is_signed_out": is_signed_out,
+                "is_admin": user.is_admin, "roles": user.roles, "knows_the_password": knows,
+                "chose_the_password_before": before,
+            })
+        };
+    let after = shown(&user, false, true, who_chose(state.db(), &username)?);
     let change = change_of_account("user.mfa.reset", &username, after)
         .compares_only(&["two_factor_authentication", "is_admin"])
-        .not_by(who_knows(&state, &username));
+        .not_by(who_can_know(&state, &username));
     let now = {
         let (db, name) = (state.db().clone(), username.clone());
         move || {
             let is_on = db.get_user_mfa(&name)?.is_some() || !db.passkeys(&name)?.is_empty();
-            let knows = db.password_given_by(&name)?;
+            let chose = who_chose(&db, &name)?;
             let user = db.get_user(&name)?;
-            Ok(user.map_or(Value::Null, |user| shown(&user, is_on, false, knows)))
+            Ok(user.map_or(Value::Null, |user| shown(&user, is_on, false, chose)))
         }
     };
     let work = {

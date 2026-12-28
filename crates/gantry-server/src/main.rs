@@ -193,7 +193,8 @@ fn main() -> anyhow::Result<()> {
                 serde_json::json!({ "mfa_removed": had_codes, "passkeys_removed": passkeys }),
             )?;
             eprintln!(
-                "{} can sign in with the password alone now. Their sessions and API keys ended.",
+                "{} can sign in with the password alone now. Their sessions and API keys ended. Refuse the changes \
+                 that they asked for under Changes, or restart Gantry, if it was not them.",
                 user.username
             );
         } else {

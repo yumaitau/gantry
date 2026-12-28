@@ -64,7 +64,7 @@ use crate::routes::system::{csv_escape_field, AuditReader};
 use crate::routes::user::{access_was_reduced, revoke_what_they_set_up};
 use crate::smtp_gateway::with_extension_of;
 use crate::state::{AppState, SecondFactorFor};
-use crate::two_administrators::{agreed, Change};
+use crate::two_administrators::{agreed, forget_those_of, Change};
 
 const IDEMPOTENCY_TTL_SECS: i64 = 86_400;
 const MAX_IDEMPOTENCY_KEY_LEN: usize = 128;
@@ -5076,6 +5076,7 @@ pub async fn mfa_verify(
         .revoke_all_user_api_keys(&user.username)
         .unwrap_or(0);
     let _ = state.db().delete_user_sessions(&user.username);
+    forget_those_of(&state, &user.username);
     let rotated_session = if !state.no_auth {
         let second_factor = match caller.session_second_factor {
             // These count for more.
@@ -5242,6 +5243,7 @@ pub async fn mfa_disable(
             let _ = state
                 .db()
                 .delete_user_sessions_except(&user.username, current_cookie.as_deref());
+            forget_those_of(&state, &user.username);
         } else {
             // X-b96c7a7584 & X-01627fbad8: Atomically delete only if still disabled (enabled = 0),
             // preventing a TOCTOU race against concurrent mfa_verify activation.

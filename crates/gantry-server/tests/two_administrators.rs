@@ -13,7 +13,7 @@ use std::sync::Arc;
 use gantry_models::ApiKeyRecord;
 use gantry_server::two_administrators::{agreed, Change};
 use gantry_server::unused_accounts::{take_unconfirmed_roles, turn_off_unused};
-use gantry_store::{hash_password, AddedBy, PasskeyRecord, UserMfaRecord};
+use gantry_store::{hash_password, AddedBy, PasskeyRecord, SecondFactor, UserMfaRecord};
 use mail::mail_server;
 use routes::routes;
 use serde_json::{json, Value};
@@ -1007,8 +1007,17 @@ async fn nobody_gets_both_the_password_and_the_code_of_an_account() {
     let session = format!("gantry_session={}", session.token);
     let own = json!({ "password": "four louder otters", "current_password": "three quiet otters" });
     assert_eq!(two.call(&session, "post", sam, &own).await.0, 200);
-    assert_eq!(two.decide(ada, &waiting[0], true).await.0, 409);
-    assert_eq!(two.decide(ada, &waiting[2], true).await.0, 200);
+    for id in &waiting {
+        assert_eq!(two.decide(ada, id, true).await.0, 409);
+    }
+    let id = two.ask("post", sam, &promote).await;
+    let shown = two.waiting().await;
+    let last = shown.as_array().unwrap().last().unwrap()["differences"].to_string();
+    assert!(
+        last.contains(r#""field":"chose_the_password_before","from":"ada","to":"ada""#),
+        "{last}"
+    );
+    assert_eq!(two.decide(eve, &id, true).await.0, 200);
 
     // The other way round it works, and a new password ends the code.
     let id = two.ask("post", code, &nothing).await;
@@ -1110,7 +1119,9 @@ async fn removing_a_passkey_drops_what_was_asked_for() {
         setup_code: None,
     };
     db.add_passkey(&record, &by, 600).unwrap();
-    let session = db.create_session("ada", 600).unwrap();
+    let session = db
+        .create_session_with("ada", 600, SecondFactor::Passkey)
+        .unwrap();
     let ada = format!("gantry_session={}", session.token);
     let policy = json!({ "description": "From a thief" });
     let id = two

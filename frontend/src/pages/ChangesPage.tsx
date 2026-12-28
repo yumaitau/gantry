@@ -74,6 +74,7 @@ const LABELS: Record<string, Record<string, string>> = {
     must_change_password: 'Asks for a new password at the next sign-in',
     password: 'Password',
     knows_the_password: 'Who else knows the password',
+    chose_the_password_before: 'Who else chose the password before this one',
     roles: 'Roles',
     two_factor_authentication: 'Two-factor authentication',
     can_add_a_passkey_with_a_code: 'Can add a passkey with a code, for a day',
@@ -207,6 +208,11 @@ function ofAccount(change: WaitingChange): string[] {
     said.push(`Whoever approves this gets the code, and gives it to ${who} in person. ${change.by} does not see it.`);
   const knows = value('knows_the_password')?.to;
   if (knows) said.push(`${String(knows)} knows the password, and can sign in as ${who} until ${who} has changed it.`);
+  const before = value('chose_the_password_before')?.to;
+  if (before)
+    said.push(
+      `${String(before)} chose the password before this one. Ask ${who} whether they have changed it: ${String(before)} could have done that too.`
+    );
   return said;
 }
 
@@ -256,7 +262,9 @@ function Differences({ change }: { change: WaitingChange }) {
   // What is new or gone, and empty, says nothing, unless that means "everything".
   const says = ({ field, from, to }: { field: string; from: unknown; to: unknown }) =>
     field in WHEN_EMPTY || !isEmpty(from) || !isEmpty(to);
-  const differences = isNew || isGone ? change.differences.filter(says) : change.differences;
+  const differences = change.differences.filter((it) =>
+    isNew || isGone ? says(it) : it.field !== 'chose_the_password_before' || !isEmpty(it.from) || !isEmpty(it.to)
+  );
   if (differences.length === 0) {
     return change.kind === 'change' ? (
       <p className="text-xs text-[var(--color-ink-2)]">Only the order of entries is different.</p>
