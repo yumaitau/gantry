@@ -256,11 +256,52 @@ async fn a_held_transfer_counts_once_it_is_approved() {
     assert_eq!(went_out["passages"][0]["transfer_id"], id, "{answer}");
 }
 
+/// The reviewer sees the scan from when the file came, and has to know what became known since.
+#[tokio::test]
+async fn a_file_that_became_known_as_malicious_while_it_waited_needs_an_override() {
+    let server = Server::new();
+    let admin = server.person("ada", true);
+    let boss = server.person("max", true);
+    let approver = server.person("rae", false);
+    let db = server.engine.db();
+    let mut rae = db.get_user("rae").unwrap().unwrap();
+    rae.roles.push("approver".to_string());
+    rae.classification = "TLP:RED".to_string();
+    db.put_user(&rae).unwrap();
+    let policy = json!({
+        "name": "down", "allow_high_to_low": true, "allow_low_to_high": true,
+        "require_human_approval_low_to_high": true, "required_approvals": 1,
+        "allow_urgent_override": true,
+    });
+    let path = "/api/v4/transfer/policy/down";
+    let (status, reply) = server.call(&admin, "put", path, &policy).await;
+    assert_eq!(status, 200, "{reply}");
+    let archive = zip(&[("towns/list.csv", LIST)]);
+    let (id, status) = transfer(&server, &admin, "towns.zip", &archive, "down").await;
+    assert_eq!(status, "pending_review");
+    put_bad(&server, json!({ "md5": md5(LIST.as_bytes()) }), "Emotet");
+
+    let path = format!("/api/v4/transfer/quarantine/{id}/review");
+    let review = |urgent: bool| json!({ "action": "approve", "justification": "Checked.", "urgent_override": urgent });
+    for (who, urgent) in [(&approver, false), (&approver, true), (&boss, false)] {
+        let (status, reply) = server.call(who, "post", &path, &review(urgent)).await;
+        assert_eq!(status, 403, "{reply}");
+        if !urgent {
+            assert!(reply.contains("while it waited"), "{reply}");
+        }
+    }
+    let (status, reply) = server.call(&boss, "post", &path, &review(true)).await;
+    assert_eq!(status, 200, "{reply}");
+    let file = format!("/api/v4/transfer/quarantine/{id}/download");
+    let (status, _) = server.call(&admin, "get", &file, &Value::Null).await;
+    assert_eq!(status, 200, "somebody knew about it and let it go");
+}
+
 #[tokio::test]
 async fn a_later_scan_that_finds_malware_counts_too() {
     let server = Server::new();
     let admin = server.person("ada", true);
-    let (_, status) = transfer(
+    let (id, status) = transfer(
         &server,
         &admin,
         "list.csv",
@@ -279,7 +320,11 @@ async fn a_later_scan_that_finds_malware_counts_too() {
         }],
     }))
     .unwrap();
+    let file = format!("/api/v4/transfer/quarantine/{id}/download");
+    let get = async || server.call(&admin, "get", &file, &Value::Null).await.0;
+    assert_eq!(get().await, 200);
     server.engine.db().put_result(&result).unwrap();
+    assert_eq!(get().await, 403);
     assert_eq!(look_back(&server.state).unwrap(), 1);
     let (_, found) = call(&server, &admin, "get", "", &Value::Null).await;
     assert_eq!(

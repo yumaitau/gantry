@@ -245,6 +245,54 @@ async fn an_outage_on_a_file_inside_an_archive_is_worth_retrying() {
     assert!(down.retryable && down.hold_reason.is_some(), "{down:?}");
 }
 
+/// The badlist is asked at the beginning of a scan, and a scan can take minutes.
+#[tokio::test]
+async fn a_file_that_is_listed_while_it_is_scanned_is_held() {
+    use gantry_services::{GantryService, ServiceOutput, ServiceRequest};
+
+    /// Meanwhile, a feed lists the file in the archive.
+    struct Listing(ClamAvService, Arc<gantry_store::Datastore>);
+    #[async_trait::async_trait]
+    impl GantryService for Listing {
+        fn spec(&self) -> gantry_models::ServiceSpec {
+            self.0.spec()
+        }
+        async fn execute(&self, req: &ServiceRequest) -> anyhow::Result<ServiceOutput> {
+            if req.depth > 0 {
+                let now = chrono::Utc::now();
+                let md5 = "7d1cf8b4a1d0f3f3f0dbe0bd9e1c6c2a";
+                let hash = if req.file_name.contains('a') {
+                    req.file_info.md5.as_str()
+                } else {
+                    md5
+                };
+                self.1
+                    .put_badlist(&serde_json::from_value(serde_json::json!({
+                        "id": "new", "type": "file", "classification": "TLP:CLEAR", "enabled": true,
+                        "hashes": { "md5": hash }, "added": now, "updated": now,
+                    }))?)?;
+            }
+            Ok(ServiceOutput::default())
+        }
+    }
+
+    for (name, is_held) in [("a.txt", true), ("b.txt", false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = open_engine(dir.path());
+        let clam = ClamAvService::with_addr("127.0.0.1:1");
+        let listing = Listing(clam, engine.db().clone());
+        engine.registry().register_native(Arc::new(listing));
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file(name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"figures").unwrap();
+        let zip = zip.finish().unwrap().into_inner();
+        let done = scan(&engine, "pack.zip", &zip, "TLP:CLEAR").await;
+        assert_eq!(done.known_malware, is_held, "{done:?}");
+        let why = done.hold_reason.unwrap_or_default();
+        assert_eq!(why.contains("got on the badlist"), is_held, "{why}");
+    }
+}
+
 /// Everything here once let a file through with part of the checking left out.
 #[tokio::test]
 async fn a_check_that_did_not_happen_holds_the_file() {

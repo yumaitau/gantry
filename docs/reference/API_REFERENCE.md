@@ -5690,8 +5690,9 @@ When the end was sent, the reviewer counts as having looked at this file. If the
 6. Approval also needs an effective override when:
    - there is no `clean_sha256` and either an active hazard is present or `require_cdr_before_release` is set, **or**
    - a content-policy hazard is present (`marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `signature_broken`, `signature_missing`, `checksum_mismatch`, `structured_data_invalid`).
-7. A reviewer cannot approve the same item twice.
-8. The required count is the larger of the item's and the live policy's `required_approvals`. The status becomes `approved_released` only when the distinct approvals including this one reach that count; otherwise it stays `pending_review`.
+7. Approval needs an effective override too if the file, its cleaned copy, or a file inside of them has become known as malicious since `created_at`: by the badlist, or by a scan result of 500 points or more.
+8. A reviewer cannot approve the same item twice.
+9. The required count is the larger of the item's and the live policy's `required_approvals`. The status becomes `approved_released` only when the distinct approvals including this one reach that count; otherwise it stays `pending_review`.
 
 `reject` sets the status to `rejected`. `remediate` sets it to `remediated`.
 
@@ -5709,6 +5710,7 @@ When the end was sent, the reviewer counts as having looked at this file. If the
   - `"RMS-encrypted files cannot be inspected by the gateway and cannot be approved for release; remove RMS protection and resubmit"`
   - `"Policy '<p>' prohibits high-to-low release; this unidirectional block cannot be approved"`
   - `"Policy '<p>' does not permit urgent_override"`
+  - `"This file has become known as malicious while it waited. …"`
   - `"Transfer violates current directional policy and cannot be approved without an administrator urgent_override permitted by policy"`
   - `"Cannot approve transfer with unresolved security or content-policy hazards without a permitted administrator urgent_override"`
 - 404: `"Transfer '<id>' not found"`
@@ -6066,6 +6068,8 @@ curl -sS -X POST "$GANTRY/api/v4/public/share/$TOKEN/upload" \
 - 403:
   - `"This share link does not permit downloads"`
   - `"Share link is revoked, expired, or usage limit has been reached"`
+  - `"This file is not available any more"`: it has become known as malicious, or the link is from before files were checked and the file must not go out
+- 503 `"The file cannot be checked at the moment. Try again in a few minutes"`: the link is from before files were checked, and the check could not be completed, or another one is running. The audit action `share.check` says why.
 - 404:
   - `"Share link has no file attached for download"`
   - `"Shared file blob '<sha>' not found"`

@@ -6,6 +6,7 @@ mod server;
 use axum::body::{to_bytes, Body};
 use axum::http::Request;
 use gantry_models::{BadlistEntry, TransferQuarantineItem};
+use gantry_services::{GantryService, ServiceOutput, ServiceRequest};
 use gantry_store::BlobStore;
 use serde_json::{json, Value};
 use server::Server;
@@ -165,10 +166,11 @@ async fn a_file_that_became_known_as_malicious_cannot_be_downloaded_any_more() {
 
         let db = server.engine.db();
         let entry = |expiry: Option<chrono::DateTime<chrono::Utc>>| -> BadlistEntry {
-            let now = chrono::Utc::now();
+            // A feed listed it long ago, and lists it again now.
+            let (now, added) = (chrono::Utc::now(), "2024-02-01T00:00:00Z");
             serde_json::from_value(json!({
                 "id": bad, "type": "file", "classification": "TLP:CLEAR", "enabled": true,
-                "hashes": { "sha256": bad }, "added": now, "updated": now, "expiry_ts": expiry,
+                "hashes": { "sha256": bad }, "added": added, "updated": now, "expiry_ts": expiry,
             }))
             .unwrap()
         };
@@ -254,4 +256,157 @@ async fn an_old_link_does_not_end_because_an_engine_is_down() {
         .unwrap()
         .unwrap();
     assert!(!still.revoked && still.checked_at.is_none());
+}
+
+/// Of a text that says TLP:RED, by somebody other than the sender, to somebody outside.
+fn approval(sha: &str, clean: &str) -> TransferQuarantineItem {
+    serde_json::from_value(json!({
+        "id": "tx-1", "filename": "notes.txt", "sha256": sha, "submitter": "bob",
+        "status": "approved_released", "direction": "lateral", "policy_name": "external-exchange",
+        "classification": "TLP:CLEAR", "target_classification": "TLP:CLEAR",
+        "clean_sha256": clean, "clean_filename": "notes.md",
+        "approvals": [{ "reviewer": "carol", "action": "approve" }],
+    }))
+    .unwrap()
+}
+
+/// The original is not what partners get, but look back reports it, so the copy must not go out either.
+#[tokio::test]
+async fn a_released_copy_ends_with_its_original() {
+    for by_scan in [false, true] {
+        let server = Server::new();
+        let admin = server.person("alice", true);
+        let db = server.engine.db();
+        let sha = store(&server, "TLP:RED\n\nThe names of the sources\n").await;
+        let clean = store(&server, "TLP:RED\n\nCleaned\n").await;
+        db.put_quarantine_item(&approval(&sha, &clean)).unwrap();
+        let link = share(&server, &admin, &sha, "notes.txt").await.unwrap();
+        // This one was made with the hash of the copy.
+        let mut other = db.get_external_share_by_id(link["share"]["id"].as_str().unwrap());
+        let other = other.as_mut().unwrap().as_mut().unwrap();
+        other.original_sha256 = None;
+        db.put_external_share(other).unwrap();
+        assert_eq!(download(&server, &link).await.0, 200);
+
+        let now = chrono::Utc::now();
+        if by_scan {
+            let result = serde_json::from_value(json!({
+                "key": format!("{sha}.New.v1"), "sha256": sha, "service_name": "NewEngine",
+                "service_version": "1", "classification": "TLP:CLEAR", "created": now,
+                "score": 1000, "sections": [],
+            }));
+            db.put_result(&result.unwrap()).unwrap();
+        } else {
+            let entry = serde_json::from_value(json!({
+                "id": sha, "type": "file", "classification": "TLP:CLEAR", "enabled": true,
+                "hashes": { "sha256": sha }, "added": now, "updated": now,
+            }));
+            db.put_badlist(&entry.unwrap()).unwrap();
+        }
+        let (status, said) = download(&server, &link).await;
+        assert_eq!(status, 403, "by_scan={by_scan}: {said}");
+    }
+}
+
+/// Old links follow the same rules as new ones: what a reviewer decided counts more than what the scan finds.
+#[tokio::test]
+async fn an_old_link_follows_what_reviewers_decided() {
+    let server = Server::new();
+    let admin = server.person("alice", true);
+    let db = server.engine.db();
+    let find = |link: &Value| {
+        let id = link["share"]["id"].as_str().unwrap();
+        db.get_external_share_by_id(id).unwrap().unwrap()
+    };
+    let sha = store(&server, "TLP:RED\n\nThe names of the sources\n").await;
+    let clean = store(&server, "TLP:RED\n\nCleaned\n").await;
+    let mut item = approval(&sha, &clean);
+    let end = chrono::Utc::now() + chrono::Duration::hours(1);
+    item.expires_at = Some(end);
+    db.put_quarantine_item(&item).unwrap();
+    let link = old_link(&server, &admin, &sha, "notes.txt").await;
+    let (status, got) = download(&server, &link).await;
+    assert_eq!((status, got.as_str()), (200, "TLP:RED\n\nCleaned\n"));
+    let now = find(&link);
+    assert_eq!(now.quarantine_id.as_deref(), Some("tx-1"));
+    assert_eq!(now.filename.as_deref(), Some("notes.md"));
+    assert!(now.expires_at <= end, "it ends with the release");
+
+    // Nothing is wrong with this one, but a reviewer said no.
+    let sha = store(&server, "Figures\n").await;
+    let link = old_link(&server, &admin, &sha, "figures.txt").await;
+    let mut item = approval(&sha, &sha);
+    item.id = "tx-2".to_string();
+    item.status = gantry_models::QuarantineStatus::Rejected;
+    item.approvals[0].action = "reject".to_string();
+    db.put_quarantine_item(&item).unwrap();
+    assert_eq!(download(&server, &link).await.0, 403);
+    assert!(find(&link).revoked);
+
+    // And this one has been marked higher since.
+    let sha = store(&server, "Plans\n").await;
+    let link = old_link(&server, &admin, &sha, "plans.txt").await;
+    let mut file = db.get_file(&sha).unwrap().unwrap();
+    file.classification = "TLP:AMBER".to_string();
+    db.put_file(&file).unwrap();
+    assert_eq!(download(&server, &link).await.0, 403);
+    assert!(find(&link).revoked);
+}
+
+/// What went wrong inside does not concern partners, and they cannot keep the server busy with it.
+#[tokio::test]
+async fn a_check_that_fails_is_not_repeated_right_away() {
+    let server = Server::new();
+    let admin = server.person("alice", true);
+    let db = server.engine.db();
+    let sha = store(&server, "Figures\n").await;
+    let link = old_link(&server, &admin, &sha, "figures.txt").await;
+    let id = link["share"]["id"].as_str().unwrap();
+    let mut old = db.get_external_share_by_id(id).unwrap().unwrap();
+    old.profile_name = "secret-project".to_string();
+    db.put_external_share(&old).unwrap();
+    for _ in 0..3 {
+        let (status, said) = download(&server, &link).await;
+        assert_eq!(status, 503, "{said}");
+        assert!(!said.contains("secret-project"), "{said}");
+    }
+    let (log, _) = db.list_audit_logs(10, 0, Some("share.check")).unwrap();
+    assert_eq!((log.len(), log[0].outcome.as_str()), (1, "failed"));
+    assert!(log[0].detail["problem"]
+        .to_string()
+        .contains("secret-project"));
+    let still = db.get_external_share_by_id(id).unwrap().unwrap();
+    assert!(!still.revoked && still.checked_at.is_none());
+}
+
+/// It never answers in time.
+struct Slow(gantry_services::ClamAvService);
+
+#[async_trait::async_trait]
+impl GantryService for Slow {
+    fn spec(&self) -> gantry_models::ServiceSpec {
+        let mut spec = self.0.spec();
+        (spec.name, spec.timeout) = ("Slow".to_string(), 1);
+        spec
+    }
+    async fn execute(&self, _: &ServiceRequest) -> anyhow::Result<ServiceOutput> {
+        std::future::pending().await
+    }
+}
+
+#[tokio::test]
+async fn an_old_link_does_not_end_because_a_service_is_slow() {
+    let server = Server::new();
+    let admin = server.person("alice", true);
+    let sha = store(&server, "Figures\n").await;
+    let link = old_link(&server, &admin, &sha, "figures.txt").await;
+    let slow = Slow(gantry_services::ClamAvService::with_addr("127.0.0.1:1"));
+    let registry = server.engine.registry();
+    registry.register_native(std::sync::Arc::new(slow));
+    server.engine.bootstrap().unwrap();
+    let (status, said) = download(&server, &link).await;
+    assert_eq!(status, 503, "{said}");
+    let id = link["share"]["id"].as_str().unwrap();
+    let still = server.engine.db().get_external_share_by_id(id).unwrap();
+    assert!(!still.unwrap().revoked);
 }

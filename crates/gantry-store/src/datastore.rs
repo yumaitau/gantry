@@ -5989,15 +5989,11 @@ impl Datastore {
         Ok(())
     }
 
-    /// Atomically append an uploaded file record to an external share without overwriting
-    /// concurrent revocation or `use_count` changes. Retains at most the 200 most recent
-    /// upload entries so the share JSON never grows unbounded.
-    /// Remember that the file of a share was checked, and what goes out instead of it.
+    /// Remember that the file of a share was checked, with what `change` sets for that.
     pub fn note_checked_share(
         &self,
         share_id: &str,
-        file_sha256: &str,
-        filename: &str,
+        change: impl FnOnce(&mut ExternalShare),
     ) -> StoreResult<()> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -6010,21 +6006,24 @@ impl Datastore {
             .optional()?;
         if let Some(raw) = raw {
             let mut share: ExternalShare = serde_json::from_str(&raw)?;
-            let before = share.file_sha256.replace(file_sha256.to_string());
-            if before.as_deref() != Some(file_sha256) {
-                share.original_sha256 = share.original_sha256.or(before);
-            }
-            share.filename = Some(filename.to_string());
+            change(&mut share);
             share.checked_at = Some(Utc::now());
             tx.execute(
-                "UPDATE external_shares SET data = ?1 WHERE id = ?2",
-                params![serde_json::to_string(&share)?, share_id],
+                "UPDATE external_shares SET data = ?1, expires_at = ?2 WHERE id = ?3",
+                params![
+                    serde_json::to_string(&share)?,
+                    fmt_dt(share.expires_at),
+                    share_id
+                ],
             )?;
         }
         tx.commit()?;
         Ok(())
     }
 
+    /// Atomically append an uploaded file record to an external share without overwriting
+    /// concurrent revocation or `use_count` changes. Retains at most the 200 most recent
+    /// upload entries so the share JSON never grows unbounded.
     pub fn append_external_share_upload(
         &self,
         share_id: &str,

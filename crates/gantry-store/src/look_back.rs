@@ -5,9 +5,7 @@
 //! No code that releases a transfer or fills the badlist has to think of it.
 
 use chrono::{DateTime, Utc};
-use gantry_models::{
-    BadlistEntry, ContainedFile, LookBackFinding, LookBackReason, Passage, Received,
-};
+use gantry_models::{ContainedFile, LookBackFinding, LookBackReason, Passage, Received};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::datastore::{fmt_dt, parse_dt, Datastore};
@@ -57,6 +55,28 @@ CREATE TABLE IF NOT EXISTS look_back_queue (
     kind TEXT NOT NULL,
     ref TEXT NOT NULL
 );
+
+-- When each of them became known, the last time that it did. An entry of the badlist can be turned off and
+-- on again.
+CREATE TABLE IF NOT EXISTS became_malicious (
+    kind TEXT NOT NULL,
+    ref TEXT NOT NULL,
+    at TEXT NOT NULL,
+    PRIMARY KEY (kind, ref)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_became_malicious_at ON became_malicious(at);
+CREATE TRIGGER IF NOT EXISTS note_what_became_malicious AFTER INSERT ON look_back_queue BEGIN
+    INSERT INTO became_malicious (kind, ref, at)
+    VALUES (NEW.kind, NEW.ref, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    ON CONFLICT DO UPDATE SET at = excluded.at;
+END;
+-- A feed that lists something again after the entry had ended.
+CREATE TRIGGER IF NOT EXISTS bad_file_extended AFTER UPDATE OF expiry_ts ON badlist
+WHEN NEW.enabled = 1 AND COALESCE(NEW.hash_sha256, NEW.hash_sha1, NEW.hash_md5) IS NOT NULL
+    AND OLD.expiry_ts <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    AND (NEW.expiry_ts IS NULL OR NEW.expiry_ts > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) BEGIN
+    INSERT INTO look_back_queue (kind, ref) VALUES ('badlist', NEW.id);
+END;
 
 CREATE TABLE IF NOT EXISTS look_back_findings (
     id TEXT PRIMARY KEY,
@@ -125,9 +145,19 @@ FROM transfer_quarantine WHERE status = 'approved_released' AND json_valid(data)
 /// at with all that is on the badlist.
 pub(crate) fn prepare(conn: &mut Connection) -> StoreResult<()> {
     let is_new = !conn.table_exists(None, "passages")?;
+    let has_times = conn.table_exists(None, "became_malicious")?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     tx.execute_batch(RELEASED)?;
     tx.execute_batch(TABLES)?;
+    if !has_times {
+        tx.execute_batch(
+            "INSERT OR IGNORE INTO became_malicious (kind, ref, at)
+             SELECT 'badlist', id, COALESCE(json_extract(data, '$.added'), updated) FROM badlist
+             WHERE enabled = 1 AND json_valid(data);
+             INSERT OR IGNORE INTO became_malicious (kind, ref, at)
+             SELECT 'result', key, created FROM results WHERE score >= 500;",
+        )?;
+    }
     if is_new {
         tx.execute_batch(
             "INSERT OR IGNORE INTO passages
@@ -310,39 +340,85 @@ impl Datastore {
         Ok((rows.collect::<Result<_, _>>()?, count as u64))
     }
 
-    /// An entry of the badlist about one of these files, or about something that is known to be in them, that
-    /// was made after `since`.
-    pub fn badlisted_among(
+    /// Why one of these files, or something that is known to be in them, has become known as malicious after
+    /// `since`: by the badlist, or by a scan. That is what look back reports too.
+    pub fn became_malicious(
         &self,
         files: &[&str],
-        since: Option<DateTime<Utc>>,
-    ) -> StoreResult<Option<BadlistEntry>> {
+        since: DateTime<Utc>,
+    ) -> StoreResult<Option<LookBackReason>> {
+        let conn = self.conn()?;
+        let mut query = conn.prepare_cached(
+            "WITH mine AS (
+                SELECT lower(?1) AS sha256, NULL AS sha1, NULL AS md5
+                UNION SELECT sha256, NULLIF(sha1, ''), NULLIF(md5, '') FROM files
+                    WHERE sha256 = lower(?1)
+                UNION SELECT sha256, NULLIF(sha1, ''), NULLIF(md5, '') FROM file_contents
+                    WHERE outer_sha256 = lower(?1)
+             ),
+             bad AS (
+                SELECT 'badlist' AS kind, b.id AS ref, b.enabled, b.expiry_ts
+                    FROM mine JOIN badlist b ON b.hash_sha256 = mine.sha256
+                UNION SELECT 'badlist', b.id, b.enabled, b.expiry_ts
+                    FROM mine JOIN badlist b ON b.hash_sha1 = mine.sha1
+                UNION SELECT 'badlist', b.id, b.enabled, b.expiry_ts
+                    FROM mine JOIN badlist b ON b.hash_md5 = mine.md5
+                UNION SELECT 'result', r.key, 1, NULL
+                    FROM mine JOIN results r ON r.sha256 = mine.sha256 WHERE r.score >= ?2
+             )
+             SELECT bad.kind, bad.ref, m.at FROM bad
+             JOIN became_malicious m ON m.kind = bad.kind AND m.ref = bad.ref
+             WHERE bad.enabled = 1 AND (bad.expiry_ts IS NULL OR bad.expiry_ts > ?3)",
+        )?;
         for file in files {
-            let known = self.get_file(file)?;
-            let (sha1, md5) = known.map(|it| (it.sha1, it.md5)).unwrap_or_default();
-            let mut hashes = vec![(file.to_ascii_lowercase(), sha1, md5)];
-            hashes.extend(self.hashes_inside(file)?);
-            for (sha256, sha1, md5) in &hashes {
-                let some = |hash: &'_ String| (!hash.is_empty()).then(|| hash.clone());
-                let (sha1, md5) = (some(sha1), some(md5));
-                let entry =
-                    self.find_badlist_by_hash(Some(sha256), sha1.as_deref(), md5.as_deref())?;
-                let is_new = |entry: &BadlistEntry| since.is_none_or(|since| entry.added > since);
-                if let Some(entry) = entry.filter(is_new) {
-                    return Ok(Some(entry));
+            let rows = query.query_map(params![file, MALICIOUS, fmt_dt(Utc::now())], |r| {
+                let (kind, reference): (String, String) = (r.get(0)?, r.get(1)?);
+                Ok((LookBackReason { kind, reference }, r.get::<_, String>(2)?))
+            })?;
+            for row in rows {
+                let (reason, at) = row?;
+                // It is noted in whole milliseconds. One without a readable time counts as new.
+                let is_new = |at| at + chrono::Duration::milliseconds(1) > since;
+                if parse_dt(&at).map_or(true, is_new) {
+                    return Ok(Some(reason));
                 }
             }
         }
         Ok(None)
     }
 
-    fn hashes_inside(&self, outer: &str) -> StoreResult<Vec<(String, String, String)>> {
+    /// The entry of the badlist that names one of these files, if it was made after `since`. The files need not be
+    /// stored.
+    pub fn badlisted_since(
+        &self,
+        files: &[ContainedFile],
+        since: DateTime<Utc>,
+    ) -> StoreResult<Option<String>> {
         let conn = self.conn()?;
-        let mut query = conn.prepare(
-            "SELECT sha256, sha1, md5 FROM file_contents WHERE outer_sha256 = lower(?1)",
+        let mut query = conn.prepare_cached(
+            "SELECT b.id, b.hash_sha256, b.hash_sha1, b.hash_md5 FROM became_malicious m
+             JOIN badlist b ON b.id = m.ref WHERE m.kind = 'badlist' AND m.at >= ?1
+             AND b.enabled = 1 AND (b.expiry_ts IS NULL OR b.expiry_ts > ?2)",
         )?;
-        let inside = query.query_map([outer], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-        Ok(inside.collect::<Result<_, _>>()?)
+        // The database notes the time in milliseconds.
+        let since = since.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+        let rows = query.query_map(params![since, fmt_dt(Utc::now())], |r| {
+            let hashes: [Option<String>; 3] = [r.get(1)?, r.get(2)?, r.get(3)?];
+            Ok((r.get::<_, String>(0)?, hashes))
+        })?;
+        for row in rows {
+            let (id, [sha256, sha1, md5]) = row?;
+            let same = |listed: &Option<String>, hash: &str| {
+                let listed = listed.as_deref();
+                listed.is_some_and(|it| !it.is_empty() && it.eq_ignore_ascii_case(hash))
+            };
+            if files.iter().any(|file| {
+                same(&sha256, &file.sha256) || same(&sha1, &file.sha1) || same(&md5, &file.md5)
+            }) {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
     }
 
     /// What somebody got, if the malicious file is `sha256`.
@@ -476,7 +552,16 @@ impl Datastore {
         let before = fmt_dt(before);
         let forgotten = conn.execute("DELETE FROM passages WHERE at < ?1", [&before])?;
         conn.execute(
+            // What can still be handed over has to be known by what is in it.
             "DELETE FROM file_contents WHERE noted_at < ?1
+             AND outer_sha256 NOT IN (SELECT sha256 FROM released_transfers WHERE sha256 IS NOT NULL)
+             AND outer_sha256 NOT IN
+                (SELECT clean_sha256 FROM released_transfers WHERE clean_sha256 IS NOT NULL)
+             AND outer_sha256 NOT IN
+                (SELECT f FROM (SELECT lower(json_extract(data, '$.file_sha256')) AS f
+                    FROM external_shares WHERE revoked = 0
+                    UNION SELECT lower(json_extract(data, '$.original_sha256'))
+                    FROM external_shares WHERE revoked = 0) WHERE f IS NOT NULL)
              AND outer_sha256 NOT IN (SELECT sha256 FROM passages)
              AND outer_sha256 NOT IN
                 (SELECT clean_sha256 FROM passages WHERE clean_sha256 IS NOT NULL)",
@@ -489,6 +574,7 @@ impl Datastore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gantry_models::BadlistEntry;
     use serde_json::json;
 
     fn hash(c: char, len: usize) -> String {
@@ -607,6 +693,47 @@ mod tests {
         assert!(matches.len() == 1 && !more);
     }
 
+    /// Turned off, turned on, ended, listed again, and in a database from before the times were noted.
+    #[test]
+    fn it_is_known_when_a_file_became_malicious() {
+        let db = Datastore::in_memory().unwrap();
+        db.note_contents(&hash('a', 64), &[contained('b', "b.exe")])
+            .unwrap();
+        let bad = |since| {
+            let why = db.became_malicious(&[&hash('A', 64)], since).unwrap();
+            why.is_some()
+        };
+        let a_moment_ago = || Utc::now() - chrono::Duration::milliseconds(20);
+        let wait = || std::thread::sleep(std::time::Duration::from_millis(40));
+        let long_ago = Utc::now() - chrono::Duration::days(900);
+        let listed = json!({ "sha1": hash('b', 40) });
+        put_bad(&db, listed.clone(), true);
+        assert!(bad(a_moment_ago()));
+        wait();
+        assert!(!bad(a_moment_ago()) && bad(long_ago));
+        put_bad(&db, listed.clone(), true);
+        assert!(!bad(a_moment_ago()), "nothing has changed");
+        put_bad(&db, listed.clone(), false);
+        assert!(!bad(long_ago));
+        put_bad(&db, listed.clone(), true);
+        assert!(bad(a_moment_ago()));
+
+        let mut entry = db.get_badlist(&listed.to_string()).unwrap().unwrap();
+        entry.expiry_ts = Some(a_moment_ago());
+        db.put_badlist(&entry).unwrap();
+        assert!(!bad(long_ago));
+        wait();
+        entry.expiry_ts = Some(Utc::now() + chrono::Duration::days(1));
+        db.put_badlist(&entry).unwrap();
+        assert!(bad(a_moment_ago()));
+
+        let mut conn = db.conn().unwrap();
+        conn.execute_batch("DROP TABLE became_malicious").unwrap();
+        prepare(&mut conn).unwrap();
+        drop(conn);
+        assert!(bad(long_ago));
+    }
+
     #[test]
     fn the_record_is_kept_for_a_time() {
         let db = Datastore::in_memory().unwrap();
@@ -622,5 +749,22 @@ mod tests {
             .unwrap()
             .is_empty());
         assert_eq!(db.passages_on_record().unwrap(), (0, None));
+
+        // What is in a released file has to be known for as long as somebody can get it.
+        for (c, status) in [('c', "approved_released"), ('d', "rejected")] {
+            let item = serde_json::from_value(json!({
+                "id": c.to_string(), "filename": "c.zip", "sha256": hash(c, 64), "submitter": "bo",
+                "status": status, "direction": "lateral", "policy_name": "external-exchange",
+                "classification": "TLP:CLEAR", "target_classification": "TLP:CLEAR",
+            }));
+            db.put_quarantine_item(&item.unwrap()).unwrap();
+            db.note_contents(&hash(c, 64), &[contained('b', "b.exe")])
+                .unwrap();
+        }
+        db.forget_passages(Utc::now()).unwrap();
+        put_bad(&db, json!({ "sha1": hash('b', 40) }), true);
+        let long_ago = Utc::now() - chrono::Duration::days(900);
+        let is_bad = |c| db.became_malicious(&[&hash(c, 64)], long_ago).unwrap();
+        assert!(is_bad('c').is_some() && is_bad('d').is_none());
     }
 }

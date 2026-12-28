@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use chrono::{DateTime, Utc};
 use gantry_models::{
     AnalysisError, AnalysisResult, ContainedFile, ErrorType, GatekeeperAction, GatekeeperDecision,
     Submission,
@@ -232,9 +233,11 @@ impl GantryEngine {
     /// Scan a file that is about to cross a boundary.
     pub async fn scan_for_release(&self, req: ReleaseScanRequest) -> ReleaseScan {
         let source = req.source.clone();
+        let started = Utc::now();
         match self.scan_without_a_trace(req).await {
             Ok(event) => {
-                let scan = ReleaseScan::from_event(&event);
+                let mut scan = ReleaseScan::from_event(&event);
+                self.note_new_on_badlist(&mut scan, started);
                 if let Some(ref reason) = scan.hold_reason {
                     warn!(%source, sha256 = %event.file.sha256, reason, "release scan held file");
                 }
@@ -255,6 +258,20 @@ impl GantryEngine {
                 scan
             }
         }
+    }
+
+    /// A long scan has looked at the badlist long before it ends, and look back does not know yet that the file
+    /// goes out. So what was listed in between counts here.
+    fn note_new_on_badlist(&self, scan: &mut ReleaseScan, started: DateTime<Utc>) {
+        let why = match self.db().badlisted_since(&scan.contents, started) {
+            Ok(None) => return,
+            Ok(Some(_)) => {
+                scan.known_malware = true;
+                "The file got on the badlist while it was scanned".to_string()
+            }
+            Err(err) => format!("The badlist could not be read ({err}); held for manual review"),
+        };
+        scan.hold_reason.get_or_insert(why);
     }
 
     /// Scan a file, and keep nothing of it.
