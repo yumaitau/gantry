@@ -310,6 +310,13 @@ fn note_file(
                     import.policy_name
                 )));
             }
+            // The policy says where files may go, and the profile how they are checked and cleaned.
+            if transfer.profile_name != import.profile_name {
+                return Err(ApiError::BadRequest(format!(
+                    "Transfer '{id}' does not follow the Gatekeeper profile '{}' of this import",
+                    import.profile_name
+                )));
+            }
             // The browser says which transfer belongs to which file. One that was not checked must not count as released.
             if transfer.size != file.size {
                 return Err(ApiError::BadRequest(format!(

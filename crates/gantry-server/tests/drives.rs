@@ -263,6 +263,24 @@ async fn a_transfer_counts_only_for_its_own_file_and_marking() {
         reply.as_str().unwrap().contains("is for TLP:AMBER"),
         "{reply}"
     );
+    // Other rules for checking and cleaning.
+    let mut lax = gantry_models::GatekeeperProfile::preset_default();
+    (lax.name, lax.is_builtin) = ("lax".to_string(), false);
+    server.engine.db().put_gatekeeper_profile(&lax).unwrap();
+    let file = json!({
+        "filename": "names.txt", "content": "Names", "policy": "from-drives", "profile": "lax",
+        "classification": "TLP:CLEAR", "target_classification": "TLP:CLEAR",
+    });
+    let other = done(&server, &ada, "post", "transfer/submit", file).await["transfer"].clone();
+    assert_eq!(other["profile_name"], "lax");
+    let (status, reply) = call(&server, &ada, "post", &files, note(&other, &json!(5))).await;
+    assert_eq!(status, 400, "{reply}");
+    assert!(
+        reply.as_str().unwrap().contains("Gatekeeper profile"),
+        "{reply}"
+    );
+
     let whole = done(&server, &ada, "get", &format!("drive/{id}"), Value::Null).await;
     assert_eq!(whole["counts"]["files"], 0);
+    done(&server, &ada, "post", &files, note(&fine, &json!(5))).await;
 }
