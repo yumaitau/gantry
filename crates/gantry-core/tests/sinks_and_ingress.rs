@@ -33,6 +33,7 @@ fn sample_malicious_event() -> SinkEvent {
     let mut metadata = BTreeMap::new();
     metadata.insert("source".to_string(), "postfix-milter-01".to_string());
     SinkEvent {
+        delivery_id: String::new(),
         event_id: "alert-001".to_string(),
         event_type: "alert_created".to_string(),
         timestamp: Utc::now(),
@@ -174,20 +175,22 @@ async fn cef_syslog_udp_delivery_and_status_metrics() {
     let recv_addr = udp_receiver.local_addr().expect("udp local addr");
 
     let manager = SinkManager::new();
-    let added = manager.add_sink(SinkConfig {
-        id: "udp-cef-1".to_string(),
-        name: "Local Sentinel AMA UDP".to_string(),
-        enabled: true,
-        audit_events: false,
-        kind: SinkKind::CefSyslog {
-            host: "127.0.0.1".to_string(),
-            port: recv_addr.port(),
-            protocol: SyslogProtocol::Udp,
-            min_score: 500,
-            ca_cert_pem: None,
-            tls_server_name: None,
-        },
-    });
+    let added = manager
+        .add_sink(SinkConfig {
+            id: "udp-cef-1".to_string(),
+            name: "Local Sentinel AMA UDP".to_string(),
+            enabled: true,
+            audit_events: false,
+            kind: SinkKind::CefSyslog {
+                host: "127.0.0.1".to_string(),
+                port: recv_addr.port(),
+                protocol: SyslogProtocol::Udp,
+                min_score: 500,
+                ca_cert_pem: None,
+                tls_server_name: None,
+            },
+        })
+        .unwrap();
     assert_eq!(added.id, "udp-cef-1");
     assert_eq!(added.kind, "cef_syslog");
     assert_eq!(added.sent_count, 0);
@@ -227,19 +230,21 @@ async fn elastic_ecs_ndjson_file_sink_and_bulk_http() {
     let (mock_es_url, es_handle) = spawn_mock_http_server("200 OK").await;
 
     let manager = SinkManager::new();
-    manager.add_sink(SinkConfig {
-        id: "ecs-dual".to_string(),
-        name: "Elastic ECS Dual".to_string(),
-        enabled: true,
-        audit_events: false,
-        kind: SinkKind::ElasticEcs {
-            url: Some(mock_es_url.clone()),
-            index: "logs-gantry.triage-prod".to_string(),
-            ndjson_path: Some(ndjson_path.clone()),
-            api_key: Some("super-secret-elastic-key".to_string()),
-            min_score: 0,
-        },
-    });
+    manager
+        .add_sink(SinkConfig {
+            id: "ecs-dual".to_string(),
+            name: "Elastic ECS Dual".to_string(),
+            enabled: true,
+            audit_events: false,
+            kind: SinkKind::ElasticEcs {
+                url: Some(mock_es_url.clone()),
+                index: "logs-gantry.triage-prod".to_string(),
+                ndjson_path: Some(ndjson_path.clone()),
+                api_key: Some("super-secret-elastic-key".to_string()),
+                min_score: 0,
+            },
+        })
+        .unwrap();
 
     // Verify list_sinks redacts the API key
     let listed = manager.list_sinks();
@@ -280,7 +285,8 @@ async fn elastic_ecs_ndjson_file_sink_and_bulk_http() {
     assert!(raw_req
         .to_ascii_lowercase()
         .contains("authorization: apikey super-secret-elastic-key"));
-    assert!(raw_req.contains(r#"{"create":{"_index":"logs-gantry.triage-prod"}}"#));
+    assert!(raw_req.contains(r#""_index":"logs-gantry.triage-prod"}}"#));
+    assert!(raw_req.contains(r#"{"create":{"_id":""#));
 
     let direct_ecs = format_ecs_document(&event);
     assert_eq!(direct_ecs["ecs"]["version"], "8.11.0");
@@ -292,28 +298,32 @@ async fn sentinel_and_generic_webhooks_post_expected_payloads_and_headers() {
     let (generic_url, generic_handle) = spawn_mock_http_server("200 OK").await;
 
     let manager = SinkManager::new();
-    manager.add_sink(SinkConfig {
-        id: "sentinel-1".to_string(),
-        name: "Sentinel DCR".to_string(),
-        enabled: true,
-        audit_events: false,
-        kind: SinkKind::SentinelWebhook {
-            url: format!("{sentinel_url}/dataCollectionRules/dcr-1/streams/Custom-Gantry_CL"),
-            bearer_token: Some("entra-bearer-secret-token".to_string()),
-            min_score: 0,
-        },
-    });
-    manager.add_sink(SinkConfig {
-        id: "soar-1".to_string(),
-        name: "SOAR Generic".to_string(),
-        enabled: true,
-        audit_events: false,
-        kind: SinkKind::GenericWebhook {
-            url: format!("{generic_url}/webhook/triage"),
-            secret_header: Some("X-Soar-Token: top-secret-soar".to_string()),
-            min_score: 0,
-        },
-    });
+    manager
+        .add_sink(SinkConfig {
+            id: "sentinel-1".to_string(),
+            name: "Sentinel DCR".to_string(),
+            enabled: true,
+            audit_events: false,
+            kind: SinkKind::SentinelWebhook {
+                url: format!("{sentinel_url}/dataCollectionRules/dcr-1/streams/Custom-Gantry_CL"),
+                bearer_token: Some("entra-bearer-secret-token".to_string()),
+                min_score: 0,
+            },
+        })
+        .unwrap();
+    manager
+        .add_sink(SinkConfig {
+            id: "soar-1".to_string(),
+            name: "SOAR Generic".to_string(),
+            enabled: true,
+            audit_events: false,
+            kind: SinkKind::GenericWebhook {
+                url: format!("{generic_url}/webhook/triage"),
+                secret_header: Some("X-Soar-Token: top-secret-soar".to_string()),
+                min_score: 0,
+            },
+        })
+        .unwrap();
 
     // Verify redaction on both sinks
     let serialized = serde_json::to_string(&manager.list_sinks()).unwrap();
@@ -381,8 +391,8 @@ async fn sentinel_and_generic_webhooks_post_expected_payloads_and_headers() {
     // Check counters + test_sink_by_id + remove_sink
     assert_eq!(manager.get_status("sentinel-1").unwrap().sent_count, 1);
     assert_eq!(manager.get_status("soar-1").unwrap().sent_count, 1);
-    assert!(manager.remove_sink("soar-1"));
-    assert!(!manager.remove_sink("soar-1"));
+    assert!(manager.remove_sink("soar-1").unwrap());
+    assert!(!manager.remove_sink("soar-1").unwrap());
     assert_eq!(manager.list_sinks().len(), 1);
 }
 
@@ -394,33 +404,39 @@ async fn engine_live_sink_listener_dispatches_eicar_alert_end_to_end() {
     let udp_receiver = UdpSocket::bind("127.0.0.1:0").await.expect("bind udp");
     let udp_port = udp_receiver.local_addr().unwrap().port();
 
-    engine.sinks().add_sink(SinkConfig {
-        id: "live-cef".to_string(),
-        name: "Live CEF".to_string(),
-        enabled: true,
-        audit_events: false,
-        kind: SinkKind::CefSyslog {
-            host: "127.0.0.1".to_string(),
-            port: udp_port,
-            protocol: SyslogProtocol::Udp,
-            min_score: 500,
-            ca_cert_pem: None,
-            tls_server_name: None,
-        },
-    });
-    engine.sinks().add_sink(SinkConfig {
-        id: "live-ecs".to_string(),
-        name: "Live ECS".to_string(),
-        enabled: true,
-        audit_events: false,
-        kind: SinkKind::ElasticEcs {
-            url: None,
-            index: "logs-gantry.triage-default".to_string(),
-            ndjson_path: Some(ndjson_path.clone()),
-            api_key: None,
-            min_score: 500,
-        },
-    });
+    engine
+        .sinks()
+        .add_sink(SinkConfig {
+            id: "live-cef".to_string(),
+            name: "Live CEF".to_string(),
+            enabled: true,
+            audit_events: false,
+            kind: SinkKind::CefSyslog {
+                host: "127.0.0.1".to_string(),
+                port: udp_port,
+                protocol: SyslogProtocol::Udp,
+                min_score: 500,
+                ca_cert_pem: None,
+                tls_server_name: None,
+            },
+        })
+        .unwrap();
+    engine
+        .sinks()
+        .add_sink(SinkConfig {
+            id: "live-ecs".to_string(),
+            name: "Live ECS".to_string(),
+            enabled: true,
+            audit_events: false,
+            kind: SinkKind::ElasticEcs {
+                url: None,
+                index: "logs-gantry.triage-default".to_string(),
+                ndjson_path: Some(ndjson_path.clone()),
+                api_key: None,
+                min_score: 500,
+            },
+        })
+        .unwrap();
 
     engine.start_sinks();
 
@@ -628,7 +644,8 @@ async fn siem_sinks_persist_across_restart_and_deliver_via_bounded_worker_queue(
                 api_key: None,
                 min_score: 0,
             },
-        });
+        })
+        .unwrap();
         assert_eq!(mgr.list_sinks().len(), 1);
     }
 
@@ -662,7 +679,7 @@ async fn siem_sinks_persist_across_restart_and_deliver_via_bounded_worker_queue(
     assert_eq!(content.lines().count(), 1);
 
     // Removing the sink deletes it from SQLite as well
-    assert!(mgr2.remove_sink("persisted-ecs"));
+    assert!(mgr2.remove_sink("persisted-ecs").unwrap());
     let db3 = std::sync::Arc::new(gantry_store::Datastore::open(&db_path).unwrap());
     let mgr3 = SinkManager::with_datastore(Some(db3));
     assert!(mgr3.list_sinks().is_empty());
@@ -675,19 +692,22 @@ async fn audit_entries_are_forwarded_without_what_may_be_classified() {
     let engine = GantryEngine::new(storage, EngineConfig::default());
     let add_sink = |name: &str, audit_events| {
         let path = dir.path().join(name);
-        engine.sinks().add_sink(SinkConfig {
-            id: name.to_string(),
-            name: name.to_string(),
-            enabled: true,
-            audit_events,
-            kind: SinkKind::ElasticEcs {
-                url: None,
-                ndjson_path: Some(path.clone()),
-                index: "gantry".to_string(),
-                api_key: None,
-                min_score: 5000,
-            },
-        });
+        engine
+            .sinks()
+            .add_sink(SinkConfig {
+                id: name.to_string(),
+                name: name.to_string(),
+                enabled: true,
+                audit_events,
+                kind: SinkKind::ElasticEcs {
+                    url: None,
+                    ndjson_path: Some(path.clone()),
+                    index: "gantry".to_string(),
+                    api_key: None,
+                    min_score: 5000,
+                },
+            })
+            .unwrap();
         path
     };
     let audited = add_sink("audited.ndjson", true);
@@ -748,4 +768,41 @@ async fn audit_entries_are_forwarded_without_what_may_be_classified() {
     ] {
         assert!(line.contains(part), "{part} is not in {line}");
     }
+}
+
+/// It said that all went well, and after a restart the sink was gone, or back.
+#[tokio::test]
+async fn a_sink_that_cannot_be_stored_is_refused() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("gantry.db");
+    let db = std::sync::Arc::new(gantry_store::Datastore::open(&path).unwrap());
+    let manager = SinkManager::with_datastore(Some(db.clone()));
+    let sink = |id: &str| SinkConfig {
+        id: id.to_string(),
+        name: id.to_string(),
+        enabled: true,
+        audit_events: false,
+        kind: SinkKind::GenericWebhook {
+            url: "https://soar.example/events".to_string(),
+            secret_header: None,
+            min_score: 0,
+        },
+    };
+    manager.add_sink(sink("first")).unwrap();
+    let waiting = || db.count_siem_dlq("first").unwrap();
+    db.enqueue_siem_dlq("first", "e", "alert_created", "{}", "down")
+        .unwrap();
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    for change in ["INSERT", "UPDATE", "DELETE"] {
+        raw.execute_batch(&format!(
+            "CREATE TRIGGER no_{change} BEFORE {change} ON siem_sinks
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
+        ))
+        .unwrap();
+    }
+    assert!(manager.add_sink(sink("second")).is_err());
+    assert!(manager.remove_sink("first").is_err());
+    assert_eq!(waiting(), 1);
+    let left: Vec<_> = manager.list_sinks().into_iter().map(|it| it.id).collect();
+    assert_eq!(left, ["first"]);
 }

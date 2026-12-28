@@ -642,7 +642,7 @@ async fn what_is_shown_is_what_is_done() {
     let sink = serde_json::from_value(json!({
         "id": "env-hook", "name": "Logs", "kind": { "type": "generic_webhook", "url": "https://siem.example.org" },
     }));
-    two.server.engine.sinks().add_sink(sink.unwrap());
+    two.server.engine.sinks().add_sink(sink.unwrap()).unwrap();
     db.delete_siem_sink("env-hook").unwrap();
     two.ask("delete", "/api/v4/system/sinks/env-hook", &json!({}))
         .await;

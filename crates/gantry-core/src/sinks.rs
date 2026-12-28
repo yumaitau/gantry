@@ -23,6 +23,7 @@ use parking_lot::{Mutex, RwLock};
 use reqwest::header::{HeaderName, HeaderValue};
 use rustls_pki_types::ServerName;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::{broadcast, mpsc, watch};
@@ -42,6 +43,7 @@ const SINK_DNS_LOOKUP_TIMEOUT_SECS: u64 = 5;
 const MAX_UDP_DATAGRAM_BYTES: usize = 60 * 1024;
 const MAX_SINK_ERROR_BODY_BYTES: usize = 4 * 1024;
 const MAX_MDE_TOKEN_RESPONSE_BYTES: usize = 64 * 1024;
+const MAX_BULK_RESPONSE_BYTES: usize = 64 * 1024;
 const SINK_QUEUE_CAPACITY: usize = 256;
 const SINK_MAX_RETRIES: u32 = 2;
 /// How often to look for undelivered events, and the longest wait after a sink fails again.
@@ -506,6 +508,9 @@ pub struct SinkStatus {
 /// Normalized SIEM event emitted by `SinkManager` to all configured output backends.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SinkEvent {
+    /// Differs for each event, also for two about the same alert, and stays the same if one is sent again.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub delivery_id: String,
     pub event_id: String,
     pub event_type: String,
     pub timestamp: DateTime<Utc>,
@@ -572,6 +577,7 @@ impl SinkEvent {
         }
 
         Self {
+            delivery_id: String::new(),
             event_id: alert.alert_id.clone(),
             event_type: event_type.into(),
             timestamp: alert.reporting_ts,
@@ -627,6 +633,7 @@ impl SinkEvent {
         let verdict = Verdict::from_score(direct_score).as_str().to_string();
 
         Self {
+            delivery_id: String::new(),
             event_id: submission.sid.clone(),
             event_type: "submission_completed".to_string(),
             timestamp: submission.times.completed.unwrap_or_else(Utc::now),
@@ -680,6 +687,7 @@ impl SinkEvent {
         }
 
         Self {
+            delivery_id: String::new(),
             event_id: ev.event_id.clone(),
             event_type: "fast_scan".to_string(),
             timestamp: ev.timestamp,
@@ -796,6 +804,7 @@ impl SinkEvent {
         };
 
         Self {
+            delivery_id: String::new(),
             event_id: format!("cdr-{}", &Uuid::new_v4().simple().to_string()[..12]),
             event_type,
             timestamp: Utc::now(),
@@ -883,6 +892,7 @@ impl SinkEvent {
         };
 
         Self {
+            delivery_id: String::new(),
             event_id: format!("tx-{}", &Uuid::new_v4().simple().to_string()[..12]),
             event_type: event_type.into(),
             timestamp: Utc::now(),
@@ -940,6 +950,7 @@ impl SinkEvent {
             100
         };
         Self {
+            delivery_id: String::new(),
             event_id: format!("aud-{}", &Uuid::new_v4().simple().to_string()[..12]),
             event_type: "audit_event".to_string(),
             timestamp: Utc::now(),
@@ -1133,6 +1144,7 @@ impl SinkEvent {
                 format!("{}:{short}", sub.sid)
             };
             events.push(Self {
+                delivery_id: String::new(),
                 event_id,
                 event_type: "submission_completed".to_string(),
                 timestamp: sub.times.completed.unwrap_or_else(Utc::now),
@@ -1181,6 +1193,7 @@ impl SinkEvent {
             let file_info = db.and_then(|d| d.get_file(child_sha).ok().flatten());
             let short = &child_sha[..child_sha.len().min(12)];
             events.push(Self {
+                delivery_id: String::new(),
                 event_id: format!("{}:{short}", sub.sid),
                 event_type: "submission_completed".to_string(),
                 timestamp: sub.times.completed.unwrap_or_else(Utc::now),
@@ -1228,6 +1241,7 @@ impl SinkEvent {
         let mut metadata = BTreeMap::new();
         metadata.insert("test".to_string(), "true".to_string());
         Self {
+            delivery_id: String::new(),
             event_id: format!("test-{}", &Uuid::new_v4().simple().to_string()[..12]),
             event_type: "sink_test".to_string(),
             timestamp: Utc::now(),
@@ -1832,11 +1846,15 @@ struct SinkEntry {
     config: SinkConfig,
     sent_count: AtomicU64,
     error_count: AtomicU64,
-    dropped_count: AtomicU64,
+    /// Stays when the settings change.
+    dropped_count: Arc<AtomicU64>,
     retried_count: AtomicU64,
     dead_letter_count: AtomicU64,
     withheld_count: AtomicU64,
-    redelivery: tokio::sync::Mutex<Redelivery>,
+    /// Held while waiting events are sent, so that none is sent twice.
+    redelivery: Arc<tokio::sync::Mutex<Redelivery>>,
+    /// The settings may be right now, so it is tried again at once.
+    is_untried: AtomicBool,
     /// Set when Gantry stops: until when events may be delivered.
     stop_at: watch::Sender<Option<tokio::time::Instant>>,
     cancelled: AtomicBool,
@@ -1852,11 +1870,12 @@ impl SinkEntry {
             config,
             sent_count: AtomicU64::new(0),
             error_count: AtomicU64::new(0),
-            dropped_count: AtomicU64::new(0),
+            dropped_count: Arc::default(),
             retried_count: AtomicU64::new(0),
             dead_letter_count: AtomicU64::new(0),
             withheld_count: AtomicU64::new(0),
-            redelivery: tokio::sync::Mutex::default(),
+            redelivery: Arc::default(),
+            is_untried: AtomicBool::new(true),
             stop_at: watch::Sender::new(None),
             cancelled: AtomicBool::new(false),
             last_sent: Mutex::new(None),
@@ -1864,6 +1883,14 @@ impl SinkEntry {
             worker_tx: Mutex::new(None),
             worker_handle: Mutex::new(None),
         }
+    }
+
+    /// The same sink with other settings.
+    fn changed_to(&self, config: SinkConfig) -> Self {
+        let mut changed = Self::new(config);
+        changed.dropped_count = Arc::clone(&self.dropped_count);
+        changed.redelivery = Arc::clone(&self.redelivery);
+        changed
     }
 
     fn is_cancelled(&self) -> bool {
@@ -1882,9 +1909,9 @@ impl SinkEntry {
     }
 
     /// Let the worker finish, and wait until it has delivered or kept every queued event.
-    async fn stop(&self) {
+    async fn stop(&self, grace: Duration) {
         self.stop_at
-            .send_replace(Some(tokio::time::Instant::now() + STOP_GRACE));
+            .send_replace(Some(tokio::time::Instant::now() + grace));
         *self.worker_tx.lock() = None;
         let worker = self.worker_handle.lock().take();
         if let Some(worker) = worker {
@@ -1904,24 +1931,36 @@ impl SinkEntry {
             Err(_) => None,
         };
         match at {
+            Some(at) if at <= tokio::time::Instant::now() => {}
             Some(at) => tokio::time::sleep_until(at).await,
             None => std::future::pending().await,
         }
     }
 
-    /// Store an event that did not arrive, to send it again later.
+    /// Store an event that did not arrive, to send it again later. Counts what is lost for good.
     fn keep(&self, db: Option<&Datastore>, event: &SinkEvent, reason: &str) {
-        if let Some(store) = db {
-            if let Ok(event_json) = serde_json::to_string(event) {
-                let _ = store.enqueue_siem_dlq(
-                    &self.config.id,
-                    &event.event_id,
-                    &event.event_type,
-                    &event_json,
-                    reason,
-                );
-            }
+        if self.is_cancelled() {
+            return;
         }
+        let Some(store) = db else {
+            return self.record_dropped(1);
+        };
+        let kept = as_json(event).and_then(|json| {
+            let (id, kind) = (&event.event_id, &event.event_type);
+            Ok(store.enqueue_siem_dlq(&self.config.id, id, kind, &json, reason)?)
+        });
+        let why = match kept {
+            Ok(0) => return,
+            Ok(gone) => {
+                self.record_dropped(gone as u64);
+                "too many are waiting, so the oldest was given up".to_string()
+            }
+            Err(err) => {
+                self.record_dropped(1);
+                err.to_string()
+            }
+        };
+        warn!(sink_id = %self.config.id, event_id = %event.event_id, why, "lost a SIEM event");
     }
 
     /// Deliver an event, and try again a few times if that fails.
@@ -1990,8 +2029,8 @@ impl SinkEntry {
         *self.last_error.lock() = Some(err);
     }
 
-    fn record_dropped(&self) {
-        self.dropped_count.fetch_add(1, Ordering::Relaxed);
+    fn record_dropped(&self, count: u64) {
+        self.dropped_count.fetch_add(count, Ordering::Relaxed);
     }
 
     fn ensure_worker(
@@ -2003,7 +2042,7 @@ impl SinkEntry {
             return None;
         }
         let mut slot = self.worker_tx.lock();
-        if self.is_cancelled() || !self.config.enabled {
+        if self.is_cancelled() || self.is_stopping() || !self.config.enabled {
             return None;
         }
         if let Some(ref tx) = *slot {
@@ -2027,7 +2066,7 @@ impl SinkEntry {
                 let delivered = tokio::select! {
                     biased;
                     () = entry.out_of_time() => {
-                        entry.keep(db.as_deref(), &event, "Gantry stopped before the event was delivered");
+                        entry.keep(db.as_deref(), &event, "Gantry stopped or the sink was changed before the event was delivered");
                         continue;
                     }
                     delivered = entry.deliver(&event, allow_mde_test_loopback) => delivered,
@@ -2108,6 +2147,8 @@ impl Drop for SinkHandle {
 /// dispatches live events concurrently, tracks per-sink metrics, and redacts secrets.
 pub struct SinkManager {
     sinks: RwLock<Vec<Arc<SinkEntry>>>,
+    /// Those with old settings, until all that was in their queue is stored.
+    replaced: Mutex<Vec<(Arc<SinkEntry>, JoinHandle<()>)>>,
     db: Option<Arc<Datastore>>,
     markings: RwLock<Option<Arc<ClassificationEngine>>>,
     #[cfg(test)]
@@ -2147,6 +2188,7 @@ impl SinkManager {
     ) -> Self {
         let mgr = Self {
             sinks: RwLock::new(Vec::new()),
+            replaced: Mutex::default(),
             db,
             markings: RwLock::new(markings),
             #[cfg(test)]
@@ -2187,7 +2229,9 @@ impl SinkManager {
     /// Stop the delivery workers, and keep what they cannot deliver in time.
     async fn stop(&self) {
         let entries = self.sinks.read().clone();
-        join_all(entries.iter().map(|entry| entry.stop())).await;
+        join_all(entries.iter().map(|entry| entry.stop(STOP_GRACE))).await;
+        let replaced = std::mem::take(&mut *self.replaced.lock());
+        join_all(replaced.into_iter().map(|(_, stopping)| stopping)).await;
     }
 
     fn load_persisted_sinks(&self) {
@@ -2224,21 +2268,37 @@ impl SinkManager {
         if config.name.trim().is_empty() {
             config.name = format!("{} sink", config.kind.kind_str());
         }
-        let entry = Arc::new(SinkEntry::new(config));
-        let status = entry.status();
-
-        let replaced = {
+        let (status, replaced) = {
             let mut guard = self.sinks.write();
-            if let Some(existing) = guard.iter_mut().find(|e| e.config.id == entry.config.id) {
-                Some(std::mem::replace(existing, entry))
+            if let Some(existing) = guard.iter_mut().find(|e| e.config.id == config.id) {
+                let entry = Arc::new(existing.changed_to(config));
+                (
+                    entry.status(),
+                    Some(std::mem::replace(existing, Arc::clone(&entry))),
+                )
             } else {
-                guard.push(entry);
-                None
+                let entry = Arc::new(SinkEntry::new(config));
+                guard.push(Arc::clone(&entry));
+                (entry.status(), None)
             }
         };
-        // X-77ee55f3da: Immediately cancel/abort the replaced sink's worker task & channel.
+        // X-77ee55f3da: Nothing more goes out with the old settings. What was queued is kept, and goes out with
+        // the new ones.
         if let Some(old) = replaced {
-            old.cancel_and_stop();
+            match tokio::runtime::Handle::try_current() {
+                Ok(runtime) => {
+                    old.stop_at.send_replace(Some(tokio::time::Instant::now()));
+                    let stopping = {
+                        let old = Arc::clone(&old);
+                        runtime.spawn(async move { old.stop(Duration::ZERO).await })
+                    };
+                    let mut replaced = self.replaced.lock();
+                    replaced.retain(|(_, stopping)| !stopping.is_finished());
+                    replaced.push((old, stopping));
+                }
+                // Then there is no worker either.
+                Err(_) => old.cancel_and_stop(),
+            }
         }
         status
     }
@@ -2495,7 +2555,9 @@ impl SinkManager {
 
     /// Register (or replace by `id`) a sink at runtime, persisting to SQLite `siem_sinks`
     /// when backed by a `Datastore`, and return its initial `SinkStatus`.
-    pub fn add_sink(&self, mut config: SinkConfig) -> SinkStatus {
+    ///
+    /// Fails, and changes nothing, if it cannot be stored: it would be gone after a restart.
+    pub fn add_sink(&self, mut config: SinkConfig) -> CoreResult<SinkStatus> {
         if config.id.trim().is_empty() {
             config.id = generate_sink_id();
         }
@@ -2503,27 +2565,27 @@ impl SinkManager {
             config.name = format!("{} sink", config.kind.kind_str());
         }
         if let Some(ref db) = self.db {
-            if let Ok(config_json) = serde_json::to_string(&config) {
-                let row = SiemSinkRow {
-                    id: config.id.clone(),
-                    name: config.name.clone(),
-                    kind: config.kind.kind_str().to_string(),
-                    enabled: config.enabled,
-                    config_json,
-                    updated_at: Utc::now(),
-                };
-                if let Err(err) = db.put_siem_sink(&row) {
-                    warn!(sink_id = %config.id, error = %err, "failed to persist SIEM sink to datastore");
-                }
-            }
+            db.put_siem_sink(&SiemSinkRow {
+                id: config.id.clone(),
+                name: config.name.clone(),
+                kind: config.kind.kind_str().to_string(),
+                enabled: config.enabled,
+                config_json: as_json(&config)?,
+                updated_at: Utc::now(),
+            })?;
         }
-        self.register_sink_in_memory(config)
+        Ok(self.register_sink_in_memory(config))
     }
 
     /// Remove a sink by `id` (from memory and persisted SQLite `siem_sinks`), immediately
     /// cancelling and aborting any queued worker task (`X-77ee55f3da`).
-    /// Returns `true` if a sink was removed.
-    pub fn remove_sink(&self, id: &str) -> bool {
+    /// Returns `true` if a sink was removed. Fails, and keeps it, if it cannot be removed from the database:
+    /// it would be back after a restart.
+    pub fn remove_sink(&self, id: &str) -> CoreResult<bool> {
+        let removed_db = match self.db {
+            Some(ref db) => db.delete_siem_sink(id)?,
+            None => false,
+        };
         let removed_entries: Vec<Arc<SinkEntry>> = {
             let mut guard = self.sinks.write();
             let mut removed = Vec::new();
@@ -2541,13 +2603,18 @@ impl SinkManager {
         for old in removed_entries {
             old.cancel_and_stop();
         }
-
-        let removed_db = self
-            .db
-            .as_ref()
-            .and_then(|db| db.delete_siem_sink(id).ok())
-            .unwrap_or(false);
-        removed_mem || removed_db
+        let replaced = self.replaced.lock();
+        for (old, _) in replaced.iter().filter(|(old, _)| old.config.id == id) {
+            old.cancel_and_stop();
+        }
+        drop(replaced);
+        // What one of them has stored in the meantime.
+        if let Some(ref db) = self.db {
+            if let Err(err) = db.forget_siem_dlq(id) {
+                warn!(sink_id = id, error = %err, "could not delete events of a deleted SIEM sink");
+            }
+        }
+        Ok(removed_mem || removed_db)
     }
 
     /// Return delivery metrics and status for every configured sink.
@@ -2601,6 +2668,9 @@ impl SinkManager {
         if let SinkKind::MdeIndicators { min_score, .. } = &config.kind {
             if is_connectivity_test_event(event) {
                 return true;
+            }
+            if event.score < *min_score {
+                return false;
             }
             // A transfer that a reviewer turns down, or a file that a rebuild policy does not
             // allow, also has a high score, but that does not make the file malicious.
@@ -2777,7 +2847,8 @@ impl SinkManager {
 
     /// Non-blocking fan-out of a `SinkEvent` to each matching sink's dedicated bounded
     /// worker queue (`mpsc::channel(256)`). Slow or unreachable sinks cannot stall other sinks
-    /// or the `EventHub` listener; full queues increment `dropped_count`.
+    /// or the `EventHub` listener; what does not fit in a queue is stored, and sent
+    /// again later.
     pub fn enqueue_event(&self, event: &SinkEvent) {
         let snapshot: Vec<Arc<SinkEntry>> = self
             .sinks
@@ -2819,16 +2890,24 @@ impl SinkManager {
 
     fn enqueue_to(&self, sinks: Vec<Arc<SinkEntry>>, event: &SinkEvent) {
         let allow_loopback = self.allow_mde_test_loopback();
+        let mut event = event.clone();
+        if event.delivery_id.is_empty() {
+            event.delivery_id = Uuid::new_v4().simple().to_string();
+        }
+        let event = &event;
         for entry in sinks {
             if entry.is_stopping() {
                 entry.keep(self.db.as_deref(), event, "Gantry was stopping");
                 continue;
             }
             let Some(tx) = entry.ensure_worker(allow_loopback, self.db.clone()) else {
+                // Somebody may just have changed it.
+                if entry.is_stopping() {
+                    entry.keep(self.db.as_deref(), event, "the sink was changed");
+                }
                 continue;
             };
             if let Err(err) = tx.try_send(event.clone()) {
-                entry.record_dropped();
                 entry.keep(
                     self.db.as_deref(),
                     event,
@@ -2886,7 +2965,10 @@ impl SinkManager {
         let mut failures_in_a_row = 0usize;
 
         for row in rows {
-            if entry.is_cancelled() || failures_in_a_row >= MAX_FAILURES_IN_A_ROW {
+            if entry.is_cancelled()
+                || entry.is_stopping()
+                || failures_in_a_row >= MAX_FAILURES_IN_A_ROW
+            {
                 break;
             }
             let event: SinkEvent = match serde_json::from_str(&row.event_json) {
@@ -2899,13 +2981,23 @@ impl SinkManager {
                     continue;
                 }
             };
-            if !self.may_block_in_defender(&entry.config, &event) {
+            // From the audit log, and somebody has turned that off for this sink since.
+            let is_unwanted = event.event_type == "audit_event"
+                && event.metadata.contains_key("audit_hash")
+                && !entry.config.audit_events;
+            if is_unwanted || !self.may_block_in_defender(&entry.config, &event) {
                 let _ = store.delete_siem_dlq(row.id);
                 withdrawn += 1;
                 continue;
             }
             attempted += 1;
-            match deliver_to_sink_with_opts(&entry.config, &event, allow_loopback).await {
+            let delivered = tokio::select! {
+                biased;
+                // It waits for the new settings, or the next start.
+                () = entry.out_of_time() => break,
+                delivered = deliver_to_sink_with_opts(&entry.config, &event, allow_loopback) => delivered,
+            };
+            match delivered {
                 Ok(()) => {
                     let _ = store.delete_siem_dlq(row.id);
                     entry.record_success();
@@ -2956,10 +3048,12 @@ impl SinkManager {
         let Ok(mut redelivery) = entry.redelivery.try_lock() else {
             return;
         };
-        let is_due = redelivery
-            .not_before
-            .is_none_or(|at| tokio::time::Instant::now() >= at);
-        while entry.config.enabled && !entry.is_cancelled() && is_due {
+        let is_untried = entry.is_untried.swap(false, Ordering::Relaxed);
+        let is_due = is_untried
+            || redelivery
+                .not_before
+                .is_none_or(|at| tokio::time::Instant::now() >= at);
+        while entry.config.enabled && !entry.is_cancelled() && !entry.is_stopping() && is_due {
             if store.count_siem_dlq(&entry.config.id).unwrap_or(0) == 0 {
                 break;
             }
@@ -2990,6 +3084,17 @@ impl SinkManager {
         }
     }
 
+    /// More came at once than the listener could take. What the events were is not known.
+    fn note_missed(&self, count: u64) {
+        warn!(
+            count,
+            "SIEM sink listener lagged behind EventHub; continuing"
+        );
+        for entry in self.sinks.read().iter().filter(|e| e.config.enabled) {
+            entry.record_dropped(count);
+        }
+    }
+
     fn forward_live_event(&self, event: &LiveEvent) {
         let markings = self.active_markings();
         let events = SinkEvent::from_live_event_all(event, self.db.as_deref(), markings.as_deref());
@@ -3013,8 +3118,14 @@ impl SinkManager {
                     _ = shutdown_rx.changed() => {
                         if *shutdown_rx.borrow() {
                             debug!("SIEM sink listener shutting down");
-                            while let Ok(event) = live_rx.try_recv() {
-                                manager.forward_live_event(&event);
+                            loop {
+                                match live_rx.try_recv() {
+                                    Ok(event) => manager.forward_live_event(&event),
+                                    Err(broadcast::error::TryRecvError::Lagged(skipped)) => {
+                                        manager.note_missed(skipped);
+                                    }
+                                    Err(_) => break,
+                                }
                             }
                             manager.stop().await;
                             break;
@@ -3024,7 +3135,7 @@ impl SinkManager {
                         match recv {
                             Ok(live_ev) => manager.forward_live_event(&live_ev),
                             Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                                warn!(skipped, "SIEM sink listener lagged behind EventHub; continuing");
+                                manager.note_missed(skipped);
                             }
                             Err(broadcast::error::RecvError::Closed) => {
                                 debug!("EventHub closed; SIEM sink listener exiting");
@@ -3175,6 +3286,10 @@ fn effective_submission_classification(
         }
     }
     effective
+}
+
+fn as_json(value: &impl Serialize) -> CoreResult<String> {
+    serde_json::to_string(value).map_err(|err| CoreError::Internal(err.to_string()))
 }
 
 /// Read an HTTP response body with a strict byte cap (`F-f2562c9767`).
@@ -3348,10 +3463,6 @@ async fn deliver_to_sink_with_opts(
             let compact = serde_json::to_string(&doc)
                 .map_err(|e| CoreError::Internal(format!("ECS serialization failed: {e}")))?;
 
-            if let Some(path) = ndjson_path {
-                append_ndjson_line(path, &compact).await?;
-            }
-
             if let Some(base_url) = url.as_deref().filter(|u| !u.trim().is_empty()) {
                 let endpoint = format!("{}/_bulk", base_url.trim().trim_end_matches('/'));
                 let (client, parsed) = build_pinned_sink_http_client(&endpoint, false).await?;
@@ -3360,7 +3471,13 @@ async fn deliver_to_sink_with_opts(
                 } else {
                     index.trim()
                 };
-                let action = serde_json::json!({ "create": { "_index": idx } });
+                // If the answer gets lost, the event is sent again. The same event has the same ID, and
+                // Elasticsearch does not take it twice.
+                let id = match event.delivery_id.as_str() {
+                    "" => hex::encode(Sha256::digest(compact.as_bytes())),
+                    id => id.to_string(),
+                };
+                let action = serde_json::json!({ "create": { "_index": idx, "_id": id } });
                 let bulk_body = format!("{action}\n{compact}\n");
                 let mut req = client
                     .post(parsed.as_str())
@@ -3380,13 +3497,20 @@ async fn deliver_to_sink_with_opts(
                     )));
                 }
                 // `_bulk` answers 200 even when it rejects the document, and says so in the body.
-                let body = read_error_body_bounded(resp).await;
-                let compact_body: String = body.chars().filter(|c| !c.is_whitespace()).collect();
-                if compact_body.contains("\"errors\":true") {
+                let body = read_response_bytes_bounded(resp, MAX_BULK_RESPONSE_BYTES).await?;
+                let answer: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+                let is_there_already = answer["items"][0]["create"]["status"] == 409;
+                if answer["errors"] == true && !is_there_already {
+                    let body = truncate_err_body(&String::from_utf8_lossy(&body));
                     return Err(CoreError::Internal(format!(
                         "elastic _bulk rejected the event: {body}"
                     )));
                 }
+            }
+
+            // Last, because a line cannot be taken back if the rest fails and is tried again.
+            if let Some(path) = ndjson_path {
+                append_ndjson_line(path, &compact).await?;
             }
             Ok(())
         }
@@ -4183,6 +4307,7 @@ mod tests {
         let mut metadata = BTreeMap::new();
         metadata.insert("source".to_string(), "mde-unit-test".to_string());
         SinkEvent {
+            delivery_id: String::new(),
             event_id: "evt-mde-001".to_string(),
             event_type: "alert_created".to_string(),
             timestamp: Utc::now(),
@@ -4472,23 +4597,25 @@ mod tests {
 
         let mut manager = SinkManager::new();
         manager.allow_insecure_mde_loopback = true;
-        manager.add_sink(SinkConfig {
-            id: "mde-1".to_string(),
-            name: "MDE AU Indicators".to_string(),
-            enabled: true,
-            audit_events: false,
-            kind: SinkKind::MdeIndicators {
-                tenant_id: "00000000-0000-0000-0000-000000000001".to_string(),
-                client_id: "test-client-id".to_string(),
-                client_secret_env: Some("GANTRY_MDE_CLIENT_SECRET".to_string()),
-                client_secret: Some("test-client-secret".to_string()),
-                api_url: base_url.clone(),
-                token_url: Some(format!("{base_url}/oauth2/v2.0/token")),
-                action: MdeIndicatorAction::BlockAndRemediate,
-                expiration_days: 90,
-                min_score: 500,
-            },
-        });
+        manager
+            .add_sink(SinkConfig {
+                id: "mde-1".to_string(),
+                name: "MDE AU Indicators".to_string(),
+                enabled: true,
+                audit_events: false,
+                kind: SinkKind::MdeIndicators {
+                    tenant_id: "00000000-0000-0000-0000-000000000001".to_string(),
+                    client_id: "test-client-id".to_string(),
+                    client_secret_env: Some("GANTRY_MDE_CLIENT_SECRET".to_string()),
+                    client_secret: Some("test-client-secret".to_string()),
+                    api_url: base_url.clone(),
+                    token_url: Some(format!("{base_url}/oauth2/v2.0/token")),
+                    action: MdeIndicatorAction::BlockAndRemediate,
+                    expiration_days: 90,
+                    min_score: 500,
+                },
+            })
+            .unwrap();
 
         // 1. Dispatch a malicious TLP:AMBER event -> OAuth2 exchange + POST /api/indicators
         let malicious = sample_event();
@@ -4681,7 +4808,7 @@ mod tests {
         let db = Arc::new(Datastore::in_memory().unwrap());
         let mut manager = SinkManager::with_datastore(Some(db.clone()));
         manager.allow_insecure_mde_loopback = true;
-        manager.add_sink(mde_sink(&base_url));
+        manager.add_sink(mde_sink(&base_url)).unwrap();
 
         let mut event = sample_event();
         event.event_type = "submission_completed".to_string();
@@ -4717,7 +4844,9 @@ mod tests {
             let unused = TcpListener::bind("127.0.0.1:0").await.unwrap();
             unused.local_addr().unwrap().port()
         };
-        manager.add_sink(webhook(&format!("http://127.0.0.1:{port}/events")));
+        manager
+            .add_sink(webhook(&format!("http://127.0.0.1:{port}/events")))
+            .unwrap();
         for n in 0..250 {
             let mut event = sample_event();
             event.event_id = format!("event-{n}");
@@ -4759,7 +4888,7 @@ mod tests {
         let url = format!("http://{}/events", listener.local_addr().unwrap());
         let db = Arc::new(Datastore::in_memory().unwrap());
         let manager = Arc::new(SinkManager::with_datastore(Some(db.clone())));
-        manager.add_sink(webhook(&url));
+        manager.add_sink(webhook(&url)).unwrap();
         let handle = manager.spawn_listener(Arc::new(EventHub::new()));
         for n in 0..5 {
             let mut event = sample_event();
@@ -4773,10 +4902,244 @@ mod tests {
         assert_eq!(db.count_siem_dlq("hook").unwrap(), 6);
     }
 
+    /// Answers every request with `answer`, and returns the bodies.
+    async fn receiver(answer: &'static str) -> (String, Arc<Mutex<Vec<String>>>, JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let bodies = received.clone();
+        let server = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = Vec::new();
+                let body = loop {
+                    let mut part = vec![0; 16 * 1024];
+                    let count = socket.read(&mut part).await.unwrap_or(0);
+                    request.extend(&part[..count]);
+                    let text = String::from_utf8_lossy(&request).into_owned();
+                    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                        continue;
+                    };
+                    let head = head.to_ascii_lowercase();
+                    let length = head.split("content-length: ").nth(1).unwrap();
+                    let length: usize = length.lines().next().unwrap().parse().unwrap();
+                    if count == 0 || body.len() >= length {
+                        break body.to_string();
+                    }
+                };
+                bodies.lock().push(body);
+                let head = "HTTP/1.1 200 OK\r\nConnection: close";
+                let reply = format!("{head}\r\nContent-Length: {}\r\n\r\n{answer}", answer.len());
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+        (url, received, server)
+    }
+
+    #[tokio::test]
+    async fn events_in_the_queue_go_out_with_the_new_settings() {
+        // Accepts connections, and never answers.
+        let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let old_url = format!("http://{}/events", silent.local_addr().unwrap());
+        let db = Arc::new(Datastore::in_memory().unwrap());
+        let manager = SinkManager::with_datastore(Some(db.clone()));
+        let mut config = webhook(&old_url);
+        config.audit_events = true;
+        manager.add_sink(config).unwrap();
+        let old = manager.sinks.read()[0].clone();
+        let event = |n: usize| {
+            let mut event = sample_event();
+            event.event_id = format!("event-{n}");
+            event
+        };
+        for n in 0..4 {
+            manager.enqueue_event(&event(n));
+        }
+        let mut audited = event(4);
+        audited.event_type = "audit_event".to_string();
+        let hash = ("audit_hash".to_string(), "ab".to_string());
+        audited.metadata.extend([hash]);
+        manager.enqueue_to(vec![old.clone()], &audited);
+        tokio::task::yield_now().await;
+
+        let (url, received, server) = receiver("").await;
+        manager.add_sink(webhook(&url)).unwrap();
+        // Somebody still had the old one in their hands.
+        manager.enqueue_to(vec![old], &event(5));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        while db.count_siem_dlq("hook").unwrap() < 6 && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let summary = manager.replay_dlq("hook", 200).await.unwrap();
+        assert_eq!((summary.succeeded, summary.withdrawn), (5, 1));
+        let received = received.lock().join("\n");
+        for n in [0, 1, 2, 3, 5] {
+            assert!(received.contains(&format!("event-{n}")), "{n}: {received}");
+        }
+        assert!(!received.contains("event-4"), "the audit log is off now");
+        server.abort();
+    }
+
+    /// The file got a line for each attempt to reach Elasticsearch.
+    #[tokio::test]
+    async fn an_event_that_is_sent_again_is_there_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.ndjson");
+        let lines = || std::fs::read_to_string(&path).map_or(0, |text| text.lines().count());
+        let elastic = |url: &str| SinkConfig {
+            kind: SinkKind::ElasticEcs {
+                url: Some(url.to_string()),
+                index: String::new(),
+                ndjson_path: Some(path.clone()),
+                api_key: None,
+                min_score: 0,
+            },
+            ..webhook("")
+        };
+        let mut ids = Vec::new();
+        for (answer, arrives) in [
+            (
+                r#"{"took":1,"errors":true,"items":[{"create":{"status":400}}]}"#,
+                false,
+            ),
+            (
+                r#"{"took":1,"errors":false,"items":[{"create":{"status":201}}]}"#,
+                true,
+            ),
+            // It got there the last time, and only the answer did not.
+            (
+                r#"{"took":1,"errors":true,"items":[{"create":{"status":409}}]}"#,
+                true,
+            ),
+        ] {
+            let (url, received, server) = receiver(answer).await;
+            let entry = SinkEntry::new(elastic(&url));
+            let before = lines();
+            let done = entry.deliver(&sample_event_at_a_fixed_time(), false).await;
+            assert_eq!(done.is_ok(), arrives, "{answer}: {done:?}");
+            assert_eq!(lines(), before + usize::from(arrives), "{answer}");
+            for body in received.lock().iter() {
+                let action: serde_json::Value =
+                    serde_json::from_str(body.lines().next().unwrap()).unwrap();
+                ids.push(action["create"]["_id"].as_str().unwrap().to_string());
+            }
+            server.abort();
+        }
+        assert_eq!(ids.len(), 5, "three attempts for the first");
+        ids.dedup();
+        assert_eq!(ids.len(), 1);
+    }
+
+    /// What was waiting for the wrong receiver must not go there any more.
+    #[tokio::test]
+    async fn a_change_stops_what_is_being_sent_again() {
+        // Accepts connections, and never answers.
+        let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let db = Arc::new(Datastore::in_memory().unwrap());
+        let manager = Arc::new(SinkManager::with_datastore(Some(db.clone())));
+        let url = format!("http://{}/events", silent.local_addr().unwrap());
+        manager.add_sink(webhook(&url)).unwrap();
+        for _ in 0..3 {
+            keep(&db, "hook", &sample_event());
+        }
+        // Whoever sends something in can choose this.
+        let mut own = sample_event();
+        let hash = ("audit_hash".to_string(), "x".to_string());
+        own.metadata.extend([hash]);
+        keep(&db, "hook", &own);
+
+        let sending = {
+            let manager = manager.clone();
+            tokio::spawn(async move { manager.replay_dlq("hook", 200).await.unwrap() })
+        };
+        let connection = silent.accept().await.unwrap();
+        let (url, received, server) = receiver("").await;
+        manager.add_sink(webhook(&url)).unwrap();
+        let stopped = tokio::time::timeout(Duration::from_secs(5), sending).await;
+        let stopped = stopped.expect("it stops at once").unwrap();
+        assert_eq!((stopped.succeeded, stopped.remaining), (0, 4));
+        let summary = manager.replay_dlq("hook", 200).await.unwrap();
+        assert_eq!((summary.succeeded, summary.withdrawn), (4, 0));
+        assert_eq!(received.lock().len(), 4);
+        drop(connection);
+        server.abort();
+    }
+
+    /// Two updates of an alert can look the same if something else happened in between.
+    #[tokio::test]
+    async fn two_events_that_look_the_same_have_their_own_id() {
+        let db = Arc::new(Datastore::in_memory().unwrap());
+        let manager = SinkManager::with_datastore(Some(db.clone()));
+        manager.add_sink(webhook("http://127.0.0.1:1/")).unwrap();
+        let entry = manager.sinks.read()[0].clone();
+        entry
+            .stop_at
+            .send_replace(Some(tokio::time::Instant::now()));
+        manager.enqueue_event(&sample_event_at_a_fixed_time());
+        manager.enqueue_event(&sample_event_at_a_fixed_time());
+        let kept = db.list_siem_dlq("hook", 10).unwrap();
+        let ids: std::collections::HashSet<_> = kept
+            .iter()
+            .map(|it| serde_json::from_str::<SinkEvent>(&it.event_json).unwrap())
+            .map(|it| it.delivery_id)
+            .collect();
+        assert_eq!(ids.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn nothing_is_left_of_a_sink_that_was_changed_and_deleted() {
+        let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/events", silent.local_addr().unwrap());
+        let db = Arc::new(Datastore::in_memory().unwrap());
+        let manager = SinkManager::with_datastore(Some(db.clone()));
+        manager.add_sink(webhook(&url)).unwrap();
+        for _ in 0..50 {
+            manager.enqueue_event(&sample_event());
+        }
+        manager.add_sink(webhook(&url)).unwrap();
+        assert!(manager.remove_sink("hook").unwrap());
+        let replaced = std::mem::take(&mut *manager.replaced.lock());
+        join_all(replaced.into_iter().map(|(_, stopping)| stopping)).await;
+        assert_eq!(db.count_siem_dlq("hook").unwrap(), 0);
+    }
+
+    fn sample_event_at_a_fixed_time() -> SinkEvent {
+        let mut event = sample_event();
+        event.timestamp = DateTime::UNIX_EPOCH;
+        event
+    }
+
+    #[tokio::test]
+    async fn events_that_are_lost_are_counted() {
+        let db = Arc::new(Datastore::in_memory().unwrap());
+        let manager = Arc::new(SinkManager::with_datastore(Some(db.clone())));
+        manager.add_sink(webhook("http://127.0.0.1:1/")).unwrap();
+        let entry = manager.sinks.read()[0].clone();
+        let lost = || entry.dropped_count.load(Ordering::Relaxed);
+        for _ in 0..5_000 {
+            keep(&db, "hook", &sample_event());
+        }
+        assert_eq!(lost(), 0);
+        entry.keep(Some(&db), &sample_event(), "down");
+        assert_eq!(lost(), 1);
+        entry.keep(None, &sample_event(), "down");
+        assert_eq!(lost(), 2);
+
+        // More at once than fit.
+        let hub = Arc::new(EventHub::with_capacity(4, 4));
+        let handle = manager.spawn_listener(hub.clone());
+        for _ in 0..10 {
+            hub.publish_live(LiveEvent::Heartbeat(serde_json::json!({})));
+        }
+        handle.shutdown().await;
+        assert_eq!(lost(), 8);
+    }
+
     #[test]
     fn a_withheld_event_is_counted() {
         let manager = SinkManager::new();
-        manager.add_sink(webhook("https://soar.example/events"));
+        manager
+            .add_sink(webhook("https://soar.example/events"))
+            .unwrap();
         let mut event = sample_event();
         event.classification = "TLP:RED".to_string();
         manager.enqueue_event(&event);

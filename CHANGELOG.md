@@ -215,6 +215,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **The live progress of a submission always ends.** Programs that read it slowly could miss the message that the submission is complete, and waited for ever.
+- **Changing a sink lost the events that were still waiting in its queue,** up to 256, also those of the audit log. They go out with the new settings now. Entries of the audit log do not if it was turned off for the sink.
+- **A file for Elastic got the same event again for every attempt to reach the server,** so a server that was down for a day filled it with copies. The line is written once now, when the server has the event. Elasticsearch does not take an event twice any more either if only its answer got lost.
+- **Adding or deleting a sink said that it worked even if it could not be stored,** for example because the disk was full. After a restart, the sink was gone, or back.
+- **Events for a SIEM that are lost are counted.** That happens if more than 5,000 wait, if one cannot be stored, or if too many come at once. The status page shows the number, and `/metrics` has it as `dropped`, which used to count events that were kept.
 - **Files with more than 2,048 vulnerabilities** list the most severe ones, and say that there are more. Before, some were left out without a word, whatever their severity.
 - **Advisories that were withdrawn are not reported any more.**
 - The audit log lists a changed mapping, label, or other entry also if somebody gave it a name like `stats` or `updated`. It left these out, because fields of Gantry itself have such names.

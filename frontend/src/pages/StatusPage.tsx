@@ -769,6 +769,14 @@ export function StatusPage() {
                           {sink.waiting_count?.toLocaleString()} waiting
                         </div>
                       )}
+                      {(sink.dropped_count ?? 0) > 0 && (
+                        <div
+                          className="text-[var(--verdict-critical)]"
+                          title="Gantry could not deliver or keep these events. It counts from its last start."
+                        >
+                          {sink.dropped_count?.toLocaleString()} lost
+                        </div>
+                      )}
                       {(sink.withheld_count ?? 0) > 0 && (
                         <div
                           className="text-[var(--color-muted)]"

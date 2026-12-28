@@ -7587,7 +7587,7 @@ jq -r '.api_response.signature.signature_b64' export.json
 | `enabled` | bool | |
 | `sent_count` | u64 | In-memory counter |
 | `error_count` | u64 | In-memory counter |
-| `dropped_count` | u64 | In-memory counter |
+| `dropped_count` | u64 | In-memory counter: events that are lost, because more than 5,000 were waiting, one could not be stored, or more came at once than Gantry could take. The last of these counts for every sink, whatever the events were |
 | `retried_count` | u64 | In-memory counter |
 | `dead_letter_count` | u64 | In-memory counter |
 | `withheld_count` | u64 | In-memory counter: events not sent because their marking may not leave Gantry |
@@ -7617,7 +7617,7 @@ In every case URLs have their userinfo, fragment and query removed. A removed qu
 
 | Name | Type | Required | Default | Notes |
 |---|---|---|---|---|
-| `id` | string | No | Generated `sink-<12 hex>` | Trimmed. An existing ID **replaces** that sink: the old worker is cancelled and counters reset. |
+| `id` | string | No | Generated `sink-<12 hex>` | Trimmed. An existing ID **replaces** that sink: nothing more goes out with the old settings, what waits goes out with the new ones, and all counters but `dropped_count` reset. |
 | `name` | string | **Yes** | — | Trimmed and must not be empty |
 | `kind` | string | **Yes** | — | Trimmed and case-insensitive. One of the six kinds below. |
 | `target` | string | No | — | Shorthand for host or URL, depending on kind |
@@ -7672,7 +7672,7 @@ The host must not contain control characters, whitespace, `/`, `\`, `@`, `?` or 
 - The nearest existing ancestor directory, after canonicalisation, must be inside `data_dir`.
 - The target must not be an existing symlink.
 
-**Kind `generic_webhook`** — JSON `POST` of the sink event.
+**Kind `generic_webhook`** — JSON `POST` of the sink event. `delivery_id` differs for each event and stays the same if one is sent again, so a receiver can use it to leave out repeats.
 
 | Name | Type | Required | Default | Notes |
 |---|---|---|---|---|
@@ -7818,7 +7818,7 @@ curl -fsS -X POST https://gantry.example/api/v4/system/sinks \
 **Purpose:** Deliver up to 200 undelivered events now. Gantry also does this by itself: see [Configuration](CONFIGURATION.md#15-siem-and-telemetry-output-sinks).
 **Path parameters:** `id` (string, required).
 **Request body:** None.
-**Response:** `SiemDlqReplaySummary`: `{ sink_id, attempted, succeeded, failed, withdrawn, remaining }`. `remaining` is the row count after the replay. `withdrawn` counts Defender indicators that were deleted unsent, because the file has been cleared since or was never a detection.
+**Response:** `SiemDlqReplaySummary`: `{ sink_id, attempted, succeeded, failed, withdrawn, remaining }`. `remaining` is the row count after the replay. `withdrawn` counts Defender indicators that were deleted unsent, because the file has been cleared since or was never a detection, and entries of the audit log that were kept before `audit_events` was turned off.
 **Errors:**
 - 404 `SIEM sink '{id}' not found`
 - 400 `DLQ replay failed: {core error}`, e.g. `DLQ replay failed: invalid input: SIEM DLQ replay requires a persistent datastore`

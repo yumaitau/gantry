@@ -670,20 +670,22 @@ async fn live_cdr_rebuild_and_transfer_to_splunk_sentinel_retry_cef_ecs_and_tls_
     });
 
     let tls_mgr = gantry_core::SinkManager::new();
-    tls_mgr.add_sink(SinkConfig {
-        id: "tls-syslog-1".to_string(),
-        name: "SOC RFC 5425 TLS Syslog".to_string(),
-        enabled: true,
-        audit_events: false,
-        kind: SinkKind::CefSyslog {
-            host: "127.0.0.1".to_string(),
-            port: tls_port,
-            protocol: SyslogProtocol::Tls,
-            min_score: 0,
-            ca_cert_pem: Some(ca_pem),
-            tls_server_name: Some("localhost".to_string()),
-        },
-    });
+    tls_mgr
+        .add_sink(SinkConfig {
+            id: "tls-syslog-1".to_string(),
+            name: "SOC RFC 5425 TLS Syslog".to_string(),
+            enabled: true,
+            audit_events: false,
+            kind: SinkKind::CefSyslog {
+                host: "127.0.0.1".to_string(),
+                port: tls_port,
+                protocol: SyslogProtocol::Tls,
+                min_score: 0,
+                ca_cert_pem: Some(ca_pem),
+                tls_server_name: Some("localhost".to_string()),
+            },
+        })
+        .unwrap();
     let mut sample_ev = SinkEvent::synthetic_test();
     sample_ev.event_type = "cdr_rebuild".to_string();
     tls_mgr.dispatch_event(&sample_ev).await;

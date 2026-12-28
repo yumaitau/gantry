@@ -7435,7 +7435,7 @@ impl Datastore {
     /// Keep an event that could not be delivered to a sink until it can be.
     ///
     /// Each sink keeps its newest 5,000, so that one that is never coming back cannot push out the
-    /// events of the others.
+    /// events of the others. Returns how many older ones had to go for that.
     pub fn enqueue_siem_dlq(
         &self,
         sink_id: &str,
@@ -7443,7 +7443,7 @@ impl Datastore {
         event_type: &str,
         event_json: &str,
         last_error: &str,
-    ) -> StoreResult<i64> {
+    ) -> StoreResult<usize> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let now = fmt_dt(Utc::now());
@@ -7452,15 +7452,14 @@ impl Datastore {
              VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?6)",
             params![sink_id, event_id, event_type, event_json, last_error, now],
         )?;
-        let id = tx.last_insert_rowid();
-        tx.execute(
+        let gone = tx.execute(
             "DELETE FROM siem_dlq WHERE id IN (
                 SELECT id FROM siem_dlq WHERE sink_id = ?1 ORDER BY id DESC LIMIT -1 OFFSET 5000
              )",
             params![sink_id],
         )?;
         tx.commit()?;
-        Ok(id)
+        Ok(gone)
     }
 
     /// List the undelivered events of a sink: the least tried first, and then the oldest.
@@ -7535,11 +7534,20 @@ impl Datastore {
         Ok(())
     }
 
+    /// Forget the events that are waiting for a sink.
+    pub fn forget_siem_dlq(&self, sink_id: &str) -> StoreResult<()> {
+        let conn = self.conn()?;
+        conn.execute("DELETE FROM siem_dlq WHERE sink_id = ?1", params![sink_id])?;
+        Ok(())
+    }
+
     /// Delete a persisted SIEM sink by `id`, with the events that were waiting for it.
     pub fn delete_siem_sink(&self, id: &str) -> StoreResult<bool> {
-        let conn = self.conn()?;
-        conn.execute("DELETE FROM siem_dlq WHERE sink_id = ?1", params![id])?;
-        let deleted = conn.execute("DELETE FROM siem_sinks WHERE id = ?1", params![id])?;
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute("DELETE FROM siem_dlq WHERE sink_id = ?1", params![id])?;
+        let deleted = tx.execute("DELETE FROM siem_sinks WHERE id = ?1", params![id])?;
+        tx.commit()?;
         Ok(deleted > 0)
     }
 

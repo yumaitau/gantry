@@ -107,7 +107,7 @@ Only files that analysis found malicious are sent. A transfer that a reviewer re
 
 **What is kept back.** Whatever the kind, events with a high marking are not sent: `TLP:AMBER+STRICT` and `TLP:RED`, or `PROTECTED` and above. `GANTRY_SIEM_ALLOW_RESTRICTED=true` changes that.
 
-**If a destination does not answer,** Gantry keeps its newest 5,000 events, also across a restart, and sends them again, every 30 seconds at first and every 15 minutes at most. `GET /api/v4/system/sinks/{id}/dlq` lists them, and `POST …/dlq/replay` sends them at once.
+**If a destination does not answer,** Gantry keeps its newest 5,000 events, also across a restart, and sends them again, every 30 seconds at first and every 15 minutes at most. `GET /api/v4/system/sinks/{id}/dlq` lists them, and `POST …/dlq/replay` sends them at once. If you change a sink, what still waits goes out with the new settings; entries of the audit log do not if you turned them off. Events that are lost all the same, for example because more than 5,000 wait, are in `dropped_count` of the API and in `gantry_siem_sink_events_total` with `status="dropped"`.
 
 ### Addresses for programs
 

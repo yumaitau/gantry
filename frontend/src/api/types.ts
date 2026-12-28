@@ -1239,6 +1239,8 @@ export interface SinkStatus {
   sent_count: number;
   error_count: number;
   waiting_count?: number;
+  /** Lost for good, since the last start. */
+  dropped_count?: number;
   withheld_count?: number;
   last_sent?: string | null;
   last_error?: string | null;

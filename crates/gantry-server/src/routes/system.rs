@@ -1299,7 +1299,7 @@ pub async fn add_sink(
     let work = {
         let (state, admin) = (state.clone(), admin.clone());
         async move {
-            let status = state.engine.sinks().add_sink(cfg);
+            let status = state.engine.sinks().add_sink(cfg)?;
             let _ = state.db().append_audit_log(
                 &admin.username,
                 "siem.sink.add",
@@ -1345,7 +1345,7 @@ pub async fn delete_sink(
     let work = {
         let (state, admin) = (state.clone(), admin.clone());
         async move {
-            if state.engine.sinks().remove_sink(&id) {
+            if state.engine.sinks().remove_sink(&id)? {
                 let _ = state.db().append_audit_log(
                     &admin.username,
                     "siem.sink.delete",
