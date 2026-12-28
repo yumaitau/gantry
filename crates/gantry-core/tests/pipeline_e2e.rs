@@ -1048,3 +1048,103 @@ async fn e2e_service_timeout_cycle_safe_tree_and_tag_safelisting() {
         summary.tags
     );
 }
+
+/// A workflow closed it when nothing was known about the file. It must not stay closed, or be closed again.
+#[tokio::test]
+async fn a_closed_alert_is_opened_again_if_a_new_scan_finds_more() {
+    let (_dir, engine) = setup_engine();
+    let now = Utc::now();
+    engine
+        .db()
+        .put_workflow(&Workflow {
+            workflow_id: "close".to_string(),
+            name: "Notes are harmless".to_string(),
+            query: "*".to_string(),
+            classification: DEFAULT_CLASSIFICATION.to_string(),
+            creator: "admin".to_string(),
+            creation_date: now,
+            last_edit: now,
+            edited_by: "admin".to_string(),
+            labels: Vec::new(),
+            priority: None,
+            status: Some(AlertStatus::NonMalicious),
+            enabled: true,
+            hit_count: 0,
+            first_seen: None,
+            last_seen: None,
+            origin: None,
+        })
+        .unwrap();
+    let params = SubmissionParams {
+        generate_alert: true,
+        ..Default::default()
+    };
+    let content = b"a note that nobody knew anything about".to_vec();
+    let first = engine
+        .submit_and_wait(content, "note.txt", params, "admin")
+        .await
+        .unwrap();
+    let alert = || engine.db().get_alert(&first.sid).unwrap().unwrap();
+    assert_eq!(alert().status, Some(AlertStatus::NonMalicious));
+    let submit_again = async |sid: &str| {
+        let again = engine.resubmit(sid, "admin").await.unwrap();
+        let wait = Duration::from_secs(30);
+        engine.wait_for_submission(&again.sid, wait).await.unwrap();
+        again.sid
+    };
+    let second = submit_again(&first.sid).await;
+    let same = alert();
+    assert_eq!(
+        same.status,
+        Some(AlertStatus::NonMalicious),
+        "nothing is new"
+    );
+
+    let entry = serde_json::json!({
+        "id": "bad", "type": "file", "hashes": { "sha256": first.files[0].sha256 },
+        "classification": DEFAULT_CLASSIFICATION, "enabled": true, "added": now, "updated": now,
+    });
+    let entry = serde_json::from_value(entry).unwrap();
+    engine.db().put_badlist(&entry).unwrap();
+    // The console opens the newest submission of an alert, so that is the one that people analyse again.
+    submit_again(&second).await;
+    let worse = alert();
+    let all = engine.db().search_alerts("*", 0, 10, None, None, None);
+    assert_eq!(all.unwrap().total, 1);
+    assert_eq!(worse.priority, Some(AlertPriority::Critical));
+    assert!(worse.score >= 1000, "{}", worse.score);
+    assert_eq!(worse.status, Some(AlertStatus::Assess));
+    let last = worse.events.last().unwrap();
+    assert_eq!(
+        (last.entity_type.as_str(), last.status),
+        ("system", worse.status)
+    );
+}
+
+/// Each of them comes from the original, which had no alert, and not from the one before.
+#[tokio::test]
+async fn all_analyses_of_one_submission_share_an_alert() {
+    let (_dir, engine) = setup_engine();
+    let content = b"another note that nobody knew anything about".to_vec();
+    let params = SubmissionParams::default();
+    let first = engine
+        .submit_and_wait(content, "note.txt", params, "admin")
+        .await
+        .unwrap();
+    assert!(engine.db().get_alert(&first.sid).unwrap().is_none());
+    let now = Utc::now();
+    let entry = serde_json::json!({
+        "id": "bad", "type": "file", "hashes": { "sha256": first.files[0].sha256 },
+        "classification": DEFAULT_CLASSIFICATION, "enabled": true, "added": now, "updated": now,
+    });
+    let entry = serde_json::from_value(entry).unwrap();
+    engine.db().put_badlist(&entry).unwrap();
+    for _ in 0..2 {
+        let again = engine.resubmit(&first.sid, "admin").await.unwrap();
+        let wait = Duration::from_secs(30);
+        engine.wait_for_submission(&again.sid, wait).await.unwrap();
+        let found = engine.db().search_alerts("*", 0, 10, None, None, None);
+        let found = found.unwrap();
+        assert_eq!((found.total, &found.items[0].sid), (1, &again.sid));
+    }
+}

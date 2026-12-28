@@ -1907,7 +1907,7 @@ curl -sS "$GANTRY/api/v4/submission/full/$SID" -H "Authorization: Bearer $APIKEY
   - `ttl` is capped at 3650. It is **not** clamped to 365 as on `/submit`.
   - If the caller is not an effective admin, `service_spec` is cleared and `ignore_size` is set to false. `type` is **not** reset.
 - The classification becomes the higher of the original's and the parameters' classification. If the markings are disjoint, the restricted marking is used.
-- On completion, the alert merges into the existing alert whose id is `psid`, provided the classification-dominance checks in the alerter pass. Otherwise a new alert is created.
+- On completion, the alert merges into the existing alert of the submission `psid`, or of the one that this analysed again, and so on, provided the classification-dominance checks in the alerter pass. Otherwise a new alert is created. If the verdict gets worse, an alert with the status `NON-MALICIOUS` or `TRIAGED` gets `ASSESS`.
 - This endpoint writes no audit-log entries.
 
 ```bash
@@ -2690,7 +2690,7 @@ Alias lists come first; the SQL column follows `→`. "(sort)" marks a sortable 
 
 | Field | Type | Notes |
 |---|---|---|
-| `entity_type` | string | `"user"` or `"workflow"` |
+| `entity_type` | string | `"user"` or `"workflow"`, or `"system"` |
 | `entity_id` | string | Username or workflow ID |
 | `entity_name` | string | Display name or workflow name |
 | `ts` | datetime | |

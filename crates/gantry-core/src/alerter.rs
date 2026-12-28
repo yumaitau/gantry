@@ -1,17 +1,20 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use gantry_markings::ClassificationEngine;
 use gantry_models::{
-    lookup_attack, Alert, AlertAlMetadata, AlertFile, AlertPriority, AnalysisResult, DetailedItem,
-    ExtendedScanStatus, LiveEvent, ResultSection, Submission, SubmissionFile, Verdict,
+    lookup_attack, Alert, AlertAlMetadata, AlertEvent, AlertFile, AlertPriority, AlertStatus,
+    AnalysisResult, DetailedItem, ExtendedScanStatus, LiveEvent, ResultSection, Submission,
+    SubmissionFile, Verdict,
 };
 use gantry_store::Storage;
 use tracing::debug;
 
 use crate::config::EngineConfig;
 use crate::error::CoreResult;
-use crate::workflow::WorkflowEngine;
+use crate::workflow::{has_explicit_priority_decision, WorkflowEngine};
+
+const MOST_ANALYSES_IN_A_ROW: usize = 1_000;
 
 /// AV virus-name patterns that Assemblyline reclassifies into `file.behavior`.
 const AV_TO_BEHAVIOR_PATTERNS: &[&str] = &[
@@ -172,33 +175,21 @@ impl Alerter {
             detailed: detailed_map,
         };
 
-        let candidate_alert_id = submission
-            .params
-            .psid
-            .clone()
-            .unwrap_or_else(|| submission.sid.clone());
         // Prevent alert hijacking: only merge into an existing alert via `psid` if BOTH
         // `submission.classification` dominates `prev.classification` (document-to-document
         // lattice dominance) AND the active submitter's clearance can access `prev.classification`.
         let submitter_c12n = self.resolve_submitter_classification(submission);
-        let (alert_id, existing_alert) = match self.storage.db.get_alert(&candidate_alert_id)? {
-            Some(prev) if candidate_alert_id != submission.sid => {
-                let can_merge = !markings.enforce()
-                    || (markings
-                        .document_dominates(&submission.classification, &prev.classification)
-                        .unwrap_or(false)
-                        && markings
-                            .is_accessible(&submitter_c12n, &prev.classification)
-                            .unwrap_or(false));
-                if can_merge {
-                    (candidate_alert_id, Some(prev))
-                } else {
-                    (submission.sid.clone(), None)
-                }
-            }
-            other => (candidate_alert_id, other),
+        let may_merge = |prev: &Alert| {
+            prev.alert_id == submission.sid
+                || !markings.enforce()
+                || (markings
+                    .document_dominates(&submission.classification, &prev.classification)
+                    .unwrap_or(false)
+                    && markings
+                        .is_accessible(&submitter_c12n, &prev.classification)
+                        .unwrap_or(false))
         };
-        let is_update = existing_alert.is_some();
+        let (mut alert_id, exists) = self.alert_of(submission)?;
 
         let expiry_ts = if self.config.alert_ttl_days > 0 {
             let clamped_days = i64::from(self.config.alert_ttl_days.min(3650));
@@ -207,55 +198,88 @@ impl Alerter {
             None
         };
 
-        let alert = if let Some(mut prev) = existing_alert {
-            // Extended scan update: preserve original `ts`, union AL metadata sets, update score/verdict.
-            prev.sid = submission.sid.clone();
-            prev.reporting_ts = now;
-            prev.expiry_ts = expiry_ts.or(prev.expiry_ts);
-            prev.classification =
-                max_c12n_fail_closed(markings, &prev.classification, &classification);
-            prev.score = prev.score.max(submission.max_score);
-            prev.verdict = Verdict::from_score(prev.score);
-            prev.al.score = prev.score;
-            prev.al.request_end_time = al.request_end_time;
-            union_vec(&mut prev.al.attrib, al.attrib);
-            union_vec(&mut prev.al.av, al.av);
-            union_vec(&mut prev.al.behavior, al.behavior);
-            union_vec(&mut prev.al.domain, al.domain);
-            union_vec(&mut prev.al.ip, al.ip);
-            union_vec(&mut prev.al.uri, al.uri);
-            union_vec(&mut prev.al.yara, al.yara);
-            for (cat, items) in al.detailed {
-                let entry = prev.al.detailed.entry(cat).or_default();
-                for item in items {
-                    if !entry
-                        .iter()
-                        .any(|e| e.item_type == item.item_type && e.value == item.value)
-                    {
-                        entry.push(item);
+        // Merged inside of one transaction, so that what somebody changes at the same time is kept.
+        let updated = if exists {
+            let (al, attack_patterns) = (al.clone(), attack_patterns.clone());
+            let (attack_categories, heuristics) = (attack_categories.clone(), heuristics.clone());
+            let file = alert_file.clone();
+            let (mut is_merged, mut is_refused) = (false, false);
+            let updated = self.storage.db.update_alert_atomic(&alert_id, |prev| {
+                if !may_merge(prev) {
+                    is_refused = true;
+                    return Ok(false);
+                }
+                is_merged = true;
+                // Extended scan update: preserve original `ts`, union AL metadata sets, update score/verdict.
+                prev.sid = submission.sid.clone();
+                prev.reporting_ts = now;
+                prev.expiry_ts = expiry_ts.or(prev.expiry_ts);
+                prev.classification =
+                    max_c12n_fail_closed(markings, &prev.classification, &classification);
+                if submission.max_score > prev.score {
+                    let verdict = prev.verdict;
+                    prev.score = submission.max_score;
+                    prev.verdict = Verdict::from_score(prev.score);
+                    // It is about this file now.
+                    prev.file = file;
+                    if !has_explicit_priority_decision(prev) {
+                        prev.priority = Some(Self::priority_for_score(prev.score));
+                    }
+                    if prev.verdict > verdict {
+                        reopen(prev, now);
                     }
                 }
+                prev.al.score = prev.score;
+                prev.al.request_end_time = al.request_end_time;
+                union_vec(&mut prev.al.attrib, al.attrib);
+                union_vec(&mut prev.al.av, al.av);
+                union_vec(&mut prev.al.behavior, al.behavior);
+                union_vec(&mut prev.al.domain, al.domain);
+                union_vec(&mut prev.al.ip, al.ip);
+                union_vec(&mut prev.al.uri, al.uri);
+                union_vec(&mut prev.al.yara, al.yara);
+                for (cat, items) in al.detailed {
+                    let entry = prev.al.detailed.entry(cat).or_default();
+                    for item in items {
+                        if !entry
+                            .iter()
+                            .any(|e| e.item_type == item.item_type && e.value == item.value)
+                        {
+                            entry.push(item);
+                        }
+                    }
+                }
+                union_vec(
+                    &mut prev.attack_patterns,
+                    attack_patterns.into_iter().collect(),
+                );
+                union_vec(
+                    &mut prev.attack_categories,
+                    attack_categories.into_iter().collect(),
+                );
+                union_vec(&mut prev.heuristics, heuristics.into_iter().collect());
+                prev.extended_scan = if submission.error_count > 0 {
+                    ExtendedScanStatus::Incomplete
+                } else {
+                    ExtendedScanStatus::Completed
+                };
+                prev.workflows_completed = false;
+                Ok(true)
+            })?;
+            if is_refused {
+                alert_id.clone_from(&submission.sid);
             }
-            union_vec(
-                &mut prev.attack_patterns,
-                attack_patterns.into_iter().collect(),
-            );
-            union_vec(
-                &mut prev.attack_categories,
-                attack_categories.into_iter().collect(),
-            );
-            union_vec(&mut prev.heuristics, heuristics.into_iter().collect());
-            prev.extended_scan = if submission.error_count > 0 {
-                ExtendedScanStatus::Incomplete
-            } else {
-                ExtendedScanStatus::Completed
-            };
-            prev.workflows_completed = false;
-            prev
+            updated.filter(|_| is_merged)
+        } else {
+            None
+        };
+        let is_update = updated.is_some();
+        let alert = if let Some(updated) = updated {
+            updated
         } else {
             let initial_priority = Self::priority_for_score(submission.max_score);
-            Alert {
-                alert_id: alert_id.clone(),
+            let alert = Alert {
+                alert_id,
                 sid: submission.sid.clone(),
                 ts: submission.times.submitted,
                 reporting_ts: now,
@@ -278,10 +302,10 @@ impl Alerter {
                 workflows_completed: false,
                 events: Vec::new(),
                 metadata: submission.metadata.clone(),
-            }
+            };
+            self.storage.db.put_alert(&alert)?;
+            alert
         };
-
-        self.storage.db.put_alert(&alert)?;
 
         // Run all enabled workflows against the alert immediately.
         let final_alert = self
@@ -309,6 +333,26 @@ impl Alerter {
         );
 
         Ok(final_alert)
+    }
+
+    /// The ID of the alert of a submission, and whether there is one. An analysis of the same files again belongs to
+    /// the alert of the submission before, which can be such an analysis too. If none of them has an alert, it gets
+    /// the ID of the first, where the next one finds it.
+    fn alert_of(&self, submission: &Submission) -> CoreResult<(String, bool)> {
+        let db = &self.storage.db;
+        let mut sid = submission.sid.clone();
+        let mut parent = submission.params.psid.clone();
+        for _ in 0..MOST_ANALYSES_IN_A_ROW {
+            if db.get_alert(&sid)?.is_some() {
+                return Ok((sid, true));
+            }
+            let Some(next) = parent else {
+                break;
+            };
+            parent = db.get_submission(&next)?.and_then(|it| it.params.psid);
+            sid = next;
+        }
+        Ok((sid, false))
     }
 
     fn resolve_submitter_classification(&self, submission: &Submission) -> String {
@@ -398,6 +442,27 @@ impl Alerter {
 
         best_root.or_else(|| submission.files.first())
     }
+}
+
+/// Somebody, or a workflow, was done with the alert when less was known. Workflows do not close it again.
+fn reopen(alert: &mut Alert, now: DateTime<Utc>) {
+    if !matches!(
+        alert.status,
+        Some(AlertStatus::NonMalicious | AlertStatus::Triaged)
+    ) {
+        return;
+    }
+    alert.status = Some(AlertStatus::Assess);
+    alert.events.push(AlertEvent {
+        entity_type: "system".to_string(),
+        entity_id: "gantry".to_string(),
+        entity_name: "Gantry, because a new scan found more".to_string(),
+        ts: now,
+        labels: Vec::new(),
+        labels_removed: Vec::new(),
+        status: alert.status,
+        priority: None,
+    });
 }
 
 fn max_c12n_fail_closed(markings: &ClassificationEngine, a: &str, b: &str) -> String {

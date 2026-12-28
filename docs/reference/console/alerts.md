@@ -40,6 +40,8 @@ Click an alert to open it at the side.
 
 **Export STIX** saves the alert for threat intelligence platforms. **History** says who changed status, priority, or labels, and when.
 
+If somebody uses [**Scan again**](submissions.md#scan-again) for its submission, and that reaches a worse verdict, an alert that is **Not malicious** or **Triaged** becomes **To assess** again. Workflows do not change that.
+
 A [workflow](workflows.md) can do some of this for new alerts by itself.
 
 ## Change several at once

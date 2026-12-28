@@ -467,7 +467,7 @@ fn is_decided_status(status: AlertStatus) -> bool {
     )
 }
 
-fn has_explicit_priority_decision(alert: &Alert) -> bool {
+pub(crate) fn has_explicit_priority_decision(alert: &Alert) -> bool {
     alert.events.iter().any(|ev| ev.priority.is_some())
 }
 
