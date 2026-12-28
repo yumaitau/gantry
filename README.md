@@ -29,53 +29,56 @@
 - **Public Knowledge Centre ([`gantry.yumait.au/docs`](https://gantry.yumait.au/docs)) & Built-in Offline Docs (`/docs`):** Searchable OPSWAT-style enterprise documentation hub (also embedded inside every Gantry deployment for offline/air-gapped use) covering architecture, quick start, Deep CDR, cross-domain governance, backup & DR, integrations, API reference, and troubleshooting.
 - [**Open Source & Licensing**](docs/OPEN_SOURCE.md) — What the Apache-2.0 licence lets you do, what is free (everything), what optional Yuma IT support covers, and how to contribute.
 - [**Complete Reference Manual**](docs/reference/README.md) — Exhaustive reference: every configuration option and environment variable, every API endpoint, every page of the console, and how detection scores and verdicts are calculated.
-- [**Backup, Restore & Disaster Recovery Guide**](docs/BACKUP_AND_DR.md) — Back up a running Gantry with one command, check the backup, and restore it; key escrow rules (`gantry.master.key`, `agency_signing_key.pem`), schedules, Docker Compose, and a restore checklist.
+- [**Backup, Restore & Disaster Recovery Guide**](docs/BACKUP_AND_DR.md) — Let Gantry make and check a backup every day, or make one with one command, and restore it; key escrow rules (`gantry.master.key`, `agency_signing_key.pem`), Docker Compose, and a restore checklist.
 - [**Product Positioning & Buyer Assurance Guide**](docs/PRODUCT_POSITIONING.md) — Crystal-clear explanation of what Gantry solves natively vs. where it orchestrates third-party tools (MetaDefender, MDE, ClamAV, CAPEv2, SIEMs), deployment profiles, and verifiable malicious-file containment assurances.
 - [**User & Analyst Guide**](docs/USER_GUIDE.md) — Step-by-step walkthrough for cleaning files, triaging alerts, running Gatekeeper/DLP/SBOM checks, reviewing quarantined transfers, and using external dropboxes.
 - [**Administrator & Deployment Guide**](docs/ADMIN_GUIDE.md) — Production security checklist, Docker & binary deployment, RBAC/SoD, MFA/SSO, CDR policies, ICAP, SIEM sinks, backups, and troubleshooting.
 - [**Enterprise & Government Readiness Audit**](docs/ENTERPRISE_READINESS_AUDIT.md) — What is missing and what is in place for government and enterprise use, checked against the code.
+- [**ISM Controls Matrix**](docs/ISM_CONTROLS_MATRIX.md) — 85 controls of the Australian Information Security Manual: what Gantry does for each, what it does not, and what is up to you.
 
 ---
 
 ## Screenshots
 
-### Overview Dashboard & Real-Time Telemetry
+The files, people, and addresses in these are made up. `npm run screenshots` in `frontend` takes them again.
+
+### Overview: what came in, and what needs a look
 ![Gantry Overview Dashboard](docs/assets/screenshots/01-dashboard.png)
 
-### Clean File CDR Workbench (Inspect → Sanitise → Rebuild → Deliver)
+### Clean a file, and see what was taken out
 ![Gantry Clean File CDR Workbench](docs/assets/screenshots/03-cdr-disarm.png)
 
-### Gatekeeper Profiles, Proactive DLP, SBOM & Threat Feeds
+### Gatekeeper: every check on one file, with a reason for each
 ![Gantry Gatekeeper Workbench](docs/assets/screenshots/08-gatekeeper.png)
 
-### Cross-Domain Transfers & Separation-of-Duties Quarantine Queue
+### Transfers: why a file is held, and somebody else decides
 ![Gantry Cross-Domain Transfers](docs/assets/screenshots/09-transfers.png)
 
-### Granular CDR Policy Management (`Allow` / `Sanitise` / `Disallow`)
+### Cleaning policies (`Allow` / `Sanitise` / `Disallow`)
 ![Gantry CDR Policy Management](docs/assets/screenshots/07-cdr-policies.png)
 
-### Nested Submission Detail, Recursive File Tree & MITRE ATT&CK Mapping
+### A submission, with every file inside of it
 ![Gantry Submission Detail](docs/assets/screenshots/02-submission-detail.png)
 
-### Alert Triage Queue & Slide-Over Investigation Drawer
+### Alerts
 ![Gantry Alerts Triage](docs/assets/screenshots/04-alerts-triage.png)
 
-### 21 Built-in Analysis Services, RFC 3507 ICAP (`:1344`), MDE, OpenAPI 3.1 & SIEM Sinks
+### The 21 built-in services, and what Gantry is connected to
 <table>
   <tr>
     <td><img src="docs/assets/screenshots/05-services.png" alt="Services" /></td>
-    <td><img src="docs/assets/screenshots/06-siem-status.png" alt="ICAP Server, OpenAPI 3.1 & SIEM Output Sinks" /></td>
+    <td><img src="docs/assets/screenshots/06-siem-status.png" alt="Status page with the ICAP gateway, a log server, and addresses for programs" /></td>
   </tr>
   <tr>
-    <td align="center"><sub>5-Stage DAG Analysis Services (FILTER → EXTRACT → CORE → SECONDARY → POST)</sub></td>
-    <td align="center"><sub>Live RFC 3507 ICAP (:1344), OpenAPI 3.1, SIEM/Sentinel Sinks & Telemetry</sub></td>
+    <td align="center"><sub>Services, in the order in which they look at a file</sub></td>
+    <td align="center"><sub>The web gateway (ICAP), where results go, and the addresses for programs</sub></td>
   </tr>
 </table>
 
 <details>
-<summary>Operator Sign-In Screen</summary>
+<summary>Sign-in page</summary>
 
-![Gantry Operator Sign-In](docs/assets/screenshots/00-login.png)
+![Gantry sign-in page](docs/assets/screenshots/00-login.png)
 
 </details>
 
@@ -85,7 +88,7 @@
 
 Traditional automated malware analysis platforms require a heavy cluster of Elasticsearch, multiple Redis instances, Python API workers, Socket.IO servers, C FFI libraries (`libmagic`, `libyara`), and dozens of container sidecars just to triage a suspicious file.
 
-**Gantry** compiles the entire pipeline—multi-stage dispatcher, 20 pure-Rust analysis services (including Proactive DLP & SBOM/CVE assessment), spec-driven Content Disarm & Reconstruction (CDR), Unified Gatekeeper profiles, directional cross-domain transfer & quarantine/SoD workflows, RFC 3507 ICAP gateway, Strelka-inspired fast-path ingress, SIEM/Sentinel/Elastic output sinks, Assemblyline v4-compatible REST API with OpenAPI 3.1.0, pure-Rust TOTP MFA, OIDC SSO & stored LDAPS directory settings, external entity dropboxes, native WebSockets, external worker bridge, built-in 24-tool MCP server, and a clean warm-stone / matte-graphite React 19 security console—into a **single self-contained Rust binary** (`gantry`):
+**Gantry** compiles the entire pipeline—multi-stage dispatcher, 21 pure-Rust analysis services (including Proactive DLP & SBOM/CVE assessment), spec-driven Content Disarm & Reconstruction (CDR), Unified Gatekeeper profiles, directional cross-domain transfer & quarantine/SoD workflows, RFC 3507 ICAP gateway, Strelka-inspired fast-path ingress, SIEM/Sentinel/Elastic output sinks, Assemblyline v4-compatible REST API with OpenAPI 3.1.0, passkeys and TOTP codes, single sign-on with OpenID Connect, external entity dropboxes, native WebSockets, external worker bridge, built-in 24-tool MCP server, and a clean warm-stone / matte-graphite React 19 security console—into a **single self-contained Rust binary** (`gantry`):
 
 - **Zero External Daemons Required:** Runs out of the box with embedded SQLite (WAL mode) and a 4-level sharded content-addressed local filestore. No Elasticsearch, Redis, Python runtime, or C FFI (`libmagic`, `libyara`, `libclamav`) required.
 - **Pure-Rust Speed & Memory Safety:** Binary parsing (`goblin`), archive unpacking, entropy analysis, string/IOC carving, YARA scanning, spec-driven CDR (`lopdf` PDF object-graph rebuild, `quick-xml` ECMA-376 OOXML allow-list rebuild, pixel-decoded JPEG/PNG/GIF/BMP/WebP re-encoding, HTML/SVG sanitisation, recursive ZIP reconstruction), RFC 3507 ICAP (`:1344`), and async `clamd` streaming execute natively in safe Rust inside Tokio.
@@ -122,10 +125,13 @@ Gantry is an independent Rust + React re-architecture inspired by [Assemblyline 
 - **Hunt:** Runs a YARA rule over the files that Gantry still has, and shows what it matched on, and whether the file went out. Find older files that a new rule catches, or see what a rule would catch before it is used on everything. See [Hunt](docs/reference/console/hunt.md).
 - **Storage Scanning:** Goes through S3 buckets and Azure containers, finds malware and files whose protective marking is higher than the store may hold, writes the verdict on each file as a tag, and can move or delete what should not be there. Files stay in your storage. See [Scanning files where they are stored](docs/STORAGE_SCANNING.md).
 - **Cross-Domain Transfers, Quarantine Approval (SoD), External Dropboxes & Enterprise Identity:** Directional policies (`one-way-low-to-high`, `bidirectional-controlled`, `external-exchange`), human-in-the-loop quarantine queue with strict Separation of Duties (`approver`/`auditor`/`submitter` RBAC), `Idempotency-Key` + API rate limiting + HMAC-SHA256 signed status callbacks, time-limited/one-time/passphrase-protected external entity dropboxes, confined watched-folder connectors, passkeys and security keys ([Passkeys](docs/PASSKEYS.md)), TOTP codes with single-use recovery codes, and single sign-on with OpenID Connect providers such as Entra ID, Okta, and Keycloak.
+- **Two administrators for each change:** With `GANTRY_TWO_ADMINISTRATORS`, changes to policies, accounts, single sign-on, scanners, and where the logs go wait until another administrator approves them, who sees every setting that would be different. See [Changes](docs/reference/console/changes.md).
+- **Accounts and roles that end:** Gantry can turn off accounts that nobody uses, and take the roles of administrators, approvers, and auditors after a time unless another administrator confirms them. It mails the administrators before that. See the [Configuration Reference](docs/reference/CONFIGURATION.md#--confirm-roles-days--gantry_confirm_roles_days).
+- **Backups by itself:** With `GANTRY_BACKUP_DIR`, Gantry makes a backup every day while it runs, checks it, deletes old ones, and mails the administrators if one fails. See [Backup, restore, and disaster recovery](docs/BACKUP_AND_DR.md).
 - **Lucene-Style Search & Sharded Filestore:** Queries across `submission`, `file`, `result`, `alert`, `signature`, `heuristic`, `badlist`, `safelist`, `workflow`, `error`, and `all` over SQLite WAL with boolean operators, wildcards, ranges, and facets, backed by a 4-level hex-sharded blob store (`a/b/c/d/<sha256>`).
 - **Live WebSocket Streaming:** Real-time per-submission analysis progress (`/api/v4/ws/submission/{sid}`) and global dashboard/alert event streams (`/api/v4/ws/events`) powered by in-process `tokio::sync::broadcast` hubs.
 - **Alert Triage & Automated Workflows:** Automatic alert generation at or above the threshold (default score `>= 500`) or whenever the submission requests one (`generate_alert`), IOC & MITRE ATT&CK aggregation, verdict/status/priority/label/batch triage, and event-driven + retroactive workflow automation.
-- **Built-in MCP Server (23 Tools):** Native JSON-RPC 2.0 endpoint (`POST /api/v4/mcp`) exposing search, content submission, submission summaries, file metadata, hash lookup, CDR file disarm & policy-driven `protect_file`, Proactive DLP & SBOM/CVE assessment, Gatekeeper profile evaluation, directional transfer policy & quarantine inspection, CDR policy & permanent catalogue inspection (`list_cdr_policies`, `get_cdr_catalogue`), SIEM sink inspection (`list_sinks`), alert triage, service/signature inspection, and badlist/safelist management.
+- **Built-in MCP Server (24 Tools):** Native JSON-RPC 2.0 endpoint (`POST /api/v4/mcp`) exposing search, content submission, submission summaries, file metadata, hash lookup, CDR file disarm & policy-driven `protect_file`, Proactive DLP & SBOM/CVE assessment, Gatekeeper profile evaluation, directional transfer policy & quarantine inspection, CDR policy & permanent catalogue inspection (`list_cdr_policies`, `get_cdr_catalogue`), SIEM sink inspection (`list_sinks`), alert triage, service/signature inspection, and badlist/safelist management.
 
 ---
 
@@ -159,15 +165,7 @@ GANTRY_ADMIN_PASSWORD="change-this-password" \
 
 ### Option 2: Docker Compose
 
-Released images are at `ghcr.io/yumaitau/gantry`, [signed so that you can check them](docs/RELEASES.md):
-
-```bash
-docker run -d --name gantry -p 127.0.0.1:8080:8080 -v gantry_data:/data \
-  --cap-drop=ALL --security-opt=no-new-privileges:true \
-  -e GANTRY_ADMIN_PASSWORD='a-long-random-password' ghcr.io/yumaitau/gantry:latest
-```
-
-Or build it from source, with the settings in `docker-compose.yml`:
+Until v0.1.0 is released, build the image from source. The release candidates at `ghcr.io/yumaitau/gantry` are older than this page and lack fixes that are here. The settings are in `docker-compose.yml`:
 
 ```bash
 # Authenticated mode (username: admin). A strong password is required: the shipped
@@ -181,6 +179,8 @@ GANTRY_PORT=8080 GANTRY_NO_AUTH=true GANTRY_ADMIN_PASSWORD='any-non-default-valu
 ```
 
 The compose health check uses the binary's built-in probe (`/usr/local/bin/gantry --healthcheck`); see [Configuration Reference](docs/reference/CONFIGURATION.md).
+
+Released images are [signed so that you can check them](docs/RELEASES.md).
 
 See [docker-compose.yml](docker-compose.yml) for the commented `worker-example` template showing how to attach external containerized analyzers alongside Gantry.
 
@@ -272,7 +272,7 @@ Gantry is organized as a **7-crate Cargo workspace** plus a **Vite 8 + React 19 
 
 ## Built-in Analysis Services
 
-All 20 analyzers ship compiled into the `gantry` binary and are automatically registered on startup (external connectors gracefully return empty output when their environment variable / service param is unset):
+All 21 analyzers ship compiled into the `gantry` binary and are automatically registered on startup (external connectors gracefully return empty output when their environment variable / service param is unset):
 
 Heuristic triggers, caps and how scores combine into a verdict are documented in the [Detection & Scoring Reference](docs/reference/DETECTION_REFERENCE.md).
 
