@@ -1545,21 +1545,24 @@ pub async fn submit_transfer(
         .await?
         .one_file()?;
     let station = stations::station_of(&state, &caller)?;
+    let mut visit = None;
     if let Some(station) = &station {
-        if stations::visit_now(&state, station)?.is_none() {
+        visit = stations::visit_now(&state, station)?;
+        if visit.is_none() {
             return Err(ApiError::Forbidden("Nobody is at this station".to_string()));
         }
     }
     let is_station = station.is_some();
-    let settings = match station {
-        // Whoever is at a station does not choose the rules for their files.
-        Some(station) => TransferSettings {
-            policy: Some(station.policy_name),
-            profile: Some(station.profile_name),
-            source_domain: Some(station.source_domain),
-            target_domain: Some(station.target_domain),
-            classification: Some(station.classification),
-            target_classification: Some(station.target_classification),
+    let settings = match visit {
+        // Whoever is at a station does not choose the rules for their files. If an administrator changes the station,
+        // that is for the next visitor: all files of one import follow the same rules.
+        Some(visit) => TransferSettings {
+            policy: Some(visit.policy_name),
+            profile: Some(visit.profile_name),
+            source_domain: Some(visit.source_domain),
+            target_domain: Some(visit.target_domain),
+            classification: Some(visit.classification),
+            target_classification: Some(visit.target_classification),
             ..TransferSettings::default()
         },
         None => settings,

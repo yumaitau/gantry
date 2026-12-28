@@ -50,6 +50,6 @@ Administrators have a second tab, **Stations**, for the computers at which visit
 | **Highest marking that visitors may bring** | The files are sent with it, and visitors are told |
 | **Marking where the files go** | As for other imports |
 
-Each station is **Connected**, **Link not opened yet**, or **Not connected**. Changes apply from the next visitor on. **New link** is for another computer, and **Remove** signs the computer out at once. Imports from a station show the visitor, their organisation, and whom they visited.
+Each station is **Connected**, **Link not opened yet**, or **Not connected**. Changes apply from the next visitor on. To stop somebody who is there now, change the policy or the profile itself, which counts for the next file, or remove the station. **New link** is for another computer, and **Remove** signs the computer out at once. Imports from a station show the visitor, their organisation, and whom they visited.
 
 `/station#<code>` is where the link leads. On the computer of a station, every address shows the station. If the station was removed or opened elsewhere, the computer says that it is closed, and has a link to the ordinary sign-in.

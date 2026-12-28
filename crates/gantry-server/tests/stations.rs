@@ -391,3 +391,32 @@ async fn only_administrators_set_up_stations_and_nobody_gets_the_name_of_one() {
     let twin = done(&server, &ada, "post", "station", twin).await;
     assert_eq!(twin["station"]["id"], "main-gate-2");
 }
+
+/// All files of one import follow the same rules, whatever an administrator does in the meantime.
+#[tokio::test]
+async fn changes_of_a_station_count_from_the_next_visitor_on() {
+    let (server, ada, gate) = ready().await;
+    let import = done(&server, &gate, "post", "station/visit", visit("Jo")).await;
+    let mut changed = settings();
+    for marking in ["classification", "target_classification"] {
+        changed[marking] = json!("TLP:AMBER");
+    }
+    done(&server, &ada, "put", "station/main-gate", changed).await;
+    let sent = send(&server, &gate, "a.txt", "What Jo brought", json!({})).await;
+    let files = json!({ "files": [
+        { "path": "a.txt", "size": 15, "transfer_id": sent["transfer"]["id"] },
+    ]});
+    let path = format!("drive/{}/files", import["id"].as_str().unwrap());
+    let noted = done(&server, &gate, "post", &path, files).await;
+    assert_eq!(noted[0]["state"], "released");
+    let of_jo = transfer(&server, &ada, &sent).await;
+    assert_eq!(
+        of_jo["target_classification"],
+        import["target_classification"]
+    );
+
+    done(&server, &gate, "post", "station/visit", visit("Kim")).await;
+    let sent = send(&server, &gate, "b.txt", "What Kim brought", json!({})).await;
+    let of_kim = transfer(&server, &ada, &sent).await;
+    assert_eq!(of_kim["target_classification"], "TLP:AMBER");
+}
