@@ -290,6 +290,8 @@ async fn only_with_the_password_and_encryption(dir: &Path, server: &Samba) {
             json!({ "endpoint": "169.254.169.254" }),
             "not a file server",
         ),
+        (json!({ "endpoint": "127.0.0.1/drop" }), "only the server"),
+        (json!({ "endpoint": "127.0.0.1:445" }), "only the server"),
     ] {
         let why = list(&good, bad.clone()).await.unwrap_err();
         assert!(why.contains(reason), "{bad}: {why}");
@@ -301,7 +303,38 @@ async fn only_with_the_password_and_encryption(dir: &Path, server: &Samba) {
     let why = list(&old.config(), json!({})).await.unwrap_err();
     assert!(why.contains("cannot encrypt"), "{why}");
     let allowed = json!({ "allow_unencrypted": true });
-    assert_eq!(list(&old.config(), allowed).await, wanted);
+    assert_eq!(list(&old.config(), allowed.clone()).await, wanted);
+    assert_eq!(list(&good, allowed).await, wanted);
+    let guest =
+        json!({ "allow_unencrypted": true, "username_or_client_id": "", "secret_env": null });
+    assert_eq!(list(&old.config(), guest).await, wanted);
+}
+
+/// Passes a connection on to `port` until that many bytes went there, and nothing more after it. Ends when the
+/// client does.
+async fn stall_after(port: u16, most: usize) -> (tokio::task::JoinHandle<()>, u16) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let own = listener.local_addr().unwrap().port();
+    let passing = tokio::spawn(async move {
+        let (client, _) = listener.accept().await.unwrap();
+        let server = tokio::net::TcpStream::connect(("127.0.0.1", port)).await;
+        let (mut from_client, mut to_client) = client.into_split();
+        let (mut from_server, mut to_server) = server.unwrap().into_split();
+        let back = tokio::spawn(async move {
+            let _ = tokio::io::copy(&mut from_server, &mut to_client).await;
+            to_client
+        });
+        let (mut passed, mut piece) = (0, vec![0; 1 << 16]);
+        while let Ok(size @ 1..) = from_client.read(&mut piece).await {
+            passed += size;
+            if passed < most {
+                to_server.write_all(&piece[..size]).await.unwrap();
+            }
+        }
+        back.abort();
+    });
+    (passing, own)
 }
 
 async fn move_files_on_a_share(server: &Samba, dir: &Path) {
@@ -339,6 +372,30 @@ async fn move_files_on_a_share(server: &Samba, dir: &Path) {
     assert!(std::fs::read(local.join("1")).unwrap() == large);
     assert!(!local.join("2").exists());
     assert_eq!(std::fs::read_to_string(local.join("3")).unwrap(), "taken");
+
+    // Nobody finds half of a file that is still going up, or that never arrives completely.
+    let (stalled, port) = stall_after(server.port, 3_000_000).await;
+    let mut slow = config.clone();
+    slow.port = Some(port);
+    let from = local.join("1");
+    let push = gantry_core::smb_push_file(&slow, password, &from, "never.bin");
+    let given_up = tokio::time::timeout(std::time::Duration::from_secs(4), push).await;
+    assert!(given_up.is_err(), "the server says nothing any more");
+    let gone = tokio::time::timeout(std::time::Duration::from_secs(5), stalled).await;
+    gone.expect("Gantry ends the connection when it gives up")
+        .unwrap();
+    let there: Vec<_> = std::fs::read_dir(&remote)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| !all.contains(&name.as_str()))
+        .collect();
+    assert!(
+        there.iter().all(|name| name.ends_with(".part")),
+        "{there:?}"
+    );
+    for name in there {
+        std::fs::remove_file(remote.join(name)).unwrap();
+    }
 
     // A shorter file takes the place of a longer one completely.
     std::fs::write(remote.join("cleaned.bin"), vec![1; 21_000_000]).unwrap();

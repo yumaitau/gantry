@@ -6133,7 +6133,7 @@ All fields default (`#[serde(default)]`).
 | `remote_inbound_path` | string | `""` | Must not contain `..` or control characters. |
 | `remote_outbound_path` | string \| null | null | Same rule. If set and non-empty, released files are pushed to it. For Azure Blob it can be a URL in another storage account, with the same rules as `endpoint`. |
 | `token_endpoint` | string \| null | null | OAuth2 token URL override. SharePoint sends the client secret there, so it must be `https://` on a Microsoft Entra ID sign-in host (`login.microsoftonline.com`, `login.microsoftonline.us`, `login.chinacloudapi.cn`, `login.microsoftonline.de`) or this machine. |
-| `allow_unencrypted` | boolean | `false` | Only for SMB: connect also if the server cannot encrypt, or as a guest without a username |
+| `allow_unencrypted` | boolean | `false` | Only for SMB: connect also if the server cannot encrypt, or as a guest without a username. Encryption is tried first |
 | `schedule_hint` | string \| null | null | Informational only. |
 
 `validate_mft_config` errors are returned as 400 with the `anyhow` message. Examples: `"MFT secret_env must start with 'GANTRY_MFT_' and contain only uppercase ASCII letters, digits, and underscores"`, `"MFT endpoint must not be empty for connector kind 's3'"`, `"S3 connector requires 'bucket_or_drive' (S3 bucket name)"`, `"SFTP endpoint must be a valid hostname or IP address"`.

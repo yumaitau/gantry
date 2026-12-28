@@ -1,16 +1,25 @@
 //! A connection to a Windows share, for the connectors. It speaks SMB 2 and 3, not SMB 1.
 //!
-//! What goes over it is signed and, unless the settings of the connector allow otherwise, encrypted. Nobody is
-//! signed in as a guest who gave a name, and a share cannot send Gantry on to another server.
+//! What goes over it is signed and, unless the settings of the connector allow otherwise, encrypted. Nobody who
+//! gave a name is signed in as a guest, and Gantry does not follow a share to another server.
 
+use std::future::Future;
 use std::io::Read;
+use std::net::SocketAddr;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{bail, Context as _, Result};
+use async_trait::async_trait;
 use gantry_models::MftEndpointConfig;
-use smb2::{ClientConfig, DfsTargetPolicy, Error, ErrorKind, SmbClient, Tree};
+use smb2::client::Connection;
+use smb2::transport::{
+    ConnectOptions, ReceiveProgress, SendProgress, TcpTransport, TransportReceive, TransportSend,
+};
+use smb2::{Error, ErrorKind, RenameOptions, Session, Tree};
 use tokio::io::AsyncWriteExt;
+use tokio::sync::watch;
 
 use crate::sftp::resolve;
 
@@ -31,8 +40,59 @@ pub(crate) struct Entry {
 }
 
 pub(crate) struct Share {
-    client: SmbClient,
+    connection: Connection,
     tree: Tree,
+    // The connection ends with it.
+    _cord: watch::Sender<()>,
+}
+
+/// The library goes on with a connection in tasks of its own after everybody else has given up, and keeps files
+/// open on the server meanwhile. So the connection itself ends as soon as the cord of it is dropped.
+struct Corded {
+    stream: Arc<TcpTransport>,
+    cord: watch::Receiver<()>,
+}
+
+impl Corded {
+    async fn unless_cut<T>(&self, work: impl Future<Output = smb2::Result<T>>) -> smb2::Result<T> {
+        let mut cord = self.cord.clone();
+        tokio::select! {
+            // Nothing is ever sent, so this can only be the end of the cord.
+            _ = cord.changed() => Err(Error::Disconnected),
+            done = work => done,
+        }
+    }
+}
+
+#[async_trait]
+impl TransportSend for Corded {
+    async fn send(&self, data: &[u8]) -> smb2::Result<()> {
+        self.unless_cut(self.stream.send(data)).await
+    }
+
+    fn send_progress(&self) -> Option<Arc<SendProgress>> {
+        self.stream.send_progress()
+    }
+}
+
+#[async_trait]
+impl TransportReceive for Corded {
+    async fn receive(&self) -> smb2::Result<Vec<u8>> {
+        self.unless_cut(self.stream.receive()).await
+    }
+
+    fn receive_progress(&self) -> Option<Arc<ReceiveProgress>> {
+        self.stream.receive_progress()
+    }
+}
+
+/// Whom to sign in where.
+struct Account<'a> {
+    host: &'a str,
+    share: &'a str,
+    domain: &'a str,
+    name: &'a str,
+    password: &'a str,
 }
 
 impl Share {
@@ -43,61 +103,86 @@ impl Share {
         let share = share.filter(|share| !share.is_empty());
         let share = share.context("SMB share name (bucket_or_drive) required")?;
         let user = cfg.username_or_client_id.as_deref().unwrap_or("").trim();
-        let (domain, username) = account(user);
-        if username.is_empty() && !cfg.allow_unencrypted {
+        let (domain, name) = account(user);
+        if name.is_empty() && !cfg.allow_unencrypted {
             bail!("SMB username required. Guests can only connect without encryption");
         }
+        let account = Account {
+            host,
+            share,
+            domain,
+            name: if name.is_empty() { "guest" } else { name },
+            password: password.unwrap_or(""),
+        };
 
-        let places = resolve(host, port).await?;
         let mut problem = None;
-        for place in places {
-            let config = ClientConfig {
-                addr: place.to_string(),
-                timeout: CONNECT_TIMEOUT,
-                response_timeout: Some(ANSWER_TIMEOUT),
-                username: username.to_string(),
-                password: password.unwrap_or("").to_string(),
-                domain: domain.to_string(),
-                auto_reconnect: false,
-                // Files are compressed already, and what a server sends cannot grow in memory.
-                compression: false,
-                dfs_target_policy: DfsTargetPolicy::SameServerOnly,
-                require_encryption: !cfg.allow_unencrypted,
-                ..ClientConfig::default()
-            };
-            match SmbClient::connect(config).await {
-                Ok(mut client) => {
-                    let tree = client.connect_share(share).await.map_err(in_words);
-                    let tree = tree.with_context(|| format!("the share '{share}' on {host}"))?;
-                    return Ok(Self { client, tree });
-                }
+        for place in resolve(host, port).await? {
+            let mut connected = Self::sign_in(place, &account, true).await;
+            if cfg.allow_unencrypted && matches!(connected, Err(Error::EncryptionRequired)) {
+                tracing::warn!("{host} cannot encrypt, so files go to and from it in the clear");
+                connected = Self::sign_in(place, &account, false).await;
+            }
+            match connected {
+                Ok(share) => return Ok(share),
                 // Another address of the same server can only help if this one is not there.
                 Err(why)
                     if matches!(why.kind(), ErrorKind::ConnectionLost | ErrorKind::TimedOut) =>
                 {
                     problem = Some(why);
                 }
-                Err(why) => return Err(in_words(why).context(host.to_string())),
+                Err(why) => return Err(in_words(why).context(place_of(&account))),
             }
         }
-        match problem {
-            Some(why) => Err(in_words(why).context(host.to_string())),
-            None => bail!("{host} has no address"),
-        }
+        let problem = problem.map_or_else(|| anyhow::anyhow!("it has no address"), in_words);
+        Err(problem.context(place_of(&account)))
     }
 
-    /// The ordinary files in `folder`, without links and folders.
+    async fn sign_in(
+        place: SocketAddr,
+        account: &Account<'_>,
+        encrypt: bool,
+    ) -> smb2::Result<Self> {
+        let options = ConnectOptions::with_timeout(CONNECT_TIMEOUT);
+        let stream = Arc::new(TcpTransport::connect_with(place, options).await?);
+        let (sender, cord) = watch::channel(());
+        let half = || Corded {
+            stream: Arc::clone(&stream),
+            cord: cord.clone(),
+        };
+        let (out, back) = (Box::new(half()), Box::new(half()));
+        // With the name and not the address, because some servers want to hear their own.
+        let mut connection = Connection::from_transport(out, back, account.host);
+        // Files are compressed already.
+        connection.set_compression_requested(false);
+        connection.set_require_encryption(encrypt);
+        connection.set_response_timeout(Some(ANSWER_TIMEOUT));
+        connection.negotiate().await?;
+        let Account {
+            name,
+            password,
+            domain,
+            share,
+            ..
+        } = account;
+        Session::setup(&mut connection, name, password, domain).await?;
+        let tree = Tree::connect(&mut connection, share).await?;
+        Ok(Self {
+            connection,
+            tree,
+            _cord: sender,
+        })
+    }
+
+    /// The files in `folder`, without folders and links that the server shows as such.
     pub(crate) async fn list(&mut self, folder: &str) -> Result<Vec<Entry>> {
         let files = self.list_all(folder).await;
         files.with_context(|| format!("the folder '{folder}' cannot be read"))
     }
 
     async fn list_all(&mut self, folder: &str) -> Result<Vec<Entry>> {
-        let mut reader = self
-            .client
-            .open_directory_reader(&mut self.tree, folder)
-            .await
-            .map_err(in_words)?;
+        let connection = self.connection.clone();
+        let reader = self.tree.open_directory_reader(connection, folder).await;
+        let mut reader = reader.map_err(in_words)?;
         let mut files = Vec::new();
         let (mut count, mut size) = (0, 0);
         while let Some(batch) = reader.next_batch().await.map_err(in_words)? {
@@ -120,7 +205,7 @@ impl Share {
 
     /// Download a file to `to`, but not more than `most` bytes of it.
     pub(crate) async fn fetch(&mut self, from: &str, to: &Path, most: u64) -> Result<()> {
-        let opened = self.client.open_file_download(&self.tree, from).await;
+        let opened = self.tree.download(&mut self.connection, from).await;
         let mut source = opened.map_err(in_words)?;
         let size = source.size();
         if size > most {
@@ -145,16 +230,35 @@ impl Share {
 
     /// Give a file another name. It does not replace one that has that name.
     pub(crate) async fn rename(&mut self, from: &str, to: &str) -> Result<()> {
-        let renamed = self.client.rename(&self.tree, from, to).await;
+        self.rename_with(from, to, false).await
+    }
+
+    async fn rename_with(&mut self, from: &str, to: &str, replace: bool) -> Result<()> {
+        let options = RenameOptions::new().replace_if_exists(replace);
+        let connection = &mut self.connection;
+        let renamed = self.tree.rename_with(connection, from, to, options).await;
         renamed.map_err(in_words)
     }
 
     pub(crate) async fn delete(&mut self, name: &str) -> Result<()> {
-        let deleted = self.client.delete_file(&self.tree, name).await;
+        let deleted = self.tree.delete_file(&mut self.connection, name).await;
         deleted.map_err(in_words)
     }
 
-    pub(crate) async fn push(&mut self, from: &Path, to: &str) -> Result<()> {
+    /// Upload a file as `to`, which replaces one that is there. Nobody finds half of it under that name: it goes
+    /// up as `part` first.
+    pub(crate) async fn push(&mut self, from: &Path, part: &str, to: &str) -> Result<()> {
+        let uploaded = self.upload(from, part).await;
+        if uploaded.is_ok() && self.rename_with(part, to, true).await.is_ok() {
+            return Ok(());
+        }
+        let _ = self.delete(part).await;
+        uploaded?;
+        // Some folders are only for dropping files, and nobody may rename them there.
+        self.upload(from, to).await
+    }
+
+    async fn upload(&mut self, from: &Path, to: &str) -> Result<()> {
         let mut source = std::fs::File::open(from)?;
         let size = source.metadata()?.len();
         let mut next = || {
@@ -165,7 +269,8 @@ impl Share {
                 Err(why) => Some(Err(why)),
             }
         };
-        let written = self.client.write_file_streamed(&self.tree, to, &mut next);
+        let connection = &mut self.connection;
+        let written = self.tree.write_file_streamed(connection, to, &mut next);
         let written = written.await.map_err(in_words)?;
         if written != size {
             bail!("the server took {written} of {size} bytes");
@@ -173,15 +278,21 @@ impl Share {
         Ok(())
     }
 
-    /// The server closes everything by itself if this does not get through.
+    /// Say goodbye. The work is done, so nobody has to know if the server does not answer.
     pub(crate) async fn close(mut self) {
-        let _ = self.client.disconnect_share(&self.tree).await;
+        let goodbye = self.tree.disconnect(&mut self.connection);
+        let _ = tokio::time::timeout(Duration::from_secs(2), goodbye).await;
     }
 }
 
-/// The domain and the name in `DOMAIN\name`. In `name@domain` they stay together, which servers read as well.
+fn place_of(account: &Account<'_>) -> String {
+    format!("the share '{}' on {}", account.share, account.host)
+}
+
+/// The domain and the name in `DOMAIN\name` or `DOMAIN/name`. In `name@domain` they stay together, which is how
+/// Active Directory wants it.
 fn account(user: &str) -> (&str, &str) {
-    user.split_once('\\').unwrap_or(("", user))
+    user.split_once(['\\', '/']).unwrap_or(("", user))
 }
 
 /// What went wrong, in words for whoever set the connector up, and without any that the server chose.
@@ -224,6 +335,7 @@ mod tests {
     #[test]
     fn the_domain_is_taken_from_the_username() {
         assert_eq!(account(r"AGENCY\svc-gantry"), ("AGENCY", "svc-gantry"));
+        assert_eq!(account("AGENCY/svc-gantry"), ("AGENCY", "svc-gantry"));
         assert_eq!(account("svc@agency.gov.au"), ("", "svc@agency.gov.au"));
         assert_eq!(account("svc"), ("", "svc"));
     }

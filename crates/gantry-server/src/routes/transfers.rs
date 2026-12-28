@@ -3948,7 +3948,7 @@ async fn deliver_connector_release(
         Ok(()) => Ok(Some("pushed".to_string())),
         Err(err) => {
             let _ = tokio::fs::remove_file(&local_path).await;
-            Err(format!("Remote push failed: {err}"))
+            Err(format!("Remote push failed: {err:#}"))
         }
     }
 }

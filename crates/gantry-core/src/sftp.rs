@@ -257,7 +257,20 @@ impl Sftp {
         self.files.remove_file(name).await.map_err(status)
     }
 
-    pub(crate) async fn push(&self, from: &Path, to: &str) -> Result<()> {
+    /// Upload a file as `to`, which replaces one that is there. Nobody finds half of it under that name: it goes
+    /// up as `part` first.
+    pub(crate) async fn push(&self, from: &Path, part: &str, to: &str) -> Result<()> {
+        let uploaded = self.upload(from, part).await;
+        if uploaded.is_ok() && self.rename(part, to).await.is_ok() {
+            return Ok(());
+        }
+        let _ = self.delete(part).await;
+        uploaded?;
+        // There is a file with this name, or the folder is only for dropping files, and nobody may rename them.
+        self.upload(from, to).await
+    }
+
+    async fn upload(&self, from: &Path, to: &str) -> Result<()> {
         let mut source = tokio::fs::File::open(from).await?;
         let mut target = self.files.create(to).await.map_err(status)?;
         tokio::io::copy(&mut source, &mut target).await?;

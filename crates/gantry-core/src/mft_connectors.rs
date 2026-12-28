@@ -228,7 +228,14 @@ pub fn validate_mft_config(kind: ConnectorKind, cfg: &MftEndpointConfig) -> Resu
                     b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'/' | b':')
                 })
             {
-                bail!("SMB endpoint must be a valid server/share host specification");
+                bail!("SMB endpoint must be the name or address of a server");
+            }
+            let host = endpoint.trim_matches('/');
+            if host.contains('/') {
+                bail!("SMB endpoint is only the server. The share goes into bucket_or_drive, and folders into the paths");
+            }
+            if host.contains(':') && host.parse::<std::net::Ipv6Addr>().is_err() {
+                bail!("SMB endpoint is only the server. Its port goes into port");
             }
         }
         ConnectorKind::WatchedFolder | ConnectorKind::ScheduledPull => {}
@@ -637,6 +644,12 @@ fn is_safe_remote_name(name: &str) -> bool {
             .any(|c| c.is_control() || matches!(c, '"' | '\\' | '/' | ';' | '*' | '?' | '[' | ']'))
 }
 
+/// The name of a file that is still being uploaded. Gantry and others skip names that end like this.
+fn partial_name() -> String {
+    let tag = uuid::Uuid::new_v4().simple().to_string();
+    format!(".gantry-{}.part", &tag[..CLAIM_TAG_LEN])
+}
+
 const CLAIM_SUFFIX: &str = ".gantry-claim";
 const CLAIM_TAG_LEN: usize = 12;
 
@@ -786,8 +799,12 @@ pub async fn sftp_push_file(
     }
     let size = tokio::fs::metadata(local_src).await?.len();
     let limit = time_to_move(size as usize);
+    let part = match remote_dest.rsplit_once('/') {
+        Some((folder, _)) => format!("{folder}/{}", partial_name()),
+        None => partial_name(),
+    };
     on_sftp(cfg, limit, async |server| {
-        server.push(local_src, remote_dest).await
+        server.push(local_src, &part, remote_dest).await
     })
     .await
 }
@@ -804,14 +821,14 @@ async fn on_smb<T>(
     work: impl AsyncFnOnce(&mut Share) -> Result<T>,
 ) -> Result<T> {
     validate_mft_config(ConnectorKind::Smb, cfg)?;
-    let all = async {
-        let mut share = Share::connect(cfg, password).await?;
-        let done = work(&mut share).await;
-        share.close().await;
-        done
-    };
-    let done = tokio::time::timeout(limit, all).await;
-    done.context("SMB operation timed out")?
+    let end = tokio::time::Instant::now() + limit;
+    let connected = tokio::time::timeout_at(end, Share::connect(cfg, password)).await;
+    let mut share = connected.context("SMB operation timed out")??;
+    let done = tokio::time::timeout_at(end, work(&mut share)).await;
+    let done = done.context("SMB operation timed out")?;
+    // Not within the limit: what was done stays done.
+    share.close().await;
+    done
 }
 
 /// The path of `name` in a folder of the share. An empty `folder` is the share itself.
@@ -923,13 +940,15 @@ pub async fn smb_push_file(
 ) -> Result<()> {
     let name = sanitize_leaf_filename(remote_filename);
     let folder = cfg.remote_outbound_path.as_deref().unwrap_or("").trim();
-    let to = match folder.trim_matches('/') {
-        "" => name,
+    let folder = folder.replace('\\', "/");
+    let path = |name: &str| match folder.trim_matches('/') {
+        "" => name.to_string(),
         folder => format!("{folder}/{name}"),
     };
+    let (part, to) = (path(&partial_name()), path(&name));
     let size = tokio::fs::metadata(local_src).await?.len();
     on_smb(cfg, password, time_to_move(size as usize), async |share| {
-        share.push(local_src, &to).await
+        share.push(local_src, &part, &to).await
     })
     .await
 }

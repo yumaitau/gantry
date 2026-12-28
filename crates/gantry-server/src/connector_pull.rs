@@ -423,7 +423,7 @@ impl Pull<'_> {
             }
             Err(err) => {
                 for file in &staged {
-                    self.left_at_source(file, &err)?;
+                    self.left_at_source(file, format!("{err:#}"))?;
                 }
             }
         }
