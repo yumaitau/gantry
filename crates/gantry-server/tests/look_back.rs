@@ -176,6 +176,50 @@ async fn a_released_archive_is_found_by_the_hash_of_a_file_in_it() {
     assert!(log.contains("lookback.finding") && log.contains("lookback.review"));
 }
 
+/// Telling people is not enough: nobody else must get the file.
+#[tokio::test]
+async fn a_released_file_that_became_known_as_malicious_is_not_handed_over_any_more() {
+    let server = Server::new();
+    let admin = server.person("ada", true);
+    let archive = zip(&[("towns/list.csv", LIST)]);
+    let policy = "one-way-low-to-high";
+    let (id, status) = transfer(&server, &admin, "towns.zip", &archive, policy).await;
+    assert_eq!(status, "approved_released");
+    let ways = async || {
+        let item = format!("/api/v4/transfer/quarantine/{id}");
+        let diode = json!({ "transfer_id": id, "channel_id": "tx" });
+        let mut codes = Vec::new();
+        for (method, path, body) in [
+            ("get", format!("{item}/download"), Value::Null),
+            ("get", format!("{item}/receipt?bundle=true"), Value::Null),
+            ("post", "/api/v4/diode/package".to_string(), diode),
+            ("get", format!("{item}/receipt"), Value::Null),
+        ] {
+            codes.push(server.call(&admin, method, &path, &body).await.0);
+        }
+        codes
+    };
+    assert_eq!(ways().await, [200; 4]);
+
+    put_bad(&server, json!({ "md5": md5(LIST.as_bytes()) }), "Emotet");
+    assert_eq!(ways().await, [403, 403, 403, 200], "the receipt stays");
+    let (log, _) = server
+        .engine
+        .db()
+        .list_audit_logs(10, 0, Some("transfer.download"))
+        .unwrap();
+    assert_eq!(log.iter().filter(|it| it.outcome == "denied").count(), 3);
+
+    // Somebody releases it once more, and knows about it now.
+    let db = server.engine.db();
+    let mut item = db.get_quarantine_item(&id).unwrap().unwrap();
+    let approval = json!({ "reviewer": "rae", "action": "approve", "urgent_override": true });
+    item.approvals
+        .push(serde_json::from_value(approval).unwrap());
+    db.put_quarantine_item(&item).unwrap();
+    assert_eq!(ways().await, [200; 4]);
+}
+
 #[tokio::test]
 async fn a_held_transfer_counts_once_it_is_approved() {
     let server = Server::new();

@@ -2730,6 +2730,7 @@ pub async fn download_quarantine(
         )));
     }
     let blob_sha = authorise_release_blob(&state, &item)?;
+    refuse_if_malicious_since(&state, &item, &blob_sha, &user.username)?;
     let Some(bytes) = state.filestore().get(&blob_sha).await? else {
         return Err(ApiError::NotFound(format!(
             "Transfer blob '{blob_sha}' not found in filestore"
@@ -2749,6 +2750,34 @@ pub async fn download_quarantine(
     )?;
 
     Ok(build_download_response(bytes, item.released_filename()))
+}
+
+/// Refuses to hand over a file that has become known as malicious since it was released. If it was known
+/// before, whoever released it decided with that knowledge.
+pub(crate) fn refuse_if_malicious_since(
+    state: &AppState,
+    item: &TransferQuarantineItem,
+    blob_sha: &str,
+    who: &str,
+) -> ApiResult<()> {
+    let approvals = item.approvals.iter().filter(|it| it.action == "approve");
+    let released_at = approvals.map(|it| it.decided_at).max();
+    let released_at = released_at.unwrap_or(item.created_at);
+    let files = [blob_sha, &item.sha256];
+    let Some(entry) = state.db().badlisted_among(&files, Some(released_at))? else {
+        return Ok(());
+    };
+    let _ = state.db().append_audit_log(
+        who,
+        "transfer.download",
+        &item.id,
+        "denied",
+        json!({ "blob_sha256": blob_sha, "badlist": entry.id }),
+    );
+    Err(ApiError::Forbidden(
+        "This file has become known as malicious since it was released. Look back says who got it"
+            .to_string(),
+    ))
 }
 
 /// Decide which stored blob may leave for an approved transfer, re-checking expiry and the live
@@ -3373,14 +3402,15 @@ async fn check_before_sharing(
     let not_opened = not_opened.or(was_locked.then(|| "The file is locked with a password".into()));
     apply_content_reasons(&mut kinds, &mut reasons, not_opened, &content_report);
     note_contents(state, sha256, &scan);
-    // Whatever score the profile lets through.
-    if scan.known_malware {
-        reasons.push("It is known malware".to_string());
+    // Look back would report it as malicious right after, so it does not go out whatever the profile allows.
+    let is_malicious = scan.known_malware || scan.score >= gantry_store::look_back::MALICIOUS;
+    if is_malicious {
+        reasons.push("The malware scan takes it for malicious".to_string());
     }
     let is_held = !dir_eval.allowed
         || dir_eval.requires_human_approval
         || !gk_eval.decision.allowed
-        || scan.known_malware
+        || is_malicious
         || scan.hold_reason.is_some()
         || was_locked
         || !content_report.hold_reasons.is_empty()
@@ -3873,7 +3903,7 @@ pub async fn public_share_download(
     // It can have become known as malicious since it was shared.
     let original = share.original_sha256.as_deref();
     let files: Vec<&str> = original.into_iter().chain([sha.as_str()]).collect();
-    if let Some(entry) = state.db().badlisted_among(&files)? {
+    if let Some(entry) = state.db().badlisted_among(&files, None)? {
         let _ = state.db().append_audit_log(
             &format!("external:{}", share.entity_name),
             "share.external_download",
@@ -4243,6 +4273,8 @@ async fn deliver_approved_connector_item(state: &AppState, item: &TransferQuaran
             .map_err(|e| e.to_string())?
             .ok_or_else(|| format!("connector '{conn_id}' no longer exists"))?;
         let blob_sha = authorise_release_blob(state, item).map_err(|e| e.to_string())?;
+        refuse_if_malicious_since(state, item, &blob_sha, &item.submitter)
+            .map_err(|e| e.to_string())?;
         state
             .db()
             .ensure_audit_log_works()
@@ -6502,6 +6534,10 @@ pub async fn get_transfer_receipt(
     }
 
     let output_sha = authorise_release_blob(&state, &item)?;
+    // The receipt alone is evidence, and stays available.
+    if query.bundle.unwrap_or(false) {
+        refuse_if_malicious_since(&state, &item, &output_sha, &caller.user.username)?;
+    }
     let file_bytes = state.filestore().get(&output_sha).await?.ok_or_else(|| {
         ApiError::NotFound("Released file blob is no longer available in filestore".to_string())
     })?;
@@ -7056,6 +7092,7 @@ pub async fn package_diode_transfer(
         )));
     }
     let output_sha = authorise_release_blob(&state, &item)?;
+    refuse_if_malicious_since(&state, &item, &output_sha, &admin.username)?;
     let file_bytes = state.filestore().get(&output_sha).await?.ok_or_else(|| {
         ApiError::NotFound("Released file blob not found in filestore".to_string())
     })?;

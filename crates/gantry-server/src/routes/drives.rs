@@ -16,7 +16,9 @@ use crate::policies;
 use crate::request::{Json, Query};
 use crate::response::{ok, ApiJson};
 use crate::routes::stations;
-use crate::routes::transfers::{authorise_release_blob, caller_can_approve, caller_can_audit};
+use crate::routes::transfers::{
+    authorise_release_blob, caller_can_approve, caller_can_audit, refuse_if_malicious_since,
+};
 use crate::state::AppState;
 
 /// Files in one request, and in one import.
@@ -400,6 +402,7 @@ pub async fn sign_list(
             return Err(ApiError::Forbidden(format!("'{path}' was not released")));
         }
         let released = authorise_release_blob(&state, &item)?;
+        refuse_if_malicious_since(&state, &item, &released, &item.submitter)?;
         if !released.eq_ignore_ascii_case(copy.sha256.trim()) {
             return Err(ApiError::Conflict(format!(
                 "The copy of '{path}' is not the file that was released. Copy it again, and use \

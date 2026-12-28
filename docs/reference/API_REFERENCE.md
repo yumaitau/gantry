@@ -5838,7 +5838,7 @@ The blob served is `clean_sha256` if present, otherwise the original `sha256`. T
 If the file is at the unrestricted level:
 - With an open or rejected transfer of it and no released one, sharing is refused. It is refused too if the last decision of a reviewer was to reject it.
 - If a transfer of it meets the conditions below, that release counts. A `lateral` transfer to the unrestricted level does too if its policy is `external-exchange`.
-- Otherwise Gantry scans, cleans, and inspects it as an outgoing file, with `profile_name` and the `external-exchange` policy. If something is found, the answer is 403 with the reasons, and the audit log has `share.create` with the outcome `denied`. Known malware is refused whatever score the profile allows. If the file was cleaned, the cleaned copy becomes `file_sha256`, and the file itself `original_sha256`.
+- Otherwise Gantry scans, cleans, and inspects it as an outgoing file, with `profile_name` and the `external-exchange` policy. If something is found, the answer is 403 with the reasons, and the audit log has `share.create` with the outcome `denied`. A file with 500 points or more, with a signature of an antivirus engine, or on the badlist is refused whatever score the profile allows. If the file was cleaned, the cleaned copy becomes `file_sha256`, and the file itself `original_sha256`.
 
 If the file is not the unrestricted level, one of its `approved_released` transfer items must meet all of these conditions:
 - its `sha256` or `clean_sha256` matches

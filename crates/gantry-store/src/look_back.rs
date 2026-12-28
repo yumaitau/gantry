@@ -14,7 +14,7 @@ use crate::datastore::{fmt_dt, parse_dt, Datastore};
 use crate::error::StoreResult;
 
 /// A result with at least this score says that a file is malicious.
-const MALICIOUS: i32 = 500;
+pub const MALICIOUS: i32 = 500;
 /// Files in one archive or mail that are remembered.
 const MOST_CONTENTS: usize = 2000;
 
@@ -310,8 +310,13 @@ impl Datastore {
         Ok((rows.collect::<Result<_, _>>()?, count as u64))
     }
 
-    /// An entry of the badlist about one of these files, or about something that is known to be in them.
-    pub fn badlisted_among(&self, files: &[&str]) -> StoreResult<Option<BadlistEntry>> {
+    /// An entry of the badlist about one of these files, or about something that is known to be in them, that
+    /// was made after `since`.
+    pub fn badlisted_among(
+        &self,
+        files: &[&str],
+        since: Option<DateTime<Utc>>,
+    ) -> StoreResult<Option<BadlistEntry>> {
         for file in files {
             let known = self.get_file(file)?;
             let (sha1, md5) = known.map(|it| (it.sha1, it.md5)).unwrap_or_default();
@@ -322,8 +327,9 @@ impl Datastore {
                 let (sha1, md5) = (some(sha1), some(md5));
                 let entry =
                     self.find_badlist_by_hash(Some(sha256), sha1.as_deref(), md5.as_deref())?;
-                if entry.is_some() {
-                    return Ok(entry);
+                let is_new = |entry: &BadlistEntry| since.is_none_or(|since| entry.added > since);
+                if let Some(entry) = entry.filter(is_new) {
+                    return Ok(Some(entry));
                 }
             }
         }

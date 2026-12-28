@@ -105,10 +105,41 @@ async fn a_partner_gets_the_cleaned_copy_and_nothing_that_has_to_be_held() {
     assert!(why.contains("Ask another approver"), "{why}");
     db.put_quarantine_item(&approved).unwrap();
     let link = share(&server, &admin, &sha, "notes.txt").await.unwrap();
+    assert_eq!(link["share"]["filename"], "notes.md");
     assert_eq!(
         download(&server, &link).await,
         (200, "TLP:RED\n\nCleaned\n".to_string())
     );
+
+    // The last word of a reviewer counts, even if somebody let it go before.
+    let mut rejected = approved.clone();
+    rejected.id = "tx-2".to_string();
+    rejected.status = gantry_models::QuarantineStatus::Rejected;
+    rejected.approvals[0].action = "reject".to_string();
+    rejected.approvals[0].decided_at = chrono::Utc::now();
+    db.put_quarantine_item(&rejected).unwrap();
+    let why = share(&server, &admin, &sha, "notes.txt").await.unwrap_err();
+    assert!(why.contains("rejected in transfer review"), "{why}");
+}
+
+#[tokio::test]
+async fn malware_is_not_shared_whatever_the_profile_allows() {
+    let server = Server::new();
+    let admin = server.person("alice", true);
+    let mut lax = gantry_models::GatekeeperProfile::preset_default();
+    lax.name = "lax".to_string();
+    lax.is_builtin = false;
+    lax.max_threat_score = 1_000_000;
+    server.engine.db().put_gatekeeper_profile(&lax).unwrap();
+    let eicar = r"X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
+    let sha = store(&server, eicar).await;
+    let body = json!({
+        "entity_name": "Partner", "mode": "read_only", "file_sha256": sha,
+        "filename": "a.txt", "profile_name": "lax",
+    });
+    let (status, reply) = server.call(&admin, "post", "/api/v4/shares", &body).await;
+    assert_eq!(status, 403, "{reply}");
+    assert!(reply.contains("takes it for malicious"), "{reply}");
 }
 
 /// By its own hash, by that of the file that it is a cleaned copy of, and by that of a file inside of it.

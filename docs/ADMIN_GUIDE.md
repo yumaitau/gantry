@@ -498,7 +498,7 @@ The ISM wants somebody to look at the log of transfers every month. Under **Tran
 
 ### Files that turn out to be malicious later
 
-Gantry remembers for a year what went out through transfers, mail, the web gateway, and shares. When a hash of such a file, or of a file in it, gets on the badlist, it shows up under **Look back** with everybody who got it, and approvers, auditors, and administrators get a mail (`GANTRY_NOTIFY_SMTP_ADDR`). The same page checks whether the files in an advisory went out. See [Look back](reference/console/look-back.md).
+Gantry remembers for a year what went out through transfers, mail, the web gateway, and shares. When a hash of such a file, or of a file in it, gets on the badlist, it shows up under **Look back** with everybody who got it, and approvers, auditors, and administrators get a mail (`GANTRY_NOTIFY_SMTP_ADDR`). From then on, Gantry does not hand the file over to anybody else. The same page checks whether the files in an advisory went out. See [Look back](reference/console/look-back.md).
 
 ### Trying a rule on files that came before
 

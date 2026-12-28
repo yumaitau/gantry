@@ -11,7 +11,7 @@ pub mod events;
 pub mod filestore;
 mod hunts;
 pub mod log_checks;
-mod look_back;
+pub mod look_back;
 mod looks;
 mod passkeys;
 pub mod query;
