@@ -97,7 +97,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Submissions from the console raise an alert only if something is found.** Every file raised one before, unless the submitter turned that off. **Raise an alert even if nothing is found** does it for one submission. The API is unchanged.
 
 ### Security
-- **Keys of services are not shown any more.** Administrators saw the stored API keys of services such as VirusTotal in full, on **Services**, in the API, and with the MCP tool `list_services`. They see `[hidden]` now, can keep a key or replace it, and have to enter it again if an address changes.
+- **Keys of services are not shown any more.** Administrators saw the stored API keys of services such as VirusTotal in full, on **Services**, in the API, and with the MCP tool `list_services`. They see `[hidden]` now, can keep a key or replace it, and have to enter it again if an address changes. Others saw a key of an external service if its parameter had a name such as `auth_key`.
 - **Keys of services got into the audit log** if somebody changed them as a parameter (`submission_params`) of the service, for example `api_key`. That does not happen any more, but older entries still have them. If you ever changed one that way, replace the key.
 - **A request that somebody keeps open does not count any more after they were signed out.** Gantry looked at the session or API key when a request began, and the rest could come up to minutes later. It now looks again when the whole request is there.
 - **Administrators need their old password to choose a new one,** like everybody else, and cannot reset their own second factor. Before, somebody with the cookie of an administrator could take over the account for good.

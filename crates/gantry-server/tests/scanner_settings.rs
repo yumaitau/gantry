@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use server::Server;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tower::ServiceExt;
 
 /// A ClamAV that answers, but whose signatures detect nothing.
 async fn blind_clamd() -> String {
@@ -132,10 +133,7 @@ async fn nobody_reads_the_key_of_a_service() {
 
     config["base_url"] = json!("https://two.example.org");
     let (status, why) = put(config.clone()).await;
-    assert!(
-        status == 400 && why.contains("Enter the key again"),
-        "{why}"
-    );
+    assert!(status == 400 && why.contains("Enter the keys"), "{why}");
     config["other_token"] = json!("[hidden]");
     let (status, why) = put(config.clone()).await;
     assert!(status == 400 && why.contains("other_token"), "{why}");
@@ -146,7 +144,12 @@ async fn nobody_reads_the_key_of_a_service() {
     assert_eq!(stored(), new);
 
     // The parameters that people can set for each file have defaults of their own.
-    let params = |value: &str| json!({ "submission_params": [{ "name": "api_key", "type": "str", "value": value, "default": "" }] });
+    let params = |value: &str| {
+        let mut params = seen["submission_params"].clone();
+        let mut all = params.as_array_mut().unwrap().iter_mut();
+        all.find(|it| it["name"] == "api_key").unwrap()["value"] = json!(value);
+        json!({ "submission_params": params })
+    };
     let (status, why) = server.call(&boss, "put", path, &params("CANARY-5")).await;
     assert_eq!(status, 200, "{why}");
     let (_, reply) = server.call(&boss, "get", path, &Value::Null).await;
@@ -154,5 +157,74 @@ async fn nobody_reads_the_key_of_a_service() {
     let (status, _) = server.call(&boss, "put", path, &params("[hidden]")).await;
     assert_eq!(status, 200);
     let spec = server.engine.registry().get_spec("VirusTotal").unwrap();
-    assert_eq!(spec.unwrap().submission_params[0].value, "CANARY-5");
+    let mut params = spec.unwrap().submission_params.into_iter();
+    assert_eq!(
+        params.find(|it| it.name == "api_key").unwrap().value,
+        "CANARY-5"
+    );
+
+    // A key that the request leaves out goes along too, so it counts as well.
+    let there = "https://three.example.org";
+    let elsewhere = json!({ "name": "base_url", "type": "str", "value": there, "default": "" });
+    for body in [
+        json!({ "submission_params": [elsewhere] }),
+        json!({ "config": { "api_key": "typed again", "base_url": there } }),
+        json!({ "config": { "api_key": "[hidden]", "server": there } }),
+    ] {
+        let (status, why) = server.call(&boss, "put", path, &body).await;
+        assert!(
+            status == 400 && why.contains("Enter the keys"),
+            "{body}: {why}"
+        );
+    }
+    assert_eq!(stored(), new);
+    let body = json!({ "timeout": 61 });
+    assert_eq!(server.call(&boss, "put", path, &body).await.0, 200);
+    let body = json!({ "config": { "api_key": "a", "base_url": there }, "submission_params": [] });
+    assert_eq!(server.call(&boss, "put", path, &body).await.0, 200);
+
+    // Keys in a list have no names of their own.
+    assert_eq!(put(json!({ "keys": ["one", "two"] })).await.0, 200);
+    let (status, why) = put(json!({ "keys": ["[hidden]"] })).await;
+    assert!(status == 400 && why.contains("longer or shorter"), "{why}");
+    assert_eq!(put(json!({ "keys": ["[hidden]", "three"] })).await.0, 200);
+    assert_eq!(stored(), json!({ "keys": ["one", "three"] }));
+}
+
+/// Whoever is no administrator sees no more than one.
+#[tokio::test]
+async fn others_see_no_key_of_an_external_service_either() {
+    let server = Server::new();
+    let (boss, jo) = (server.person("boss", true), server.person("jo", false));
+    let spec = |version: &str, key: Value| {
+        json!({
+            "name": "Outside", "version": version,
+            "submission_params": [{ "name": "auth_key", "type": "str", "value": key, "default": "" }],
+        })
+    };
+    let key = json!({ "name": "worker", "acl": ["R", "W", "E"] });
+    let (_, made) = server
+        .call(&boss, "post", "/api/v4/auth/apikey", &key)
+        .await;
+    let made: Value = serde_json::from_str(&made).unwrap();
+    let key = made["api_response"]["apikey"].as_str().unwrap();
+    for spec in [spec("1", json!("CANARY")), spec("2", Value::Null)] {
+        let request = axum::http::Request::builder()
+            .method("PUT")
+            .uri("/api/v1/service/register")
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {key}"))
+            .body(axum::body::Body::from(spec.to_string()))
+            .unwrap();
+        let reply = server.app.clone().oneshot(request).await.unwrap();
+        assert_eq!(reply.status().as_u16(), 200);
+        let reply = axum::body::to_bytes(reply.into_body(), 1 << 20).await;
+        let reply = String::from_utf8_lossy(&reply.unwrap()).into_owned();
+        assert!(!reply.contains("CANARY"), "{reply}");
+    }
+    let path = "/api/v4/service/all";
+    for who in [&boss, &jo] {
+        let (_, reply) = server.call(who, "get", path, &Value::Null).await;
+        assert!(reply.contains("auth_key") && !reply.contains("CANARY"));
+    }
 }

@@ -201,7 +201,7 @@ pub async fn register_service(
         ));
     }
     let before = state.engine.registry().get_spec(spec.name.trim())?;
-    let registered = state.engine.registry().register_external(spec)?;
+    let mut registered = state.engine.registry().register_external(spec)?;
     // Workers register each time they start. Only something new is worth recording.
     if before.is_none_or(|before| before.version != registered.version) {
         let _ = state.db().append_audit_log(
@@ -216,6 +216,8 @@ pub async fn register_service(
             }),
         );
     }
+    // A worker gets its keys with each task. An administrator can register one too, and does not see them.
+    crate::routes::service::redact_service_spec_for_caller(&mut registered, true);
     ok(registered)
 }
 

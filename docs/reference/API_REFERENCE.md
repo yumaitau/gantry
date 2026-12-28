@@ -2771,7 +2771,8 @@ Alias lists come first; the SQL column follows `→`. "(sort)" marks a sortable 
 
 - Every value in `config` is replaced with the string `"[REDACTED]"`.
 - Every `submission_params` entry with `hide: true` is removed.
-- For each remaining parameter whose name contains (case-insensitive) `secret`, `token`, `api_key`, `apikey`, `password`, `passwd`, `credential`, `private_key` or `auth_header`: `value` and `default` become `"[REDACTED]"` and `list` is emptied.
+- Keys inside of other parameters are `"[hidden]"`.
+- For each remaining parameter whose name ends in `key` or `keys`, or contains (case-insensitive) `secret`, `token`, `api_key`, `apikey`, `password`, `passwd`, `credential`, `private_key` or `auth_header`: `value` and `default` become `"[REDACTED]"` and `list` is emptied.
 - `heuristics`, `stats` and all other fields are returned unchanged.
 
 ### Signature (`gantry_models::Signature`)
@@ -3494,7 +3495,9 @@ curl -s -H "Authorization: Bearer $GANTRY_APIKEY" --get \
 
 - Common auth errors.
 - 404 `Service '<name>' not found`.
-- 400 `Enter the key again, because the address leads to another server`: a setting with an address is different, and a key is `"[hidden]"`.
+- 400 `Enter the keys of this service again, …`: a setting with an address is different, and a key would stay, because it is `"[hidden]"` or because the request leaves out `config` or `submission_params` with one in it.
+- 400 `The list '<key>' is longer or shorter than before, …`: with `"[hidden]"` in it.
+- 400 `Two parameters have the same name`.
 - 400 `No value is stored for '<key>', so enter one instead of [hidden]`.
 - 400 `Service timeout must be greater than 0`.
 - 400 `Service 'accepts' regex cannot be empty`.

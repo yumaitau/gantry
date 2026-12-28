@@ -1,11 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use axum::extract::{Path, State};
-use gantry_models::{is_secret_name, ServiceParam, ServiceSpec, ServiceStage};
+use gantry_models::{ServiceParam, ServiceSpec, ServiceStage};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::audit_detail::{with_changes, HIDDEN};
+use crate::audit_detail::{is_key, is_key_of_a_service, with_changes, HIDDEN};
 use crate::auth::{AdminUser, AuthUser, CallerAuth};
 use crate::error::{ApiError, ApiResult};
 use crate::request::Json;
@@ -37,17 +37,17 @@ pub(crate) fn redact_service_spec_for_caller(spec: &mut ServiceSpec, is_admin: b
     }
     spec.submission_params.retain(|p| !p.hide);
     for p in &mut spec.submission_params {
-        if is_secret_name(&p.name) {
+        if is_key(&p.name) {
             p.value = Value::String(REDACTED_VALUE.to_string());
             p.default = Value::String(REDACTED_VALUE.to_string());
             p.list.clear();
+        } else {
+            let values = [&mut p.value, &mut p.default];
+            for value in values.into_iter().chain(&mut p.list) {
+                hide_secrets(value, false);
+            }
         }
     }
-}
-
-fn is_key(name: &str) -> bool {
-    let end = name.to_ascii_lowercase();
-    is_secret_name(name) || end.ends_with("key") || end.ends_with("keys")
 }
 
 /// Numbers and switches stay, such as `max_tokens`.
@@ -68,6 +68,13 @@ fn hide_secrets(value: &mut Value, is_secret: bool) {
     }
 }
 
+/// Whether there is something that [`hide_secrets`] would hide.
+fn has_secret(name: &str, value: &Value) -> bool {
+    let mut hidden = value.clone();
+    hide_secrets(&mut hidden, is_key(name));
+    hidden != *value
+}
+
 /// Put back what is stored where `value` only says that something is hidden. Returns whether there was any.
 fn put_back(name: &str, value: &mut Value, stored: Option<&Value>) -> ApiResult<bool> {
     let mut is_any = false;
@@ -84,6 +91,13 @@ fn put_back(name: &str, value: &mut Value, stored: Option<&Value>) -> ApiResult<
             }
         },
         Value::Array(items) => {
+            // The keys in a list have no names, so another one could get the place of one that is gone.
+            let count = stored.and_then(Value::as_array).map(Vec::len);
+            if items.iter().any(|item| item == HIDDEN) && count != Some(items.len()) {
+                return Err(ApiError::BadRequest(format!(
+                    "The list '{name}' is longer or shorter than before, so enter all of its keys again"
+                )));
+            }
             for (index, item) in items.iter_mut().enumerate() {
                 is_any |= put_back(name, item, stored.and_then(|it| it.get(index)))?;
             }
@@ -100,8 +114,25 @@ fn put_back(name: &str, value: &mut Value, stored: Option<&Value>) -> ApiResult<
 
 /// Every setting that says where a service connects to.
 fn places(spec: &ServiceSpec) -> Vec<(String, Value)> {
+    fn is_place(name: &str, value: &Value) -> bool {
+        let name = name.to_ascii_lowercase();
+        let has = |words: &[&str]| words.iter().any(|word| name.contains(word));
+        let is = |words: &[&str]| {
+            name.split(['_', '-', '.'])
+                .any(|part| words.contains(&part))
+        };
+        let is_link = value.as_str().is_some_and(|text| text.contains("://"));
+        is_link
+            || is_url_or_host_key(&name)
+            || has(&["addr", "host", "server", "domain"])
+            || is(&["ip", "port"])
+    }
     fn add(name: &str, value: &Value, out: &mut Vec<(String, Value)>) {
-        if is_url_or_host_key(name) || name.to_ascii_lowercase().contains("addr") {
+        // One that is empty leads nowhere, like one that is not there.
+        if value.is_null() || value == "" {
+            return;
+        }
+        if is_place(name, value) {
             out.push((name.to_string(), value.clone()));
         } else if let Value::Object(fields) = value {
             for (name, value) in fields {
@@ -359,7 +390,18 @@ pub async fn update_service(
     if let Some(stage) = patch.stage {
         spec.stage = stage;
     }
-    let mut keeps_a_secret = false;
+    // What is left out of the request stays, also a key.
+    let is_kept = |param: &ServiceParam| {
+        let values = [&param.value, &param.default];
+        let mut values = values.into_iter().chain(&param.list);
+        values.any(|value| has_secret(&param.name, value))
+    };
+    let mut keeps_a_secret = (patch.config.is_none()
+        && before
+            .config
+            .iter()
+            .any(|(name, value)| has_secret(name, value)))
+        || (patch.submission_params.is_none() && before.submission_params.iter().any(is_kept));
     if let Some(mut config) = patch.config {
         for (name, value) in &mut config {
             keeps_a_secret |= put_back(name, value, before.config.get(name))?;
@@ -370,15 +412,23 @@ pub async fn update_service(
         spec.config = config;
     }
     if let Some(mut params) = patch.submission_params {
+        let names: BTreeSet<String> = params.iter().map(|param| param.name.clone()).collect();
+        if names.len() != params.len() {
+            return Err(ApiError::BadRequest(
+                "Two parameters have the same name".to_string(),
+            ));
+        }
         for param in &mut params {
             let mut stored = before.submission_params.iter();
             let stored = stored.find(|it| it.name == param.name);
             let name = param.name.clone();
             keeps_a_secret |= put_back(&name, &mut param.value, stored.map(|it| &it.value))?;
             keeps_a_secret |= put_back(&name, &mut param.default, stored.map(|it| &it.default))?;
-            for (index, value) in param.list.iter_mut().enumerate() {
-                let stored = stored.and_then(|it| it.list.get(index));
-                keeps_a_secret |= put_back(&name, value, stored)?;
+            let mut list = Value::Array(std::mem::take(&mut param.list));
+            let stored = stored.map(|it| Value::Array(it.list.clone()));
+            keeps_a_secret |= put_back(&name, &mut list, stored.as_ref())?;
+            if let Value::Array(items) = list {
+                param.list = items;
             }
         }
         for p in &params {
@@ -391,12 +441,14 @@ pub async fn update_service(
     // Else somebody could send a key that they cannot see to a server of their own.
     if keeps_a_secret && places(&spec) != places(&before) {
         return Err(ApiError::BadRequest(
-            "Enter the key again, because the address leads to another server".to_string(),
+            "Enter the keys of this service again, in 'config' and 'submission_params', because a setting with an address is different"
+                .to_string(),
         ));
     }
 
     let detail = with_changes(json!({ "enabled": spec.enabled }), Some(&before), &spec);
-    let change = Change::new("service.update", &name, json!(spec)).with_secrets(is_secret);
+    let change =
+        Change::new("service.update", &name, json!(spec)).with_secrets(is_key_of_a_service);
     let now = {
         let (state, name) = (state.clone(), name.clone());
         move || Ok(json!(state.engine.registry().get_spec(&name)?))
@@ -420,14 +472,4 @@ pub async fn update_service(
         }
     };
     agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
-}
-
-/// Whether a setting of a service is a key. Each service has names of its own.
-fn is_secret(field: &str) -> bool {
-    let is_setting = field.starts_with("config.") || field.starts_with("submission_params.");
-    let name = field.to_ascii_lowercase();
-    is_setting
-        && ["secret", "password", "token", "key", "credential"]
-            .iter()
-            .any(|word| name.contains(word))
 }
