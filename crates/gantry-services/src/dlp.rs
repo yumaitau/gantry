@@ -4692,7 +4692,7 @@ mod tests {
         let text = format!("{begin} a {key} b");
         assert_eq!(found(&text), [(format!("{begin} a {key}"), true)]);
 
-        let started = std::time::Instant::now();
+        let started = crate::test_clock::Stopwatch::now();
         let many = format!("{begin}\n").repeat(60_000);
         let report = scan_bytes_dlp(many.as_bytes(), "", "a.txt", &DlpPolicy::preset_strict());
         assert!(

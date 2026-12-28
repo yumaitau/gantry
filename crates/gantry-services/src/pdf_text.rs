@@ -713,7 +713,7 @@ mod tests {
     fn many_different_unread_glyphs_take_no_extra_time() {
         let every_code: String = (0..=u16::MAX).map(|code| format!("{code:04X}")).collect();
         let content = format!("BT /F1 10 Tf <{every_code}> Tj <{every_code}> Tj ET");
-        let started = std::time::Instant::now();
+        let started = crate::test_clock::Stopwatch::now();
         assert!(pdf_shown_text(&document(&content, "", false), 1 << 20).incomplete);
         assert!(started.elapsed().as_secs() < 10);
     }

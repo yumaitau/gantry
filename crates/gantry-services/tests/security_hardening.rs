@@ -1,3 +1,6 @@
+#[path = "../src/test_clock.rs"]
+mod test_clock;
+
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1201,7 +1204,7 @@ rule Hex_Jump_Bomb {
 "#;
     let parsed_bomb = parse_yara_rules(bomb_rule).unwrap();
     let payload = vec![0x41u8; 256]; // All 'A', no 'B' -> worst-case exponential backtracking without budget
-    let start = std::time::Instant::now();
+    let start = test_clock::Stopwatch::now();
     let res = evaluate_rule(&parsed_bomb[0], &payload).unwrap();
     assert!(res.is_none());
     assert!(

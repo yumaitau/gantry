@@ -54,6 +54,8 @@ mod shortcuts;
 pub mod signatures;
 mod sqlite;
 mod svg_squares;
+#[cfg(test)]
+mod test_clock;
 mod text_looks;
 pub mod threat_feeds;
 pub mod tip;

@@ -2957,7 +2957,7 @@ mod tests {
     #[test]
     fn streams_that_never_end_do_not_slow_the_search_for_encryption() {
         let stream = "1 0 obj<</Length 1>>stream\n";
-        let started = Instant::now();
+        let started = crate::test_clock::Stopwatch::now();
         let many = stream.repeat(200_000);
         assert!(!raw_contains_encrypt_token(many.as_bytes()));
         assert!(raw_contains_encrypt_token(

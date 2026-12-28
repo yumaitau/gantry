@@ -1075,7 +1075,7 @@ mod tests {
             .collect();
         let json = format!("{{\"b\":[{}],\"a\":\"1\"}}", numbers.join(","));
         let policy = CdrPolicy::preset_default();
-        let started = Instant::now();
+        let started = crate::test_clock::Stopwatch::now();
         let (report, out) = crate::cdr::protect_bytes(json.as_bytes(), "", "a.geojson", &policy);
         assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
         let expected = format!("{{\"a\":\"1\",\"b\":[{}]}}", numbers.join(","));

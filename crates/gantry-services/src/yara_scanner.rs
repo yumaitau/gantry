@@ -2099,7 +2099,7 @@ rule Clear_Rule {
         assert!(parse_yara_rules(&rule(&format!("41 {} 42", "[0-0] ".repeat(1030)))).is_err());
 
         // 2. Many jumps neither overflow the stack nor try every combination
-        let start = std::time::Instant::now();
+        let start = crate::test_clock::Stopwatch::now();
         let many = rule(&format!("41 {} 42", "[0-200] 41 ".repeat(100)));
         let many = parse_yara_rules(&many).unwrap();
         assert!(evaluate_rule(&many[0], &[0x41; 3000]).unwrap().is_none());

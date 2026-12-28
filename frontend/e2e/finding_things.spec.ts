@@ -76,8 +76,11 @@ test('new alerts appear by themselves, and many at once cause few requests', asy
   page.on('request', (request) => {
     if (/\/api\/v4\/alert\/\?/.test(request.url())) requests += 1;
   });
-  const mark = `live${Date.now()}`;
+  const started = Date.now();
+  const mark = `live${started}`;
   for (let n = 0; n < 12; n += 1) await send(page, `${mark}-${n}.com`, `${EICAR} ${n}`);
   await expect(page.getByText(`${mark}-11.com`).first()).toBeVisible();
-  expect(requests).toBeLessThan(8);
+  // One every two seconds at most, however many there are. On a busy computer, sending them takes longer.
+  const seconds = (Date.now() - started) / 1000;
+  expect(requests).toBeLessThan(Math.max(8, seconds / 2 + 2));
 });

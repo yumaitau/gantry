@@ -1096,7 +1096,7 @@ mod tests {
     #[test]
     fn many_codes_without_an_end_do_not_take_long() {
         for code in ["\x1B]", "\x1B[", "\x1B", "\x1B]a", "\x1B[1;"] {
-            let started = std::time::Instant::now();
+            let started = crate::test_clock::Stopwatch::now();
             strip_ansi_and_invisible(&code.repeat(1_000_000));
             assert!(started.elapsed().as_secs() < 20, "{code:?}");
         }

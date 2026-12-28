@@ -2,6 +2,9 @@
 //! files are from PyTorch, NumPy, ONNX, and llama.cpp's writer, and so are the expected numbers: see
 //! `fixtures/ai_models/make.py`.
 
+#[path = "../src/test_clock.rs"]
+mod test_clock;
+
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
 
@@ -307,7 +310,7 @@ fn damaged_models_neither_crash_nor_get_through() {
 #[test]
 fn small_files_cannot_ask_for_a_lot() {
     let policy = CdrPolicy::preset_default();
-    let started = std::time::Instant::now();
+    let started = test_clock::Stopwatch::now();
     // One number that is repeated a trillion times.
     let huge = with_members(&file("state.pt"), &|name, bytes| {
         if !name.ends_with("data.pkl") {

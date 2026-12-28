@@ -696,25 +696,6 @@ mod tests {
         }
     }
 
-    /// What this thread has used. On a busy computer, much more time goes by.
-    #[cfg(unix)]
-    fn computing_time() -> std::time::Duration {
-        let mut time = libc::timespec {
-            tv_sec: 0,
-            tv_nsec: 0,
-        };
-        // SAFETY: `time` is valid for writing, and the clock exists on every system that Gantry runs on.
-        let result = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) };
-        assert_eq!(result, 0);
-        std::time::Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
-    }
-
-    #[cfg(not(unix))]
-    fn computing_time() -> std::time::Duration {
-        static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-        STARTED.get_or_init(std::time::Instant::now).elapsed()
-    }
-
     #[test]
     fn noise_does_not_take_long() {
         let mut number = 1u32;
@@ -729,9 +710,9 @@ mod tests {
             let is_gap = a == 7 || b == 7 || ring == 1;
             *pixel = Luma([if is_gap { 255 } else { 0 }]);
         }
-        let started = computing_time();
+        let started = crate::test_clock::Stopwatch::now();
         in_picture(&noise);
-        let took = computing_time() - started;
+        let took = started.elapsed();
         assert!(took.as_secs() < 60, "{took:?}");
     }
 

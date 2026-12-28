@@ -721,7 +721,7 @@ mod tests {
 
     #[test]
     fn long_texts_do_not_take_long() {
-        let started = std::time::Instant::now();
+        let started = crate::test_clock::Stopwatch::now();
         for piece in [
             "\u{9b}", "\u{9b}1;", "\x1b]", "\u{202e}", "1;1;", "\u{e2}", "\x1b$B",
         ] {

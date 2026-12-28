@@ -206,7 +206,7 @@ mod tests {
             Some(format!("{shown}{shown}{rest}"))
         );
         assert_eq!(without_hidden_runs(&format!("{shown}<w:vanish/>")), None);
-        let started = std::time::Instant::now();
+        let started = crate::test_clock::Stopwatch::now();
         let damaged = format!("{hidden}{}", "<w:r>".repeat(400_000));
         assert!(without_hidden_runs(&damaged).is_some());
         assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());

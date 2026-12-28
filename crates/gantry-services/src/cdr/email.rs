@@ -3160,7 +3160,7 @@ mod tests {
             "=?",
         ] {
             let many = unfinished.repeat(200_000);
-            let started = std::time::Instant::now();
+            let started = crate::test_clock::Stopwatch::now();
             assert_eq!(decode_encoded_words(&many), many);
             let text = format!("{many} =?utf-8?B?U0VDUkVU?=");
             assert!(

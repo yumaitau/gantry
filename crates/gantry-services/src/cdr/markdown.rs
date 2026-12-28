@@ -451,7 +451,7 @@ mod tests {
             "![".repeat(50_000),
             "](https://t.example/a)".repeat(50_000)
         );
-        let started = std::time::Instant::now();
+        let started = crate::test_clock::Stopwatch::now();
         let (cleaned, _) = without_remote_pictures(&deep, &mut hosts);
         assert_eq!(without_remote_pictures(&cleaned, &mut hosts).1, 0);
         assert!(started.elapsed().as_secs() < 20);
@@ -521,7 +521,7 @@ mod tests {
     fn tags_without_an_end_do_not_take_long() {
         // Enough to take far longer if the time grew with the square of the size. GitHub's machines
         // need more than 20 seconds for four times as much, although it grows evenly.
-        let started = std::time::Instant::now();
+        let started = crate::test_clock::Stopwatch::now();
         for text in [
             "<script>",
             "<script></script>",
