@@ -893,9 +893,8 @@ pub async fn import_feed(
 
     let mut imported = 0usize;
     let mut skipped: usize;
-    let errors: Vec<String>;
 
-    match body.kind {
+    let errors = match body.kind {
         ThreatFeedKind::MalwareBazaarSha256 => {
             let (entries, parsed_skipped, mut parsed_errors) =
                 parse_malwarebazaar_sha256_feed(&body.data, &source, max_entries);
@@ -914,7 +913,7 @@ pub async fn import_feed(
                     }
                 }
             }
-            errors = parsed_errors;
+            parsed_errors
         }
         ThreatFeedKind::ThreatFoxIoc => {
             let (entries, parsed_skipped, mut parsed_errors) =
@@ -934,7 +933,7 @@ pub async fn import_feed(
                     }
                 }
             }
-            errors = parsed_errors;
+            parsed_errors
         }
         ThreatFeedKind::YaraRuleset => {
             let (sigs, parsed_skipped, mut parsed_errors) =
@@ -954,7 +953,7 @@ pub async fn import_feed(
                     }
                 }
             }
-            errors = parsed_errors;
+            parsed_errors
         }
         // Until December 2026 this only checked the file, and said that it was imported.
         ThreatFeedKind::OsvAdvisoryBundle => return Err(ApiError::BadRequest(
@@ -985,9 +984,9 @@ pub async fn import_feed(
                     }
                 }
             }
-            errors = parsed_errors;
+            parsed_errors
         }
-    }
+    };
 
     let summary = ThreatFeedSyncSummary {
         kind: body.kind,
