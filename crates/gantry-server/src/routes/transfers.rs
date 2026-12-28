@@ -2972,6 +2972,7 @@ pub async fn create_share(
 
     let now = Utc::now();
     let mut file_sha256: Option<String> = None;
+    let mut original_sha256 = None;
     let mut filename = non_empty(req.filename).map(|f| sanitize_metadata_filename(&f, "file.bin"));
     let mut backing_quarantine_id: Option<String> = None;
     let mut backing_expires_at = None;
@@ -3016,7 +3017,13 @@ pub async fn create_share(
                 let released = transfers
                     .iter()
                     .any(|it| it.status == QuarantineStatus::ApprovedReleased);
-                if !released && !transfers.is_empty() {
+                // Of what people decided about it, the last word counts.
+                let decisions = transfers.iter().flat_map(|it| &it.approvals);
+                let last = decisions
+                    .filter(|it| ["approve", "reject"].contains(&it.action.as_str()))
+                    .max_by_key(|it| it.decided_at);
+                let is_rejected = last.is_some_and(|it| it.action == "reject");
+                if is_rejected || (!released && !transfers.is_empty()) {
                     return Err(ApiError::Forbidden(
                         "This file is held or was rejected in transfer review and cannot be shared"
                             .to_string(),
@@ -3031,6 +3038,7 @@ pub async fn create_share(
                     backing_expires_at = rel.expires_at;
                     if let Some(clean) = &rel.clean_sha256 {
                         bound_sha.clone_from(clean);
+                        filename = filename.map(|name| name_of_copy(&name, rel));
                     }
                 } else {
                     let name = filename
@@ -3051,8 +3059,16 @@ pub async fn create_share(
                                 "malware_scan": checked.scan,
                             }),
                         );
+                        let own = transfers
+                            .iter()
+                            .any(|it| is_released_to_outsiders(&state, it, "", now));
+                        let advice = if own {
+                            OWN_TRANSFER
+                        } else {
+                            "Send it as a transfer with the policy external-exchange, so that a reviewer can decide. After that, somebody other than the sender can share it"
+                        };
                         return Err(ApiError::Forbidden(format!(
-                            "This file cannot be shared as it is: {}. Send it as a transfer, so that a reviewer can decide",
+                            "This file cannot be shared as it is: {}. {advice}",
                             checked.reasons.join("; ")
                         )));
                     }
@@ -3063,9 +3079,16 @@ pub async fn create_share(
             if !is_unrestricted {
                 let transfers = state.db().quarantine_items_for_file(&sha_lower)?;
                 let released_match = transfers
-                    .into_iter()
-                    .find(|it| is_released_to_outsiders(&state, it, &user.username, now));
+                    .iter()
+                    .find(|it| is_released_to_outsiders(&state, it, &user.username, now))
+                    .cloned();
                 let Some(rel) = released_match else {
+                    if transfers
+                        .iter()
+                        .any(|it| is_released_to_outsiders(&state, it, "", now))
+                    {
+                        return Err(ApiError::Forbidden(OWN_TRANSFER.to_string()));
+                    }
                     return Err(ApiError::Forbidden(
                         "Classified files must complete an unexpired, human-approved cross-domain/external transfer release satisfying Separation of Duties before being shared externally"
                             .to_string(),
@@ -3073,12 +3096,16 @@ pub async fn create_share(
                 };
                 backing_quarantine_id = Some(rel.id.clone());
                 backing_expires_at = rel.expires_at;
-                if let Some(clean) = rel.clean_sha256 {
+                if let Some(clean) = rel.clean_sha256.clone() {
                     bound_sha = clean;
+                    filename = filename.map(|name| name_of_copy(&name, &rel));
                 }
             }
             if filename.is_none() {
                 filename = Some(format!("{bound_sha}.bin"));
+            }
+            if bound_sha != sha_lower {
+                original_sha256 = Some(sha_lower);
             }
             file_sha256 = Some(bound_sha);
         } else {
@@ -3137,6 +3164,7 @@ pub async fn create_share(
         classification,
         profile_name,
         file_sha256,
+        original_sha256,
         filename,
         max_uses: req.max_uses.filter(|&m| m > 0),
         use_count: 0,
@@ -3181,6 +3209,15 @@ pub async fn create_share(
     }))
 }
 
+const OWN_TRANSFER: &str = "A reviewer has released it, but whoever sent the transfer or sponsored it cannot share the file. Ask another approver to do that";
+
+/// `name` with the extension that the cleaned copy got.
+fn name_of_copy(name: &str, released: &TransferQuarantineItem) -> String {
+    let copy = released.clean_filename.as_deref();
+    let renamed = copy.and_then(|copy| with_extension_of(name, copy));
+    renamed.unwrap_or_else(|| name.to_string())
+}
+
 /// Whether a reviewer other than those involved has let this file out of the organisation, and that still stands.
 /// `sharer` is who wants to share it.
 fn is_released_to_outsiders(
@@ -3198,9 +3235,12 @@ fn is_released_to_outsiders(
     let is_outward = match it.direction {
         TransferDirection::HighToLow | TransferDirection::ExternalEgress => true,
         // Nothing is lower than the lowest marking.
-        TransferDirection::Lateral => it
-            .target_classification
-            .eq_ignore_ascii_case(state.markings().unrestricted()),
+        TransferDirection::Lateral => {
+            let unrestricted = state.markings().unrestricted();
+            // Others are about moves inside of the organisation.
+            it.policy_name == "external-exchange"
+                && it.target_classification.eq_ignore_ascii_case(unrestricted)
+        }
         _ => false,
     };
     if !is_outward {
@@ -3332,9 +3372,15 @@ async fn check_before_sharing(
     }
     let not_opened = not_opened.or(was_locked.then(|| "The file is locked with a password".into()));
     apply_content_reasons(&mut kinds, &mut reasons, not_opened, &content_report);
+    note_contents(state, sha256, &scan);
+    // Whatever score the profile lets through.
+    if scan.known_malware {
+        reasons.push("It is known malware".to_string());
+    }
     let is_held = !dir_eval.allowed
         || dir_eval.requires_human_approval
         || !gk_eval.decision.allowed
+        || scan.known_malware
         || scan.hold_reason.is_some()
         || was_locked
         || !content_report.hold_reasons.is_empty()
@@ -3825,7 +3871,9 @@ pub async fn public_share_download(
         ApiError::NotFound("Share link has no file attached for download".to_string())
     })?;
     // It can have become known as malicious since it was shared.
-    if let Some(entry) = state.db().get_badlist(&sha)?.filter(|entry| entry.enabled) {
+    let original = share.original_sha256.as_deref();
+    let files: Vec<&str> = original.into_iter().chain([sha.as_str()]).collect();
+    if let Some(entry) = state.db().badlisted_among(&files)? {
         let _ = state.db().append_audit_log(
             &format!("external:{}", share.entity_name),
             "share.external_download",
@@ -3877,8 +3925,8 @@ pub async fn public_share_download(
         Passage {
             at: Utc::now(),
             channel: "share".to_string(),
-            sha256: sha,
-            clean_sha256: None,
+            clean_sha256: share.original_sha256.as_ref().map(|_| sha.clone()),
+            sha256: share.original_sha256.clone().unwrap_or(sha),
             name: download_name.clone(),
             sender: share.created_by.clone(),
             receiver: share.entity_name.clone(),

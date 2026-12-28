@@ -5,7 +5,9 @@
 //! No code that releases a transfer or fills the badlist has to think of it.
 
 use chrono::{DateTime, Utc};
-use gantry_models::{ContainedFile, LookBackFinding, LookBackReason, Passage, Received};
+use gantry_models::{
+    BadlistEntry, ContainedFile, LookBackFinding, LookBackReason, Passage, Received,
+};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::datastore::{fmt_dt, parse_dt, Datastore};
@@ -308,6 +310,35 @@ impl Datastore {
         Ok((rows.collect::<Result<_, _>>()?, count as u64))
     }
 
+    /// An entry of the badlist about one of these files, or about something that is known to be in them.
+    pub fn badlisted_among(&self, files: &[&str]) -> StoreResult<Option<BadlistEntry>> {
+        for file in files {
+            let known = self.get_file(file)?;
+            let (sha1, md5) = known.map(|it| (it.sha1, it.md5)).unwrap_or_default();
+            let mut hashes = vec![(file.to_ascii_lowercase(), sha1, md5)];
+            hashes.extend(self.hashes_inside(file)?);
+            for (sha256, sha1, md5) in &hashes {
+                let some = |hash: &'_ String| (!hash.is_empty()).then(|| hash.clone());
+                let (sha1, md5) = (some(sha1), some(md5));
+                let entry =
+                    self.find_badlist_by_hash(Some(sha256), sha1.as_deref(), md5.as_deref())?;
+                if entry.is_some() {
+                    return Ok(entry);
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn hashes_inside(&self, outer: &str) -> StoreResult<Vec<(String, String, String)>> {
+        let conn = self.conn()?;
+        let mut query = conn.prepare(
+            "SELECT sha256, sha1, md5 FROM file_contents WHERE outer_sha256 = lower(?1)",
+        )?;
+        let inside = query.query_map([outer], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(inside.collect::<Result<_, _>>()?)
+    }
+
     /// What somebody got, if the malicious file is `sha256`.
     pub fn received(&self, passage: &Passage, sha256: &str) -> StoreResult<Received> {
         let Some(copy) = &passage.clean_sha256 else {
@@ -452,7 +483,6 @@ impl Datastore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gantry_models::BadlistEntry;
     use serde_json::json;
 
     fn hash(c: char, len: usize) -> String {

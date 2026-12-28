@@ -5873,11 +5873,11 @@ impl Datastore {
             // A share that names its own approval stands or falls with that item. Matching by hash is
             // only for shares without one, and not when another approval covers the same file.
             let matches_sha = share.quarantine_id.is_none()
-                && share
-                    .file_sha256
-                    .as_deref()
+                && [&share.file_sha256, &share.original_sha256]
+                    .into_iter()
+                    .flatten()
                     .map(|s| s.trim().to_ascii_lowercase())
-                    .is_some_and(|s| target_shas.contains(&s) && !approved_shas.contains(&s));
+                    .any(|s| target_shas.contains(&s) && !approved_shas.contains(&s));
             let matches_upload = share
                 .uploaded_files
                 .iter()

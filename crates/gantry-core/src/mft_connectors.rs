@@ -16,7 +16,7 @@ use gantry_services::cdr::largest_file;
 use gantry_services::net_guard::{is_metadata_host, is_never_a_server};
 
 use crate::sftp::{Entry, Sftp};
-use crate::smb::Share;
+use crate::smb::{Pushed, Share};
 use gantry_services::with_plain_letters;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -644,10 +644,16 @@ fn is_safe_remote_name(name: &str) -> bool {
             .any(|c| c.is_control() || matches!(c, '"' | '\\' | '/' | ';' | '*' | '?' | '[' | ']'))
 }
 
-/// The name of a file that is still being uploaded. Gantry and others skip names that end like this.
-fn partial_name() -> String {
-    let tag = uuid::Uuid::new_v4().simple().to_string();
+/// The name of a file while it is being uploaded as `name`. Gantry and others skip names that end like this. A
+/// second try has the same one, so that nothing piles up.
+fn partial_name(name: &str) -> String {
+    let tag = hex::encode(Sha256::digest(name));
     format!(".gantry-{}.part", &tag[..CLAIM_TAG_LEN])
+}
+
+/// Said when a file goes up under its own name, because receivers can then find half of it.
+fn warn_about_direct_push(to: &str) {
+    tracing::warn!("the server does not let Gantry upload '{to}' under another name first, so it goes up directly");
 }
 
 const CLAIM_SUFFIX: &str = ".gantry-claim";
@@ -800,11 +806,18 @@ pub async fn sftp_push_file(
     let size = tokio::fs::metadata(local_src).await?.len();
     let limit = time_to_move(size as usize);
     let part = match remote_dest.rsplit_once('/') {
-        Some((folder, _)) => format!("{folder}/{}", partial_name()),
-        None => partial_name(),
+        Some((folder, name)) => format!("{folder}/{}", partial_name(name)),
+        None => partial_name(remote_dest),
     };
-    on_sftp(cfg, limit, async |server| {
+    let pushed = on_sftp(cfg, limit, async |server| {
         server.push(local_src, &part, remote_dest).await
+    });
+    if pushed.await? == Pushed::Completely {
+        return Ok(());
+    }
+    warn_about_direct_push(remote_dest);
+    on_sftp(cfg, limit, async |server| {
+        server.push_directly(local_src, remote_dest).await
     })
     .await
 }
@@ -945,10 +958,18 @@ pub async fn smb_push_file(
         "" => name.to_string(),
         folder => format!("{folder}/{name}"),
     };
-    let (part, to) = (path(&partial_name()), path(&name));
+    let (part, to) = (path(&partial_name(&name)), path(&name));
     let size = tokio::fs::metadata(local_src).await?.len();
-    on_smb(cfg, password, time_to_move(size as usize), async |share| {
+    let limit = time_to_move(size as usize);
+    let pushed = on_smb(cfg, password, limit, async |share| {
         share.push(local_src, &part, &to).await
+    });
+    if pushed.await? == Pushed::Completely {
+        return Ok(());
+    }
+    warn_about_direct_push(&to);
+    on_smb(cfg, password, limit, async |share| {
+        share.push_directly(local_src, &to).await
     })
     .await
 }

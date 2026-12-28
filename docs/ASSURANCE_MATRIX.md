@@ -26,7 +26,7 @@ Each cell is the number of files stopped out of the number sent. For scripts, an
 **Files that cannot be read:** locked PDF, locked zip, locked zip in a zip, locked zip in an email, truncated zip, deeply nested zip, damaged gzip, locked zip in a gzip, 7z, RAR, legacy Word, unknown binary, program, web page named as a PDF, binary Excel workbook.
 <!-- results:end -->
 
-*Upload by partners* and *Share with partners* are the two directions of external shares. In the second, "stopped" means that the link was not made.
+*Upload by partners* and *Share with partners* are the two directions of external shares. In the second, a link is only made for a file that passes, and it leads to the cleaned copy.
 
 ## What this does not cover
 

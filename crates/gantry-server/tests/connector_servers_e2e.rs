@@ -159,7 +159,8 @@ impl Samba {
         let (state, me) = (dir.join("state").display().to_string(), run("id", &["-un"]));
         let encrypt = if can_encrypt { "default" } else { "off" };
         let config = format!(
-            "[global]\nserver role = standalone server\nsmb ports = {port}\ninterfaces = 127.0.0.1/8\nbind interfaces only = yes\nprivate dir = {state}\nlock directory = {state}\nstate directory = {state}\ncache directory = {state}\npid directory = {state}\nncalrpc dir = {state}/ncalrpc\npassdb backend = tdbsam:{state}/passdb.tdb\nmap to guest = bad user\nguest account = {me}\nload printers = no\ndisable spoolss = yes\nserver smb encrypt = {encrypt}\n[drop]\npath = {}\nread only = no\nguest ok = yes\n",
+            "[global]\nserver role = standalone server\nsmb ports = {port}\ninterfaces = 127.0.0.1/8\nbind interfaces only = yes\nprivate dir = {state}\nlock directory = {state}\nstate directory = {state}\ncache directory = {state}\npid directory = {state}\nncalrpc dir = {state}/ncalrpc\npassdb backend = tdbsam:{state}/passdb.tdb\nmap to guest = bad user\nguest account = {me}\nload printers = no\ndisable spoolss = yes\nserver smb encrypt = {encrypt}\n[drop]\npath = {}\nread only = no\nguest ok = yes\n[strict]\npath = {}\nread only = no\nveto files = /*.part/\n",
+            folder.display(),
             folder.display(),
         );
         let file = dir.join("smb.conf");
@@ -407,6 +408,16 @@ async fn move_files_on_a_share(server: &Samba, dir: &Path) {
     push("1", "cleaned.bin").await;
     assert!(std::fs::read(remote.join("cleaned.bin")).unwrap() == large);
     push("0", "nothing.txt").await;
+    // This share takes no files with the temporary name.
+    let strict = with(&json!(config), json!({ "bucket_or_drive": "strict" }));
+    let pushed =
+        gantry_core::smb_push_file(&strict, password, &local.join("3"), "direct.txt").await;
+    pushed.unwrap();
+    assert_eq!(
+        std::fs::read_to_string(remote.join("direct.txt")).unwrap(),
+        "taken"
+    );
+    std::fs::remove_file(remote.join("direct.txt")).unwrap();
     assert_eq!(std::fs::read(remote.join("nothing.txt")).unwrap(), b"");
 
     let left = gantry_core::smb_delete_files(&config, password, &files[..3]).await;
@@ -535,10 +546,15 @@ async fn move_files(config: &Value, folder: &Path) {
     assert_eq!(std::fs::read_to_string(local.join("2")).unwrap(), "taken");
 
     let target = remote.join("cleaned.bin");
+    // The new file takes the place of the old one in one step, so nobody ever finds half of one.
+    std::fs::write(&target, vec![1; 21_000_000]).unwrap();
+    let before = std::fs::metadata(&target).unwrap();
     gantry_core::sftp_push_file(&config, &local.join("0"), target.to_str().unwrap())
         .await
         .unwrap();
     assert!(std::fs::read(&target).unwrap() == large);
+    use std::os::unix::fs::MetadataExt;
+    assert_ne!(std::fs::metadata(&target).unwrap().ino(), before.ino());
     let left = gantry_core::sftp_delete_files(&config, &files[..2])
         .await
         .unwrap();

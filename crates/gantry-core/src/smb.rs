@@ -4,7 +4,7 @@
 //! gave a name is signed in as a guest, and Gantry does not follow a share to another server.
 
 use std::future::Future;
-use std::io::Read;
+use std::io::{ErrorKind as ErrorKindOfIo, Read};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
@@ -39,6 +39,14 @@ pub(crate) struct Entry {
     pub changed: u64,
 }
 
+/// How an upload under a temporary name went.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Pushed {
+    Completely,
+    /// The server does not take the temporary name, or does not let Gantry rename files.
+    OnlyDirectly,
+}
+
 pub(crate) struct Share {
     connection: Connection,
     tree: Tree,
@@ -58,7 +66,8 @@ impl Corded {
         let mut cord = self.cord.clone();
         tokio::select! {
             // Nothing is ever sent, so this can only be the end of the cord.
-            _ = cord.changed() => Err(Error::Disconnected),
+            biased;
+            _ = cord.changed() => Err(Error::Io(ErrorKindOfIo::ConnectionAborted.into())),
             done = work => done,
         }
     }
@@ -104,7 +113,8 @@ impl Share {
         let share = share.context("SMB share name (bucket_or_drive) required")?;
         let user = cfg.username_or_client_id.as_deref().unwrap_or("").trim();
         let (domain, name) = account(user);
-        if name.is_empty() && !cfg.allow_unencrypted {
+        let is_guest = name.is_empty() || name.eq_ignore_ascii_case("guest");
+        if is_guest && !cfg.allow_unencrypted {
             bail!("SMB username required. Guests can only connect without encryption");
         }
         let account = Account {
@@ -247,18 +257,33 @@ impl Share {
 
     /// Upload a file as `to`, which replaces one that is there. Nobody finds half of it under that name: it goes
     /// up as `part` first.
-    pub(crate) async fn push(&mut self, from: &Path, part: &str, to: &str) -> Result<()> {
-        let uploaded = self.upload(from, part).await;
-        if uploaded.is_ok() && self.rename_with(part, to, true).await.is_ok() {
-            return Ok(());
+    pub(crate) async fn push(&mut self, from: &Path, part: &str, to: &str) -> Result<Pushed> {
+        use ErrorKind::{AccessDenied, InvalidName, NotFound, Unsupported};
+        if let Err(why) = self.write(from, part).await? {
+            // Some servers only take files with certain names.
+            if matches!(
+                why.kind(),
+                AccessDenied | InvalidName | NotFound | Unsupported
+            ) {
+                return Ok(Pushed::OnlyDirectly);
+            }
+            let _ = self.delete(part).await;
+            return Err(in_words(why));
+        }
+        if self.rename_with(part, to, true).await.is_ok() {
+            return Ok(Pushed::Completely);
         }
         let _ = self.delete(part).await;
-        uploaded?;
-        // Some folders are only for dropping files, and nobody may rename them there.
-        self.upload(from, to).await
+        Ok(Pushed::OnlyDirectly)
     }
 
-    async fn upload(&mut self, from: &Path, to: &str) -> Result<()> {
+    /// Upload a file under its own name, for folders where nobody may rename files.
+    pub(crate) async fn push_directly(&mut self, from: &Path, to: &str) -> Result<()> {
+        self.write(from, to).await?.map_err(in_words)
+    }
+
+    /// The outer error is about the file here, and the inner one about the server.
+    async fn write(&mut self, from: &Path, to: &str) -> Result<smb2::Result<()>> {
         let mut source = std::fs::File::open(from)?;
         let size = source.metadata()?.len();
         let mut next = || {
@@ -271,11 +296,14 @@ impl Share {
         };
         let connection = &mut self.connection;
         let written = self.tree.write_file_streamed(connection, to, &mut next);
-        let written = written.await.map_err(in_words)?;
+        let written = match written.await {
+            Ok(written) => written,
+            Err(why) => return Ok(Err(why)),
+        };
         if written != size {
             bail!("the server took {written} of {size} bytes");
         }
-        Ok(())
+        Ok(Ok(()))
     }
 
     /// Say goodbye. The work is done, so nobody has to know if the server does not answer.

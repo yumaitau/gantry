@@ -1261,6 +1261,9 @@ pub struct ExternalShare {
     pub profile_name: String,
     #[serde(default)]
     pub file_sha256: Option<String>,
+    /// The file that `file_sha256` is a cleaned copy of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_sha256: Option<String>,
     #[serde(default)]
     pub filename: Option<String>,
     #[serde(default)]
@@ -1605,6 +1608,7 @@ mod tests {
             classification: "TLP:AMBER".to_string(),
             profile_name: "zero-trust".to_string(),
             file_sha256: None,
+            original_sha256: None,
             filename: None,
             max_uses: Some(5),
             use_count: 1,

@@ -13,10 +13,11 @@ use sha2::{Digest, Sha256};
 use tower::ServiceExt;
 
 /// Stores a file with the lowest marking, as a submission does.
-async fn store(server: &Server, content: &str) -> String {
+async fn store(server: &Server, content: impl AsRef<[u8]>) -> String {
+    let content = content.as_ref();
     let sha = hex::encode(Sha256::digest(content));
     let files = server.state.filestore();
-    files.put(&sha, content.as_bytes()).await.unwrap();
+    files.put(&sha, content).await.unwrap();
     let now = chrono::Utc::now();
     let info = json!({
         "sha256": sha, "md5": "", "sha1": "", "size": content.len(), "type": "text/plain",
@@ -86,10 +87,23 @@ async fn a_partner_gets_the_cleaned_copy_and_nothing_that_has_to_be_held() {
         "status": "approved_released", "direction": "lateral", "policy_name": "external-exchange",
         "classification": "TLP:CLEAR", "target_classification": "TLP:CLEAR",
         "clean_sha256": store(&server, "TLP:RED\n\nCleaned\n").await,
-        "approvals": [{ "reviewer": "carol", "action": "approve", "timestamp": chrono::Utc::now() }],
+        "clean_filename": "notes.md",
+        "approvals": [{ "reviewer": "carol", "action": "approve" }],
     }))
     .unwrap();
-    server.engine.db().put_quarantine_item(&approved).unwrap();
+    let db = server.engine.db();
+    // About a move inside of the organisation.
+    let mut inside = approved.clone();
+    inside.policy_name = "bidirectional-controlled".to_string();
+    db.put_quarantine_item(&inside).unwrap();
+    assert!(share(&server, &admin, &sha, "notes.txt").await.is_err());
+    // Whoever sent it cannot be the one who shares it.
+    let mut own = approved.clone();
+    own.submitter = "alice".to_string();
+    db.put_quarantine_item(&own).unwrap();
+    let why = share(&server, &admin, &sha, "notes.txt").await.unwrap_err();
+    assert!(why.contains("Ask another approver"), "{why}");
+    db.put_quarantine_item(&approved).unwrap();
     let link = share(&server, &admin, &sha, "notes.txt").await.unwrap();
     assert_eq!(
         download(&server, &link).await,
@@ -97,23 +111,45 @@ async fn a_partner_gets_the_cleaned_copy_and_nothing_that_has_to_be_held() {
     );
 }
 
+/// By its own hash, by that of the file that it is a cleaned copy of, and by that of a file inside of it.
 #[tokio::test]
 async fn a_file_that_became_known_as_malicious_cannot_be_downloaded_any_more() {
-    let server = Server::new();
-    let admin = server.person("alice", true);
-    let sha = store(&server, "Figures for the last quarter\n").await;
-    let link = share(&server, &admin, &sha, "figures.txt").await.unwrap();
-    assert_eq!(download(&server, &link).await.0, 200);
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file("inside.txt", options).unwrap();
+    std::io::Write::write_all(&mut zip, b"Figures inside\n").unwrap();
+    let zip = zip.finish().unwrap().into_inner();
+    let page = "<html><body><p>Figures</p><script>alert(1)</script></body></html>";
+    let hash = |bytes: &[u8]| hex::encode(Sha256::digest(bytes));
+    for (name, content, bad) in [
+        ("figures.txt", b"Figures\n".to_vec(), hash(b"Figures\n")),
+        ("figures.html", page.into(), hash(page.as_bytes())),
+        ("figures.zip", zip, hash(b"Figures inside\n")),
+    ] {
+        let server = Server::new();
+        let admin = server.person("alice", true);
+        let sha = store(&server, &content).await;
+        let link = share(&server, &admin, &sha, name).await.unwrap();
+        assert_eq!(download(&server, &link).await.0, 200, "{name}");
 
-    let shared = link["share"]["file_sha256"].as_str().unwrap();
-    let now = chrono::Utc::now();
-    let entry: BadlistEntry = serde_json::from_value(json!({
-        "id": shared, "type": "file", "classification": "TLP:CLEAR", "enabled": true,
-        "hashes": { "sha256": shared }, "added": now, "updated": now,
-    }))
-    .unwrap();
-    server.engine.db().put_badlist(&entry).unwrap();
-    let (status, said) = download(&server, &link).await;
-    assert_eq!(status, 403, "{said}");
-    assert!(said.contains("not available any more"), "{said}");
+        let db = server.engine.db();
+        let entry = |expiry: Option<chrono::DateTime<chrono::Utc>>| -> BadlistEntry {
+            let now = chrono::Utc::now();
+            serde_json::from_value(json!({
+                "id": bad, "type": "file", "classification": "TLP:CLEAR", "enabled": true,
+                "hashes": { "sha256": bad }, "added": now, "updated": now, "expiry_ts": expiry,
+            }))
+            .unwrap()
+        };
+        let yesterday = chrono::Utc::now() - chrono::Duration::days(1);
+        db.put_badlist(&entry(Some(yesterday))).unwrap();
+        assert_eq!(download(&server, &link).await.0, 200, "{name}");
+        db.put_badlist(&entry(None)).unwrap();
+        let (status, said) = download(&server, &link).await;
+        assert_eq!(status, 403, "{name}: {said}");
+        assert!(said.contains("not available any more"), "{name}: {said}");
+        // And it is known who got it.
+        let (found, _) = db.look_back(100).unwrap();
+        assert!(!found.is_empty(), "{name}");
+    }
 }

@@ -29,6 +29,8 @@ use russh_sftp::protocol::StatusCode;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::sync::oneshot;
 
+use crate::smb::Pushed;
+
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// For one answer. A whole batch has a limit of its own.
 const ANSWER_TIMEOUT_SECS: u64 = 60;
@@ -259,18 +261,26 @@ impl Sftp {
 
     /// Upload a file as `to`, which replaces one that is there. Nobody finds half of it under that name: it goes
     /// up as `part` first.
-    pub(crate) async fn push(&self, from: &Path, part: &str, to: &str) -> Result<()> {
-        let uploaded = self.upload(from, part).await;
-        if uploaded.is_ok() && self.rename(part, to).await.is_ok() {
-            return Ok(());
+    pub(crate) async fn push(&self, from: &Path, part: &str, to: &str) -> Result<Pushed> {
+        // Some servers only take files with certain names.
+        if self.files.create(part).await.is_err() {
+            return Ok(Pushed::OnlyDirectly);
+        }
+        if let Err(why) = self.push_directly(from, part).await {
+            let _ = self.delete(part).await;
+            return Err(why);
+        }
+        // This one replaces a file that is there. Servers that do not know it only have the other one.
+        let is_replaced = matches!(self.files.posix_rename(part, to).await, Ok(true));
+        if is_replaced || self.rename(part, to).await.is_ok() {
+            return Ok(Pushed::Completely);
         }
         let _ = self.delete(part).await;
-        uploaded?;
-        // There is a file with this name, or the folder is only for dropping files, and nobody may rename them.
-        self.upload(from, to).await
+        Ok(Pushed::OnlyDirectly)
     }
 
-    async fn upload(&self, from: &Path, to: &str) -> Result<()> {
+    /// Upload a file under its own name, for folders where nobody may rename files.
+    pub(crate) async fn push_directly(&self, from: &Path, to: &str) -> Result<()> {
         let mut source = tokio::fs::File::open(from).await?;
         let mut target = self.files.create(to).await.map_err(status)?;
         tokio::io::copy(&mut source, &mut target).await?;
