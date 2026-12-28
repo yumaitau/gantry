@@ -2,6 +2,7 @@
 
 use std::future::Future;
 use std::net::IpAddr;
+use std::time::Instant;
 
 /// Where some work came from.
 #[derive(Debug, Clone, Default)]
@@ -10,6 +11,8 @@ pub struct Origin {
     pub address: Option<IpAddr>,
     /// The second person, if it needed one.
     pub approved_by: Option<String>,
+    /// When the request came. Whoever sent it was signed in at some moment after that.
+    pub began: Option<Instant>,
 }
 
 tokio::task_local! {

@@ -13,11 +13,13 @@ use std::sync::Arc;
 use gantry_models::ApiKeyRecord;
 use gantry_server::two_administrators::{agreed, forget_those_of, Change};
 use gantry_server::unused_accounts::{take_unconfirmed_roles, turn_off_unused};
+use gantry_store::asked_from::{asked_from, Origin};
 use gantry_store::{hash_password, AddedBy, PasskeyRecord, SecondFactor, UserMfaRecord};
 use mail::mail_server;
 use routes::routes;
 use serde_json::{json, Value};
 use server::Server;
+use tower::ServiceExt;
 
 /// Changes that one administrator can make: they only look, stop something, take access away, or work
 /// inside of rules that two have agreed on.
@@ -491,6 +493,21 @@ async fn who_can_decide_and_what_one_can_do_alone() {
     // Gantry writes there that something waits.
     let own = json!({ "email": "ada@example.org" });
     two.ask("post", "/api/v4/user/ada", &own).await;
+    // Also with a key that may not administer.
+    let key = json!({ "name": "x", "acl": ["W"] });
+    let (_, made) = two
+        .call(&two.ada, "post", "/api/v4/auth/apikey", &key)
+        .await;
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/api/v4/user/ada")
+        .header("content-type", "application/json")
+        .header("x-user", "ada")
+        .header("x-apikey", made["api_response"]["apikey"].as_str().unwrap())
+        .body(axum::body::Body::from(own.to_string()))
+        .unwrap();
+    let reply = two.server.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(reply.status().as_u16(), 202);
 
     // Whoever asked is no administrator any more.
     db.update_existing_user_atomic("ada", |user| {
@@ -1145,6 +1162,30 @@ async fn a_reset_also_stops_what_is_approved_already() {
     assert!(
         second.0 == 409 && second.1.contains("ada was signed out in the meantime"),
         "{second:?}"
+    );
+}
+
+/// Checking a request can take a while, such as making the hash of a password.
+#[tokio::test]
+async fn what_came_before_a_reset_does_not_wait_after_it() {
+    let two = Two::new();
+    let state = &two.server.state;
+    let ada = two.server.engine.db().get_user("ada").unwrap().unwrap();
+    let came = Origin {
+        began: Some(std::time::Instant::now()),
+        ..Default::default()
+    };
+    forget_those_of(state, "ada");
+    let change = |_: &Value| Ok(Some(Change::new("x", "x", json!({ "x": 1 }))));
+    let asking = agreed(state, &ada, || Ok(json!({ "x": 0 })), change, async {
+        Ok(())
+    });
+    assert!(asked_from(came, asking).await.is_err());
+    let id = two.waiting().await[0]["id"].as_str().unwrap().to_string();
+    let (status, why) = two.decide(&two.eve, &id, true).await;
+    assert!(
+        status == 409 && why.contains("ada was signed out in the meantime"),
+        "{status} {why}"
     );
 }
 

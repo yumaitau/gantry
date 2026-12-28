@@ -110,7 +110,16 @@ fn shown(path: &str, value: Option<&Value>) -> Value {
         return Value::Null;
     };
     let name = path.rsplit('.').next().unwrap_or(path).to_ascii_lowercase();
-    if SECRET.iter().any(|secret| name.contains(secret)) {
+    // The parameter of a service has its value under its name.
+    let owner = path
+        .strip_suffix(".value")
+        .or_else(|| path.strip_suffix(".default"))
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if SECRET
+        .iter()
+        .any(|secret| name.contains(secret) || owner.contains(secret))
+    {
         return json!(HIDDEN);
     }
     let text = match value {
@@ -190,6 +199,21 @@ pub(crate) fn flat<T: Serialize>(setting: &T) -> BTreeMap<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_secret_parameter_of_a_service_is_not_recorded() {
+        let spec = |key: &str, limit: u32| {
+            json!({ "submission_params": [
+                { "name": "api_key", "value": key, "default": key },
+                { "name": "limit", "value": limit, "default": 1 },
+            ] })
+        };
+        let detail = with_changes(json!({}), Some(&spec("CANARY-1", 1)), &spec("CANARY-2", 2));
+        assert!(!detail.to_string().contains("CANARY"), "{detail}");
+        let changes = &detail["changes"];
+        assert_eq!(changes["submission_params.api_key.value"]["to"], HIDDEN);
+        assert_eq!(changes["submission_params.limit.value"]["to"], 2);
+    }
 
     #[test]
     fn a_name_with_a_dot_hides_nothing() {

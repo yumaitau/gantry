@@ -259,6 +259,7 @@ async fn security_headers_and_csrf(
 
     let origin = Origin {
         address: client.map(|client| client.0),
+        began: Some(std::time::Instant::now()),
         ..Origin::default()
     };
     let work = asked_from(origin, next.run(req));

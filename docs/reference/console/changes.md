@@ -25,7 +25,7 @@ Under **For you to decide** is what others asked for: what it is about, who aske
 | `… is no administrator any more. …` | Whoever asked for the change, or approved it, lost the role. |
 | `You chose the password of this account, so you cannot approve this. …` | You could have signed in as that person, also if the password was changed since. The change still waits: a third administrator can approve it, or you ask for the same thing and the other one approves it. |
 | `An administrator chose the password of this account in the meantime. …` | They could sign in as that person now. Look at the account, and ask again. |
-| `… was signed out in the meantime. …` | Whoever asked or approved got a new password, or lost a second factor or their access, while the change was on its way. It can have been somebody else in their account. |
+| `… was signed out in the meantime. …` | Whoever asked or approved got a new password, changed how they sign in, or lost their access, while the change was on its way. It can have been somebody else in their account. |
 | `This change does not wait any more. …` | Somebody else decided, it waited for more than 7 days, or Gantry was restarted. |
 
 If somebody gives an account a password, they can sign in with it until the person has changed it. The page says so. Think of that before you approve a new administrator.

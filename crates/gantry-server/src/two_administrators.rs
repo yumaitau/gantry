@@ -278,7 +278,7 @@ where
         waiting.push(Waiting {
             shown: shown.clone(),
             target: change.target.clone(),
-            asked: Instant::now(),
+            asked: came_at(),
             origin: origin(),
             before,
             compares: change.compares,
@@ -297,6 +297,11 @@ where
     others.retain(|it| may_see(state, it, &shown.classifications));
     tell_the_others(state, others, &shown);
     Err(ApiError::Waits(shown.id))
+}
+
+/// When the request came that Gantry works on. Its sender can lose their access while it is being checked.
+fn came_at() -> Instant {
+    origin().began.unwrap_or_else(Instant::now)
 }
 
 /// Mail those who can approve it. It does not say what the change is, because that can be marked.
@@ -391,7 +396,7 @@ pub async fn approve(state: &AppState, admin: &User, id: &str) -> ApiResult<Opti
         }
         Ok(())
     })?;
-    let (state, approved_by, approved) = (state.clone(), admin.username.clone(), Instant::now());
+    let (state, approved_by, approved) = (state.clone(), admin.username.clone(), came_at());
     let for_the_other = it.for_the_other.clone();
     // In a task of its own, so that it is not cut short if the connection drops.
     let done = tokio::spawn(asked_from(origin(), async move {

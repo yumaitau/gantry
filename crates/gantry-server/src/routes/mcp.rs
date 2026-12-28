@@ -1475,11 +1475,21 @@ async fn add_list_entry_mcp(
                 Ok(existing)
             }
         };
+        // As for `POST /api/v4/safelist`: one administrator can delete the entry at any moment.
+        let is_there = || state.db().get_safelist(&id).map(|it| it.is_some());
+        let was_there = state.two_administrators && is_there().map_err(|e| e.to_string())?;
         let work = {
             let (state, user) = (state.clone(), user.clone());
             let (merge, id) = (merge.clone(), id.clone());
             async move {
-                let saved = state.db().upsert_safelist_atomic(&id, merge);
+                let saved = state.db().upsert_safelist_atomic(&id, |existing| {
+                    if was_there && existing.is_none() {
+                        return Err(StoreError::Conflict(
+                            "This was deleted in the meantime".to_string(),
+                        ));
+                    }
+                    merge(existing)
+                });
                 let saved = saved.map_err(|e| ApiError::BadRequest(e.to_string()))?;
                 let _ = state.db().append_audit_log(
                     &user.username,
