@@ -4,7 +4,7 @@
 //! time that grows with the square of its size: minutes for some hundred kilobytes.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gantry_core::marking_detector::inspect_file_markings_and_keywords;
 use gantry_markings::{au_pspf_ism_config, ClassificationEngine};
@@ -17,6 +17,25 @@ const SIZE: usize = 250_000;
 /// Every shape takes less than a second on a laptop, without optimisation. Those that this is meant
 /// to catch take over fifteen. The machines that check pull requests are four times slower.
 const LIMIT: Duration = Duration::from_secs(14);
+
+/// What this thread has used, and everything here happens on one. On a busy computer, much more time goes by.
+#[cfg(unix)]
+fn computing_time() -> Duration {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `time` is valid for writing, and the clock exists on every system that Gantry runs on.
+    let result = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) };
+    assert_eq!(result, 0);
+    Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
+}
+
+#[cfg(not(unix))]
+fn computing_time() -> Duration {
+    static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    STARTED.get_or_init(std::time::Instant::now).elapsed()
+}
 
 /// A file name, what comes first, what is repeated, and what comes last.
 type Shape = (&'static str, &'static str, &'static str, &'static str);
@@ -125,10 +144,10 @@ fn no_repetitive_file_takes_long() {
                 let middle = repeated.repeat(SIZE / repeated.len());
                 let bytes = format!("{first}{middle}{last}").into_bytes();
                 let mut check = |step: &str, run: &dyn Fn()| {
-                    let started = Instant::now();
+                    let started = computing_time();
                     run();
-                    if started.elapsed() > LIMIT {
-                        let took = started.elapsed();
+                    let took = computing_time() - started;
+                    if took > LIMIT {
                         slow.push(format!("{step} of {repeated:?} in {name}: {took:?}"));
                     }
                 };
@@ -378,9 +397,9 @@ fn no_repetitive_document_takes_long() {
         ),
     ];
     for (what, name, bytes) in files {
-        let started = Instant::now();
+        let started = computing_time();
         let _ = safe_text(&bytes, name);
-        let took = started.elapsed();
+        let took = computing_time() - started;
         // This one does all the comparisons that are allowed, and would do thirty times as many.
         let limit = match what {
             "a drawing over words" => LIMIT * 3,

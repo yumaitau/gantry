@@ -1559,6 +1559,7 @@ dependencies = [
  "hex",
  "hmac",
  "image",
+ "libc",
  "lopdf",
  "md-5",
  "parking_lot 0.13.0",
