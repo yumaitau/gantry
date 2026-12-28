@@ -1140,6 +1140,9 @@ pub struct MftEndpointConfig {
     /// Optional OAuth2 token endpoint override (defaults to Microsoft Entra ID v2 token URL for SharePoint).
     #[serde(default)]
     pub token_endpoint: Option<String>,
+    /// Whether an SMB connection may go without encryption, for servers from before SMB 3.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_unencrypted: bool,
     /// Optional cron/schedule description (e.g. `"*/5 * * * *"`). Execution interval is governed by `poll_interval_secs`.
     #[serde(default)]
     pub schedule_hint: Option<String>,

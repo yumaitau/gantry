@@ -3772,12 +3772,6 @@ pub async fn put_connector(
         };
         gantry_core::validate_mft_config(conn.kind, mft)
             .map_err(|e| ApiError::BadRequest(e.to_string()))?;
-        // One that is off can be prepared before the program is there.
-        if let Some(program) = gantry_core::missing_program(conn.kind).filter(|_| conn.enabled) {
-            return Err(ApiError::BadRequest(gantry_core::program_is_missing(
-                program,
-            )));
-        }
     }
 
     let data_dir = state.data_dir();

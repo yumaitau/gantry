@@ -75,6 +75,7 @@ aws-lc-rs = "1.20"
 # SFTP. Without the old algorithms: no SHA-1, no CBC, no finite-field Diffie-Hellman.
 russh = { version = "0.67", default-features = false, features = ["aws-lc-rs", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption"] }
 # `raw-string`: a name that is not UTF-8 must not make the whole folder unreadable.
+smb2 = { version = "0.46", default-features = false, features = ["tokio"] }
 russh-sftp = { version = "4", features = ["raw-string"] }
 zeroize = "1"
 tokio-rustls = "0.26"

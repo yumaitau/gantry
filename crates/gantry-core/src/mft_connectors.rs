@@ -1,13 +1,12 @@
 //! Native Managed File Transfer (MFT) connectors (Priority 2 Item 9):
 //! - **SharePoint / OneDrive via Microsoft Graph** (OAuth2 client credentials + Graph DriveItem API)
 //! - **SFTP pull/push** (a client of its own, which only talks to servers whose key is known)
-//! - **SMB/CIFS pull/push** (`smbclient` with 0600 credentials file and strict path confinement)
+//! - **SMB pull/push** to Windows shares (encrypted, with an account)
 //!
 //! All secret credentials are loaded strictly from `GANTRY_MFT_*` environment variables so secrets
 //! are never persisted in SQLite or leaked on command lines.
 
 use std::path::Path;
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
@@ -17,8 +16,8 @@ use gantry_services::cdr::largest_file;
 use gantry_services::net_guard::{is_metadata_host, is_never_a_server};
 
 use crate::sftp::{Entry, Sftp};
+use crate::smb::Share;
 use gantry_services::with_plain_letters;
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -151,7 +150,7 @@ pub fn validate_mft_config(kind: ConnectorKind, cfg: &MftEndpointConfig) -> Resu
         if path_opt.contains("..") || path_opt.chars().any(char::is_control) {
             bail!("MFT remote path must not contain '..' traversal or control characters");
         }
-        // `smbclient -c` splits on `;` and runs `!` as a local shell command.
+        // They are not part of any name on Windows, or have a meaning in some programs.
         if kind == ConnectorKind::Smb && path_opt.contains(['"', ';', '!', '`', '|']) {
             bail!("SMB remote path must not contain any of: \" ; ! ` |");
         }
@@ -608,29 +607,6 @@ const REMOTE_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 /// The least time for one SFTP or SMB session that downloads a batch of files.
 const REMOTE_FETCH_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// The program that a connector of this kind needs and this server does not have.
-pub fn missing_program(kind: ConnectorKind) -> Option<&'static str> {
-    let program = match kind {
-        ConnectorKind::Smb => "smbclient",
-        _ => return None,
-    };
-    let folders = std::env::var_os("PATH")?;
-    let is_there = std::env::split_paths(&folders).any(|folder| folder.join(program).is_file());
-    (!is_there).then_some(program)
-}
-
-pub fn program_is_missing(program: &str) -> String {
-    format!("This server has no program `{program}`, which this connector needs. The container image comes without it")
-}
-
-/// Why `program` did not start, in words for whoever set the connector up.
-fn not_started(program: &str, why: std::io::Error) -> anyhow::Error {
-    match why.kind() {
-        std::io::ErrorKind::NotFound => anyhow::anyhow!(program_is_missing(program)),
-        _ => anyhow::Error::new(why).context(format!("`{program}` did not start")),
-    }
-}
-
 /// Do `work` on the SFTP server, within `limit` for all of it.
 async fn on_sftp<T>(
     cfg: &MftEndpointConfig,
@@ -647,7 +623,7 @@ async fn on_sftp<T>(
     done.context("SFTP operation timed out")?
 }
 
-/// Whether a remote name can be quoted safely in an `sftp` or `smbclient` command.
+/// Whether a remote name is safe to use on an SFTP or SMB server.
 ///
 /// Rejects quoting, globbing, and command separators, so a file name chosen by the remote party
 /// can only ever refer to that one file.
@@ -700,42 +676,6 @@ fn original_name(name: &str) -> &str {
                 && tag.bytes().all(|b| b.is_ascii_hexdigit())
         })
         .map_or(name, |(original, _)| original)
-}
-
-/// Run a download, stopping it once it has written more than the listing promised.
-async fn within_listed_size<T>(
-    download: impl std::future::Future<Output = Result<T>>,
-    files: &[RemoteMftObject],
-    dest_dir: &Path,
-) -> Result<T> {
-    const SLACK: u64 = 1024 * 1024;
-    let limit = files.iter().filter_map(|f| f.size).sum::<u64>() + SLACK;
-    let mut download = std::pin::pin!(download);
-    let mut check = tokio::time::interval(Duration::from_millis(100));
-    loop {
-        tokio::select! {
-            done = &mut download => return done,
-            _ = check.tick() => {
-                let mut written = 0u64;
-                let mut entries = tokio::fs::read_dir(dest_dir).await?;
-                while let Some(entry) = entries.next_entry().await? {
-                    written += entry.metadata().await.map_or(0, |m| m.len());
-                }
-                if written > limit {
-                    // Dropping the download ends its process.
-                    bail!("the server sent more data than it listed");
-                }
-            }
-        }
-    }
-}
-
-fn quoted_local_path(path: &Path) -> Result<String> {
-    let text = path.to_str().context("local path is not UTF-8")?;
-    if text.contains(['"', '\\', ';', '\n', '\r']) {
-        bail!("local path contains characters that cannot be quoted safely");
-    }
-    Ok(format!("\"{text}\""))
 }
 
 fn remote_inbound_dir(cfg: &MftEndpointConfig) -> Result<&str> {
@@ -853,123 +793,53 @@ pub async fn sftp_push_file(
 }
 
 // ============================================================================
-// 3. SMB/CIFS Connector (`smbclient` with 0600 auth file)
+// 3. SMB Connector
 // ============================================================================
 
-/// Credentials file for `smbclient`, removed when dropped.
-struct SmbAuthFile(std::path::PathBuf);
-
-impl SmbAuthFile {
-    /// Write a 0600 credentials file so passwords never appear in `/proc` argv.
-    fn create(cfg: &MftEndpointConfig, password: Option<&str>) -> Result<Self> {
-        use std::io::Write;
-        let path =
-            std::env::temp_dir().join(format!("gantry-smb-{}.auth", uuid::Uuid::new_v4().simple()));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&path)?;
-        let guard = Self(path);
-        writeln!(
-            file,
-            "username={}",
-            cfg.username_or_client_id.as_deref().unwrap_or("guest")
-        )?;
-        writeln!(file, "password={}", password.unwrap_or(""))?;
-        Ok(guard)
-    }
-}
-
-// TRUSTED: best-effort removal of a temporary SMB auth file on scope exit; never touched by verified directional/SSRF predicates.
-impl Drop for SmbAuthFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
-async fn run_smbclient(
+/// Do `work` on the share, within `limit` for all of it.
+async fn on_smb<T>(
     cfg: &MftEndpointConfig,
     password: Option<&str>,
-    directory: &str,
-    commands: &str,
-    timeout: Duration,
-) -> Result<String> {
+    limit: Duration,
+    work: impl AsyncFnOnce(&mut Share) -> Result<T>,
+) -> Result<T> {
     validate_mft_config(ConnectorKind::Smb, cfg)?;
-    let share = cfg
-        .bucket_or_drive
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| anyhow::anyhow!("SMB share name (bucket_or_drive) required"))?;
-    let auth = SmbAuthFile::create(cfg, password)?;
-    let mut cmd = tokio::process::Command::new("smbclient");
-    cmd.arg(format!(
-        "//{}/{}",
-        cfg.endpoint.trim().trim_matches('/'),
-        share
-    ))
-    .arg("-A")
-    .arg(&auth.0)
-    .env("LC_ALL", "C.UTF-8")
-    .env("TZ", "UTC")
-    .kill_on_drop(true);
-    if let Some(port) = cfg.port {
-        cmd.arg("-p").arg(port.to_string());
-    }
-    if !directory.is_empty() {
-        cmd.arg("-D").arg(directory);
-    }
-    let output = tokio::time::timeout(timeout, cmd.arg("-c").arg(commands).output())
-        .await
-        .context("SMB operation timed out")?
-        .map_err(|why| not_started("smbclient", why))?;
-    if !output.status.success() {
-        // smbclient reports most failures on stdout.
-        let detail = [&output.stderr, &output.stdout]
-            .into_iter()
-            .map(|b| String::from_utf8_lossy(b).trim().to_string())
-            .find(|t| !t.is_empty())
-            .unwrap_or_default();
-        bail!("smbclient failed: {detail}");
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    let all = async {
+        let mut share = Share::connect(cfg, password).await?;
+        let done = work(&mut share).await;
+        share.close().await;
+        done
+    };
+    let done = tokio::time::timeout(limit, all).await;
+    done.context("SMB operation timed out")?
 }
 
-/// Parse `ls` output from `smbclient`, keeping files and dropping directories.
-fn parse_smb_listing(output: &str) -> Vec<RemoteMftObject> {
-    static LINE: OnceLock<Regex> = OnceLock::new();
-    let line_re = LINE.get_or_init(|| {
-        Regex::new(
-            r"(?m)^  (\S.*?)\s+([A-Za-z]*)\s+(\d+)\s+([A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4})\s*$",
-        )
-        .expect("valid SMB listing pattern")
-    });
-    line_re
-        .captures_iter(output)
-        .filter(|c| !c[2].contains('D'))
-        .map(|c| RemoteMftObject {
-            remote_key: c[1].to_string(),
-            filename: sanitize_leaf_filename(original_name(&c[1])),
-            size: c[3].parse().ok(),
-            version: format!("{};{}", &c[3], &c[4]),
+/// The path of `name` in a folder of the share. An empty `folder` is the share itself.
+fn smb_path(folder: &str, name: &str) -> Result<String> {
+    if !is_safe_remote_name(name) {
+        bail!("Unsafe SMB file name");
+    }
+    Ok(match folder {
+        "" => name.to_string(),
+        folder => format!("{folder}/{name}"),
+    })
+}
+
+fn smb_inbound_dir(cfg: &MftEndpointConfig) -> Result<&str> {
+    Ok(remote_inbound_dir(cfg)?.trim_matches('/'))
+}
+
+async fn smb_listing(share: &mut Share, folder: &str) -> Result<Vec<RemoteMftObject>> {
+    let files = share.list(folder).await?.into_iter();
+    Ok(files
+        .map(|file| RemoteMftObject {
+            filename: sanitize_leaf_filename(original_name(&file.name)),
+            version: format!("{};{}", file.size, file.changed),
+            size: Some(file.size),
             etag: None,
+            remote_key: file.name,
         })
-        .collect()
-}
-
-async fn smb_inbound(
-    cfg: &MftEndpointConfig,
-    password: Option<&str>,
-    commands: &str,
-    timeout: Duration,
-) -> Result<Vec<RemoteMftObject>> {
-    let dir = remote_inbound_dir(cfg)?.trim_matches('/');
-    let output = run_smbclient(cfg, password, dir, &format!("{commands}ls"), timeout).await?;
-    Ok(parse_smb_listing(&output))
+        .collect())
 }
 
 /// List files in the SMB inbound directory.
@@ -977,11 +847,17 @@ pub async fn smb_list_files(
     cfg: &MftEndpointConfig,
     password: Option<&str>,
 ) -> Result<Vec<RemoteMftObject>> {
-    smb_inbound(cfg, password, "", REMOTE_COMMAND_TIMEOUT).await
+    let folder = smb_inbound_dir(cfg)?;
+    on_smb(cfg, password, REMOTE_COMMAND_TIMEOUT, async |share| {
+        smb_listing(share, folder).await
+    })
+    .await
 }
 
 /// Rename files as given in `renames`, download `files` into `dest_dir`, naming each by its index,
 /// then list the inbound directory again so the caller can tell whether anything changed.
+///
+/// One file that cannot be renamed or read does not keep the others from it.
 pub async fn smb_fetch_files(
     cfg: &MftEndpointConfig,
     password: Option<&str>,
@@ -989,22 +865,33 @@ pub async fn smb_fetch_files(
     files: &[RemoteMftObject],
     dest_dir: &Path,
 ) -> Result<Vec<RemoteMftObject>> {
-    let mut commands = String::new();
-    for (from, to) in renames {
-        if !is_safe_remote_name(from) || !is_safe_remote_name(to) {
-            bail!("Unsafe SMB file name");
+    let folder = smb_inbound_dir(cfg)?;
+    let path = |name: &str| smb_path(folder, name);
+    let renames = renames
+        .iter()
+        .map(|(from, to)| Ok((path(from)?, path(to)?)));
+    let renames = renames.collect::<Result<Vec<_>>>()?;
+    let sources = files
+        .iter()
+        .map(|file| Ok((path(&file.remote_key)?, file.size.unwrap_or(0))));
+    let sources = sources.collect::<Result<Vec<_>>>()?;
+    on_smb(cfg, password, time_to_fetch(files), async |share| {
+        for (from, to) in &renames {
+            if let Err(why) = share.rename(from, to).await {
+                tracing::debug!("'{from}' was not renamed: {why:#}");
+            }
         }
-        commands.push_str(&format!("rename \"{from}\" \"{to}\"; "));
-    }
-    for (idx, file) in files.iter().enumerate() {
-        if !is_safe_remote_name(&file.remote_key) {
-            bail!("Unsafe SMB file name");
+        for (index, (from, size)) in sources.iter().enumerate() {
+            let to = dest_dir.join(index.to_string());
+            if let Err(why) = share.fetch(from, &to, *size).await {
+                tracing::debug!("'{from}' was not downloaded: {why:#}");
+                // Half of a file must not be taken for all of it.
+                let _ = tokio::fs::remove_file(&to).await;
+            }
         }
-        let dest = quoted_local_path(&dest_dir.join(idx.to_string()))?;
-        commands.push_str(&format!("get \"{}\" {dest}; ", file.remote_key));
-    }
-    let download = smb_inbound(cfg, password, &commands, time_to_fetch(files));
-    within_listed_size(download, files, dest_dir).await
+        smb_listing(share, folder).await
+    })
+    .await
 }
 
 /// Delete `files` from the SMB inbound directory and return what is left there.
@@ -1013,39 +900,38 @@ pub async fn smb_delete_files(
     password: Option<&str>,
     files: &[RemoteMftObject],
 ) -> Result<Vec<RemoteMftObject>> {
-    let mut commands = String::new();
-    for file in files {
-        if !is_safe_remote_name(&file.remote_key) {
-            bail!("Unsafe SMB file name");
+    let folder = smb_inbound_dir(cfg)?;
+    let paths = files.iter().map(|file| smb_path(folder, &file.remote_key));
+    let paths = paths.collect::<Result<Vec<_>>>()?;
+    on_smb(cfg, password, REMOTE_COMMAND_TIMEOUT, async |share| {
+        for path in &paths {
+            if let Err(why) = share.delete(path).await {
+                tracing::debug!("'{path}' was not deleted: {why:#}");
+            }
         }
-        commands.push_str(&format!("del \"{}\"; ", file.remote_key));
-    }
-    smb_inbound(cfg, password, &commands, REMOTE_COMMAND_TIMEOUT).await
+        smb_listing(share, folder).await
+    })
+    .await
 }
 
-/// Push a cleaned file to an SMB/CIFS share.
+/// Push a cleaned file to an SMB share.
 pub async fn smb_push_file(
     cfg: &MftEndpointConfig,
     password: Option<&str>,
     local_src: &Path,
     remote_filename: &str,
 ) -> Result<()> {
-    let safe_name = sanitize_leaf_filename(remote_filename);
-    let out_dir = cfg
-        .remote_outbound_path
-        .as_deref()
-        .unwrap_or("")
-        .trim()
-        .trim_matches('/');
-    let remote_rel = if out_dir.is_empty() {
-        safe_name
-    } else {
-        format!("{out_dir}/{safe_name}")
+    let name = sanitize_leaf_filename(remote_filename);
+    let folder = cfg.remote_outbound_path.as_deref().unwrap_or("").trim();
+    let to = match folder.trim_matches('/') {
+        "" => name,
+        folder => format!("{folder}/{name}"),
     };
-    let commands = format!("put \"{}\" \"{remote_rel}\"", local_src.display());
     let size = tokio::fs::metadata(local_src).await?.len();
-    run_smbclient(cfg, password, "", &commands, time_to_move(size as usize)).await?;
-    Ok(())
+    on_smb(cfg, password, time_to_move(size as usize), async |share| {
+        share.push(local_src, &to).await
+    })
+    .await
 }
 
 /// Why a remote file cannot be pulled, or `None` if it can.
@@ -1111,18 +997,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_smb_listings_and_rejects_unsafe_names() {
-        let smb = "  .                                   D        0  Wed Dec 23 10:11:12 2026\n\
-            \x20 ..                                  D        0  Wed Dec 23 10:11:12 2026\n\
-            \x20 Bob's report.pdf                    A     4096  Tue Dec  1 08:00:00 2026\n\
-            \x20 plain.txt                           N       12  Tue Dec  1 08:00:00 2026\n\
-            \x20 archive                            DA        0  Tue Dec  1 08:00:00 2026\n\
-            \n\t\t41152812 blocks of size 1024. 30000000 blocks available\n";
-        let files = parse_smb_listing(smb);
-        let names: Vec<_> = files.iter().map(|f| f.remote_key.as_str()).collect();
-        assert_eq!(names, ["Bob's report.pdf", "plain.txt"]);
-        assert_eq!(files[0].size, Some(4096));
-
+    fn rejects_unsafe_names() {
         for bad in [
             "a\"b",
             "x; del *",

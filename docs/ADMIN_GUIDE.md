@@ -482,7 +482,9 @@ Connectors pick up files automatically and put each one through decryption, mark
   2. Get the key of the server with `ssh-keyscan -p 22 files.example.org > known_hosts`, and **compare it with what the owner says**, for example on the phone. `ssh-keygen -lf known_hosts` shows it in short. Name the file in `ssh_known_hosts_file`.
 
   If the server later shows another key, the connector stops and says so. Without these two settings, Gantry looks into `.ssh` in its home folder, and for the keys of servers also into `/etc/ssh/ssh_known_hosts`. It offers only AES with SHA-2, elliptic curves, and ML-KEM, so very old servers need an update. A build with FIPS 140-3 uses parts for SSH that are not validated. `~/.ssh/config`, certificates, and passwords are not used.
-- **SMB:** This uses the program `smbclient`, which must be installed on the host. The container image does not have it. Without it, a connector can only be saved while it is off.
+- **SMB (Windows shares):** Set `endpoint` to the server without the share, `bucket_or_drive` to the share, `username_or_client_id` to the account (`DOMAIN\\name` in JSON, or `name@domain`), and `secret_env` to the variable with its password. Folders are inside the share, for example `inbound/partner`.
+
+  Gantry speaks SMB 2 and 3, and **only connects if the connection is encrypted.** Windows Server 2012 and later and Samba can do that. For an older server, set `allow_unencrypted` to `true` for this connector: everything on it is still signed for an account with a password, but others on the network can read the files. It signs in with NTLMv2, not with Kerberos. A server that only answers to a DFS address has to be named itself.
 - **Names on SFTP and SMB servers:** Files with names that contain `"`, `\`, `/`, `;`, `*`, `?`, `[`, or `]` are reported and left in place.
 
 ### Files that somebody signed

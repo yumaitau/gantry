@@ -6133,6 +6133,7 @@ All fields default (`#[serde(default)]`).
 | `remote_inbound_path` | string | `""` | Must not contain `..` or control characters. |
 | `remote_outbound_path` | string \| null | null | Same rule. If set and non-empty, released files are pushed to it. For Azure Blob it can be a URL in another storage account, with the same rules as `endpoint`. |
 | `token_endpoint` | string \| null | null | OAuth2 token URL override. SharePoint sends the client secret there, so it must be `https://` on a Microsoft Entra ID sign-in host (`login.microsoftonline.com`, `login.microsoftonline.us`, `login.chinacloudapi.cn`, `login.microsoftonline.de`) or this machine. |
+| `allow_unencrypted` | boolean | `false` | Only for SMB: connect also if the server cannot encrypt, or as a guest without a username |
 | `schedule_hint` | string \| null | null | Informational only. |
 
 `validate_mft_config` errors are returned as 400 with the `anyhow` message. Examples: `"MFT secret_env must start with 'GANTRY_MFT_' and contain only uppercase ASCII letters, digits, and underscores"`, `"MFT endpoint must not be empty for connector kind 's3'"`, `"S3 connector requires 'bucket_or_drive' (S3 bucket name)"`, `"SFTP endpoint must be a valid hostname or IP address"`.
@@ -6169,7 +6170,6 @@ All fields default (`#[serde(default)]`).
 | 400 | `"Gatekeeper profile '<name>' not found"`, `"Directional policy '<name>' not found"` |
 | 400 | `"Connector kind '<kind>' requires 'mft_config'"` (kinds `sftp`, `smb`, `s3`, `sharepoint`) |
 | 400 | `mft_config` validation message (see above) |
-| 400 | ``"This server has no program `smbclient`, which this connector needs. …"`` (kind `smb`), if `enabled` is `true` |
 | 400 | `"Invalid watch_subdir: <reason>"`, `"Invalid output_subdir: <reason>"`, `"Invalid quarantine_subdir: <reason>"` |
 | 400 | `"<a> and <b> must be distinct and non-nested directories"` (for example `watch_subdir and output_subdir`) |
 
@@ -6233,7 +6233,7 @@ All fields default (`#[serde(default)]`).
 - **Classification lift.** If the file's SHA-256 already exists in the file registry, the source classification is raised to the higher of the two. If the markings are incomparable, the file is held with reason `directional_blocked`.
 - **Malware scan.** Runs for every file, for 30 s and one more for every 4 MiB. A scan that fails or does not finish holds the file with `manual_hold`.
 - **Release condition.** Directional allowed, no human approval required, Gatekeeper allowed, scan not skipped, no lift error, no decrypt failure, and no content hold reasons or block recommendation.
-- **Release output.** File name `<first 8 hex of input sha256>_<sanitised name>`, written atomically. If `remote_outbound_path` is set, the file is pushed (S3 put; SharePoint upload; SFTP to `<prefix>/<out_name>`; SMB via `smbclient`).
+- **Release output.** File name `<first 8 hex of input sha256>_<sanitised name>`, written atomically. If `remote_outbound_path` is set, the file is pushed (S3 put; SharePoint upload; SFTP to `<prefix>/<out_name>`; SMB to `<folder>/<out_name>` on the share).
 - **Quarantine.** The original bytes are written as `tx-<16 hex>_<sanitised name>` in `quarantine_dir`. A `TransferQuarantineItem` is created with `submitter` = `connector:<id>`, `sponsor` = the admin username, and status `rejected` if content inspection recommends a block, otherwise `pending_review`. `required_approvals` comes from the directional policy (clamped 1..=10).
 - **Source deletion.** If `delete_source_after_ingest` is true, the local source file is deleted after each processed file.
 - **Counters.** `last_run`, `files_processed` and `files_quarantined` are updated atomically only if the row still exists.

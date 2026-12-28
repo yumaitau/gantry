@@ -362,7 +362,7 @@ fn readable(name: &[u8]) -> String {
 }
 
 /// The addresses of the server, without those where no file server can be.
-async fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
+pub(crate) async fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
     let found = tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::lookup_host((host, port))).await;
     let found = found.with_context(|| format!("looking up {host} took too long"))?;
     let found = found.with_context(|| format!("{host} was not found"))?;
