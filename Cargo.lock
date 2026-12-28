@@ -1715,6 +1715,7 @@ dependencies = [
  "hayro-jpeg2000",
  "hex",
  "image",
+ "libc",
  "lopdf",
  "lzma-rs",
  "lzma-rust2",

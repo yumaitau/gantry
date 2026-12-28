@@ -41,7 +41,9 @@ async fn hunt(server: &Server, who: &str, body: Value) -> (String, Value) {
     let (status, started) = call(server, who, "post", "", &body).await;
     assert_eq!(status, 200, "{started}");
     let id = started["id"].as_str().unwrap().to_string();
-    for _ in 0..500 {
+    // It takes seconds, and much longer if the computer is busy with something else.
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_secs(120) {
         let (_, hunt) = call(server, who, "get", &format!("/{id}"), &Value::Null).await;
         if hunt["is_running"] == false {
             assert_eq!(hunt["error"], Value::Null, "{hunt}");
