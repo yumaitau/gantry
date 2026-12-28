@@ -8,6 +8,7 @@
 //! - `GET    /api/v4/intel/stix/submission/{sid}`— export submission as STIX 2.1 Bundle JSON
 //! - `GET    /api/v4/intel/stix/alert/{id}`      — export alert as STIX 2.1 Bundle JSON
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use axum::extract::{Path, State};
@@ -15,7 +16,8 @@ use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
-use gantry_core::SinkEvent;
+use gantry_core::{as_found_in_each_file, SinkEvent};
+use gantry_models::{AnalysisResult, Submission};
 use gantry_services::{
     build_stix_bundle_for_alert, build_stix_bundle_for_submission, push_submission_to_tip,
     test_tip_connector, TipConnectorConfig, TipConnectorPublic, TipKind, TipPushResult,
@@ -398,6 +400,16 @@ pub async fn sync_tip_connector_route(
     ok(tip_sync::sync(&state, id.trim(), &admin, max, SYNC_TIME, q.full).await?)
 }
 
+/// With the scores that other programs may act on.
+fn for_others(
+    state: &AppState,
+    submission: &Submission,
+    results: &BTreeMap<String, AnalysisResult>,
+) -> ApiResult<Submission> {
+    let edges = state.db().get_submission_tree_edges(&submission.sid)?;
+    Ok(as_found_in_each_file(submission, results, &edges))
+}
+
 /// `POST /api/v4/intel/tip/{id}/push/{sid}` — Push a Gantry submission's threat intelligence
 /// outbound to OpenCTI (STIX 2.1 bundle) or MISP (Event + attributes), enforcing TLP:RED /
 /// AU PSPF `PROTECTED+` fail-closed egress blocks (Admin).
@@ -443,6 +455,7 @@ pub async fn push_submission_to_tip_route(
     }
 
     let results = state.db().get_results_batch(&submission.results)?;
+    let submission = for_others(&state, &submission, &results)?;
     let pushed = push_submission_to_tip(&cfg, &submission, &results)
         .await
         .map_err(|e| ApiError::BadRequest(format!("TIP push failed: {e}")))?;
@@ -490,6 +503,7 @@ pub async fn export_submission_stix(
     )?;
 
     let results = state.db().get_results_batch(&submission.results)?;
+    let submission = for_others(&state, &submission, &results)?;
     let (bundle, _) = build_stix_bundle_for_submission(&submission, &results);
     let mut resp = (StatusCode::OK, axum::Json(bundle)).into_response();
     resp.headers_mut().insert(

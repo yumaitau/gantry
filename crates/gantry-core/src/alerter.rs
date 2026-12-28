@@ -12,6 +12,7 @@ use tracing::debug;
 
 use crate::config::EngineConfig;
 use crate::error::CoreResult;
+use crate::release_scan::as_found;
 use crate::workflow::{has_explicit_priority_decision, WorkflowEngine};
 
 const MOST_ANALYSES_IN_A_ROW: usize = 1_000;
@@ -66,6 +67,7 @@ impl Alerter {
     pub fn create_alert_from_submission(&self, submission: &Submission) -> CoreResult<Alert> {
         let now = Utc::now();
         let results_map = self.storage.db.get_results_batch(&submission.results)?;
+        let submission = &as_found(submission, &results_map);
 
         let root_file = self.select_primary_root_file(submission, &results_map);
         let root_sha = root_file

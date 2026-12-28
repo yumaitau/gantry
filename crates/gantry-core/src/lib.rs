@@ -81,7 +81,9 @@ pub use object_store::{azure_put_to, ObjectPage, ObjectStore, StoredObject, Tags
 pub use registry::{
     ExternalTask, ExternalTaskError, ExternalTaskQueue, ExternalTaskResult, ServiceRegistry,
 };
-pub use release_scan::{EngineRun, EngineRunStatus, ReleaseScan, ReleaseScanRequest, ScanScope};
+pub use release_scan::{
+    as_found_in_each_file, EngineRun, EngineRunStatus, ReleaseScan, ReleaseScanRequest, ScanScope,
+};
 pub use signing::{
     compute_key_id, sign_release_receipt, verify_bytes, verify_signed_release_receipt,
     AgencySigningKey, ReleaseReceiptManifest, SignedReleaseReceipt,

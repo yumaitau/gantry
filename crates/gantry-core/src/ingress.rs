@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::dispatcher::{compute_expiry_ts, file_info_from_ident, EphemeralDispatchResult};
 use crate::error::{CoreError, CoreResult};
 use crate::ingester::GantryEngine;
-use crate::release_scan::{names_known_malware, points_for_outages, EngineRun};
+use crate::release_scan::{as_found, names_known_malware, points_for_outages, EngineRun};
 
 fn default_ingress_timeout_secs() -> u64 {
     30
@@ -370,7 +370,8 @@ impl GantryEngine {
                 };
 
                 let should_persist = opts.persist == PersistMode::MaliciousOnly
-                    && ephemeral.submission.max_score >= alert_threshold;
+                    && as_found(&ephemeral.submission, &ephemeral.results).max_score
+                        >= alert_threshold;
 
                 let (sub_id, has_alert) = if should_persist {
                     let created_alert = self

@@ -40,7 +40,7 @@ This document explains how Gantry analyses a file and arrives at a score and a v
 
 - **Only a safelisted file hash (`SB-2`, -1000) can make a score negative.** Every other negative heuristic score is raised to 0.
 - **Analyst verdict votes do not change the score or verdict.** They are stored alongside the submission (`verdict_votes`) and the alert.
-- **An alert is raised when `max_score >= 500`** (the default `GANTRY_ALERT_THRESHOLD`), or when the submission asked for one.
+- **An alert is raised when `max_score >= 500`** (the default `GANTRY_ALERT_THRESHOLD`), or when the submission asked for one. The points that a fail-closed engine gives because it could not scan do not count for this.
 - **External engines that are not configured do nothing and leave no trace.** A clean result does not mean ClamAV, VirusTotal or any other engine ran. Check for their result sections.
 
 ---

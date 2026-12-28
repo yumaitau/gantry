@@ -314,7 +314,7 @@ Scores map to verdicts as follows (`Verdict::from_score`, `crates/gantry-models/
 | `500 <= score < 1000` | `malicious` |
 | `score >= 1000` | `highly_malicious` |
 
-A submission whose `max_score` reaches `GANTRY_ALERT_THRESHOLD` (default `500`) raises an alert.
+A submission whose `max_score` reaches `GANTRY_ALERT_THRESHOLD` (default `500`) raises an alert. The points that a fail-closed engine gives because it could not scan do not count for this.
 
 ### 3.12 Settings that are not known
 
@@ -1596,7 +1596,7 @@ After merging, the server always sets `submitter` to the caller's username and `
   - Blobs are content-addressed by sha256 in the filestore, and the files row is saved or refreshed.
   - Every call creates a new `sid`; there is no submission-level deduplication.
   - Service results are reused from the result cache unless `ignore_cache` is set, the service disables caching, or the classification or list generation changed.
-- **Alerts.** When analysis completes, an alert is created if `generate_alert` is true or `max_score >= GANTRY_ALERT_THRESHOLD` (default 500). If the submission was deleted while in flight, no alert is created.
+- **Alerts.** When analysis completes, an alert is created if `generate_alert` is true or `max_score >= GANTRY_ALERT_THRESHOLD` (default 500). The points that a fail-closed engine gives because it could not scan do not count for this. If the submission was deleted while in flight, no alert is created.
 - **Audit log.** This endpoint writes no audit-log entries.
 
 **Examples**
@@ -1738,7 +1738,7 @@ The HTTP status is 200 even when Gatekeeper blocks the file.
   - `generate_alert: false`
   - description `Ingress scan (<source>): <filename>`, or `Ingress scan: <filename>` with no source
   - every other parameter at its default (`max_depth` 5, `max_extracted` 100, `ttl` 30, no groups)
-- **`persist=never` or `persist=malicious_only`.** The scan runs in memory only. Nothing is written to SQLite, the filestore, or the event and SIEM sinks. With `malicious_only`, if `max_score >= alert_threshold` the scan is persisted afterwards (blob, file, submission, edges, results, errors, ontology) and an alert is created. `submission_id` is set only in that case. On timeout the scan is cancelled and leaves no artifacts.
+- **`persist=never` or `persist=malicious_only`.** The scan runs in memory only. Nothing is written to SQLite, the filestore, or the event and SIEM sinks. With `malicious_only`, if `max_score >= alert_threshold`, without points for engines that could not scan, the scan is persisted afterwards (blob, file, submission, edges, results, errors, ontology) and an alert is created. `submission_id` is set only in that case. On timeout the scan is cancelled and leaves no artifacts.
 - **`persist=always`.** A normal submission is created with the metadata, and the server waits for it to complete. On timeout the submission is cancelled. `submission_id` is always set. `alert_created` reflects whether an alert row exists.
 - **Profile evaluation runs after the scan.** An unknown profile or policy name is reported only after the scan has run, and possibly after it was persisted.
 - **CDR without a profile.** The database `default` CDR policy is used, or the built-in default preset. It runs through the CDR sandbox when `--cdr-sandbox` is enabled.

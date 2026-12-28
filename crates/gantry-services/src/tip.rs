@@ -22,7 +22,8 @@ use chrono::{DateTime, Utc};
 use gantry_markings::Preset;
 use gantry_models::{
     list_entry_id, Alert, AnalysisResult, BadlistEntry, IocReputationResult, ListEntryType,
-    ListFileInfo, ListHashes, ListSource, Submission, TagEntry, DEFAULT_CLASSIFICATION,
+    ListFileInfo, ListHashes, ListSource, Submission, SubmissionFile, TagEntry, Verdict,
+    DEFAULT_CLASSIFICATION,
 };
 use regex::Regex;
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE};
@@ -970,6 +971,21 @@ fn collect_submission_iocs(results: &BTreeMap<String, AnalysisResult>) -> Submis
     (domains, ips, uris, signatures, attacks)
 }
 
+/// Of one submitted file. That another one in the same submission is malicious says nothing about it. Old
+/// submissions have only one score for all.
+fn score_of(submission: &Submission, file: &SubmissionFile) -> i32 {
+    let scores = &submission.per_file_scores;
+    if scores.is_empty() {
+        return submission.max_score;
+    }
+    let score = scores.get(&file.sha256.to_ascii_lowercase());
+    score.copied().unwrap_or(0)
+}
+
+fn confidence_of(score: i32) -> u32 {
+    ((f64::from(score.clamp(0, 1000)) / 10.0).round() as u32).clamp(15, 100)
+}
+
 /// Build a standards-compliant **STIX 2.1 Bundle** for a Gantry `Submission` and its `AnalysisResult`s.
 pub fn build_stix_bundle_for_submission(
     submission: &Submission,
@@ -1010,8 +1026,7 @@ pub fn build_stix_bundle_for_submission(
     let (domains, ips, uris, signatures, attacks) = collect_submission_iocs(results);
     let mut indicator_count = 0usize;
     let mut indicator_ids: Vec<String> = Vec::new();
-    let confidence =
-        ((submission.max_score.clamp(0, 1000) as f64 / 10.0).round() as u32).clamp(15, 100);
+    let confidence = confidence_of(submission.max_score);
     let mut labels: Vec<String> = vec![
         format!("verdict:{}", submission.verdict.as_str()),
         "source:gantry-cds".to_string(),
@@ -1023,6 +1038,10 @@ pub fn build_stix_bundle_for_submission(
     // Root file SCO + hash Indicator SDOs
     for f in &submission.files {
         let sha = f.sha256.to_ascii_lowercase();
+        let score = score_of(submission, f);
+        let verdict = Verdict::from_score(score);
+        let mut labels = labels.clone();
+        labels[0] = format!("verdict:{}", verdict.as_str());
         let file_id = format!("file--{}", deterministic_stix_uuid("file", &sha));
         objects.push(json!({
             "type": "file",
@@ -1045,18 +1064,18 @@ pub fn build_stix_bundle_for_submission(
             "created_by_ref": identity_id,
             "created": created_iso,
             "modified": now_iso,
-            "name": format!("Gantry {} file: {}", submission.verdict.as_str(), f.name),
+            "name": format!("Gantry {} file: {}", verdict.as_str(), f.name),
             "description": format!(
                 "Gantry submission {} (verdict={}, score={})",
                 submission.sid,
-                submission.verdict.as_str(),
-                submission.max_score
+                verdict.as_str(),
+                score
             ),
-            "indicator_types": [if submission.max_score >= 500 { "malicious-activity" } else { "anomalous-activity" }],
+            "indicator_types": [if score >= 500 { "malicious-activity" } else { "anomalous-activity" }],
             "pattern": format!("[file:hashes.'SHA-256' = '{}']", sha),
             "pattern_type": "stix",
             "valid_from": created_iso,
-            "confidence": confidence,
+            "confidence": confidence_of(score),
             "labels": labels,
             "object_marking_refs": [marking_id],
         }));
@@ -2096,7 +2115,7 @@ pub async fn push_submission_to_tip(
                     "category": "Payload delivery",
                     "type": "sha256",
                     "value": f.sha256.to_ascii_lowercase(),
-                    "to_ids": submission.max_score >= 500,
+                    "to_ids": score_of(submission, f) >= 500,
                     "comment": format!("Gantry file: {}", f.name),
                 }));
             }

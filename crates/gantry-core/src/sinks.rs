@@ -2730,9 +2730,6 @@ impl SinkManager {
                     }
                     // An engine that is down may say that every file is malicious.
                     let for_outages = points_for_outages_of(&sub, &event.sha256, db);
-                    if for_outages > 0 && event.score.saturating_sub(for_outages) < *min_score {
-                        return false;
-                    }
                     let per_file = resolve_per_file_scores(&sub, Some(db));
                     if !per_file.is_empty() {
                         let sha_lower = event.sha256.trim().to_ascii_lowercase();
@@ -2748,7 +2745,7 @@ impl SinkManager {
                             );
                             return false;
                         }
-                    } else if sub.files.len() > 1 {
+                    } else if sub.files.len() > 1 || for_outages > 0 {
                         return false;
                     }
                 }

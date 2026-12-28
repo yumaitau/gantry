@@ -31,6 +31,7 @@ use crate::alerter::Alerter;
 use crate::config::EngineConfig;
 use crate::error::{CoreError, CoreResult};
 use crate::registry::{ExternalTask, ServiceRegistry};
+use crate::release_scan::as_found;
 
 /// Maximum total in-memory bytes cached in `prefetched_blobs` during a single dispatch.
 const MAX_PREFETCHED_BLOBS_BYTES: usize = 64 * 1024 * 1024;
@@ -315,9 +316,7 @@ impl Dispatcher {
         }
 
         let mut alert_created = false;
-        if ephemeral.submission.params.generate_alert
-            || ephemeral.submission.max_score >= self.config.alert_threshold
-        {
+        if self.deserves_alert(&ephemeral.submission) {
             match self
                 .alerter
                 .create_alert_from_submission(&ephemeral.submission)
@@ -1356,7 +1355,7 @@ impl Dispatcher {
 
         // Trigger Alerter if requested or score meets threshold (runs before Completed event
         // so synchronous callers / `submit_and_wait` immediately observe the alert).
-        if submission.params.generate_alert || submission.max_score >= self.config.alert_threshold {
+        if self.deserves_alert(&submission) {
             if let Err(err) = self.alerter.create_alert_from_submission(&submission) {
                 warn!(sid = %sid, error = %err, "failed to generate alert for completed submission");
             }
@@ -1374,6 +1373,20 @@ impl Dispatcher {
             .publish_live(LiveEvent::SubmissionCompleted(Box::new(submission.clone())));
 
         Ok(submission)
+    }
+
+    /// Whether somebody asked for an alert, or enough was found. That an engine is down is on the status page, and it
+    /// would be the same alert for every file.
+    fn deserves_alert(&self, submission: &Submission) -> bool {
+        let threshold = self.config.alert_threshold;
+        if submission.params.generate_alert || submission.max_score < threshold {
+            return submission.params.generate_alert;
+        }
+        // If the results cannot be read, one alert too many is better than none.
+        let results = self.storage.db.get_results_batch(&submission.results);
+        results.map_or(true, |results| {
+            as_found(submission, &results).max_score >= threshold
+        })
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -9,10 +9,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::{DateTime, Utc};
 use gantry_models::{
     AnalysisError, AnalysisResult, ContainedFile, ErrorType, GatekeeperAction, GatekeeperDecision,
-    ResultSection, Submission,
+    ResultSection, Submission, Verdict,
 };
 use gantry_services::ScanEngineAvailability;
 use gantry_store::StoreResult;
+use gantry_store::SubmissionFileEdge;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tracing::warn;
@@ -52,6 +53,74 @@ pub(crate) fn points_for_outages(sections: &[ResultSection]) -> i32 {
         own.saturating_add(points_for_outages(&section.subsections))
     };
     sections.iter().map(points).fold(0, i32::saturating_add)
+}
+
+/// A submission with the scores of what was found in it, for whoever acts on that or is told about it. An engine
+/// that is down can give points to every file.
+pub fn as_found(submission: &Submission, results: &BTreeMap<String, AnalysisResult>) -> Submission {
+    let mut found = submission.clone();
+    // Old submissions have only the highest score.
+    if found.per_file_scores.is_empty() {
+        for result in results.values() {
+            let score = found
+                .per_file_scores
+                .entry(result.sha256.to_ascii_lowercase());
+            let score = score.or_insert(0);
+            *score = score.saturating_add(result.score);
+        }
+    }
+    let mut all = 0i32;
+    for result in results.values() {
+        let points = points_for_outages(&result.sections);
+        all = all.saturating_add(points);
+        let score = found
+            .per_file_scores
+            .get_mut(&result.sha256.to_ascii_lowercase());
+        if let Some(score) = score {
+            *score = score.saturating_sub(points);
+        }
+    }
+    if all > 0 {
+        let highest = found.per_file_scores.values().copied().max();
+        found.max_score = highest.unwrap_or_else(|| submission.max_score.saturating_sub(all));
+        found.verdict = Verdict::from_score(found.max_score);
+    }
+    found
+}
+
+/// The same for other programs, which get the submitted files and not what was in them: each of those has the
+/// highest score of everything that came out of it.
+pub fn as_found_in_each_file(
+    submission: &Submission,
+    results: &BTreeMap<String, AnalysisResult>,
+    edges: &[SubmissionFileEdge],
+) -> Submission {
+    let mut found = as_found(submission, results);
+    let mut inside: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for edge in edges {
+        if let Some(parent) = &edge.parent_sha256 {
+            inside.entry(parent).or_default().push(&edge.sha256);
+        }
+    }
+    let highest_in = |root: &str| {
+        let (mut seen, mut to_do) = (BTreeSet::from([root]), vec![root]);
+        let mut highest = None;
+        while let Some(file) = to_do.pop() {
+            highest = highest.max(found.per_file_scores.get(file).copied());
+            let new = inside.get(file).into_iter().flatten();
+            to_do.extend(new.filter(|file| seen.insert(file)));
+        }
+        highest
+    };
+    let roots = submission
+        .files
+        .iter()
+        .map(|file| file.sha256.to_ascii_lowercase());
+    let scores: Vec<_> = roots
+        .filter_map(|root| Some((root.clone(), highest_in(&root)?)))
+        .collect();
+    found.per_file_scores.extend(scores);
+    found
 }
 
 /// So that the evidence of a transfer stays small. What is left out counts as not known.

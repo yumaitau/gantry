@@ -83,7 +83,7 @@ Source: `crates/gantry-server/src/config.rs`, `crates/gantry-server/src/main.rs`
 | `--admin-password` | `GANTRY_ADMIN_PASSWORD` | String | Unset | Password for the `admin` account when it is created (see §3). |
 | `--no-auth` | `GANTRY_NO_AUTH` | Flag / `true`, `false` | `false` | Disables authentication. Every request is treated as `admin`. |
 | `--static-dir` | `GANTRY_STATIC_DIR` | Directory path | Unset (embedded bundle) | Serve the React console from disk instead of the copy embedded in the binary. |
-| `--alert-threshold` | `GANTRY_ALERT_THRESHOLD` | Signed 32-bit integer | `500` | Minimum submission `max_score` that automatically creates an alert. |
+| `--alert-threshold` | `GANTRY_ALERT_THRESHOLD` | Signed 32-bit integer | `500` | Minimum submission `max_score` that automatically creates an alert. The points that a fail-closed engine gives because it could not scan do not count for this. |
 | `--log-level` | `GANTRY_LOG_LEVEL` | `tracing` filter directive | `info` | Log filter used only when `RUST_LOG` is unset or invalid. |
 | `--log-format` | `GANTRY_LOG_FORMAT` | `pretty` or `json` | `pretty` | Log output format. |
 | `--extra-ca-file` | `GANTRY_EXTRA_CA_FILE` | Path to PEM | Unset (public authorities only) | PEM file with certificate authorities to trust as well as the public ones, wherever Gantry connects to with TLS. |
@@ -792,6 +792,7 @@ Source: `crates/gantry-services/src/clamav.rs`.
 | `GANTRY_CLAMAV_FAIL_CLOSED` | `true` or `false` | Unset | Treat an unreachable `clamd` as a blocking detection (`CLAMAV-2`). |
 
 - Fail-closed is on if the environment variable or the service parameter `fail_closed` says so.
+- While a fail-closed engine cannot scan, its submissions get 1,000 points (500 for Defender), and files on their way out are held. Alerts, storage scans, indicators for Defender, and exports to other platforms leave these points out, because nobody has found anything.
 - Cloud metadata hosts and link-local IPs are refused.
 - Restricted files are not sent to a non-loopback `clamd`.
 - Example: `GANTRY_CLAMD_ADDR=127.0.0.1:3310`, `GANTRY_CLAMAV_FAIL_CLOSED=true`

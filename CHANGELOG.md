@@ -215,6 +215,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Profiles and connectors can no longer name a policy that does not exist,** and a profile or policy that a connector uses cannot be deleted. A DLP policy that is turned off is reported as skipped, not as passed.
 
 ### Fixed
+- **MISP and OpenCTI were told that every file of a submission is malicious if one of them was.** Each file has its own verdict now, which counts what was in it. The points that an engine gives because it is down do not count there, and raise no alerts any more: there was one for every file. The submission still says that the engine could not scan.
 - **A storage scan could put away files in which nothing was found while an engine was down,** or may not get them because of their marking, if that engine is set to `fail_closed`: it says that every file is malicious then. Indicators for Defender had the same problem. These points do not count there any more, and files on their way out are held as before. After an outage, the next run scans the file again. What an earlier scan found stays on record until then. And what one of several ICAP appliances finds counts also if another one is down.
 - **A finding of look back that somebody had dealt with stayed closed if the same file went out again later and was listed once more.** Nobody was told who got it then. It opens again now.
 - **If two people voted on the same submission, or wrote a note on the same finding of look back, at the same moment, only one of them was kept.**
