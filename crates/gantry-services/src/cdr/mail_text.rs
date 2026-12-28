@@ -18,6 +18,27 @@ pub(super) struct Cleaned {
 
 /// `None` if there is nothing to take out.
 pub(super) fn without_unseen(body: &[u8], charset: Option<&str>) -> Option<Cleaned> {
+    let mut clean = look_once(body, charset)?;
+    // Without a code at its start, a text can begin with the mark of UTF-16, and be another one.
+    for _ in 0..4 {
+        let charset = if clean.is_utf8 {
+            Some("utf-8")
+        } else {
+            charset
+        };
+        let Some(next) = look_once(&clean.body, charset) else {
+            break;
+        };
+        clean = Cleaned {
+            body: next.body,
+            counts: added(clean.counts, next.counts),
+            is_utf8: clean.is_utf8 || next.is_utf8,
+        };
+    }
+    Some(clean)
+}
+
+fn look_once(body: &[u8], charset: Option<&str>) -> Option<Cleaned> {
     let label = charset.unwrap_or_default().trim().to_ascii_lowercase();
     let is_ascii = label.contains("ascii") || label.contains("x3.4");
     // The alphabets that the standard for browsers knows but does not read come as `REPLACEMENT`.
@@ -26,27 +47,27 @@ pub(super) fn without_unseen(body: &[u8], charset: Option<&str>) -> Option<Clean
 
     let mark = [(&[0xFF, 0xFE], UTF_16LE), (&[0xFE, 0xFF], UTF_16BE)];
     let mark = mark.into_iter().find(|(mark, _)| body.starts_with(*mark));
-    let labelled = known.filter(|it| *it == UTF_16LE || *it == UTF_16BE);
-    // Two bytes for each letter. A mark at the start alone can also be there to deceive.
-    if labelled.is_some() || (mark.is_some() && body.contains(&0)) {
-        let (from, encoding) = mark.map_or((0, labelled), |(_, it)| (2, Some(it)));
-        let text = encoding?.decode_without_bom_handling(&body[from..]).0;
-        let (clean, counts) = stripped(&text);
-        // A program that believes another label sees the single bytes, which can be codes.
-        let is_misread = labelled.is_none() && body.iter().any(|byte| is_code(*byte));
-        return (counts != (0, 0, 0) || is_misread).then_some(Cleaned {
-            body: clean.into_bytes(),
+    let is_wide = |it: &&Encoding| *it == UTF_16LE || *it == UTF_16BE;
+    let labelled = known.filter(is_wide);
+    // Two bytes for each letter. Without a mark, and without the zeros of spaces and line ends, the label is
+    // wrong. With a mark and another label, two programs read two texts, so it is written as one.
+    if let Some((_, encoding)) = mark.filter(|_| labelled.is_some() || body.contains(&0)) {
+        let (text, counts) = stripped(&encoding.decode_without_bom_handling(&body[2..]).0);
+        let is_found = counts != (0, 0, 0) || labelled.is_none();
+        return is_found.then_some(Cleaned {
+            body: text.into_bytes(),
             counts,
             is_utf8: true,
         });
     }
+    let known = known.filter(|it| !is_wide(it));
 
     // Old Japanese, Chinese, and Korean mails change between alphabets with the character that starts a
     // terminal code, and do not always say so.
     let is_change = |at: usize| matches!(body.get(at + 1..at + 3), Some([b'$', _] | b"(I"));
     let mut places = (0..body.len()).filter(|at| body[*at] == 0x1B && is_change(*at));
-    let is_shifted =
-        known != Some(UTF_8) && (label.contains("2022") || places.any(|at| is_shift(body, at)));
+    let can_shift = known != Some(UTF_8) || body.is_ascii();
+    let is_shifted = can_shift && (label.contains("2022") || places.any(|at| is_shift(body, at)));
     let (rest, codes) = without_codes(body, is_shifted);
     let other = known.filter(|it| *it != UTF_8 && !is_shifted);
 
@@ -55,11 +76,10 @@ pub(super) fn without_unseen(body: &[u8], charset: Option<&str>) -> Option<Clean
     }
     let (rest, (bidi, invisible, more)) = without_unseen_bytes(&rest);
     let counts = (bidi, invisible, codes + more);
+    let as_utf8 = std::str::from_utf8(&rest).ok();
     let Some(encoding) = other else {
         // Without what made it unclear, it can be good UTF-8.
-        if let (false, true, Ok(text)) =
-            (is_shifted, counts != (0, 0, 0), std::str::from_utf8(&rest))
-        {
+        if let (false, true, Some(text)) = (is_shifted, counts != (0, 0, 0), as_utf8) {
             let (text, more) = stripped(text);
             return finish((text, added(counts, more)), 0, false);
         }
@@ -68,9 +88,18 @@ pub(super) fn without_unseen(body: &[u8], charset: Option<&str>) -> Option<Clean
     let text = encoding.decode_without_bom_handling(&rest).0;
     // Some programs take this sign of Windows for the start of a code, because the label is not the one of
     // Windows. In UTF-8 it is only a sign.
-    let is_misread = encoding == WINDOWS_1252 && !label.contains("1252") && rest.contains(&0x9B);
+    let is_misread = encoding == WINDOWS_1252 && !label.contains("1252") && has_sequence(&rest);
     if !is_misread && !has_unseen(&text) {
         return finish_bytes(rest, counts);
+    }
+    // The label is wrong, and only a program that believes it finds something.
+    if let Some(text) = as_utf8.filter(|text| !text.is_ascii()) {
+        let (text, more) = stripped(text);
+        return Some(Cleaned {
+            body: text.into_bytes(),
+            counts: added(counts, more),
+            is_utf8: true,
+        });
     }
     // The bytes that mean nothing in this alphabet would be taken for codes in UTF-8.
     let is_control = |c: char| matches!(c, '\u{80}'..='\u{9F}');
@@ -122,29 +151,62 @@ fn is_unseen(c: char) -> bool {
         || matches!(c, '\u{E0000}'..='\u{E007F}')
 }
 
+fn is_selector(c: char) -> bool {
+    matches!(c, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
+}
+
+fn ends_with_selector(body: &[u8]) -> bool {
+    [3, 4].into_iter().any(|length| {
+        let end = body.len().checked_sub(length).map(|start| &body[start..]);
+        let end = end.and_then(|end| std::str::from_utf8(end).ok());
+        end.is_some_and(|end| end.chars().count() == 1 && end.contains(is_selector))
+    })
+}
+
 fn is_turning(c: char) -> bool {
     matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
 fn has_unseen(text: &str) -> bool {
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     text.contains(is_unseen) || without_sequences(text).1 > 0
 }
 
-/// Without the codes that start with one character of its own (U+009B) and not with Escape.
+/// Whether this can be in a code between its start and its end. A terminal carries out the end of a line, and
+/// then goes on with the code.
+fn is_inside(byte: u8) -> bool {
+    matches!(byte, b'0'..=b'?' | b'\t' | b'\r' | b'\n')
+}
+
+/// How long a code is that starts right before `after` with one character of its own (U+009B), and not with
+/// Escape. It needs a number: the same byte is half of a letter in many alphabets, and never before a number.
+fn sequence(after: &[u8]) -> Option<usize> {
+    let inside = after.iter().take_while(|it| is_inside(**it)).count();
+    let has_number = after[..inside].iter().any(|it| !it.is_ascii_whitespace());
+    let has_end = after
+        .get(inside)
+        .is_some_and(|it| (b'@'..=b'~').contains(it));
+    (has_number && has_end).then_some(inside + 1)
+}
+
+fn has_sequence(body: &[u8]) -> bool {
+    let mut starts = body.iter().enumerate().filter(|(_, it)| **it == 0x9B);
+    starts.any(|(at, _)| sequence(&body[at + 1..]).is_some())
+}
+
 fn without_sequences(text: &str) -> (String, u32) {
     let mut out = String::with_capacity(text.len());
     let mut count = 0;
     let mut rest = text;
     while let Some(at) = rest.find('\u{9B}') {
         out.push_str(&rest[..at]);
-        let after = &rest[at + '\u{9B}'.len_utf8()..];
-        let end = after.trim_start_matches(|c| (' '..='?').contains(&c));
-        if end.starts_with(|c| ('@'..='~').contains(&c)) {
-            count += 1;
-            rest = &end[1..];
-        } else {
-            out.push('\u{9B}');
-            rest = after;
+        rest = &rest[at + '\u{9B}'.len_utf8()..];
+        match sequence(rest.as_bytes()) {
+            Some(length) => {
+                count += 1;
+                rest = &rest[length..];
+            }
+            None => out.push('\u{9B}'),
         }
     }
     out.push_str(rest);
@@ -159,13 +221,9 @@ fn without_unseen_bytes(body: &[u8]) -> (Vec<u8>, Counts) {
     for byte in body {
         out.push(*byte);
         if (b'@'..=b'~').contains(byte) {
-            let start = &out[..out.len() - 1];
-            let params = start
-                .iter()
-                .rev()
-                .take_while(|it| (b' '..=b'?').contains(it));
-            let start = start.len() - params.count();
-            if out[..start].ends_with(&[0xC2, 0x9B]) {
+            let inside = out.iter().rev().skip(1).take_while(|it| is_inside(**it));
+            let start = out.len() - 1 - inside.count();
+            if out[..start].ends_with(&[0xC2, 0x9B]) && sequence(&out[start..]).is_some() {
                 out.truncate(start - 2);
                 counts.2 += 1;
             }
@@ -183,7 +241,9 @@ fn without_unseen_bytes(body: &[u8]) -> (Vec<u8>, Counts) {
                 continue;
             };
             let is_mark = start == 0 && letter == '\u{FEFF}';
-            if is_unseen(letter) && !is_mark {
+            // One after another selects nothing, but a row of them can hold a message.
+            let is_extra = is_selector(letter) && ends_with_selector(&out[..start]);
+            if (is_unseen(letter) && !is_mark) || is_extra {
                 out.truncate(start);
                 match is_turning(letter) {
                     true => counts.0 += 1,
@@ -311,6 +371,11 @@ mod tests {
         ("koi8-r", "Привет, это письмо о встрече."),
         ("windows-1251", "В… письме „много“ — В” и В„ всё."),
         ("windows-1250", "Byť či nebýť, Žižka šel domů ›sem‹ příště."),
+        ("shift_jis", "一つ孵化した寺田です。青學と二つ孕む。"),
+        ("gbk", "這件事沒有,事決。"),
+        ("windows-1251", "‹ООО АБВ› is ready, Лев"),
+        ("utf-8", "wśród, Děkuji, AOÛT, București ț, Лев"),
+        ("utf-8", "Hi there. Bye, all - now\r\n"),
         ("windows-1252", "“Quoted” ‹text›s – 5 € … café"),
         ("windows-1253", "Β” Καλημέρα… Β…"),
         ("windows-1254", "Şişli'de ‹güzel› bir gün"),
@@ -330,27 +395,21 @@ mod tests {
         for (alphabet, text) in LANGUAGES {
             let body = in_alphabet(Encoding::for_label(alphabet.as_bytes()).unwrap(), text);
             // The right label, none, and those that programs put on everything.
-            for label in [
-                Some(*alphabet),
-                None,
-                Some("us-ascii"),
-                Some("utf-8"),
-                Some("x-unknown"),
-            ] {
+            let usual = [
+                "us-ascii",
+                "utf-8",
+                "iso-8859-1",
+                "windows-1252",
+                "iso-8859-2",
+                "iso-8859-15",
+            ];
+            let usual = usual
+                .into_iter()
+                .chain(["utf-16", "unicode", "x-unknown", *alphabet]);
+            for label in usual.map(Some).chain([None]) {
                 let found = without_unseen(&body, label);
                 let found = found.map(|it| String::from_utf8_lossy(&it.body).into_owned());
                 assert_eq!(found, None, "{alphabet} as {label:?}");
-            }
-            // Under this one, a sign of Windows could start a code. The program shows the same letters.
-            for label in ["iso-8859-1", "windows-1252"] {
-                let shown = WINDOWS_1252.decode(&body).0.into_owned();
-                let got = cleaned(&body, Some(label));
-                let is_nothing = |c: char| matches!(c, '\u{80}'..='\u{9F}' | '\u{FFFD}');
-                assert_eq!(
-                    got.replace(is_nothing, ""),
-                    shown.replace(is_nothing, ""),
-                    "{alphabet} as {label}"
-                );
             }
         }
         for (label, body) in [
@@ -367,6 +426,8 @@ mod tests {
             (Some("csISO2022KR"), b"\x1b$)C\x0eGQ1[\x0f"),
             (Some("hz-gb-2312"), b"~{VPND~} text"),
             (Some("utf-7"), b"caf+AOk-"),
+            (Some("utf-8"), b"\x1b$B$3$s\x1b(B"),
+            (Some("gb18030"), b"\x84\x31\x95\x33text"),
             (Some("utf-16"), &utf16("Привет, it’s ok שלום")),
             (Some("unicode"), &utf16("Привет")),
         ] {
@@ -440,6 +501,17 @@ mod tests {
                 [utf16("abcde\u{202e}\x1b[2J"), vec![b'x']].concat(),
             ),
             (None, utf16("abcde\u{202e}\x1b[2J")),
+            (
+                Some("utf-8"),
+                with("\u{e0101}\u{e0102}\u{e0103}".as_bytes()),
+            ),
+            (None, b"abcde\xc2\x9b\n2\tJ\xff".to_vec()),
+            (Some("latin2"), b"abcde\x9b\r\n2J".to_vec()),
+            // The mark at the start is there to deceive.
+            (
+                Some("utf-8"),
+                [b"\xff\xfe".as_slice(), "abcde\u{202e}\u{200b}\0".as_bytes()].concat(),
+            ),
             // It is good in UTF-16, and clears the screen in the alphabet of its label.
             (Some("utf-8"), b"\xff\xfe\x1b[2Ja\0b\0c\0d\0e\0".to_vec()),
             (Some("utf-8"), b"\xff\xfe\x1b[2Jabcde".to_vec()),
@@ -449,8 +521,118 @@ mod tests {
             let text = shifts.iter().fold(text, |text, it| text.replace(it, ""));
             let is_left = |c: char| is_unseen(c) || c.is_control();
             assert!(!text.contains(is_left), "{label:?} {body:?}: {text:?}");
+            if body.starts_with(&[0xFF, 0xFE]) && label == Some("utf-8") && body.contains(&0) {
+                continue;
+            }
             let letters: String = text.chars().filter(|c| ('a'..='e').contains(c)).collect();
             assert_eq!(letters, "abcde", "{label:?} {body:?}: {text:?}");
+        }
+    }
+
+    #[test]
+    fn a_wrong_label_is_corrected_if_it_makes_a_code_of_a_letter() {
+        // In UTF-8 it is a letter with a number behind it, and clears the screen for a program that believes
+        // the label.
+        for label in ["iso-8859-2", "iso-8859-1", "latin1"] {
+            let clean = without_unseen("wś2Jród".as_bytes(), Some(label)).unwrap();
+            assert_eq!(clean.body, "wś2Jród".as_bytes(), "{label}");
+            assert!(clean.is_utf8 && clean.counts == (0, 0, 0), "{label}");
+        }
+        let clean = without_unseen(b"caf\xe9 \x9b2J", Some("iso-8859-1")).unwrap();
+        assert_eq!(String::from_utf8(clean.body).unwrap(), "café ›2J");
+        // Text in UTF-16 whose label says something else
+        let clean = without_unseen(&utf16("Привет, it’s ok"), None).unwrap();
+        assert_eq!(String::from_utf8(clean.body).unwrap(), "Привет, it’s ok");
+    }
+
+    #[test]
+    fn a_second_time_finds_nothing_in_any_mix() {
+        let pieces: &[&[u8]] = &[
+            b"a",
+            b"2",
+            b"J",
+            b" ",
+            b"\n",
+            b"[",
+            b"]",
+            b";",
+            b"$",
+            b"B",
+            b"(",
+            b"\0",
+            b"\x07",
+            b"\x1b",
+            b"\x1b[",
+            b"\x1b]",
+            b"\x1b$B",
+            b"\x1b(B",
+            b"\x0e",
+            b"\x9b",
+            b"\xc2",
+            b"\x9d",
+            b"\xe2",
+            b"\x80",
+            b"\xae",
+            b"\xff",
+            b"\xfe",
+            b"\xff\xfe",
+            b"\xfe\xff",
+            b"\xe9",
+            b"\xef\xbb\xbf",
+            b"\xc2\x9b",
+            b"\xe2\x80\xae",
+            b"\xe2\x80\x8b",
+            b"\xe2\x80\x8d",
+            b"\xf3\xa0\x84\x80",
+            b"\x82\xc2",
+            b"\x04",
+        ];
+        let labels = [
+            "utf-8",
+            "iso-8859-1",
+            "iso-8859-2",
+            "windows-1252",
+            "windows-1256",
+            "gb18030",
+        ];
+        let more = [
+            "shift_jis",
+            "iso-2022-jp",
+            "utf-16",
+            "utf-16be",
+            "x-unknown",
+            "us-ascii",
+        ];
+        let labels: Vec<_> = labels
+            .into_iter()
+            .chain(more)
+            .map(Some)
+            .chain([None])
+            .collect();
+        // The same numbers each time (xorshift).
+        let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+        let mut next = |most: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % most as u64) as usize
+        };
+        for _ in 0..200_000 {
+            let body: Vec<u8> = (0..next(12))
+                .flat_map(|_| pieces[next(pieces.len())])
+                .copied()
+                .collect();
+            let label = labels[next(labels.len())];
+            let Some(clean) = without_unseen(&body, label) else {
+                continue;
+            };
+            let label = if clean.is_utf8 { Some("utf-8") } else { label };
+            let again = without_unseen(&clean.body, label).map(|it| it.body);
+            assert!(
+                again.is_none(),
+                "{label:?}: {body:?}, {:?}, {again:?}",
+                clean.body
+            );
         }
     }
 
