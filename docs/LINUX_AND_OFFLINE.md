@@ -14,7 +14,7 @@ You need systemd and glibc 2.36 or later, as in Debian 12, Ubuntu 24.04, or RHEL
    sudo gantry-0.1.0-linux-amd64/install.sh
    ```
 
-   The program has to be able to run from the folder where you unpack it. If `/tmp` or `/home` are mounted with `noexec`, use another one, such as `/root`. If fapolicyd runs on the machine, let it trust `/usr/local/bin/gantry` first.
+   The program has to be able to run from the folder where you unpack it. If `/tmp` or `/home` are mounted with `noexec`, use another one, such as `/root`. If fapolicyd runs on the machine, it has to trust the program there, and `/usr/local/bin/gantry` after the installation. That has not been tried.
 
    Until v0.1.0 is released, make the archive from source with `packaging/program-archive.sh`.
 
@@ -52,7 +52,7 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 ```
 
-**Update.** [Make a backup](BACKUP_AND_DR.md), then run `install.sh` from the new archive. It stops Gantry, replaces the program, and starts it again, also if something goes wrong. Then run it once more. Settings and data stay. The program that was there before is `/usr/local/bin/gantry.previous`. An older version may not start with a database that a newer one has changed: to go back, restore the backup too.
+**Update.** [Make a backup](BACKUP_AND_DR.md), then run `install.sh` from the new archive. It stops Gantry, replaces the program, and starts it again, also if something goes wrong. Then run it once more. It waits until Gantry is ready, and fails if it does not start. Settings and data stay. The program that was there before is `/usr/local/bin/gantry.previous`. An older version may not start with a database that a newer one has changed: to go back, restore the backup too.
 
 **Remove.** `systemctl disable --now gantry`, then delete `/etc/systemd/system/gantry.service`, `/usr/local/bin/gantry*`, `/usr/local/share/gantry`, `/var/cache/gantry`, and `/etc/gantry`. The data stays in `/var/lib/gantry` until you delete it.
 

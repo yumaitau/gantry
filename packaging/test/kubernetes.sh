@@ -117,7 +117,9 @@ upgrade --set stopped=true
 k wait pod/gantry-0 --for=delete --timeout=90s
 sed -e "s|/NAME |/$backup |" -e "s|image: [^ ]*|image: $image|" -e 's|storage: 50Gi|storage: 1Gi|' \
   -e 's|# storageClassName: *<-.*|storageClassName: disk|' "$here/../kubernetes-restore.yaml" | k apply -f -
-k wait pod/gantry-restore --for=jsonpath='{.status.phase}'=Succeeded --timeout=90s || { k logs gantry-restore; exit 1; }
+for _ in $(seq 60); do k get pod gantry-restore -o jsonpath='{.status.phase}' | grep -E 'Succeeded|Failed' && break; sleep 2; done
+k logs gantry-restore
+k get pod gantry-restore -o jsonpath='{.status.phase}' | grep -x Succeeded
 k delete pod gantry-restore
 upgrade --set persistence.existingClaim=gantry-data-restored
 use https --cacert "$work/tls.crt"

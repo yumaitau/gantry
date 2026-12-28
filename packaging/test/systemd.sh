@@ -56,12 +56,19 @@ in_it sh -c 'mkdir /root/broken && printf "#!/bin/sh\nexit 1\n" > /root/broken/c
 if in_it sh -c 'PATH=/root/broken:$PATH /root/new/install.sh'; then echo "It did not fail" >&2; exit 1; fi
 wait_ready
 
-echo "--- the same update again"
+echo "--- the same update again, with something in the way that nobody but root can delete"
+in_it sh -c 'mkdir /var/cache/gantry/stuck && touch /var/cache/gantry/stuck/file'
 in_it /root/new/install.sh
 wait_ready
 same() { [ "$(in_it sh -c "sha256sum < $1")" = "$(in_it sh -c "sha256sum < $2")" ]; }
 same /usr/local/bin/gantry /root/new/gantry
 same /usr/local/bin/gantry.previous /root/first
+in_it cp /usr/local/bin/gantry /root/second
 in_it grep -x GANTRY_SIGN_IN_NOTICE=kept /etc/gantry/gantry.env
 in_it sh /root/smoke.sh http://127.0.0.1:8080 a-password-for-the-test
 in_it journalctl -u gantry --no-pager | grep -c 'stopped cleanly'
+
+echo "--- an update to a program that does not start"
+in_it sh -c 'printf "#!/bin/sh\n[ \"\$1\" = --version ] && echo broken\n" > /root/new/gantry'
+if in_it /root/new/install.sh; then echo "It says that all is well" >&2; exit 1; fi
+same /usr/local/bin/gantry.previous /root/second

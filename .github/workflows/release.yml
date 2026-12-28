@@ -112,7 +112,8 @@ jobs:
           ignore-unfixed: true
           severity: HIGH,CRITICAL
 
-      # CI has installed from both on this commit, in a job that cannot publish anything.
+      # CI has installed the program and opened the offline archive for amd64 on this commit, in a job
+      # that cannot publish anything.
       - name: Make the archives
         env:
           TAG: ${{ env.IMAGE }}:${{ needs.check.outputs.version }}-${{ matrix.arch }}

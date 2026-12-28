@@ -7,6 +7,26 @@ umask 022
 fail() { echo "install.sh: $*" >&2; exit 1; }
 digest() { sha256sum < "$1"; }
 
+# Runs at the end of an update, however it ends, so that Gantry does not stay stopped.
+start_again() {
+  code=$?
+  trap - EXIT
+  systemctl daemon-reload
+  systemctl start gantry || fail "Gantry does not start. Look at: journalctl -u gantry"
+  data=$(sed -n 's/^GANTRY_DATA_DIR=//p' /etc/gantry/gantry.env | tail -1 | tr -d "\"'")
+  before=$(systemctl show --property NRestarts --value gantry)
+  echo "Waiting until Gantry is ready. A new version may have to change the database first."
+  while ! /usr/local/bin/gantry --data-dir "${data:-/var/lib/gantry}" --healthcheck > /dev/null 2>&1; do
+    if [ "$(systemctl show --property NRestarts --value gantry)" != "$before" ] || ! systemctl is-active --quiet gantry; then
+      fail "Gantry does not start. Look at: journalctl -u gantry. The program from before is /usr/local/bin/gantry.previous"
+    fi
+    sleep 1
+  done
+  [ $code = 0 ] || fail "the update did not finish. Gantry runs again, but run this once more"
+  echo "Gantry is ready"
+  exit 0
+}
+
 here=$(cd "$(dirname "$0")" && pwd)
 [ "$(id -u)" = 0 ] || fail "run this as root"
 command -v systemctl > /dev/null || fail "this machine has no systemd"
@@ -24,8 +44,9 @@ fi
 case $(systemctl is-active gantry || true) in
   active | activating | reloading | deactivating)
     echo "Stopping $(/usr/local/bin/gantry --version || echo gantry)"
-    # Whatever goes wrong from here on, it does not stay stopped.
-    trap 'systemctl daemon-reload; systemctl start gantry && echo "Started it again. Look at it with: systemctl status gantry"' EXIT
+    trap start_again EXIT
+    # Some shells do not run it when the connection is lost or somebody presses Ctrl-C.
+    trap 'exit 1' HUP INT TERM
     systemctl stop gantry
     was_running=yes
     ;;
@@ -33,6 +54,13 @@ case $(systemctl is-active gantry || true) in
 esac
 
 install -d /usr/local/bin /usr/local/share/gantry
+new_models=/usr/local/share/gantry/.ocr.new
+rm -rf "$new_models"
+cp -R "$here/models/ocr" "$new_models"
+chown -R root:root "$new_models"
+chmod -R u=rwX,go=rX /usr/local/share/gantry "$new_models"
+rm -rf /usr/local/share/gantry/ocr
+mv "$new_models" /usr/local/share/gantry/ocr
 # Not if this version is there already: then the previous one is the one to keep.
 if [ -e /usr/local/bin/gantry ] && [ "$(digest "$here/gantry")" != "$(digest /usr/local/bin/gantry)" ]; then
   cp -p /usr/local/bin/gantry /usr/local/bin/gantry.previous
@@ -40,10 +68,6 @@ fi
 # To a new name first, so that there is never half a program.
 install -m 0755 "$here/gantry" /usr/local/bin/.gantry.new
 mv -f /usr/local/bin/.gantry.new /usr/local/bin/gantry
-rm -rf /usr/local/share/gantry/ocr
-cp -R "$here/models/ocr" /usr/local/share/gantry/ocr
-chown -R root:root /usr/local/share/gantry
-chmod -R u=rwX,go=rX /usr/local/share/gantry
 install -m 0644 "$here/systemd/gantry.service" /etc/systemd/system/gantry.service
 install -d -m 0750 -o root -g gantry /etc/gantry
 if [ ! -e /etc/gantry/gantry.env ]; then

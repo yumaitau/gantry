@@ -17,7 +17,8 @@ StateDirectoryMode=0700
 CacheDirectory=gantry
 CacheDirectoryMode=0700
 Environment=TMPDIR=/var/cache/gantry
-ExecStartPre=/usr/bin/find /var/cache/gantry -mindepth 1 -delete
+# With "-", something that cannot be deleted does not keep Gantry from starting.
+ExecStartPre=-/usr/bin/find /var/cache/gantry -mindepth 1 -delete
 ReadWritePaths=-/var/backups/gantry
 UMask=0077
 LimitNOFILE=65536

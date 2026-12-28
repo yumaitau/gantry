@@ -96,7 +96,7 @@ Store both files somewhere that does not depend on the cluster. **If the master 
 
 [Make a backup](#back-up-and-restore), read the [changelog](../CHANGELOG.md), then run `helm upgrade` with the new chart and the same values. Gantry stops for the time of a restart. It changes the database itself if it has to. **An older version may not start with a database that a newer one has changed**, so `helm rollback` alone may not be a way back: restore the backup too.
 
-**Backups can be turned on later,** and volumes can grow, if the storage class allows it: change the values and run `helm upgrade`.
+**Backups can be turned on later,** and volumes can grow, if the storage class allows it: change the values and run `helm upgrade`. A volume cannot shrink, so keep the larger size in your values, and do not roll back to a release from before it grew. A claim that you named in `existingClaim` does not grow with the values: change its size with `kubectl -n gantry edit pvc`.
 
 ## Back up and restore
 
@@ -115,14 +115,18 @@ That volume is in the same cluster. Copy the backups, or snapshots of the volume
 
    ```bash
    kubectl apply -f kubernetes-restore.yaml
-   kubectl -n gantry logs --follow gantry-restore
-   kubectl -n gantry get pod gantry-restore     # "Completed", or "Error" if it failed
-   kubectl -n gantry delete pod gantry-restore
+   until kubectl -n gantry get pod gantry-restore -o jsonpath='{.status.phase}' | grep -E 'Succeeded|Failed'; do sleep 5; done
+   kubectl -n gantry logs gantry-restore
    ```
 
-3. In your values, set `persistence.existingClaim: gantry-data-restored`, and run `helm upgrade` without `stopped`.
+   **Go on only if it says `Succeeded`.** Otherwise Gantry would start without any data. To try again, delete the pod and the claim `gantry-data-restored` first.
+
+3. Delete the pod: `kubectl -n gantry delete pod gantry-restore`
+4. In your values, set `persistence.existingClaim: gantry-data-restored`, and run `helm upgrade` without `stopped`. Keep that value from now on: without it, Gantry goes back to the old volume.
 
 If you did not use `keys.existingSecret`, the signing key is on the old volume, and Gantry makes a new one. [Whoever checks its signatures](reference/CONFIGURATION.md#6-encryption-at-rest-and-signing-keys) then needs the new public key.
+
+In a new cluster, install Gantry with `stopped: true` first, and without `--wait`, because its volume is only made when something uses it.
 
 Try this before you need it.
 

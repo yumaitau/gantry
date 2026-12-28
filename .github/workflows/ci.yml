@@ -343,3 +343,13 @@ jobs:
 
       - name: Install it as a service
         run: packaging/test/systemd.sh "$(packaging/program-archive.sh ci amd64 gantry:ci-install /tmp/dist)"
+
+      - name: Make the archive for networks without internet, and open it
+        run: |
+          set -euo pipefail
+          packaging/offline-bundle.sh 0.0.0 amd64 gantry:ci-install /tmp/dist/gantry-ci-linux-amd64.tar.gz /tmp/dist
+          tar -xf /tmp/dist/gantry-0.0.0-offline-linux-amd64.tar -C /tmp
+          cd /tmp/gantry-0.0.0-offline-linux-amd64
+          sha256sum --check --quiet SHA256SUMS
+          docker load --input gantry-0.0.0-image-linux-amd64.tar.gz
+          helm template gantry gantry-0.0.0.tgz --set existingSecret=gantry > /dev/null

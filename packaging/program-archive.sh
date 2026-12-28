@@ -9,7 +9,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 name="gantry-$version-linux-$arch"
 work=$(mktemp -d)
 container=$(docker create "$image")
-trap 'docker rm "$container" > /dev/null; rm -rf "$work"' EXIT
+trap 'docker rm -v "$container" > /dev/null; rm -rf "$work"' EXIT
 
 mkdir -p "$work/$name/models" "$out"
 docker cp "$container:/usr/local/bin/gantry" "$work/$name/gantry"
