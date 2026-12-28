@@ -46,8 +46,15 @@ function normalizeMfaStatus(raw: unknown): MfaStatus {
   };
 }
 
-/** The second factor of whoever is signed in. */
-export function SecondFactor() {
+/** The codes of an app, for whoever is signed in. */
+export function SecondFactor({
+  hasPasskey = false,
+  needsPasskey = false,
+}: {
+  hasPasskey?: boolean;
+  /** Whether this server does not take codes for what needs a second factor. */
+  needsPasskey?: boolean;
+}) {
   const toast = useToast();
   const { user } = useAuth();
   // With authentication on, the server requires the account password to enrol or disable MFA.
@@ -199,8 +206,17 @@ export function SecondFactor() {
         <div className="g-panel-header">
           <div>
             <h2 className="text-[13px] font-semibold text-[var(--color-ink)]">
-              Two-factor authentication
+              Codes from an app
             </h2>
+            {(hasPasskey || needsPasskey) && (
+              <p className="mt-0.5 text-[11px] text-[var(--color-muted)]">
+                {hasPasskey
+                  ? mfaStatus?.enabled
+                    ? 'You sign in with a passkey. If you lose it, only the recovery codes below work, and not the codes from the app.'
+                    : 'You sign in with a passkey, so Gantry does not ask for these codes. Set them up if you want recovery codes in case you lose it.'
+                  : 'This server needs a passkey to review transfers and to change settings. Codes are not enough.'}
+              </p>
+            )}
           </div>
         </div>
 

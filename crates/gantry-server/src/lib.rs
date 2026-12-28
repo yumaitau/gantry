@@ -21,6 +21,7 @@ mod icap_text;
 pub mod look_back;
 pub mod master_key;
 mod notices;
+pub mod passkeys;
 pub mod passwords;
 mod policies;
 mod request;

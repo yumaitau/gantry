@@ -184,7 +184,7 @@ test.describe('Gantry E2E Workbench', () => {
     await expect(page.getByRole('tab', { name: 'External shares' })).toHaveAttribute('aria-selected', 'true');
     await page.goto('/transfers?tab=identity');
     await expect(page).toHaveURL(/\/account$/);
-    await expect(page.getByRole('heading', { name: 'Two-factor authentication' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Codes from an app' })).toBeVisible();
   });
 
   test('CDR Policies, System Status, Search, and Account pages load cleanly', async ({ page }) => {

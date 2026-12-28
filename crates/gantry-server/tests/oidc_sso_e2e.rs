@@ -181,7 +181,15 @@ async fn setup_gantry_app_with(require_mfa: bool) -> (tempfile::TempDir, Router,
     engine.db().put_user(&admin).unwrap();
     let admin_session = engine
         .db()
-        .create_session_with("admin", 3600, require_mfa)
+        .create_session_with(
+            "admin",
+            3600,
+            if require_mfa {
+                gantry_store::SecondFactor::Code
+            } else {
+                gantry_store::SecondFactor::None
+            },
+        )
         .unwrap();
 
     let state = AppState::new(engine, false, None, 500)
@@ -871,7 +879,7 @@ async fn an_open_page_does_not_keep_a_session_alive() {
             username: "admin".to_string(),
             created_at: Utc::now() - chrono::Duration::minutes(minutes),
             expires_at: Utc::now() + chrono::Duration::hours(8),
-            second_factor: false,
+            second_factor: gantry_store::SecondFactor::None,
             password_change_due: false,
         };
         engine.db().put_session(&session).unwrap();

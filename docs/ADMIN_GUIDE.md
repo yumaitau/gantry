@@ -215,7 +215,7 @@ curl -fsS -X POST "http://127.0.0.1:8080/api/v4/user/bob" \
 
 Each operator (especially `admin` and `approver` accounts) should enroll RFC 6238 TOTP MFA (compatible with 1Password, Microsoft Authenticator, Google Authenticator, and Authy):
 
-1. Open **Account** and find **Two-factor authentication** (or call `POST /api/v4/auth/mfa/enroll`).
+1. Open **Account** and find **Codes from an app** (or call `POST /api/v4/auth/mfa/enroll`).
 2. Click **Set up**, enter your password, and click **Continue**.
 3. Add the key to your authenticator app, and store the 8 recovery codes in a password manager or a safe. They are only shown once.
 4. Enter the 6 digits that the app shows, and click **Turn on** (`POST /api/v4/auth/mfa/verify`).
@@ -225,7 +225,9 @@ With `GANTRY_REQUIRE_MFA=true`, a password is not enough for reviewing transfers
 
 People who use single sign-on do not get asked for a Gantry code, so for them the second factor is up to the identity provider. It counts if the provider's token says so (`mfa` in the `amr` claim), or if you tick **This provider always asks for a second factor** in its settings. Tick it only if the provider enforces that for everybody, because Gantry cannot check. Entra ID leaves `amr` out, so it needs the tick.
 
-To reset a user's MFA (for example a lost device), an administrator opens **System → Users**, clicks the pencil on their row, and selects **Reset** next to **Two-factor authentication** (or calls `DELETE /api/v4/user/{username}/mfa`). It also signs the user out everywhere and revokes their API keys.
+**Passkeys and security keys** cannot be phished, unlike codes. Set `GANTRY_PUBLIC_URL` to use them, and `GANTRY_REQUIRE_PASSKEY=true` to make them a must for reviewers and administrators. See [Passkeys](PASSKEYS.md).
+
+To reset a user's MFA (for example a lost device), an administrator opens **System → Users**, clicks the pencil on their row, and selects **Reset** next to **Two-factor authentication** (or calls `DELETE /api/v4/user/{username}/mfa`). It takes codes and passkeys away, signs the user out everywhere, and revokes their API keys. Nobody can do that for their own account.
 
 ### 4. Configuring OIDC PKCE SSO Providers
 
@@ -704,7 +706,7 @@ Report the spill through your agency's incident process before you start. It may
 | **`500` errors or missing files after somebody submits malware** | Antivirus software on the host quarantines or blocks the samples that Gantry stores in its data folder. | Exclude the data folder (`--data-dir`) from real-time and scheduled scans on the host, or set `GANTRY_ENCRYPT_AT_REST=true`, so that files stored from then on are not recognised. |
 | **`429 API rate limit exceeded`** | A single client IP exceeded `GANTRY_API_RATE_LIMIT_RPM` (default `600` req/min). Behind a reverse proxy, every client shares one budget unless `GANTRY_TRUSTED_PROXIES` names the proxy. | Check `X-RateLimit-Remaining` and `Retry-After` headers; raise `--api-rate-limit-rpm` (or set `0` to disable and rate limit at the proxy) for high-volume ingest gateways. |
 | **Transfer webhook callbacks fail with `GANTRY_CALLBACK_ALLOWED_HOSTS` error** | Outbound callbacks fail closed unless the target host is listed and uses `https://`. If its certificate is from your own authority, set `GANTRY_EXTRA_CA_FILE` too. | Set `GANTRY_CALLBACK_ALLOWED_HOSTS=host1.example.org,host2.example.org` and `GANTRY_CALLBACK_SECRET=<secret>` in Gantry's environment. |
-| **Locked-out `admin` account (lost password or lost MFA device)** | `GANTRY_ADMIN_PASSWORD` only seeds a brand-new database; it does not overwrite an existing `admin` row. | 1. Make a backup (`--backup`) and stop Gantry.<br>2. Start Gantry briefly bound **only to `127.0.0.1:8080`** with `GANTRY_NO_AUTH=true` (never on `0.0.0.0`!).<br>3. Rotate the `admin` password via `POST /api/v4/user/admin` (and reset MFA via `DELETE /api/v4/user/admin/mfa` if locked out of TOTP).<br>4. Immediately restart Gantry with `GANTRY_NO_AUTH=false` and verify normal login. |
+| **Locked-out `admin` account (lost password or lost MFA device)** | `GANTRY_ADMIN_PASSWORD` only seeds a brand-new database; it does not overwrite an existing `admin` row. | 1. Make a backup (`--backup`) and stop Gantry.<br>2. Start Gantry briefly bound **only to `127.0.0.1:8080`** with `GANTRY_NO_AUTH=true` (never on `0.0.0.0`!).<br>3. Rotate the `admin` password via `POST /api/v4/user/admin`.<br>4. Immediately restart Gantry with `GANTRY_NO_AUTH=false` and verify normal login.<br>If the second factor is lost too, also run `gantry --remove-second-factor admin`: a new password does not remove it. If only the second factor is lost, that is enough, and Gantry can keep running. |
 
 ---
 
@@ -754,5 +756,7 @@ Report the spill through your agency's incident process before you start. It may
 | `--ocr-models` | `GANTRY_OCR_MODELS` | *(off; on in the container)* | Folder with the text recognition models, which turns on reading of pictures and scanned pages |
 | `--ocr-seconds` | `GANTRY_OCR_SECONDS` | `30` | Seconds allowed for reading the pictures in one file; a file that needs longer is held |
 | `--require-mfa` | `GANTRY_REQUIRE_MFA` | `false` | Require a second factor for reviewing transfers and for changes by administrators |
+| `--public-url` | `GANTRY_PUBLIC_URL` | *(none)* | Address of the console in the browser, which passkeys need |
+| `--require-passkey` | `GANTRY_REQUIRE_PASSKEY` | `false` | Like `--require-mfa`, but only passkeys count (ISM-1682) |
 
 This table is a selection. For every flag and environment variable, see the [Configuration Reference](reference/CONFIGURATION.md).

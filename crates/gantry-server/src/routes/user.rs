@@ -81,6 +81,7 @@ pub async fn list_users(
         let mut item = serde_json::to_value(&user)?;
         let mfa = db.get_user_mfa(&user.username)?;
         item["mfa_enabled"] = json!(mfa.is_some_and(|m| m.enabled));
+        item["passkeys"] = json!(db.passkeys(&user.username)?.len());
         item["single_sign_on"] = json!(db.has_oidc_identity(&user.username)?);
         item["roles_end_at"] = json!(roles_end_at(&state, &user)?);
         items.push(item);
@@ -628,21 +629,19 @@ pub async fn reset_user_mfa(
     }
     if admin.username == username && !state.no_auth {
         return Err(ApiError::Conflict(
-            "Turn off your own two-factor authentication under Account. If you lost it, another administrator can reset it"
+            "Change your own second factor under Account. If you lost it, another administrator can reset it, or `gantry --remove-second-factor` on the server"
                 .to_string(),
         ));
     }
-    let removed = state.db().delete_user_mfa(&username)?;
-    let _ = state.db().delete_user_sessions(&username);
-    let _ = state.db().revoke_all_user_api_keys(&username);
+    let (removed, passkeys) = state.db().reset_second_factor(&username)?;
     let _ = state.db().append_audit_log(
         &admin.username,
         "user.mfa.reset",
         &username,
         "success",
-        json!({ "mfa_removed": removed }),
+        json!({ "mfa_removed": removed, "passkeys_removed": passkeys }),
     );
-    ok(json!({ "success": true, "mfa_removed": removed }))
+    ok(json!({ "success": true, "mfa_removed": removed, "passkeys_removed": passkeys }))
 }
 
 /// `POST /api/v4/user/{username}/confirm-roles`: say that somebody still needs their roles. Nobody can do that

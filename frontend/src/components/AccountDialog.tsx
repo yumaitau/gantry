@@ -3,6 +3,7 @@ import { userApi } from '../api/client';
 import type { User } from '../api/types';
 import { useToast } from '../context/ToastContext';
 import { classificationChoices } from '../lib/classification';
+import { CopyButton } from './CopyButton';
 import { useAuth } from '../context/AuthContext';
 import { ADMIN_ROLE, TRANSFER_ROLES, hasRole, passwordRule } from '../lib/roles';
 import { CheckField, Field } from './Field';
@@ -22,6 +23,7 @@ export function AccountDialog({
   onSaved: () => void;
 }) {
   const { user: me } = useAuth();
+  const [setupCode, setSetupCode] = useState<string | null>(null);
   const toast = useToast();
   const { options, unrestricted } = useMemo(
     () => classificationChoices(me?.classification_definition),
@@ -40,7 +42,9 @@ export function AccountDialog({
   const [isActive, setIsActive] = useState(account?.is_active ?? true);
   const [saving, setSaving] = useState(false);
   const [asking, setAsking] = useState<'reset' | 'save' | null>(null);
-  const [mfaEnabled, setMfaEnabled] = useState(account?.mfa_enabled ?? false);
+  const [secondFactor, setSecondFactor] = useState(
+    account?.passkeys ? 'passkey' : account?.mfa_enabled ? 'codes from an app' : null
+  );
 
   // Clearances with caveats or groups cannot be chosen here, but must not be lost either.
   const clearances = options.includes(clearance) ? options : [clearance, ...options];
@@ -98,13 +102,29 @@ export function AccountDialog({
     }
   };
 
+  // Where passkeys are a must, they need one to add their first passkey, or another after they lost theirs.
+  const canHaveCode = me?.passkey_required && !isOwn && !account?.single_sign_on;
+  const makeCode = async () => {
+    if (!account) return;
+    // A second code would end the first one, and so would a reset.
+    setSaving(true);
+    try {
+      setSetupCode((await userApi.makePasskeyCode(account.username)).code);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'The code could not be made');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const resetSecondFactor = async () => {
     if (!account) return;
     setSaving(true);
     try {
       await userApi.resetMfa(account.username);
       toast.success(`Reset the second factor of ${account.username}`);
-      setMfaEnabled(false);
+      setSecondFactor(null);
+      setSetupCode(null);
       onSaved();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to reset the second factor');
@@ -262,10 +282,21 @@ export function AccountDialog({
               {account && (
                 <>
                   <div className="flex items-center justify-between gap-3 border-t border-[var(--color-rule)] pt-3 text-xs text-[var(--color-ink-2)]">
-                    <span>Two-factor authentication: {mfaEnabled ? 'on' : 'not set up'}</span>
-                    {mfaEnabled && (
+                    <span>Two-factor authentication: {secondFactor ?? 'not set up'}</span>
+                    {canHaveCode && !setupCode && (
                       <button
                         type="button"
+                        disabled={saving}
+                        onClick={() => void makeCode()}
+                        className="g-btn-secondary h-7! px-2.5! text-[11px]!"
+                      >
+                        Make a code for a passkey
+                      </button>
+                    )}
+                    {secondFactor && !isOwn && (
+                      <button
+                        type="button"
+                        disabled={saving}
                         onClick={() => setAsking('reset')}
                         className="g-btn-secondary h-7! px-2.5! text-[11px]!"
                       >
@@ -273,6 +304,21 @@ export function AccountDialog({
                       </button>
                     )}
                   </div>
+                  {setupCode && (
+                    <div role="status" className="space-y-1 text-xs text-[var(--color-ink-2)]">
+                      <p className="font-medium text-[var(--color-ink)]">
+                        Code for {account.username} to add a passkey
+                      </p>
+                      <p className="flex items-center gap-2">
+                        <span className="font-mono text-[13px] text-[var(--color-ink)]">{setupCode}</span>
+                        <CopyButton value={setupCode} label="Copy" />
+                      </p>
+                      <p>
+                        Give it to {account.username} in person, and check that it is really them. They enter it under
+                        Account within a day. It works already, also if you cancel here, and it is shown only now.
+                      </p>
+                    </div>
+                  )}
                   <CheckField
                     label="Account is active"
                     hint="Somebody whose account is not active cannot sign in. Their files and history stay."
@@ -313,7 +359,8 @@ export function AccountDialog({
           <>
             Do this if <strong>{account?.username}</strong> has lost their device. Check first that it is
             really them who is asking. They are signed out everywhere, their API keys are deleted, and
-            they can sign in with only their password until they set it up again.
+            they can sign in with only their password until they set it up again. If somebody else could know their
+            password, give them a new one as well.
           </>
         }
       />

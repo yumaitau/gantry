@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use gantry_core::{AgencySigningKey, GantryEngine};
 use gantry_markings::ClassificationEngine;
 use gantry_models::User;
-use gantry_store::{Datastore, EventHub, LocalFileStore, Storage};
+use gantry_store::{Datastore, EventHub, LocalFileStore, SecondFactor, Storage};
 use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 
@@ -17,6 +17,7 @@ use crate::enterprise_auth::{ApiRateLimiter, OidcDiscoveryCache};
 use crate::error::ApiError;
 use crate::icap::{IcapMetrics, IcapStatus, IcapUploadPolicy};
 use crate::look_back::DEFAULT_LOOK_BACK_DAYS;
+use crate::passkeys::Passkeys;
 use crate::passwords::{PasswordRules, ISM_LEAST_CHARS};
 use crate::routes::transfer_checks::TransferChecks;
 use crate::smtp_gateway::{SmtpGatewayConfig, SmtpGatewayMetrics, SmtpGatewayStatus};
@@ -101,6 +102,9 @@ pub struct AppState {
     pub cdr_sandbox: bool,
     pub metrics_public: bool,
     pub require_mfa: bool,
+    /// Whether only passkeys count as the second factor of an account here.
+    pub require_passkey: bool,
+    pub passkeys: Arc<Passkeys>,
     pub ism_password_policy: bool,
     pub password_rules: Arc<PasswordRules>,
     /// Days after which an account that nobody uses is turned off. 0 never does.
@@ -172,6 +176,8 @@ impl AppState {
             cdr_sandbox: true,
             metrics_public: false,
             require_mfa: false,
+            require_passkey: false,
+            passkeys: Arc::default(),
             ism_password_policy: false,
             password_rules: Arc::new(PasswordRules::default()),
             unused_days: 0,
@@ -202,6 +208,12 @@ impl AppState {
     ) -> Self {
         self.api_rate_limiter = ApiRateLimiter::new(api_rate_limit_rpm);
         self.callback_signing_secret = callback_signing_secret.filter(|s| !s.trim().is_empty());
+        self
+    }
+
+    pub fn with_passkeys(mut self, passkeys: Passkeys, are_required: bool) -> Self {
+        self.passkeys = Arc::new(passkeys);
+        self.require_passkey = are_required;
         self
     }
 
@@ -437,17 +449,22 @@ impl AppState {
             .map_err(|_| ApiError::NotFound(format!("{resource} not found")))
     }
 
-    /// Whether `caller` used a second factor, or need not because `GANTRY_REQUIRE_MFA` is off.
+    /// Whether `caller` used a second factor that counts, or need not because neither `GANTRY_REQUIRE_MFA`
+    /// nor `GANTRY_REQUIRE_PASSKEY` is on.
     pub fn has_second_factor(&self, caller: &CallerAuth) -> Result<bool, ApiError> {
-        if !self.require_mfa || self.no_auth {
+        if !(self.require_mfa || self.require_passkey) || self.no_auth {
             return Ok(true);
         }
-        // Single sign-on does not ask for the Gantry code, so having one is not enough in a browser.
-        if caller.is_session_cookie {
-            return Ok(caller.session_second_factor);
+        if let Some(second_factor) = caller.second_factor() {
+            return Ok(match second_factor {
+                SecondFactor::None => false,
+                SecondFactor::Code | SecondFactor::RecoveryCode => !self.require_passkey,
+                SecondFactor::Passkey | SecondFactor::SingleSignOn => true,
+            });
         }
+        // An API key from before this was noted. Setting up codes ended all that were older.
         let mfa = self.db().get_user_mfa(&caller.user.username)?;
-        Ok(mfa.is_some_and(|m| m.enabled))
+        Ok(!self.require_passkey && mfa.is_some_and(|m| m.enabled))
     }
 
     /// With `GANTRY_REQUIRE_MFA`, refuse `caller` unless they used a second factor.
@@ -473,22 +490,28 @@ impl AppState {
                 "Sharing files with people outside",
             ),
         };
+        let setting = match self.require_passkey {
+            true => "GANTRY_REQUIRE_PASSKEY",
+            false => "GANTRY_REQUIRE_MFA",
+        };
         let _ = self.db().append_audit_log(
             username,
             action,
             target,
             "denied",
             serde_json::json!({
-                "reason": "GANTRY_REQUIRE_MFA is on, and no second factor was used to sign in",
+                "reason": format!("{setting} is on, and nothing that it asks for was used to sign in"),
             }),
         );
         let advice = if self.db().has_oidc_identity(username)? {
             "Your identity provider did not say that it asked you for a second factor. Ask an administrator to check the provider's second-factor setting, then sign out and sign in again."
+        } else if self.require_passkey {
+            "Add a passkey or a security key under Account."
         } else {
-            "Set up two-factor authentication under Account, then sign out and sign in again."
+            "Set up two-factor authentication under Account."
         };
         Err(ApiError::Forbidden(format!(
-            "{what} needs multi-factor authentication (GANTRY_REQUIRE_MFA). {advice}"
+            "{what} needs multi-factor authentication ({setting}). {advice}"
         )))
     }
 

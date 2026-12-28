@@ -99,6 +99,7 @@ SAML does not work any more. A provider that an older version saved with it says
 - `GET /api/v4/user/list`, `GET`, `POST`, `DELETE /api/v4/user/{username}`: accounts. With `create_only: true`, an existing account is not changed (`409`).
 - `DELETE /api/v4/user/{username}/mfa`: reset the second factor
 - `POST /api/v4/user/{username}/confirm-roles`: confirm that somebody still needs their roles
+- `POST /api/v4/user/{username}/passkey-code`: make a code for the first passkey
 - `GET /api/v4/auth/sso/providers`, `PUT`, `DELETE /api/v4/auth/sso/providers/{id}`: providers
 
 An API key needs the `E` permission of an administrator for these.

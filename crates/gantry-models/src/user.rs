@@ -6,6 +6,39 @@ use serde::{Deserialize, Serialize};
 use crate::common::default_classification;
 use crate::submission::ServiceSelection;
 
+/// What was used to sign in, besides the password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SecondFactor {
+    #[default]
+    None,
+    /// A code of an app. A false page can ask for it and use it.
+    Code,
+    /// A passkey or a security key, which works only at the right address
+    Passkey,
+    /// One of the identity provider
+    SingleSignOn,
+    /// One of those for somebody who lost the others
+    RecoveryCode,
+}
+
+impl SecondFactor {
+    pub fn is_any(self) -> bool {
+        self != Self::None
+    }
+
+    /// The one with this number in the database.
+    pub fn from_number(number: i64) -> Self {
+        match number {
+            1 => Self::Code,
+            2 => Self::Passkey,
+            3 => Self::SingleSignOn,
+            4 => Self::RecoveryCode,
+            _ => Self::None,
+        }
+    }
+}
+
 /// Stored API key record associated with a user (hash is never serialized to API clients).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApiKeyRecord {
@@ -19,6 +52,9 @@ pub struct ApiKeyRecord {
     pub last_used: Option<DateTime<Utc>>,
     #[serde(default)]
     pub expiry_ts: Option<DateTime<Utc>>,
+    /// What its owner had signed in with when they made it. `None` for one from before this was noted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second_factor: Option<SecondFactor>,
 }
 
 /// Per-user default submission and console UI settings.
