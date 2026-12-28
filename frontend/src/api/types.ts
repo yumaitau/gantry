@@ -1363,6 +1363,8 @@ export interface SignedDriveList {
   sums: string;
   signature_b64: string;
   about: string;
+  /** Copies that are not on it, and have to come off the drive. */
+  refused: Array<{ path: string; why: string }>;
 }
 
 /** A transfer that an auditor looks at, in a check of the log. */

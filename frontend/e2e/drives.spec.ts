@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { answerDialogs, otherDrive, putInDrives } from './twoDrives';
+import { answerDialogs, nameAsMalicious, otherDrive, putInDrives, writeToOther } from './twoDrives';
 
 const ADMIN_USER = process.env.GANTRY_E2E_USER || 'admin';
 const ADMIN_PASS = process.env.GANTRY_E2E_PASS || 'e2e-test-password-123';
@@ -73,6 +73,113 @@ test('files from a drive are checked, and only released ones go to the other', a
   await page.reload();
   await expect(page.getByRole('heading', { name: `Camera ${stamp}` })).toBeVisible();
   await expect(row('notes/monday.html')).toContainText('Released, copied');
+});
+
+test('a copy that turns out to be malicious comes off the drive, and the others get their list', async ({ page }) => {
+  const policy = await ready(page);
+  const stamp = Date.now();
+  await page.goto('/drives');
+  await putInDrives(page, { 'good.txt': `Good ${stamp}`, 'bad.txt': `Bad ${stamp}` });
+  await begin(page, policy, `Late ${stamp}`, 2);
+  // Both are on the drive already when a feed names one of them.
+  await page.route('**/api/v4/drive/*/list', async (route) => {
+    await nameAsMalicious(page, `Bad ${stamp}`);
+    await route.continue();
+  });
+  await page.getByRole('button', { name: 'Copy 2 files to another drive' }).click({ timeout: 30_000 });
+  const outcome = page.getByRole('alert');
+  await expect(outcome).toContainText('1 of 2 files copied to CLEAN');
+  await expect(outcome).toContainText(/bad\.txt: .*malicious.* It was taken off the drive again\./);
+  const found = await otherDrive(page);
+  expect(found['good.txt']).toBe(`Good ${stamp}`);
+  expect(found['bad.txt']).toBeUndefined();
+  const list = Object.keys(found).find((path) => path.endsWith('/SHA256SUMS')) ?? '';
+  expect(found[list]).toMatch(/^[0-9a-f]{64} {2}good\.txt$/m);
+  expect(found[list]).not.toContain('bad.txt');
+});
+
+test('nothing is deleted on a drive that was put in while the list was made', async ({ page }) => {
+  const policy = await ready(page);
+  const stamp = Date.now();
+  await page.goto('/drives');
+  await putInDrives(page, { 'good.txt': `Good ${stamp}`, 'bad.txt': `Bad ${stamp}` });
+  await begin(page, policy, `Swapped ${stamp}`, 2);
+  // It has the same file, which somebody brought.
+  const own = { 'bad.txt': `Bad ${stamp}`, 'own.txt': 'mine' };
+  await page.route('**/api/v4/drive/*/list', async (route) => {
+    await nameAsMalicious(page, `Bad ${stamp}`);
+    await writeToOther(page, own, true);
+    await route.continue();
+  });
+  await page.getByRole('button', { name: 'Copy 2 files to another drive' }).click({ timeout: 30_000 });
+  const outcome = page.getByRole('alert');
+  await expect(outcome).toContainText(/bad\.txt: .*malicious.* It is still on the drive that you took out\./);
+  await expect(outcome).toContainText('The signed list: The drive that the files were copied to is not there any more.');
+  await expect(outcome).toContainText('Without a signed list, nobody can check the file on this drive.');
+  expect(await otherDrive(page)).toEqual(own);
+});
+
+test('a refused copy that somebody changed on the drive is left there', async ({ page }) => {
+  const policy = await ready(page);
+  const stamp = Date.now();
+  await page.goto('/drives');
+  await putInDrives(page, { 'good.txt': `Good ${stamp}`, 'bad.txt': `Bad ${stamp}` });
+  await begin(page, policy, `Changed ${stamp}`, 2);
+  await page.route('**/api/v4/drive/*/list', async (route) => {
+    await nameAsMalicious(page, `Bad ${stamp}`);
+    await writeToOther(page, { 'bad.txt': 'edited' }, false);
+    await route.continue();
+  });
+  await page.getByRole('button', { name: 'Copy 2 files to another drive' }).click({ timeout: 30_000 });
+  await expect(page.getByRole('alert')).toContainText('Something changed it on the drive, so it was left there.');
+  const found = await otherDrive(page);
+  expect(found['bad.txt']).toBe('edited');
+  // The good one has its list, and the mark says that the drive is not fit for use.
+  const marks = (all: Record<string, string>) => Object.keys(all).filter((path) => / copying /.test(path));
+  expect(Object.keys(found).filter((path) => path.startsWith('_gantry/'))).toHaveLength(4);
+  expect(marks(found)).toHaveLength(1);
+
+  // Now it is refused before it is copied, and what is on the drive is named all the same.
+  await page.getByRole('button', { name: 'Copy all 2 files to a new drive' }).click();
+  const question = page.getByRole('dialog', { name: 'This drive is not empty' });
+  await question.getByRole('button', { name: 'Copy to it anyway' }).click();
+  await expect(page.getByRole('alert')).toContainText(/bad\.txt: .*malicious.* A file with its name is on the drive\./);
+  const later = await otherDrive(page);
+  expect(later['bad.txt']).toBe('edited');
+  expect(marks(later)).toHaveLength(1);
+});
+
+test('files are not noted as copied if the other drive is taken out', async ({ page }) => {
+  const policy = await ready(page);
+  const stamp = Date.now();
+  await page.goto('/drives');
+  await putInDrives(page, { 'a.txt': `a ${stamp}`, 'b.txt': `b ${stamp}` });
+  await begin(page, policy, `Out ${stamp}`, 2);
+  const copy = page.getByRole('button', { name: 'Copy 2 files to another drive' });
+  await expect(copy).toBeVisible({ timeout: 30_000 });
+  let lists = 0;
+  let downloads = 0;
+  await page.route('**/api/v4/drive/*/list', async (route) => {
+    lists += 1;
+    await route.continue();
+  });
+  await page.route('**/api/v4/transfer/quarantine/*/download', async (route) => {
+    downloads += 1;
+    if (downloads === 2) {
+      // The other one is on the drive when it goes.
+      const texts = async () => Object.values(await otherDrive(page));
+      await expect.poll(async () => (await texts()).some((text) => /^[ab] \d+$/.test(text))).toBe(true);
+      await writeToOther(page, {}, true);
+    }
+    await route.continue();
+  });
+  await copy.click();
+  await expect(page.getByRole('alert')).toContainText('is not there any more. Copy them again.');
+  expect(lists).toBe(0);
+  expect(await otherDrive(page)).toEqual({});
+  await copy.click();
+  await expect(page.getByRole('alert')).toContainText('2 files copied to CLEAN and compared');
+  expect(lists).toBe(1);
 });
 
 test('a drive that is taken out can be put back in, and checked to the end', async ({ page }) => {

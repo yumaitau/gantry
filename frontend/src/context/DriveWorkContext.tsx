@@ -11,12 +11,16 @@ import {
   each,
   filesIn,
   isDriveOf,
+  isOnDrive,
+  isRefusal,
+  markDrive,
   noteFiles,
   pickFolder,
   unlistedOn,
+  unmarkDrive,
   writeList,
 } from '../lib/drives';
-import type { FoundFile, PassedFile } from '../lib/drives';
+import type { Copy, FoundFile, PassedFile } from '../lib/drives';
 
 const NOTED_AT_ONCE = 500;
 export const NOT_YET = 'Nobody got to it yet';
@@ -48,6 +52,10 @@ export interface Copied {
   unlisted: number;
   isStopped: boolean;
   failed: Array<{ path: string; why: string }>;
+  /** Files that were released, and may not go in any more. They are in `failed` too. */
+  refused: string[];
+  /** Whether one of those is still on the drive. */
+  isUnsafe: boolean;
 }
 
 interface DriveWorkState {
@@ -191,11 +199,13 @@ export function DriveWorkProvider({ children }: { children: ReactNode }) {
         const to = await pickFolder('gantry-to', 'readwrite');
         if (!to) return;
         const from = source.current?.id === id ? source.current.folder : null;
-        if (from && (await isDriveOf(from, to, drive))) {
-          refuse('That is the drive that the files came from. Choose the other one.');
+        const isFirstDrive = async () => from !== null && (await isDriveOf(from, to, drive));
+        const itIsTheFirst = 'That is the drive that the files came from. Choose the other one.';
+        if (await isFirstDrive()) {
+          refuse(itIsTheFirst);
           return;
         }
-        const unlisted = await unlistedOn(to);
+        let unlisted = await unlistedOn(to);
         if (unlisted > 0 && isStrict) {
           refuse('This drive is not empty. Use an empty one, and ask a staff member if you do not have any.');
           return;
@@ -214,30 +224,59 @@ export function DriveWorkProvider({ children }: { children: ReactNode }) {
             confirmLabel: 'Copy to it anyway',
           });
           if (!isSure) return;
+          // There was time to change the drives.
+          if (await isFirstDrive()) {
+            refuse(itIsTheFirst);
+            return;
+          }
         }
         isStopped.current = false;
         setProblem(null);
         setCopied(null);
         setWork({ id, label, what: 'copying', done: 0, all: files.length, isStopping: false });
         const failed: Copied['failed'] = [];
-        const written: Array<{ path: string; sha256: string }> = [];
+        const written: Copy[] = [];
+        const refused: string[] = [];
+        let onList = 0;
+        let isUnsafe = false;
         let folder: string | null = null;
         const isAlone = await alone(id, async () => {
+          const other = await markDrive(to, id);
           await each(files, 2, () => isStopped.current, async (file) => {
             try {
-              written.push({ path: file.path, sha256: await copyFile(to, file) });
+              written.push(await copyFile(other, file));
             } catch (err) {
               if (err instanceof SignedOut || err instanceof DriveIsGone) isStopped.current = true;
-              failed.push({ path: file.path, why: messageOf(err, 'It could not be written') });
+              let why = messageOf(err, 'It could not be written');
+              if (isRefusal(err)) {
+                refused.push(file.path);
+                if (await isOnDrive(other, file)) {
+                  isUnsafe = true;
+                  why = `${why.replace(/\.$/, '')}. A file with its name is on the drive. Delete it there.`;
+                }
+              }
+              failed.push({ path: file.path, why });
             }
             stepOn();
           });
-          if (written.length === 0) return;
-          try {
-            folder = await writeList(to, id, written);
-          } catch (err) {
-            failed.push({ path: 'The signed list', why: messageOf(err, 'It could not be written') });
+          onList = written.length;
+          if (written.length > 0) {
+            try {
+              const list = await writeList(other, id, written);
+              folder = list.folder;
+              onList -= list.refused.length;
+              isUnsafe ||= list.refused.some((file) => file.isOnDrive);
+              refused.push(...list.refused.map((file) => file.path));
+              failed.push(...list.refused.map(({ path, why }) => ({ path, why })));
+              if (list.problem) failed.push({ path: 'The signed list', why: list.problem });
+            } catch (err) {
+              failed.push({ path: 'The signed list', why: messageOf(err, 'It could not be written') });
+            }
           }
+          // Without a list, or with a file that may not go in, the drive is not fit for use, and the mark says so.
+          if (!isUnsafe && (folder !== null || (onList === 0 && !other.wasMarked))) await unmarkDrive(other);
+          // What an earlier attempt left there can be on the list now.
+          if (unlisted > 0) unlisted = Math.min(unlisted, await unlistedOn(to).catch(() => unlisted));
         });
         setWork(null);
         if (!isAlone) {
@@ -248,11 +287,13 @@ export function DriveWorkProvider({ children }: { children: ReactNode }) {
           id,
           drive: to.name,
           folder,
-          files: written.length,
+          files: onList,
           wanted: files.length,
           unlisted,
           isStopped: isStopped.current,
           failed,
+          refused,
+          isUnsafe,
         });
         await open(id);
       } catch (err) {

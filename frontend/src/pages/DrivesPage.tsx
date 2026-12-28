@@ -501,6 +501,12 @@ function Outcome({ copied }: { copied: Copied }) {
             {copied.failed.length > 20 && <li>… and {files(copied.failed.length - 20)} more</li>}
           </ul>
         )}
+        {copied.folder === null && copied.files > 0 && (
+          <p>
+            Without a signed list, nobody can check {copied.files === 1 ? 'the file' : 'the files'} on this drive. Do not
+            pass it on, and copy to an empty drive again.
+          </p>
+        )}
         {copied.unlisted > 0 && (
           <p>
             Gantry did not check what was on the drive before. A check of the drive will report{' '}

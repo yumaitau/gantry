@@ -6778,8 +6778,8 @@ A `DriveFile` has `path`, `size`, `transfer_id` (or `null`), `why`, `copy_to` (w
 **Auth:** as above.
 **Purpose:** Takes the hashes of the copies on the other drive, and signs the list of them. Audit action `drive.list`; without an entry there is no list.
 **Body:** `{ "files": [{ "path", "sha256" }] }`, with the paths on the first drive.
-**Response:** `folder`, and what belongs in it: `sums` (`SHA256SUMS`), `signature_b64` (`SHA256SUMS.sig`, 64 bytes when decoded), and `about` (`import.json`).
-**Errors:** `400` for a file whose transfer has a higher `target_classification` than the import; `403 "'<path>' was not released"`; `404` for a file that is not in the import; `409` if the hash is not that of the file that was released.
+**Response:** `folder`, and what belongs in it: `sums` (`SHA256SUMS`), `signature_b64` (`SHA256SUMS.sig`, 64 bytes when decoded), and `about` (`import.json`). `refused` has the `path` of each copy that is not on the list, and `why`. Those have to come off the drive.
+**Errors,** if no copy can be listed: `400` for a file whose transfer has a higher `target_classification` than the import; `403 "'<path>' was not released"`; `404` for a file that is not in the import; `409` if the hash is not that of the file that was released.
 
 #### `GET /api/v4/drive/public-key`
 **Auth:** `CallerAuth`. **Response:** `key_id` and `public_key_pem`, for `gantry --check-drive`.

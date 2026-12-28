@@ -1,4 +1,41 @@
+import { createHash } from 'node:crypto';
+import { expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
+
+/** A feed names a file with this content. `page` is of an administrator. */
+export async function nameAsMalicious(page: Page, content: string) {
+  const token = (await page.context().cookies()).find((c) => /xsrf/i.test(c.name))?.value ?? '';
+  const listed = await page.request.post('/api/v4/badlist/', {
+    headers: { 'X-XSRF-TOKEN': token },
+    data: {
+      entry_type: 'file', type: 'file', enabled: true,
+      hashes: { sha256: createHash('sha256').update(content).digest('hex') },
+      sources: [{ name: 'admin', type: 'user', reason: ['Known bad'] }],
+    },
+  });
+  expect(listed.ok(), await listed.text()).toBe(true);
+}
+
+/** Write to the other drive, after everything on it is gone if it `isAnother`. */
+export const writeToOther = (page: Page, files: Record<string, string>, isAnother: boolean) =>
+  page.evaluate(
+    async ([content, isNew]) => {
+      const drive = await (await navigator.storage.getDirectory()).getDirectoryHandle('CLEAN');
+      const before = [];
+      for await (const [name] of drive as unknown as AsyncIterable<[string, FileSystemHandle]>) before.push(name);
+      if (isNew) for (const name of before) await drive.removeEntry(name, { recursive: true });
+      for (const [path, text] of Object.entries(content)) {
+        const parts = path.split('/');
+        const name = parts.pop() ?? '';
+        let folder = drive;
+        for (const part of parts) folder = await folder.getDirectoryHandle(part, { create: true });
+        const stream = await (await folder.getFileHandle(name, { create: true })).createWritable();
+        await stream.write(text);
+        await stream.close();
+      }
+    },
+    [files, isAnother] as const
+  );
 
 /** Folders of the browser stand in for two drives, because a test cannot answer the dialog for them. */
 export async function putInDrives(page: Page, files: Record<string, string>) {

@@ -35,6 +35,8 @@ type Step = 'start' | 'who' | 'drive' | 'visit';
 /** All that the computer of a station shows, to people who have never seen Gantry. */
 export function StationPage() {
   const { work, current, copied, problem, check, goOn, copy, stop } = useDriveWork();
+  /** Files that were released, and that Gantry did not let go when they were copied. */
+  const [refused, setRefused] = useState<string[]>([]);
   const [station, setStation] = useState<ThisStation | null>(null);
   const [isLost, setIsLost] = useState(false);
   const [step, setStep] = useState<Step>('start');
@@ -66,10 +68,15 @@ export function StationPage() {
     void check(started, from);
   };
 
-  const drive = visit && current?.id === visit.id ? current : null;
+  const drive = visit && current?.id === visit.id ? withRefused(current, refused) : null;
   const trouble = visit && problem?.id === visit.id ? problem.text : null;
   const done = visit && copied?.id === visit.id ? copied : null;
-  const isAllCopied = done !== null && done.files === done.wanted && done.folder !== null;
+  const isAllCopied =
+    done !== null && done.folder !== null && !done.isUnsafe && done.files + done.refused.length === done.wanted;
+  useEffect(() => {
+    // The next attempt does not ask for them, and says nothing about them.
+    if (copied?.refused.length) setRefused((now) => [...new Set([...now, ...copied.refused])]);
+  }, [copied]);
   const isBusy = work !== null || isReading || (step === 'visit' && !drive && !trouble);
 
   return (
@@ -440,20 +447,28 @@ function Result({
   const isUnfinished = left > 0;
   const isOver = isAllCopied || step === 'over';
 
-  if (step === 'swap' && !isAllCopied) {
+  const warning = copied?.isUnsafe && (
+    <Trouble>
+      A file on {copied.drive} is not allowed in any more. Give that drive to a staff member, and do not use it.
+    </Trouble>
+  );
+  if (step === 'swap' && !isAllCopied && released.length > 0) {
     return (
       <div className="space-y-8">
         <Title key="swap">{copied ? 'Not all files were copied' : 'Now put in the clean drive'}</Title>
         {copied && (
           <p className="text-lg [overflow-wrap:anywhere]">
-            {copied.files === copied.wanted
-              ? `The files are on ${copied.drive}, but not the list that Gantry signs for them.`
+            {copied.files > 0 && copied.folder === null
+              ? `The list that Gantry signs for the files is not on ${copied.drive}.`
               : `${copied.files === 0 ? 'None' : `Only ${count(copied.files)}`} of ${files(copied.wanted)} ${
                   copied.files === 1 ? 'is' : 'are'
                 } on ${copied.drive}.`}{' '}
-            Try again, or use another empty drive.
+            {copied.isUnsafe || (copied.files > 0 && copied.folder === null)
+              ? 'Use another empty drive.'
+              : 'Try again, or use another empty drive.'}
           </p>
         )}
+        {warning}
         <Steps>
           {[
             'Take out the drive that you brought.',
@@ -497,6 +512,7 @@ function Result({
           <Title key={title()}>{title()}</Title>
         </div>
         {trouble && !isAllCopied && <Trouble>{trouble}</Trouble>}
+        {warning}
         {isAllCopied && copied && (
           <div className="space-y-2 text-lg [overflow-wrap:anywhere]">
             <p>
@@ -558,6 +574,19 @@ function Result({
 }
 
 const MOST_NAMES = 8;
+
+/** The import, with the `refused` files as those that are not allowed in. */
+function withRefused(drive: DriveImportAndFiles, refused: string[]): DriveImportAndFiles {
+  const isRefused = (file: DriveFile) => file.state === 'released' && refused.includes(file.path);
+  const some = drive.files.filter(isRefused).length;
+  if (some === 0) return drive;
+  const { counts } = drive;
+  return {
+    ...drive,
+    counts: { ...counts, released: counts.released - some, rejected: counts.rejected + some },
+    files: drive.files.map((file) => (isRefused(file) ? { ...file, state: 'rejected' } : file)),
+  };
+}
 
 /** The files that a visitor does not get, and what to do about it. What was found is for the staff. */
 function KeptBack({ drive, host }: { drive: DriveImportAndFiles; host: string }) {

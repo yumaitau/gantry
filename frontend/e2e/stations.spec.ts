@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { otherDrive, putInDrives } from './twoDrives';
+import { nameAsMalicious, otherDrive, putInDrives, writeToOther } from './twoDrives';
 
 const ADMIN_USER = process.env.GANTRY_E2E_USER || 'admin';
 const ADMIN_PASS = process.env.GANTRY_E2E_PASS || 'e2e-test-password-123';
@@ -168,6 +168,50 @@ test('the clean drive may be where the other one was, but not the other one', as
   await putIn([]);
   await choose.click();
   await expect(gate.getByRole('heading', { name: 'Done. Use only the clean drive' })).toBeVisible();
+  await context.close();
+});
+
+test('a file that may not go in any more does not keep the others, and its drive goes to the staff', async ({
+  page,
+  browser,
+}) => {
+  await signIn(page);
+  const link = await setUp(page, `Gate ${Date.now()}`);
+  const context = await browser.newContext();
+  const gate = await context.newPage();
+  await gate.goto(link);
+  await gate.getByRole('button', { name: 'Open the station' }).click();
+  const stamp = Date.now();
+  await comeWith(gate, 'Kim', { 'docs/good.txt': `Good ${stamp}`, 'docs/bad.txt': `Bad ${stamp}` });
+  await expect(gate.getByRole('heading', { name: 'All 2 files can go in' })).toBeVisible({ timeout: 30_000 });
+  await gate.getByRole('button', { name: 'Continue' }).click();
+  let lists = 0;
+  await gate.route('**/api/v4/drive/*/list', async (route) => {
+    lists += 1;
+    if (lists === 1) {
+      await nameAsMalicious(page, `Bad ${stamp}`);
+      // So it cannot be taken off again.
+      await writeToOther(gate, { 'docs/bad.txt': 'edited' }, false);
+    }
+    await route.continue();
+  });
+  const choose = gate.getByRole('button', { name: 'Choose the clean drive' });
+  await choose.click();
+  await expect(gate.getByRole('heading', { name: 'Not all files were copied' })).toBeVisible();
+  await expect(gate.getByRole('alert')).toContainText('Give that drive to a staff member, and do not use it.');
+  await expect(gate.getByText('malicious')).toHaveCount(0);
+
+  // The same drive again, with that file in a folder where another one is on the list.
+  await choose.click();
+  await expect(gate.getByText('This drive is not empty.')).toBeVisible();
+  await writeToOther(gate, {}, true);
+  await choose.click();
+  await expect(gate.getByRole('heading', { name: 'Done. Use only the clean drive' })).toBeVisible();
+  await expect(gate.getByRole('heading', { name: 'Not allowed in: 1 file' })).toBeVisible();
+  await expect(gate.getByRole('region', { name: 'Receipt' })).toContainText('Can go in1 file');
+  const found = await otherDrive(gate);
+  expect(found['docs/good.txt']).toBe(`Good ${stamp}`);
+  expect(found['docs/bad.txt']).toBeUndefined();
   await context.close();
 });
 

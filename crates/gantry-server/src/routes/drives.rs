@@ -408,14 +408,29 @@ pub struct CopiedFile {
     pub sha256: String,
 }
 
+/// A copy that is not on the signed list, and has to come off the drive.
+#[derive(Debug, Serialize)]
+pub struct RefusedCopy {
+    pub path: String,
+    pub why: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ListOfCopies {
+    #[serde(flatten)]
+    pub list: SignedList,
+    pub refused: Vec<RefusedCopy>,
+}
+
 /// `POST /api/v4/drive/{id}/list`: say which copies are on the other drive now, and get the signed list
-/// for it. A copy has to be the file that was released.
+/// for it. A copy has to be the file that was released. One can have become known as malicious since it was copied:
+/// the others are listed all the same, or they would be on the drive without a list, and that one with them.
 pub async fn sign_list(
     State(state): State<AppState>,
     caller: CallerAuth,
     Path(id): Path<String>,
     Json(copied): Json<CopiedFiles>,
-) -> ApiResult<ApiJson<SignedList>> {
+) -> ApiResult<ApiJson<ListOfCopies>> {
     let import = own_import(&state, &caller, &id)?;
     if copied.files.is_empty() {
         return Err(ApiError::BadRequest("There is nothing to list".to_string()));
@@ -425,8 +440,7 @@ pub async fn sign_list(
         .iter()
         .map(|file| (file.path.as_str(), file))
         .collect();
-    let (mut listed, mut copies) = (Vec::new(), Vec::new());
-    for copy in &copied.files {
+    let may_go = |copy: &CopiedFile| -> ApiResult<ListedFile> {
         let path = &copy.path;
         let missing = || ApiError::NotFound(format!("'{path}' is not a file of this import"));
         let file = known.get(path.as_str()).ok_or_else(missing)?;
@@ -446,12 +460,33 @@ pub async fn sign_list(
                  another drive if that happens twice"
             )));
         }
-        listed.push(ListedFile {
+        Ok(ListedFile {
             path: place.clone(),
-            sha256: released.clone(),
+            sha256: released,
             transfer: id.clone(),
-        });
-        copies.push((path.clone(), released));
+        })
+    };
+    let (mut listed, mut copies) = (Vec::new(), Vec::new());
+    let (mut refused, mut first) = (Vec::new(), None);
+    for copy in &copied.files {
+        match may_go(copy) {
+            Ok(file) => {
+                copies.push((copy.path.clone(), file.sha256.clone()));
+                listed.push(file);
+            }
+            // Something is wrong with Gantry, and not with this file.
+            Err(why) if why.status_code().is_server_error() => return Err(why),
+            Err(why) => {
+                refused.push(RefusedCopy {
+                    path: copy.path.clone(),
+                    why: why.to_string(),
+                });
+                first.get_or_insert(why);
+            }
+        }
+    }
+    if let Some(why) = first.filter(|_| listed.is_empty()) {
+        return Err(why);
     }
     listed.sort_by(|a, b| a.path.cmp(&b.path));
     let about = AboutImport {
@@ -472,10 +507,15 @@ pub async fn sign_list(
         &caller.user.username,
         "drive.list",
         &import.id,
-        json!({ "files": about.files.len(), "key_id": about.key_id, "label": about.label }),
+        json!({
+            "files": about.files.len(),
+            "key_id": about.key_id,
+            "label": about.label,
+            "refused": refused.len(),
+        }),
     )?;
     state.db().note_drive_copies(&import.id, &copies)?;
-    ok(list)
+    ok(ListOfCopies { list, refused })
 }
 
 #[cfg(test)]

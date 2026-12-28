@@ -32,6 +32,12 @@ Click **Copy … to another drive**, and choose the empty one. Files keep their 
 
 Gantry reads each copy back and compares it, and never replaces a file. A computer can answer from its memory instead of the drive, so check the drive again where it is used.
 
+When all copies are written, Gantry looks at each file once more and signs the list. A file that became known as malicious in the meantime is not on it, and its copy is taken off the drive again. If that is not possible, Gantry says so: then delete it there, or do not use the drive. A visitor at a station is told to give the drive to a staff member, and not why.
+
+While Gantry copies, there is a file such as `_gantry/di-47e275f92cae4d4b copying 1f0c…` on the drive. It shows that the drive is still the same one: if somebody changes the drives in the middle, Gantry writes nothing to the other one and deletes nothing on it. If the file is still there later, the copies on that drive have no signed list, or a file is there that may not go in any more. Do not use that drive as it is: empty it, and copy the files again.
+
+**Copied** in the record means that Gantry signed the list. If the drive is taken out in the very moment after that, the list is not on it. The page says so, and offers to copy all files again.
+
 ## Check a drive on another computer
 
 Gantry puts a signed list on the drive each time it copies files, in a folder such as `_gantry/di-47e275f92cae4d4b 20261226-020647`:

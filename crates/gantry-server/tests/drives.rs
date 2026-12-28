@@ -284,3 +284,46 @@ async fn a_transfer_counts_only_for_its_own_file_and_marking() {
     assert_eq!(whole["counts"]["files"], 0);
     done(&server, &ada, "post", &files, note(&fine, &json!(5))).await;
 }
+
+/// Otherwise the others are on the drive without a list, and the bad one with them.
+#[tokio::test]
+async fn one_refused_copy_does_not_keep_the_others_from_their_list() {
+    let (server, ada, id) = ready().await;
+    let good = send(&server, &ada, "good.txt", "Good").await;
+    let bad = send(&server, &ada, "bad.txt", "Bad").await;
+    let files = json!({ "files": [
+        { "path": "good.txt", "size": good["size"], "transfer_id": good["id"] },
+        { "path": "bad.txt", "size": bad["size"], "transfer_id": bad["id"] },
+    ]});
+    done(&server, &ada, "post", &format!("drive/{id}/files"), files).await;
+    let now = chrono::Utc::now();
+    let entry = json!({
+        "id": "bad", "type": "file", "classification": "TLP:CLEAR", "enabled": true,
+        "hashes": { "sha256": bad["sha256"] }, "added": now, "updated": now,
+    });
+    let entry = serde_json::from_value(entry).unwrap();
+    server.engine.db().put_badlist(&entry).unwrap();
+
+    let copies = |of: &[(&str, &Value)]| {
+        let copies: Vec<Value> = of
+            .iter()
+            .map(|(path, sent)| json!({ "path": path, "sha256": released_sha256(sent) }))
+            .collect();
+        json!({ "files": copies })
+    };
+    let list = format!("drive/{id}/list");
+    let both = copies(&[("bad.txt", &bad), ("good.txt", &good)]);
+    let signed = done(&server, &ada, "post", &list, both).await;
+    assert_eq!(signed["refused"][0]["path"], "bad.txt");
+    assert_eq!(signed["refused"].as_array().unwrap().len(), 1);
+    let sums = signed["sums"].as_str().unwrap();
+    assert!(
+        sums.contains("good.txt") && !sums.contains("bad.txt"),
+        "{sums}"
+    );
+    let whole = done(&server, &ada, "get", &format!("drive/{id}"), Value::Null).await;
+    assert_eq!(whole["counts"]["copied"], 1);
+
+    let (status, _) = call(&server, &ada, "post", &list, copies(&[("bad.txt", &bad)])).await;
+    assert_eq!(status, 403, "there is nothing to sign");
+}
