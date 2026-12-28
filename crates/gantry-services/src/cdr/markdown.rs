@@ -519,6 +519,8 @@ mod tests {
 
     #[test]
     fn tags_without_an_end_do_not_take_long() {
+        // Enough to take far longer if the time grew with the square of the size. GitHub's machines
+        // need more than 20 seconds for four times as much, although it grows evenly.
         let started = std::time::Instant::now();
         for text in [
             "<script>",
@@ -530,8 +532,8 @@ mod tests {
             "]:\n",
             "<a/",
         ] {
-            without_active_markup(&text.repeat(200_000));
-            without_remote_pictures(&text.repeat(200_000), &mut BTreeSet::new());
+            without_active_markup(&text.repeat(50_000));
+            without_remote_pictures(&text.repeat(50_000), &mut BTreeSet::new());
         }
         assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
     }
