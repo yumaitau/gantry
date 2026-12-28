@@ -264,6 +264,7 @@ async fn what_was_known_about_a_released_file_is_no_news() {
     let (original, copy, inside) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
     let named = |sha: &String| json!({ "complete": true, "score": 1000, "known_malware": true, "malware": [sha] });
     let points = |score: i32| json!({ "complete": true, "score": score, "known_malware": false });
+    let points_of = |sha: &String| json!({ "complete": true, "score": 1000, "known_malware": false, "points": { sha: 1000 } });
     let list = |sha: &String| (sha.clone(), "badlist", 0);
     let result = |sha: &String, score: i32| (sha.clone(), "result", score);
     let mut older_result = points(0);
@@ -310,6 +311,22 @@ async fn what_was_known_about_a_released_file_is_no_news() {
             true,
             false,
             result(&original, 1000),
+            false,
+        ),
+        (
+            "points inside",
+            points_of(&inside),
+            true,
+            false,
+            result(&inside, 1000),
+            true,
+        ),
+        (
+            "points of another",
+            points_of(&original),
+            true,
+            false,
+            result(&inside, 1000),
             false,
         ),
         (

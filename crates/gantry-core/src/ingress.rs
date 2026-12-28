@@ -155,6 +155,9 @@ pub struct StrelkaScanEvent {
     /// The SHA-256 of those that are known malware.
     #[serde(skip)]
     pub malware: BTreeSet<String>,
+    /// How many points each of the files got.
+    #[serde(skip)]
+    pub points: BTreeMap<String, i32>,
 }
 
 /// The files that a scan saw, without pictures and text that Gantry itself made of them.
@@ -524,6 +527,7 @@ impl GantryEngine {
             metadata,
             contents,
             malware,
+            points: visible_per_file_scores,
         })
     }
 

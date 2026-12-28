@@ -294,6 +294,37 @@ async fn a_file_that_is_listed_while_it_is_scanned_is_held() {
     }
 }
 
+/// Cleaning takes time after the scan, and that is when a feed can list the file or its copy.
+#[tokio::test]
+async fn a_file_that_is_listed_before_it_goes_out_is_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open_engine(dir.path());
+    let mut done = scan(&engine, "q3.txt", b"figures", "TLP:CLEAR").await;
+    let copy = "ab".repeat(32);
+    let received = done.contents[0].sha256.clone();
+    engine.hold_if_listed_since(&mut done, &received, Some(&copy));
+    assert_eq!(done.hold_reason, None);
+    let now = chrono::Utc::now();
+    let entry = serde_json::json!({
+        "id": "new", "type": "file", "classification": "TLP:CLEAR", "enabled": true,
+        "hashes": { "sha256": copy }, "added": now, "updated": now,
+    });
+    let entry = serde_json::from_value(entry).unwrap();
+    engine.db().put_badlist(&entry).unwrap();
+    engine.hold_if_listed_since(&mut done, &received, None);
+    assert_eq!(done.hold_reason, None, "that is another file");
+    let clean = done.clone();
+    engine.hold_if_listed_since(&mut done, &received, Some(&copy));
+    assert!(done.hold_reason.is_some() && done.known_malware);
+    assert_eq!(done.malware, std::slice::from_ref(&copy));
+
+    // It came in a locked file, which was listed long ago. The scan saw only what was in it.
+    let mut later = clean;
+    later.started = Some(chrono::Utc::now() + chrono::Duration::hours(1));
+    engine.hold_if_listed_since(&mut later, &copy, None);
+    assert_eq!(later.malware, [copy]);
+}
+
 /// Everything here once let a file through with part of the checking left out.
 #[tokio::test]
 async fn a_check_that_did_not_happen_holds_the_file() {
@@ -338,6 +369,7 @@ async fn detections_uninspectable_contents_and_missing_engines_are_reported() {
     let eicar = scan(&engine, "test.com", EICAR, "TLP:CLEAR").await;
     assert_eq!(eicar.hold_reason, None);
     assert!(eicar.started.is_some());
+    assert_eq!(eicar.points.len(), 1);
     assert!(eicar.score >= 500, "{eicar:?}");
 
     let empty = scan(&engine, "empty.txt", b"", "TLP:CLEAR").await;

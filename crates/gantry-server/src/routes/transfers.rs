@@ -486,6 +486,22 @@ fn quarantine_item_dlp_blocked(item: &TransferQuarantineItem) -> bool {
     true
 }
 
+fn note_hold_of_scan(
+    scan: &ReleaseScan,
+    reasons: &mut Vec<QuarantineReason>,
+    details: &mut Vec<String>,
+) {
+    let Some(hold) = &scan.hold_reason else {
+        return;
+    };
+    push_unique_reason(reasons, QuarantineReason::ManualHold);
+    // As if the scan had found it itself, so that the same people can approve it.
+    if scan.known_malware {
+        push_unique_reason(reasons, QuarantineReason::ThreatScoreExceeded);
+    }
+    details.push(hold.clone());
+}
+
 fn quarantine_item_has_active_hazard(item: &TransferQuarantineItem) -> bool {
     item.reasons.iter().any(|r| {
         matches!(
@@ -1854,7 +1870,7 @@ async fn check_and_send(
     };
 
     let should_scan = run_scan.unwrap_or(true);
-    let scan = if should_scan {
+    let mut scan = if should_scan {
         state
             .engine
             .scan_for_release(ReleaseScanRequest {
@@ -1937,6 +1953,10 @@ async fn check_and_send(
     )
     .await;
 
+    let clean = clean_sha256.as_deref();
+    state
+        .engine
+        .hold_if_listed_since(&mut scan, &orig_sha, clean);
     let content_hold_required =
         !content_report.hold_reasons.is_empty() || content_report.block_recommended;
     let urgent_flag = urgent.unwrap_or(false);
@@ -1957,10 +1977,7 @@ async fn check_and_send(
         urgent_flag,
         urgent_justification.as_deref(),
     );
-    if let Some(ref hold) = scan.hold_reason {
-        push_unique_reason(&mut reasons, QuarantineReason::ManualHold);
-        reason_details.push(hold.clone());
-    }
+    note_hold_of_scan(&scan, &mut reasons, &mut reason_details);
     apply_content_reasons(
         &mut reasons,
         &mut reason_details,
@@ -2817,10 +2834,16 @@ fn news_since(
     // Nobody saw the points of a transfer that was released automatically. Points that an engine gave because it
     // could not scan are in there too, if the scan is not complete.
     let is_seen = decided_at.is_some() || item.status != QuarantineStatus::ApprovedReleased;
-    let points = if is_seen && scan["complete"] == true {
-        scan["score"].as_i64().unwrap_or(0)
-    } else {
-        0
+    let points = |sha256: &str| {
+        if !is_seen || scan["complete"] != true {
+            return None;
+        }
+        match scan["points"].as_object() {
+            Some(points) => points.get(sha256)?.as_i64(),
+            // From an older version, which noted only the highest.
+            None if sha256.eq_ignore_ascii_case(&item.sha256) => scan["score"].as_i64(),
+            None => None,
+        }
     };
     let said_the_scan = |it: &KnownAsMalicious| {
         let is_original = it.outer_sha256.eq_ignore_ascii_case(&item.sha256);
@@ -2829,7 +2852,11 @@ fn news_since(
             // From an older version.
             None => scan["known_malware"] == true && it.sha256 == it.outer_sha256,
         };
-        is_original && (is_named || it.score.is_some_and(|score| score <= points))
+        let had_as_many = || {
+            it.score
+                .is_some_and(|score| Some(score) <= points(&it.sha256))
+        };
+        is_original && (is_named || had_as_many())
     };
     let is_covered = |it: &KnownAsMalicious| {
         let is_same = |other: &&KnownAsMalicious| {
@@ -3786,7 +3813,7 @@ async fn receive_share_upload(
     } else {
         None
     };
-    let scan = state
+    let mut scan = state
         .engine
         .scan_for_release(ReleaseScanRequest {
             bytes: effective_bytes.clone(),
@@ -3861,6 +3888,10 @@ async fn receive_share_upload(
     )
     .await;
 
+    let clean = clean_sha256.as_deref();
+    state
+        .engine
+        .hold_if_listed_since(&mut scan, &orig_sha, clean);
     let now = Utc::now();
     let mut quarantine_id = None;
     let content_hold_required =
@@ -3874,10 +3905,7 @@ async fn receive_share_upload(
     if hold_in_quarantine {
         let (mut reasons, mut reason_details) =
             collect_quarantine_reasons(&gk_eval, Some(&dir_eval), false, None);
-        if let Some(ref hold) = scan.hold_reason {
-            push_unique_reason(&mut reasons, QuarantineReason::ManualHold);
-            reason_details.push(hold.clone());
-        }
+        note_hold_of_scan(&scan, &mut reasons, &mut reason_details);
         apply_content_reasons(
             &mut reasons,
             &mut reason_details,
@@ -5007,7 +5035,7 @@ async fn sweep_connector_locked(
             content_report.highest_detected_marking.as_deref(),
         );
 
-        let scan = state
+        let mut scan = state
             .engine
             .scan_for_release(ReleaseScanRequest {
                 bytes: effective_bytes.clone(),
@@ -5116,6 +5144,10 @@ async fn sweep_connector_locked(
             break;
         }
 
+        let clean = clean_sha256.as_deref();
+        state
+            .engine
+            .hold_if_listed_since(&mut scan, &orig_sha, clean);
         let content_hold_required =
             !content_report.hold_reasons.is_empty() || content_report.block_recommended;
         let released = dir_eval.allowed
@@ -5226,10 +5258,7 @@ async fn sweep_connector_locked(
             let now = Utc::now();
             let (mut reasons, mut reason_details) =
                 collect_quarantine_reasons(&gk_eval, Some(&dir_eval), false, None);
-            if let Some(ref hold) = scan.hold_reason {
-                push_unique_reason(&mut reasons, QuarantineReason::ManualHold);
-                reason_details.push(hold.clone());
-            }
+            note_hold_of_scan(&scan, &mut reasons, &mut reason_details);
             if let Some(lift_msg) = lift_error_reason {
                 push_unique_reason(&mut reasons, QuarantineReason::DirectionalBlocked);
                 reason_details.push(lift_msg);
@@ -7560,7 +7589,7 @@ pub async fn ingest_diode_bundle(
             dir_policy.clone(),
         )
         .await?;
-    let scan = state
+    let mut scan = state
         .engine
         .scan_for_release(ReleaseScanRequest {
             bytes: effective_bytes.clone(),
@@ -7639,13 +7668,6 @@ pub async fn ingest_diode_bundle(
         is_cdr_clean_or_sanitized(&gk_eval) && decrypt_err.is_none(),
         is_dlp_blocked(&gk_eval),
     );
-    let pass2_clean = gk_eval.decision.allowed
-        && dir_eval.allowed
-        && !dir_eval.requires_human_approval
-        && decrypt_err.is_none()
-        && content_report.hold_reasons.is_empty()
-        && !content_report.block_recommended;
-
     let clean_sha = match gk_eval.cleaned_bytes() {
         Some(out) => Some(sha256_hex(out)),
         None if was_decrypted => Some(sha256_hex(&effective_bytes)),
@@ -7657,6 +7679,17 @@ pub async fn ingest_diode_bundle(
         let name = &verified.payload_filename;
         note_copy(state.db(), Some(sha), &received_sha, name, out).await;
     }
+    state
+        .engine
+        .hold_if_listed_since(&mut scan, &received_sha, clean_sha.as_deref());
+    let pass2_clean = gk_eval.decision.allowed
+        && dir_eval.allowed
+        && !dir_eval.requires_human_approval
+        && decrypt_err.is_none()
+        && scan.hold_reason.is_none()
+        && content_report.hold_reasons.is_empty()
+        && !content_report.block_recommended;
+
     let stored_sha = clean_sha.clone().unwrap_or_else(|| received_sha.clone());
 
     // Every received bundle becomes a transfer record: accepted ones can be downloaded, held ones
@@ -7666,10 +7699,7 @@ pub async fn ingest_diode_bundle(
     } else {
         collect_quarantine_reasons(&gk_eval, Some(&dir_eval), false, None)
     };
-    if let Some(ref hold) = scan.hold_reason {
-        push_unique_reason(&mut reasons, QuarantineReason::ManualHold);
-        reason_details.push(hold.clone());
-    }
+    note_hold_of_scan(&scan, &mut reasons, &mut reason_details);
     apply_content_reasons(
         &mut reasons,
         &mut reason_details,

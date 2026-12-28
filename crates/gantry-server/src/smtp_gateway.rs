@@ -868,6 +868,8 @@ async fn process_and_relay_message(
     let mut scanned: Vec<(String, String, ReleaseScan)> = Vec::new();
     let mut names_of_files: HashSet<String> = HashSet::new();
     let mut cleaned: HashMap<String, String> = HashMap::new();
+    // What was scanned, and the locked attachments that it came in.
+    let mut locked: Vec<(String, String)> = Vec::new();
     for (idx, leaf) in leaves.into_iter().enumerate() {
         if leaf.bytes.is_empty() {
             continue;
@@ -917,6 +919,9 @@ async fn process_and_relay_message(
         // Mail clients open every part, so message text is scanned too. A locked attachment holds the
         // message below, and scanning it would find nothing.
         let sha = hex::encode(Sha256::digest(&eff_bytes));
+        if eff_bytes != att_bytes {
+            locked.push((sha.clone(), hex::encode(Sha256::digest(&att_bytes))));
+        }
         // The name matters too, because the badlist can hold file names.
         let known = scanned
             .iter()
@@ -1100,6 +1105,47 @@ async fn process_and_relay_message(
         .db
         .ensure_audit_log_works()
         .context("the audit log cannot be written to, so no mail is delivered")?;
+    // The scans of the other parts can have taken minutes. And no scan has looked at a locked attachment itself.
+    for (sha, name, scan) in &scanned {
+        let mut scan = scan.clone();
+        let was_held = scan.hold_reason.is_some();
+        let clean = cleaned.get(sha).map(String::as_str);
+        let came_in = locked.iter().filter(|(inside, _)| inside == sha);
+        for received in came_in.map(|(_, outer)| outer).chain([sha]) {
+            engine.hold_if_listed_since(&mut scan, received, clean);
+        }
+        let Some(reason) = scan.hold_reason.clone().filter(|_| !was_held) else {
+            continue;
+        };
+        let summary = format!("'{name}': {reason}");
+        if !scan.known_malware {
+            bail!("the message cannot be delivered now: {summary}");
+        }
+        let qid = quarantine_smtp_message(
+            storage,
+            sender,
+            recipients,
+            "message.eml",
+            received,
+            &dir_policy,
+            &profile,
+            &message_cls,
+            &target_cls,
+            &eml_report,
+            vec![
+                QuarantineReason::ManualHold,
+                QuarantineReason::ThreatScoreExceeded,
+            ],
+            vec![summary.clone()],
+            false,
+            json!(scan),
+        )
+        .await?;
+        return Ok(MessageOutcome::Quarantined {
+            quarantine_id: qid,
+            summary,
+        });
+    }
     forward_smtp_message(upstream, sender, recipients, &rebuilt_msg).await?;
 
     for (sha, name, scan) in &scanned {
@@ -1699,6 +1745,29 @@ mod tests {
         )
     }
 
+    struct ListsTheFirst(Arc<gantry_store::Datastore>);
+
+    #[async_trait::async_trait]
+    impl gantry_services::GantryService for ListsTheFirst {
+        fn spec(&self) -> gantry_models::ServiceSpec {
+            ClamAvService::new().spec()
+        }
+        async fn execute(
+            &self,
+            req: &gantry_services::ServiceRequest,
+        ) -> anyhow::Result<gantry_services::ServiceOutput> {
+            if req.file_name == "two.html" {
+                let now = Utc::now();
+                self.0.put_badlist(&serde_json::from_value(json!({
+                    "id": "feed", "type": "file", "classification": "TLP:CLEAR", "enabled": true,
+                    "hashes": { "sha256": hex::encode(Sha256::digest("<p>The first one</p>")) },
+                    "added": now, "updated": now,
+                }))?)?;
+            }
+            Ok(Default::default())
+        }
+    }
+
     #[tokio::test]
     async fn malware_in_any_mime_part_is_quarantined_and_engine_outages_defer_mail() {
         let dir = tempfile::tempdir().unwrap();
@@ -1802,6 +1871,60 @@ mod tests {
             .register_native(Arc::new(ClamAvService::new()));
         assert!(send(clean).await.starts_with("250 "));
         assert_eq!(delivered.lock().await.len(), 3);
+
+        // While the second attachment is scanned, a feed lists the first.
+        let first = STANDARD.encode("<p>The first one</p>");
+        let parts = [("one.html", &first), ("two.html", &page)].map(|(name, content)| {
+            format!(
+                "--OUT\r\nContent-Type: text/html; name=\"{name}\"\r\n\
+                 Content-Transfer-Encoding: base64\r\n\r\n{content}"
+            )
+        });
+        let both = mixed_email(&parts.join("\r\n"));
+        engine
+            .registry()
+            .register_native(Arc::new(ListsTheFirst(engine.db().clone())));
+        let reply = send(both).await;
+        assert!(reply.starts_with("550 5.7.1"), "{reply}");
+        assert_eq!(delivered.lock().await.len(), 3);
+        let held = engine.db().list_quarantine_items(None, 10).unwrap();
+        assert_eq!(held.len(), 3);
+        let held = held.iter().find(|it| it.filename == "message.eml");
+        assert!(held.unwrap().reason_details[0].contains("'one.html'"));
+        engine
+            .registry()
+            .register_native(Arc::new(ClamAvService::new()));
+
+        // An advisory names a locked file, and the policy has its password.
+        let mut policy = engine
+            .db()
+            .get_directional_policy("external-exchange")
+            .unwrap()
+            .unwrap();
+        policy.decryption_passwords.push("minutes".to_string());
+        engine.db().put_directional_policy(&policy).unwrap();
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .with_aes_encryption(zip::AesMode::Aes256, "minutes");
+        zip.start_file("a.txt", options).unwrap();
+        std::io::Write::write_all(&mut zip, b"Minutes of the meeting").unwrap();
+        let zip = zip.finish().unwrap().into_inner();
+        let mail = mixed_email(&format!(
+            "--OUT\r\nContent-Type: application/zip; name=\"a.zip\"\r\n\
+             Content-Transfer-Encoding: base64\r\n\r\n{}",
+            STANDARD.encode(&zip)
+        ));
+        let reply = send(mail.clone()).await;
+        assert!(reply.starts_with("250 "), "{reply}");
+        let now = Utc::now();
+        let entry = json!({
+            "id": "locked", "type": "file", "classification": "TLP:CLEAR", "enabled": true,
+            "hashes": { "sha256": hex::encode(Sha256::digest(&zip)) }, "added": now, "updated": now,
+        });
+        let entry = serde_json::from_value(entry).unwrap();
+        engine.db().put_badlist(&entry).unwrap();
+        let reply = send(mail).await;
+        assert!(reply.starts_with("550 5.7.1"), "{reply}");
 
         // The second of two identical attachments has a name that is on the badlist.
         let now = Utc::now();

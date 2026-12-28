@@ -12,6 +12,7 @@ use gantry_models::{
     ResultSection, Submission,
 };
 use gantry_services::ScanEngineAvailability;
+use gantry_store::StoreResult;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tracing::warn;
@@ -131,6 +132,9 @@ pub struct ReleaseScan {
     /// The SHA-256 of the files that are, which can be inside of the scanned one.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub malware: Vec<String>,
+    /// Which files got so many points that they count as malicious, and how many.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub points: BTreeMap<String, i32>,
     /// When it began. What became known later may not be in it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started: Option<DateTime<Utc>>,
@@ -157,6 +161,7 @@ impl ReleaseScan {
             score: 0,
             known_malware: false,
             malware: Vec::new(),
+            points: BTreeMap::new(),
             started: None,
             engines: Vec::new(),
             hold_reason: Some(reason.into()),
@@ -191,6 +196,13 @@ impl ReleaseScan {
                 .iter()
                 .take(MOST_MALWARE_NAMED)
                 .cloned()
+                .collect(),
+            points: event
+                .points
+                .iter()
+                .filter(|(_, points)| **points >= gantry_store::look_back::MALICIOUS)
+                .take(MOST_MALWARE_NAMED)
+                .map(|(sha256, points)| (sha256.clone(), *points))
                 .collect(),
             started: None,
             engines: scan.engines.clone(),
@@ -270,7 +282,8 @@ impl GantryEngine {
             Ok(event) => {
                 let mut scan = ReleaseScan::from_event(&event);
                 scan.started = Some(started);
-                self.note_new_on_badlist(&mut scan, started);
+                let received = event.file.sha256.as_str();
+                self.hold_if_listed_since(&mut scan, received, None);
                 if let Some(ref reason) = scan.hold_reason {
                     warn!(%source, sha256 = %event.file.sha256, reason, "release scan held file");
                 }
@@ -293,19 +306,67 @@ impl GantryEngine {
         }
     }
 
-    /// A long scan has looked at the badlist long before it ends, and look back does not know yet that the file
-    /// goes out. So what was listed in between counts here.
-    fn note_new_on_badlist(&self, scan: &mut ReleaseScan, started: DateTime<Utc>) {
-        let why = match self.db().badlisted_since(&scan.contents, started) {
+    /// Holds the file if it, something in it, or its cleaned copy got on the badlist after the scan began. A long
+    /// scan has looked at the badlist long before it ends, and cleaning takes time too. Look back does not know yet
+    /// that the file goes out, so call this right before it does.
+    ///
+    /// `received` is the file as it came. If it was locked, the scan saw only what was in it.
+    pub fn hold_if_listed_since(
+        &self,
+        scan: &mut ReleaseScan,
+        received: &str,
+        clean_sha256: Option<&str>,
+    ) {
+        let Some(started) = scan.started else {
+            return;
+        };
+        let why = match self.listed_since(scan, started, received, clean_sha256) {
             Ok(None) => return,
             Ok(Some(sha256)) => {
                 scan.known_malware = true;
-                scan.malware.push(sha256);
-                "The file got on the badlist while it was scanned".to_string()
+                if !scan.malware.contains(&sha256) {
+                    scan.malware.push(sha256);
+                }
+                "The file got on the badlist before it went out".to_string()
             }
             Err(err) => format!("The badlist could not be read ({err}); held for manual review"),
         };
         scan.hold_reason.get_or_insert(why);
+    }
+
+    fn listed_since(
+        &self,
+        scan: &ReleaseScan,
+        started: DateTime<Utc>,
+        received: &str,
+        clean_sha256: Option<&str>,
+    ) -> StoreResult<Option<String>> {
+        let db = self.db();
+        let is_received = |file: &ContainedFile| file.sha256.eq_ignore_ascii_case(received);
+        // Nobody has looked for this one, so it does not matter when it was listed.
+        if !scan.contents.iter().any(is_received)
+            && db
+                .find_badlist_by_hash(Some(received), None, None)?
+                .is_some()
+        {
+            return Ok(Some(received.to_ascii_lowercase()));
+        }
+        if let Some(listed) = db.badlisted_since(&scan.contents, started)? {
+            return Ok(Some(listed));
+        }
+        let Some(clean) = clean_sha256 else {
+            return Ok(None);
+        };
+        // With what is known to be in the copy. No scan has looked at what cleaning made.
+        let was_scanned = |sha256: &str| {
+            let mut contents = scan.contents.iter();
+            contents.any(|file| file.sha256.eq_ignore_ascii_case(sha256))
+        };
+        let mut known = db.known_as_malicious(&[clean])?.into_iter();
+        let listed = known.find(|it| {
+            it.reason.kind == "badlist" && (it.at >= started || !was_scanned(&it.sha256))
+        });
+        Ok(listed.map(|it| it.sha256))
     }
 
     /// Scan a file, and keep nothing of it.

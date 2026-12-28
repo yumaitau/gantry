@@ -9,6 +9,7 @@ use axum::body::{to_bytes, Body};
 use axum::http::{header, Request};
 use serde_json::json;
 use server::Server;
+use sha2::{Digest, Sha256};
 use tower::ServiceExt;
 use zip::write::SimpleFileOptions;
 use zip::AesMode;
@@ -69,6 +70,30 @@ async fn passwords_with_accents_open_the_file() {
     assert!(
         status == 200 && body.contains("\"released\":true"),
         "{status} {body}"
+    );
+}
+
+/// The scan sees only what is in it, but an advisory can name the locked file.
+#[tokio::test]
+async fn a_locked_file_that_is_listed_is_held_although_its_password_is_known() {
+    let server = Server::new();
+    let admin = server.person("root", true);
+    let locked = locked_zip();
+    let now = chrono::Utc::now();
+    let entry = json!({
+        "id": "locked", "type": "file", "classification": "TLP:CLEAR", "enabled": true,
+        "hashes": { "sha256": hex::encode(Sha256::digest(&locked)) }, "added": now, "updated": now,
+    });
+    let entry = serde_json::from_value(entry).unwrap();
+    server.engine.db().put_badlist(&entry).unwrap();
+    let password = Some(PASSWORD.as_bytes());
+    let raw = "application/octet-stream";
+    let (status, body) = post(&server, &admin, TRANSFER, raw, password, locked).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"released\":false"), "{body}");
+    assert!(
+        body.contains("got on the badlist") && body.contains("threat_score_exceeded"),
+        "{body}"
     );
 }
 
