@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use gantry_models::{is_secret_name, TransferQuarantineItem};
+use gantry_models::{is_secret_name, secrets_in_addresses, TransferQuarantineItem};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
@@ -39,6 +39,15 @@ const SECRET: &[&str] = &[
     "pattern",
     "dirty_words",
 ];
+
+/// The text without the passwords in its addresses.
+pub(crate) fn hide_in_addresses(text: &str) -> String {
+    let mut text = text.to_string();
+    for secret in secrets_in_addresses(&text).into_iter().rev() {
+        text.replace_range(secret, HIDDEN);
+    }
+    text
+}
 
 /// Whether the path to a setting of a service, from [`flat`], leads to a secret: everything inside of a key is
 /// one, and a parameter has its value under its name.
@@ -120,13 +129,21 @@ fn shown(path: &str, value: Option<&Value>) -> Value {
     if SECRET.iter().any(|secret| name.contains(secret)) || is_key_of_a_service(path) {
         return json!(HIDDEN);
     }
-    let text = match value {
-        Value::String(text) => text.clone(),
-        Value::Array(_) => value.to_string(),
+    let hide = |value: &Value| match value {
+        Value::String(text) => json!(hide_in_addresses(text)),
+        other => other.clone(),
+    };
+    let (value, text) = match value {
+        Value::Array(items) => {
+            let items: Value = items.iter().map(hide).collect();
+            let text = items.to_string();
+            (items, text)
+        }
+        Value::String(text) => (hide(value), hide_in_addresses(text)),
         other => return other.clone(),
     };
     if text.chars().count() <= MAX_VALUE_CHARS {
-        return value.clone();
+        return value;
     }
     let start: String = text.chars().take(MAX_VALUE_CHARS).collect();
     json!(format!("{start}…"))
@@ -212,6 +229,18 @@ mod tests {
         let changes = &detail["changes"];
         assert_eq!(changes["submission_params.api_key.value"]["to"], HIDDEN);
         assert_eq!(changes["submission_params.limit.value"]["to"], 2);
+    }
+
+    #[test]
+    fn a_password_in_an_address_is_not_recorded() {
+        let setting = |password: &str| {
+            let address = format!("https://jo:{password}@host.example.org/in");
+            json!({ "target": address, "all": [address, "x"] })
+        };
+        let detail = with_changes(json!({}), Some(&setting("CANARY-1")), &setting("CANARY-2"));
+        assert!(!detail.to_string().contains("CANARY"), "{detail}");
+        let to = &detail["changes"]["target"]["to"];
+        assert_eq!(to, "https://jo:[hidden]@host.example.org/in");
     }
 
     #[test]

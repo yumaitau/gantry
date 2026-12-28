@@ -244,6 +244,50 @@ async fn a_key_goes_nowhere_else_unless_somebody_enters_it() {
     }
 }
 
+#[tokio::test]
+async fn a_password_in_an_address_is_a_key_too() {
+    let server = Server::new();
+    let boss = server.person("boss", true);
+    let path = "/api/v4/service/VirusTotal";
+    let put = async |config: Value| {
+        let body = json!({ "config": config });
+        server.call(&boss, "put", path, &body).await
+    };
+    let stored = json!({ "base_url": "https://jo:CANARY@one.example.org/api", "all": ["ftp://KEY-CANARY@a"] });
+    assert_eq!(put(stored.clone()).await.0, 200);
+    let (_, reply) = server.call(&boss, "get", path, &Value::Null).await;
+    assert!(!reply.contains("CANARY"), "{reply}");
+    let reply: Value = serde_json::from_str(&reply).unwrap();
+    let mut config = reply["api_response"]["config"].clone();
+    assert_eq!(
+        config["base_url"],
+        "https://jo:[hidden]@one.example.org/api"
+    );
+    assert_eq!(config["all"][0], "ftp://[hidden]@a");
+
+    config["note"] = json!("x");
+    assert_eq!(put(config.clone()).await.0, 200);
+    let spec = server.engine.registry().get_spec("VirusTotal").unwrap();
+    let now = spec.unwrap().config;
+    assert_eq!(
+        (&now["base_url"], &now["all"]),
+        (&stored["base_url"], &stored["all"])
+    );
+    for elsewhere in [
+        "jo:[hidden]@two.example.org/api",
+        "eve:[hidden]@one.example.org/api",
+    ] {
+        config["base_url"] = json!(format!("https://{elsewhere}"));
+        let (status, why) = put(config.clone()).await;
+        assert!(
+            status == 400 && why.contains("enter its password again"),
+            "{why}"
+        );
+    }
+    let log = server.engine.db().list_audit_logs(50, 0, None).unwrap().0;
+    assert!(!format!("{log:?}").contains("CANARY"));
+}
+
 /// Whoever is no administrator sees no more than one.
 #[tokio::test]
 async fn others_see_no_key_of_an_external_service_either() {

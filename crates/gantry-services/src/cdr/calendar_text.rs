@@ -804,6 +804,50 @@ pub(crate) fn protect_vcf(
     )
 }
 
+/// Say what [`strip_ansi_and_invisible`] took out of the text at `location`.
+pub(super) fn record_unseen(
+    collector: &mut ReportCollector,
+    location: &str,
+    (bidi_n, inv_n, ansi_n): (u32, u32, u32),
+) {
+    if bidi_n > 0 {
+        let _ = collector.apply_count(
+            PolicyAction::Sanitise,
+            6031,
+            "TXT-BIDI-TROJAN",
+            "text.unicode_safety",
+            location,
+            format!("Stripped {bidi_n} Unicode Bidirectional override/isolate character(s) (Trojan Source)"),
+            "high",
+            bidi_n,
+        );
+    }
+    if inv_n > 0 {
+        let _ = collector.apply_count(
+            PolicyAction::Sanitise,
+            6032,
+            "TXT-INVISIBLE-STEGO",
+            "text.unicode_safety",
+            location,
+            format!("Stripped {inv_n} zero-width / Unicode Tag invisible character(s)"),
+            "medium",
+            inv_n,
+        );
+    }
+    if ansi_n > 0 {
+        let _ = collector.apply_count(
+            PolicyAction::Sanitise,
+            6033,
+            "TXT-ANSI-ESCAPE",
+            "text.control_chars",
+            location,
+            format!("Stripped {ansi_n} ANSI terminal escape / control sequence(s)"),
+            "high",
+            ansi_n,
+        );
+    }
+}
+
 /// Sanitize Plain Text / Markdown (`.txt`, `.md`, `.log`) against Trojan Source Unicode BiDi
 /// overrides, invisible Unicode Tag/zero-width covert channels, ANSI terminal escape injection,
 /// and Markdown active HTML/JavaScript links.
@@ -859,42 +903,7 @@ pub(crate) fn protect_plain_text(
     };
 
     let (mut cleaned, bidi_n, inv_n, ansi_n) = strip_ansi_and_invisible(raw_text);
-    if bidi_n > 0 {
-        let _ = collector.apply_count(
-            PolicyAction::Sanitise,
-            6031,
-            "TXT-BIDI-TROJAN",
-            "text.unicode_safety",
-            safe_name,
-            format!("Stripped {bidi_n} Unicode Bidirectional override/isolate character(s) (Trojan Source)"),
-            "high",
-            bidi_n,
-        );
-    }
-    if inv_n > 0 {
-        let _ = collector.apply_count(
-            PolicyAction::Sanitise,
-            6032,
-            "TXT-INVISIBLE-STEGO",
-            "text.unicode_safety",
-            safe_name,
-            format!("Stripped {inv_n} zero-width / Unicode Tag invisible character(s)"),
-            "medium",
-            inv_n,
-        );
-    }
-    if ansi_n > 0 {
-        let _ = collector.apply_count(
-            PolicyAction::Sanitise,
-            6033,
-            "TXT-ANSI-ESCAPE",
-            "text.control_chars",
-            safe_name,
-            format!("Stripped {ansi_n} ANSI terminal escape / control sequence(s)"),
-            "high",
-            ansi_n,
-        );
-    }
+    record_unseen(&mut collector, safe_name, (bidi_n, inv_n, ansi_n));
 
     if is_md {
         let (safe_text, stripped_md) = markdown::without_active_markup(&cleaned);

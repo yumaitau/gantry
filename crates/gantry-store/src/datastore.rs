@@ -8453,9 +8453,9 @@ pub(crate) fn secrets_in<'a>(
     table: &str,
     document: &'a mut serde_json::Value,
 ) -> Vec<&'a mut serde_json::Value> {
-    use gantry_models::is_secret_name;
+    use gantry_models::{is_secret_name, secrets_in_addresses};
     use serde_json::Value;
-    /// The texts that are secret themselves or inside of something that is.
+    /// The texts that are secret themselves or inside of something that is, and addresses with a password.
     fn texts<'a>(value: &'a mut Value, is_secret: bool, found: &mut Vec<&'a mut Value>) {
         match value {
             Value::Object(fields) => {
@@ -8468,7 +8468,14 @@ pub(crate) fn secrets_in<'a>(
                     texts(item, is_secret, found);
                 }
             }
-            value if is_secret => found.push(value),
+            // One that is encrypted already does not say what it was.
+            Value::String(text)
+                if is_secret
+                    || is_encrypted_string(text)
+                    || !secrets_in_addresses(text).is_empty() =>
+            {
+                found.push(value)
+            }
             _ => {}
         }
     }

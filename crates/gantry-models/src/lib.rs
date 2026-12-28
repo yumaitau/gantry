@@ -70,8 +70,8 @@ pub use result::{
     SectionHeuristic,
 };
 pub use service::{
-    is_secret_name, ServiceConfig, ServiceParam, ServiceParamType, ServiceSpec, ServiceStage,
-    ServiceStats,
+    is_secret_name, secrets_in_addresses, ServiceConfig, ServiceParam, ServiceParamType,
+    ServiceSpec, ServiceStage, ServiceStats,
 };
 pub use signatures::{FileSignature, SignatureKind, SignatureState};
 pub use storage::{StorageObject, StorageRun, StorageScan, StoreAction};

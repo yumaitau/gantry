@@ -1,11 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use axum::extract::{Path, State};
-use gantry_models::{is_secret_name, ServiceParam, ServiceSpec, ServiceStage};
+use gantry_models::{
+    is_secret_name, secrets_in_addresses, ServiceParam, ServiceSpec, ServiceStage,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::audit_detail::{is_key_of_a_service, with_changes, HIDDEN};
+use crate::audit_detail::{hide_in_addresses, is_key_of_a_service, with_changes, HIDDEN};
 use crate::auth::{AdminUser, AuthUser, CallerAuth};
 use crate::error::{ApiError, ApiResult};
 use crate::request::Json;
@@ -54,6 +56,7 @@ pub(crate) fn redact_service_spec_for_caller(spec: &mut ServiceSpec, is_admin: b
 fn hide_secrets(value: &mut Value, is_secret: bool) {
     match value {
         Value::String(text) if is_secret && !text.is_empty() => *text = HIDDEN.to_string(),
+        Value::String(text) => *text = hide_in_addresses(text),
         Value::Array(items) => {
             for item in items {
                 hide_secrets(item, is_secret);
@@ -96,6 +99,18 @@ fn put_back(
                 )))
             }
         },
+        Value::String(text) if is_hidden_in_address(text) => match stored {
+            // Only for the same address, or the password would go to another server.
+            Some(Value::String(stored)) if hide_in_addresses(stored) == *text => {
+                *text = stored.clone();
+                is_any = true;
+            }
+            _ => {
+                return Err(ApiError::BadRequest(format!(
+                    "The address in '{name}' is different, so enter its password again"
+                )))
+            }
+        },
         Value::Array(items) => {
             // Entries have only their place, so one could get the key of another that is gone.
             let empty = Vec::new();
@@ -124,9 +139,14 @@ fn put_back(
     Ok(is_any)
 }
 
+fn is_hidden_in_address(text: &str) -> bool {
+    let mut secrets = secrets_in_addresses(text).into_iter();
+    secrets.any(|secret| &text[secret] == HIDDEN)
+}
+
 fn has_hidden(value: &Value) -> bool {
     match value {
-        Value::String(text) => text == HIDDEN,
+        Value::String(text) => text == HIDDEN || is_hidden_in_address(text),
         Value::Array(items) => items.iter().any(has_hidden),
         Value::Object(fields) => fields.values().any(has_hidden),
         _ => false,

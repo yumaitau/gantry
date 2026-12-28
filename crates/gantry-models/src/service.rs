@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -93,6 +94,33 @@ pub fn is_secret_name(name: &str) -> bool {
         ]
         .iter()
         .any(|part| name.contains(part))
+}
+
+/// Where the passwords are in the addresses in `text`, such as `https://name:password@host`. A name without a
+/// password is one too, because some servers take a key there.
+pub fn secrets_in_addresses(text: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text[from..].find("://") {
+        let start = from + at + "://".len();
+        let ends =
+            |c: char| matches!(c, '/' | '?' | '#' | '\\' | '"' | '<' | '>') || c.is_whitespace();
+        let end = text[start..].find(ends).map_or(text.len(), |n| start + n);
+        // The last sign counts: a password can have one in it.
+        if let Some(host) = text[start..end].rfind('@').map(|n| start + n) {
+            let name = text[start..host].find(':').map_or(host, |n| start + n);
+            let password = (name + 1).min(host)..host;
+            let secret = if password.is_empty() {
+                start..name
+            } else {
+                password
+            };
+            found.extend(Some(secret).filter(|it| !it.is_empty()));
+        }
+        // Another one can follow without a space, after a comma.
+        from = start;
+    }
+    found
 }
 
 /// Runtime execution metrics for a service.
@@ -197,4 +225,29 @@ fn default_accepts() -> String {
 
 fn default_timeout() -> u64 {
     60
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn passwords_in_addresses_are_found() {
+        for (text, wanted) in [
+            ("https://jo:pass@host/x", vec!["pass"]),
+            ("https://jo:p@ss:w@host", vec!["p@ss:w"]),
+            ("https://key@host:8080/", vec!["key"]),
+            ("https://key:@host", vec!["key"]),
+            ("a=ftp://a:b@one, https://c:d@two?x=y@z", vec!["b", "d"]),
+            ("https://one,https://c:d@two", vec!["d"]),
+            ("https://host/path@x", vec![]),
+            ("https://@host", vec![]),
+            ("https://host see jo@example.org", vec![]),
+            ("jo@example.org", vec![]),
+            ("://", vec![]),
+        ] {
+            let found = secrets_in_addresses(text).into_iter().map(|it| &text[it]);
+            assert_eq!(found.collect::<Vec<_>>(), wanted, "{text}");
+        }
+    }
 }

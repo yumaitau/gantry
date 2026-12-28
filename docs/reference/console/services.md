@@ -59,7 +59,7 @@ Use the switch at the end of its row. It counts at once, without a question. A s
    | **Timeout (seconds)** | How long the service may take for one file |
    | **Kinds of files to look at (pattern)** | The file types that it gets, such as `document/.*`. `.*` is all. |
    | **Kinds of files to leave out (pattern)** | File types that it does not get |
-   | **Settings (JSON)** | Settings of the service itself, such as `{ "fail_closed": true }` for ClamAV. They replace all that were there. Addresses that Gantry must not connect to are refused. A key that is stored is shown as `[hidden]`: leave that to keep it, or enter a new one. If you change an address, enter the keys again, because they go to another server. |
+   | **Settings (JSON)** | Settings of the service itself, such as `{ "fail_closed": true }` for ClamAV. They replace all that were there. Addresses that Gantry must not connect to are refused. A key that is stored is shown as `[hidden]`, and so is a password in an address, as in `https://name:[hidden]@host`: leave that to keep it, or enter a new one. If you change an address, enter the keys again, because they go to another server. |
 
 3. Click **Save changes**.
 

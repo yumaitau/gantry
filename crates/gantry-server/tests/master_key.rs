@@ -206,6 +206,10 @@ fn secrets_that_were_stored_in_the_clear_are_encrypted_at_the_next_start() {
     // Wherever the page hides one.
     let more = json!({ "proxy": { "auth_key": "CANARY", "port": 8080 }, "keys": ["CANARY"] });
     service.config.insert("more".to_string(), more.clone());
+    let address = json!("https://jo:CANARY@host.example.org/in");
+    service
+        .config
+        .insert("base_url".to_string(), address.clone());
     storage.db.put_service(&service).unwrap();
     drop((engine, storage));
     assert!(has_canary(data.path()));
@@ -217,6 +221,7 @@ fn secrets_that_were_stored_in_the_clear_are_encrypted_at_the_next_start() {
     let service = storage.db.get_service("CapeSandbox").unwrap().unwrap();
     assert_eq!(service.config["token"], "CANARY");
     assert_eq!(service.config["more"], more);
+    assert_eq!(service.config["base_url"], address);
 }
 
 /// Whether a secret can be read in the database file.

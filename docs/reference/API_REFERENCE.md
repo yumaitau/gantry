@@ -2765,7 +2765,7 @@ Alias lists come first; the SQL column follows `→`. "(sort)" marks a sortable 
 - `list` any[]
 - `hide` bool
 
-**Redaction for administrators:** text under a name that says that it is a secret (`is_secret_name` in `gantry-models`) is `"[hidden]"`, also inside of objects and lists. The same text is encrypted in the database and left out of the audit log. Send that back in a `PUT` to keep what is stored.
+**Redaction for administrators:** text under a name that says that it is a secret (`is_secret_name` in `gantry-models`) is `"[hidden]"`, also inside of objects and lists, and so is a password in an address (`https://name:[hidden]@host`). The same text is encrypted in the database and left out of the audit log. Send that back in a `PUT` to keep what is stored.
 
 **Redaction for callers who are not effective admins** (`redact_service_spec_for_caller`):
 
@@ -3496,6 +3496,7 @@ curl -s -H "Authorization: Bearer $GANTRY_APIKEY" --get \
 - Common auth errors.
 - 404 `Service '<name>' not found`.
 - 400 `Enter the keys of this service again, …`: a setting with an address is different, and a key would stay, because it is `"[hidden]"` or because the request leaves out `config` or `submission_params` with one in it.
+- 400 `The address in '<key>' is different, …`: with a `[hidden]` password in it.
 - 400 `The list '<key>' is different, …`: with `"[hidden]"` in an entry that changed or moved.
 - 400 `Two parameters have the same name`.
 - 400 `No value is stored for '<key>', so enter one instead of [hidden]`.

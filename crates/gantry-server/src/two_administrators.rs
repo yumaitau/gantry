@@ -16,7 +16,7 @@ use gantry_store::asked_from::{asked_from, origin, Origin};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::audit_detail::{flat, without_volatile, HIDDEN};
+use crate::audit_detail::{flat, hide_in_addresses, without_volatile, HIDDEN};
 use crate::enterprise_auth::generate_state_token;
 use crate::error::{ApiError, ApiResult};
 use crate::notices::tell;
@@ -625,10 +625,10 @@ fn is_address(text: &str) -> bool {
 /// An address without the parts that can have a password or key in them, and with a note if there are any.
 fn without_password(text: &str) -> String {
     if !is_address(text) {
-        return text.to_string();
+        return hide_in_addresses(text);
     }
     let Ok(mut url) = reqwest::Url::parse(text) else {
-        return text.to_string();
+        return hide_in_addresses(text);
     };
     if url.username().is_empty() && url.password().is_none() && url.query().is_none() {
         return text.to_string();
