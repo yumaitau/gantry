@@ -82,12 +82,15 @@ GANTRY_BACKUP_KEEP: {{ .Values.backup.keep | int | quote }}
 {{- if hasKey $own $name -}}
 {{- fail (printf "settings.%s: the chart sets this itself. Use the value of the chart instead" $name) -}}
 {{- end -}}
-{{- if regexMatch "(PASSWORD|SECRET|TOKEN|API_?KEY|MASTER_KEY|KEY_PEM)$" $name -}}
+{{- if regexMatch "(PASSWORD|SECRET|TOKEN|API_?KEY|MASTER_KEY|KEY_PEM|WEBHOOK_URL)$|^GANTRY_(MFT|OIDC)_" $name -}}
 {{- fail (printf "settings.%s: put it into the Secret %s, because Helm stores the settings readable" $name $.Values.existingSecret) -}}
 {{- end -}}
 {{- if regexMatch "://[^/?#]*:[^/?#]*@" (toString $value) -}}
 {{- fail (printf "settings.%s has a password in it: put it into the Secret %s" $name $.Values.existingSecret) -}}
 {{- end -}}
+{{- end -}}
+{{- if and (hasKey .Values.settings "GANTRY_ENCRYPT_AT_REST") (ne (get .Values.settings "GANTRY_ENCRYPT_AT_REST" | toString | lower) "false") -}}
+{{- fail "settings.GANTRY_ENCRYPT_AT_REST: use keys.existingSecret instead. Otherwise the only master key is on the volume with the data, and is lost with it" -}}
 {{- end -}}
 {{- if and .Values.smtp.enabled (not (hasKey .Values.settings "GANTRY_SMTP_UPSTREAM")) -}}
 {{- fail "smtp.enabled needs settings.GANTRY_SMTP_UPSTREAM, the mail server that gets the checked mail" -}}

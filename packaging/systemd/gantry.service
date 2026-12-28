@@ -12,6 +12,12 @@ EnvironmentFile=/etc/gantry/gantry.env
 ExecStart=/usr/local/bin/gantry
 StateDirectory=gantry
 StateDirectoryMode=0700
+# For copies that a scanner on this machine looks at. It runs outside of this service and would not
+# find them in the private /tmp.
+CacheDirectory=gantry
+CacheDirectoryMode=0700
+Environment=TMPDIR=/var/cache/gantry
+ExecStartPre=/usr/bin/find /var/cache/gantry -mindepth 1 -delete
 ReadWritePaths=-/var/backups/gantry
 UMask=0077
 LimitNOFILE=65536

@@ -22,6 +22,9 @@ chart --set existingSecret=s > /dev/null
 refuses 'existingSecret is missing'
 refuses 'put it into the Secret' --set existingSecret=s --set settings.GANTRY_ADMIN_PASSWORD=x
 refuses 'put it into the Secret' --set existingSecret=s --set settings.GANTRY_VT_API_KEY=x
+refuses 'put it into the Secret' --set existingSecret=s --set settings.GANTRY_MFT_PARTNER=x
+refuses 'put it into the Secret' --set existingSecret=s --set settings.GANTRY_NOTIFY_WEBHOOK_URL=https://x/y
+refuses 'use keys.existingSecret' --set existingSecret=s --set settings.GANTRY_ENCRYPT_AT_REST=true
 refuses 'has a password in it' --set existingSecret=s --set settings.GANTRY_OUTBOUND_PROXY=http://me:pw@proxy:8080
 refuses 'the chart sets this itself' --set existingSecret=s --set settings.GANTRY_DATA_DIR=/elsewhere
 refuses 'needs settings.GANTRY_SMTP_UPSTREAM' --set existingSecret=s --set smtp.enabled=true

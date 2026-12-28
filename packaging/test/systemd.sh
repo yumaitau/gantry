@@ -5,7 +5,7 @@
 # shellcheck disable=SC2016
 set -eu
 
-archive=$1 system=${2:-almalinux/10-init}
+archive=$1 system=${2:-almalinux/10-init@sha256:23e971919940bec58a6bd560691f1368ce103ecfb4776386acd5af0c3ad2a549}
 here=$(cd "$(dirname "$0")" && pwd)
 name="gantry-test-systemd-$$"
 finish() {
@@ -46,11 +46,22 @@ in_it sh -c 'ps -o user= -p "$(systemctl show -p MainPID --value gantry)"' | gre
 # It says that it made a password, and nothing else.
 if in_it journalctl -u gantry --no-pager | grep -E '"level":"(ERROR|WARN)"' | grep -v 'bootstrap password'; then echo "Gantry complained" >&2; exit 1; fi
 
-echo "--- update"
-in_it sh -c 'echo GANTRY_SIGN_IN_NOTICE=kept >> /etc/gantry/gantry.env'
+# A scanner outside of the service has to find the copies that it is asked to look at.
+in_it sh -c 'tr "\0" "\n" < "/proc/$(systemctl show -p MainPID --value gantry)/environ"' | grep -x TMPDIR=/var/cache/gantry
+[ "$(in_it stat -c '%a %U' /var/cache/gantry)" = "700 gantry" ]
+
+echo "--- an update that fails half-way"
+in_it sh -c 'echo GANTRY_SIGN_IN_NOTICE=kept >> /etc/gantry/gantry.env; cp /usr/local/bin/gantry /root/first; echo >> /root/new/gantry'
+in_it sh -c 'mkdir /root/broken && printf "#!/bin/sh\nexit 1\n" > /root/broken/chown && chmod +x /root/broken/chown'
+if in_it sh -c 'PATH=/root/broken:$PATH /root/new/install.sh'; then echo "It did not fail" >&2; exit 1; fi
+wait_ready
+
+echo "--- the same update again"
 in_it /root/new/install.sh
 wait_ready
+same() { [ "$(in_it sh -c "sha256sum < $1")" = "$(in_it sh -c "sha256sum < $2")" ]; }
+same /usr/local/bin/gantry /root/new/gantry
+same /usr/local/bin/gantry.previous /root/first
 in_it grep -x GANTRY_SIGN_IN_NOTICE=kept /etc/gantry/gantry.env
 in_it sh /root/smoke.sh http://127.0.0.1:8080 a-password-for-the-test
-in_it /usr/local/bin/gantry.previous --version
 in_it journalctl -u gantry --no-pager | grep -c 'stopped cleanly'

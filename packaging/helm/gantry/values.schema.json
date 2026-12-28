@@ -222,6 +222,24 @@
             "type": "object",
             "minProperties": 1
           }
+        },
+        "dns": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "to": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "minProperties": 1
+              }
+            }
+          }
         }
       }
     },
@@ -348,6 +366,12 @@
       "type": "array"
     },
     "global": {
+      "type": "object"
+    },
+    "stopped": {
+      "type": "boolean"
+    },
+    "podSecurityContext": {
       "type": "object"
     }
   }

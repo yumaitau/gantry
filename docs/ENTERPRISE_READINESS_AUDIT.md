@@ -31,7 +31,7 @@ Gantry can be evaluated and piloted now, on a single server. These three things 
 | MFA and single sign-on | `GANTRY_REQUIRE_MFA` relies on the identity provider for people who use single sign-on. If the provider's tokens do not say that a second factor was used, an administrator has to vouch for it. |
 | Bootstrap password | A generated one has to be changed at the first sign-in. One given as `GANTRY_ADMIN_PASSWORD` does not, because scripts may sign in with it. |
 | Sandbox | File parsers run with system call filtering (seccomp) and resource limits, but without Landlock or a separate network namespace. Text recognition and the marking and DLP checks run in the main process. |
-| Kubernetes and offline installation | There is a [Helm chart](KUBERNETES.md), and a [service for systemd and an archive for networks without internet](LINUX_AND_OFFLINE.md) since 28 December 2026. They were tried on throwaway machines, not yet in an agency's cluster. There are no `.deb` or `.rpm` packages and no operator. |
+| Kubernetes and offline installation | There is a [Helm chart](KUBERNETES.md), and a [service for systemd and an archive for networks without internet](LINUX_AND_OFFLINE.md) since 28 December 2026. They were tried on throwaway machines, not yet in an agency's cluster. There are no `.deb` or `.rpm` packages and no operator. OpenShift has not been tried. |
 | Vulnerability data | The offline OSV file is not signature-checked and there is no screen to upload it. |
 
 ### Limits of the content checks

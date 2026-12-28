@@ -8,7 +8,10 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels: {{- include "gantry.labels" . | nindent 4 }}
 spec:
-  replicas: 1
+  replicas: {{ ternary 0 1 .Values.stopped }}
+  # Without this, Kubernetes never replaces a pod that did not start, so neither an update nor a
+  # rollback would repair a wrong setting. There is still only one pod with this name at a time.
+  podManagementPolicy: Parallel
   serviceName: {{ include "gantry.name" . }}
   selector:
     matchLabels: {{- include "gantry.selector" . | nindent 6 }}
@@ -35,14 +38,7 @@ spec:
       {{- with .Values.priorityClassName }}
       priorityClassName: {{ . }}
       {{- end }}
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 65532
-        runAsGroup: 65532
-        fsGroup: 65532
-        fsGroupChangePolicy: OnRootMismatch
-        seccompProfile:
-          type: RuntimeDefault
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
         - name: gantry
           image: {{ include "gantry.image" . | quote }}
@@ -121,15 +117,13 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 64Mi
-        {{- if .Values.persistence.existingClaim }}
         - name: data
           persistentVolumeClaim:
-            claimName: {{ .Values.persistence.existingClaim }}
-        {{- end }}
-        {{- if and .Values.backup.enabled .Values.backup.existingClaim }}
+            claimName: {{ .Values.persistence.existingClaim | default (printf "%s-data" (include "gantry.name" .)) }}
+        {{- if .Values.backup.enabled }}
         - name: backups
           persistentVolumeClaim:
-            claimName: {{ .Values.backup.existingClaim }}
+            claimName: {{ .Values.backup.existingClaim | default (printf "%s-backups" (include "gantry.name" .)) }}
         {{- end }}
         {{- with .Values.tls.existingSecret }}
         - name: tls
@@ -160,35 +154,3 @@ spec:
       {{- with .Values.affinity }}
       affinity: {{- toYaml . | nindent 8 }}
       {{- end }}
-  {{- $newData := not .Values.persistence.existingClaim }}
-  {{- $newBackups := and .Values.backup.enabled (not .Values.backup.existingClaim) }}
-  {{- if or $newData $newBackups }}
-  # Kubernetes keeps these volumes when the release is removed.
-  volumeClaimTemplates:
-    {{- if $newData }}
-    - metadata:
-        name: data
-        labels: {{- include "gantry.selector" . | nindent 10 }}
-      spec:
-        accessModes: {{- toYaml .Values.persistence.accessModes | nindent 10 }}
-        {{- with .Values.persistence.storageClass }}
-        storageClassName: {{ . }}
-        {{- end }}
-        resources:
-          requests:
-            storage: {{ .Values.persistence.size }}
-    {{- end }}
-    {{- if $newBackups }}
-    - metadata:
-        name: backups
-        labels: {{- include "gantry.selector" . | nindent 10 }}
-      spec:
-        accessModes: {{- toYaml .Values.backup.accessModes | nindent 10 }}
-        {{- with .Values.backup.storageClass }}
-        storageClassName: {{ . }}
-        {{- end }}
-        resources:
-          requests:
-            storage: {{ .Values.backup.size }}
-    {{- end }}
-  {{- end }}

@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Gantry can be installed on Kubernetes** with a Helm chart. It runs as one pod without any rights, which can connect only to what you list, and the chart refuses passwords in its values and volumes that would damage the database. See [Kubernetes](docs/KUBERNETES.md).
+- **Gantry can be installed on Kubernetes** with a Helm chart. It runs as one pod without any rights, which can connect only to what you list. The chart refuses passwords in its values, and never deletes a volume. See [Kubernetes](docs/KUBERNETES.md).
 - **Gantry can be installed as a service on Linux,** without containers. An installer sets it up with systemd under an account of its own, and updates it later. See [Linux](docs/LINUX_AND_OFFLINE.md).
 - **Each release has an archive for networks without internet,** with the image, the Helm chart, the program, and the guides. Its signature can be checked there too.
 - **WebM, Matroska, Ogg, and FLAC recordings are cleaned.** Browsers, screen recorders, OBS, and voice messages make these, and every one was held. Every picture and sound stays as it is. Titles, names, places, chapters, subtitles, attached files, and data that no player shows go. A recording of a browser gets its length, so that players can jump in it. See [Video, sound, and pictures of phones](docs/RECORDINGS.md).

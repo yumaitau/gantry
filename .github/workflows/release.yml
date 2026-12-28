@@ -112,7 +112,8 @@ jobs:
           ignore-unfixed: true
           severity: HIGH,CRITICAL
 
-      - name: Make the archives, and install from them
+      # CI has installed from both on this commit, in a job that cannot publish anything.
+      - name: Make the archives
         env:
           TAG: ${{ env.IMAGE }}:${{ needs.check.outputs.version }}-${{ matrix.arch }}
           VERSION: ${{ needs.check.outputs.version }}
@@ -120,7 +121,6 @@ jobs:
         run: |
           set -euo pipefail
           packaging/program-archive.sh "$VERSION" "$ARCH" "$TAG" dist
-          packaging/test/systemd.sh "dist/gantry-$VERSION-linux-$ARCH.tar.gz"
           packaging/offline-bundle.sh "$VERSION" "$ARCH" "$TAG" "dist/gantry-$VERSION-linux-$ARCH.tar.gz" dist
 
       - name: Upload the archive

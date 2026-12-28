@@ -12,7 +12,7 @@ image:
   pullSecrets: []
 
 # Name of a Secret whose entries become environment variables. It needs GANTRY_ADMIN_PASSWORD, and
-# is the place for every other password, token, and key. You make it yourself, so that no password
+# is the place for every other password, token, key, and webhook address. You make it yourself, so that no password
 # is in the values or in what Helm stores.
 existingSecret: ""
 
@@ -34,8 +34,9 @@ tls:
 # Encryption of the stored files and of secrets in the database, with keys that are not on the
 # volume with the data.
 keys:
-  # Name of a Secret with master.key (64 hexadecimal digits), signing.pem (Ed25519, PKCS#8), or both.
+  # Name of a Secret with master.key (64 hexadecimal digits) and signing.pem (Ed25519, PKCS#8).
   existingSecret: ""
+  # Set one of these to false if the Secret does not have it.
   masterKey: true
   signingKey: true
 
@@ -75,11 +76,21 @@ networkPolicy:
   from: []
   icapFrom: []
   smtpFrom: []
-  # Where Gantry may connect to, as NetworkPolicy egress rules. Name servers are always allowed, and
-  # nothing else is: add your identity provider, SIEM, antivirus, and mail server.
+  # Where Gantry may connect to, as NetworkPolicy egress rules. Apart from the name servers below,
+  # nothing is allowed: add your identity provider, SIEM, antivirus, and mail server.
   egress: []
+  # The name servers of the cluster. Some clusters have others, such as a cache on each node.
+  dns:
+    port: 53
+    to:
+      - namespaceSelector:
+          matchLabels: { kubernetes.io/metadata.name: kube-system }
+        podSelector:
+          matchLabels: { k8s-app: kube-dns }
 
+# The chart never deletes a volume.
 persistence:
+  # It can grow later, if the storage class allows that.
   size: 50Gi
   # The default class of the cluster, if this is empty. It has to be a disk, not a network share:
   # the database can be damaged on NFS and SMB.
@@ -98,6 +109,9 @@ backup:
   accessModes: [ReadWriteOnce]
   existingClaim: ""
 
+# Stops Gantry, for example to restore a backup.
+stopped: false
+
 resources:
   requests:
     cpu: 500m
@@ -114,6 +128,16 @@ serviceAccount:
 
 # Seconds that Gantry gets to finish what it is doing when it is stopped.
 terminationGracePeriodSeconds: 60
+
+# The user of the image. A cluster that assigns users itself needs null here.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
 
 podAnnotations: {}
 podLabels: {}

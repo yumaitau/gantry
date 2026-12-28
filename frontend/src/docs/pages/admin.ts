@@ -98,7 +98,7 @@ docker exec gantry /usr/local/bin/gantry --healthcheck`,
         id: 'deploy-kubernetes-linux',
         heading: 'Deploy on Kubernetes, or as a service on Linux',
         paragraphs: [
-          'The Helm chart in `packaging/helm/gantry` runs Gantry as one pod without any rights. Passwords come from a Secret that you make. **The pod can connect to nothing but name servers** until you list your identity provider, SIEM, antivirus, and mail server in `networkPolicy.egress`. The volume has to be a disk: the database can be damaged on NFS and SMB.',
+          'The Helm chart in `packaging/helm/gantry` runs Gantry as one pod without any rights. Passwords come from a Secret that you make. **The pod can connect only to name servers** until you list your identity provider, SIEM, antivirus, and mail server in `networkPolicy.egress`. The volume has to be a disk: the database can be damaged on NFS and SMB.',
           'On a Linux machine with systemd, `install.sh` from the release archive sets Gantry up under an account of its own. The same script updates it, and leaves settings and data as they are.',
           'Each release also has an archive with everything for a network without internet. `docs/KUBERNETES.md` and `docs/LINUX_AND_OFFLINE.md` have the steps.',
         ],

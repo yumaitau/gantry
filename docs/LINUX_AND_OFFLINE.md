@@ -14,6 +14,8 @@ You need systemd and glibc 2.36 or later, as in Debian 12, Ubuntu 24.04, or RHEL
    sudo gantry-0.1.0-linux-amd64/install.sh
    ```
 
+   The program has to be able to run from the folder where you unpack it. If `/tmp` or `/home` are mounted with `noexec`, use another one, such as `/root`. If fapolicyd runs on the machine, let it trust `/usr/local/bin/gantry` first.
+
    Until v0.1.0 is released, make the archive from source with `packaging/program-archive.sh`.
 
 2. Look at the settings in `/etc/gantry/gantry.env`. Choose the classification scheme now: it cannot be changed once there are files.
@@ -38,9 +40,10 @@ Only the machine itself can connect at first. For everybody else, put a reverse 
 | `/usr/local/share/gantry/ocr` | The models for reading text in pictures |
 | `/etc/gantry/gantry.env` | The settings. Only root can read them. |
 | `/var/lib/gantry` | The data. Only the account `gantry` can read it. |
+| `/var/cache/gantry` | Copies that a scanner on the same machine looks at, such as Microsoft Defender. It is emptied at each start. |
 | `journalctl -u gantry` | The log |
 
-**What the service may do.** It runs under an account of its own, without any capability. It can write only to its own folder and to `/var/backups/gantry`, sees no home folders, devices, or other programs, and has a list of allowed system calls. `systemd-analyze security gantry` shows this. If you need more, for example another folder for backups or a port below 1024, use `systemctl edit gantry`, so that an update does not take it away:
+**What the service may do.** It runs under an account of its own, without any capability. It can write only to its own folders (`/var/lib/gantry` and `/var/cache/gantry`) and to `/var/backups/gantry`, sees no home folders, devices, or other programs, and has a list of allowed system calls. `systemd-analyze security gantry` shows this. If you need more, for example another folder for backups or a port below 1024, use `systemctl edit gantry`, so that an update does not take it away:
 
 ```ini
 [Service]
@@ -49,9 +52,9 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 ```
 
-**Update.** [Make a backup](BACKUP_AND_DR.md), then run `install.sh` from the new archive. It stops Gantry, replaces the program, and starts it again. Settings and data stay. The program that was there before is `/usr/local/bin/gantry.previous`. An older version may not start with a database that a newer one has changed: to go back, restore the backup too.
+**Update.** [Make a backup](BACKUP_AND_DR.md), then run `install.sh` from the new archive. It stops Gantry, replaces the program, and starts it again, also if something goes wrong. Then run it once more. Settings and data stay. The program that was there before is `/usr/local/bin/gantry.previous`. An older version may not start with a database that a newer one has changed: to go back, restore the backup too.
 
-**Remove.** `systemctl disable --now gantry`, then delete `/etc/systemd/system/gantry.service`, `/usr/local/bin/gantry*`, `/usr/local/share/gantry`, and `/etc/gantry`. The data stays in `/var/lib/gantry` until you delete it.
+**Remove.** `systemctl disable --now gantry`, then delete `/etc/systemd/system/gantry.service`, `/usr/local/bin/gantry*`, `/usr/local/share/gantry`, `/var/cache/gantry`, and `/etc/gantry`. The data stays in `/var/lib/gantry` until you delete it.
 
 ## Without a network
 

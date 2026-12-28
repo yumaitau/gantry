@@ -1,0 +1,27 @@
+{{- /* Not in the StatefulSet: Kubernetes does not let anybody change volumes there, so backups could not
+       be turned on later, and no volume enlarged. */}}
+{{- $root := . }}
+{{- $volumes := list }}
+{{- if not .Values.persistence.existingClaim }}{{ $volumes = append $volumes (dict "name" "data" "values" .Values.persistence) }}{{ end }}
+{{- if and .Values.backup.enabled (not .Values.backup.existingClaim) }}{{ $volumes = append $volumes (dict "name" "backups" "values" .Values.backup) }}{{ end }}
+{{- range $volumes }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "gantry.name" $root }}-{{ .name }}
+  namespace: {{ $root.Release.Namespace }}
+  labels: {{- include "gantry.labels" $root | nindent 4 }}
+  annotations:
+    # Neither Helm nor Argo CD deletes it, whatever happens to the release.
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: {{- toYaml .values.accessModes | nindent 4 }}
+  {{- with .values.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .values.size }}
+{{- end }}

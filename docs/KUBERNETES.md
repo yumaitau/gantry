@@ -2,12 +2,14 @@
 
 A Helm chart installs Gantry in a cluster. It is in [`packaging/helm/gantry`](../packaging/helm/gantry), and in the [archive for installation without a network](LINUX_AND_OFFLINE.md#without-a-network).
 
-**Gantry runs as one pod.** Its database is a file on its volume, so a second pod would not make it faster or safer, and the chart has no setting for it. If a node fails, Kubernetes starts the pod on another one as soon as the volume can move there. Until then Gantry is not available. Plan updates of nodes for a quiet time.
+**Gantry runs as one pod.** Its database is a file on its volume, so a second pod would not make it faster or safer, and the chart has no setting for it. Plan updates of nodes for a quiet time.
+
+**If a node fails, somebody has to act.** Kubernetes cannot know whether Gantry still runs there, and two of them must not use the same data, so it does not start another one. Make sure that the machine is off. Then delete the node, or [mark it as out of service](https://kubernetes.io/docs/concepts/cluster-administration/node-shutdown/#non-graceful-node-shutdown), and the pod moves.
 
 ## What you need
 
 - Kubernetes 1.27 or later, and Helm 3 or 4
-- A storage class with disks, such as EBS, Azure Disk, Ceph RBD, or Longhorn. **Not NFS, SMB, EFS, or Azure Files:** the database can be damaged there. The chart refuses volumes that several nodes can write to.
+- A storage class with disks, such as EBS, Azure Disk, Ceph RBD, or Longhorn. **Not NFS, SMB, EFS, or Azure Files:** the database can be damaged there. The chart refuses the access mode `ReadWriteMany`, but it cannot see what kind of storage a class or a claim of yours has.
 - The image in a registry that the cluster can reach. Until v0.1.0 is released, build it from source.
 
 ## Install it
@@ -63,14 +65,14 @@ A Helm chart installs Gantry in a cluster. It is in [`packaging/helm/gantry`](..
 | What | Where |
 | :--- | :--- |
 | A setting from the [configuration reference](reference/CONFIGURATION.md) | `settings` |
-| A password, token, or API key from there | An entry in the Secret that `existingSecret` names. The chart refuses them in `settings`. |
+| A password, token, API key, or webhook address from there, and the secrets of connectors and single sign-on | An entry in the Secret that `existingSecret` names. The chart refuses those that it knows by their names in `settings`. |
 | The certificate, if Gantry itself should speak HTTPS | A Secret of the type `kubernetes.io/tls`, in `tls.existingSecret` |
 | The master key and the signing key | A Secret with `master.key` and `signing.pem`, in `keys.existingSecret` |
 | Certificates of your own authority | A ConfigMap, with `extraVolumes`, `extraVolumeMounts`, and `GANTRY_EXTRA_CA_FILE` |
 
 After a change to a Secret, start the pod again: `kubectl -n gantry rollout restart statefulset/gantry`.
 
-**Keep the keys away from the data.** Without `keys.existingSecret`, Gantry makes a signing key on the same volume as the data, and does not encrypt what it stores. To give it keys before the first start:
+**Keep the keys away from the data.** Without `keys.existingSecret`, Gantry makes a signing key on the same volume as the data, and does not encrypt what it stores. The chart does not let you turn encryption on without it, because the only master key would then be lost with the volume. To give it keys before the first start:
 
 ```bash
 (umask 077; openssl rand -hex 32 > master.key; openssl genpkey -algorithm ed25519 -out signing.pem)
@@ -83,7 +85,7 @@ Store both files somewhere that does not depend on the cluster. **If the master 
 
 - The pod follows the *restricted* [Pod Security Standard](https://kubernetes.io/docs/concepts/security/pod-security-standards/): no root, no capabilities, a file system that cannot be written to, and the system calls of the default seccomp profile. Gantry's own [sandbox](reference/CONFIGURATION.md#7-parser-and-cdr-sandbox) works inside of that.
 - It gets no token for the Kubernetes API.
-- **It can connect to nothing but name servers** until you list your identity provider, SIEM, antivirus, and mail server in `networkPolicy.egress`. This and `networkPolicy.from` need a network plugin that enforces network policies, such as Calico or Cilium.
+- **It can connect only to the cluster's name servers** until you list your identity provider, SIEM, antivirus, and mail server in `networkPolicy.egress`. This and `networkPolicy.from` need a network plugin that enforces network policies, such as Calico or Cilium. Name servers usually pass questions on to the outside, so this does not stop everything that could leave that way.
 - Everybody who reaches the ports for ICAP and mail can use them. Say who may with `networkPolicy.icapFrom` and `smtpFrom`.
 
 ## Web proxies and mail
@@ -92,7 +94,9 @@ Store both files somewhere that does not depend on the cluster. **If the master 
 
 ## Update
 
-[Make a backup](#back-up-and-restore), read the [changelog](../CHANGELOG.md), then run `helm upgrade` with the new chart and the same values. Gantry stops for the time of a restart. It changes the database itself if it has to. **An older version may not start with a database that a newer one has changed**, so `helm rollback` alone is not a way back: restore the backup too.
+[Make a backup](#back-up-and-restore), read the [changelog](../CHANGELOG.md), then run `helm upgrade` with the new chart and the same values. Gantry stops for the time of a restart. It changes the database itself if it has to. **An older version may not start with a database that a newer one has changed**, so `helm rollback` alone may not be a way back: restore the backup too.
+
+**Backups can be turned on later,** and volumes can grow, if the storage class allows it: change the values and run `helm upgrade`.
 
 ## Back up and restore
 
@@ -104,38 +108,45 @@ kubectl -n gantry exec gantry-0 -- gantry --backup /backups/gantry
 
 That volume is in the same cluster. Copy the backups, or snapshots of the volume, to another place too. The keys are not in them.
 
-To restore one:
+**To restore one, use a new volume.** Then the old one stays as it is, in case you still need something from it.
 
-1. Stop Gantry: `kubectl -n gantry scale statefulset/gantry --replicas=0`
-2. **Only if you are sure that you do not need the old data any more,** delete its volume: `kubectl -n gantry delete pvc data-gantry-0`. Take a snapshot of it first if you can.
-3. In [`kubernetes-restore.yaml`](../packaging/kubernetes-restore.yaml), fill in the name of the backup, the image, and the size of the volume. Then run it, and read what it says:
+1. Stop Gantry: run `helm upgrade` as before, with `--set stopped=true`.
+2. In [`kubernetes-restore.yaml`](../packaging/kubernetes-restore.yaml), fill in the name of the backup, the image, and the size of the volume. The names of the backups are in the log of Gantry. Then run it, and read what it says:
 
    ```bash
    kubectl apply -f kubernetes-restore.yaml
-   kubectl -n gantry wait pod/gantry-restore --for=jsonpath='{.status.phase}'=Succeeded --timeout=1h
-   kubectl -n gantry logs gantry-restore
+   kubectl -n gantry logs --follow gantry-restore
+   kubectl -n gantry get pod gantry-restore     # "Completed", or "Error" if it failed
    kubectl -n gantry delete pod gantry-restore
    ```
 
-4. Start Gantry: `kubectl -n gantry scale statefulset/gantry --replicas=1`
+3. In your values, set `persistence.existingClaim: gantry-data-restored`, and run `helm upgrade` without `stopped`.
 
-The names of the backups are in the log of Gantry, and on the page **Status**. If you did not use `keys.existingSecret`, the signing key was on the old volume. Gantry then makes a new one, and [whoever checks its signatures](reference/CONFIGURATION.md#6-encryption-at-rest-and-signing-keys) needs the new public key.
+If you did not use `keys.existingSecret`, the signing key is on the old volume, and Gantry makes a new one. [Whoever checks its signatures](reference/CONFIGURATION.md#6-encryption-at-rest-and-signing-keys) then needs the new public key.
 
 Try this before you need it.
 
 ## Remove it
 
-`helm uninstall gantry -n gantry` keeps the volumes with the data and the backups. `kubectl -n gantry get pvc` shows them.
+`helm uninstall gantry -n gantry` keeps the volumes with the data and the backups. `kubectl -n gantry get pvc` shows them. If you install Gantry again with the same name, it uses them again.
 
 ## If it does not start
 
 | What you see | What to do |
 | :--- | :--- |
+| The pod restarts again and again after a change | Correct the values and run `helm upgrade` again, or `helm rollback gantry`. `kubectl -n gantry logs gantry-0 --previous` says what was wrong. |
+| `ContainerCreating` for minutes | `kubectl -n gantry describe pod gantry-0`. Often a Secret is missing, or the one in `keys.existingSecret` has only one of the two keys: then set `keys.masterKey` or `keys.signingKey` to `false`. |
 | The pod is `Pending` | `kubectl -n gantry describe pvc` says why there is no volume. Often the cluster has no default storage class: set `persistence.storageClass`. |
 | `CreateContainerConfigError` | The Secret in `existingSecret` does not exist in this namespace. |
 | `GANTRY_ADMIN_PASSWORD must be set` | The Secret has no entry with this name. |
 | `Refusing to load agency signing key … with overly permissive mode` | Something changed the permissions on the volume, for example a copy to a new one. Give the key the mode `0600` again. |
-| Gantry runs, but single sign-on, SIEM, or antivirus do not answer | Add them to `networkPolicy.egress`. |
+| Gantry runs, but single sign-on, SIEM, or antivirus do not answer | Add them to `networkPolicy.egress`. If no name is found at all, your cluster has other name servers, for example a cache on each node: change `networkPolicy.dns`. |
 | Everybody is told to wait after a few wrong passwords | Set `GANTRY_TRUSTED_PROXIES` to the addresses of your Ingress controller. |
+
+## OpenShift
+
+Nobody has tried it there yet. OpenShift gives each pod a user itself, so set `runAsUser`, `runAsGroup`, and `fsGroup` in `podSecurityContext` to `null`, and its name servers listen on port 5353 in the namespace `openshift-dns`, which goes into `networkPolicy.dns`.
+
+## Try it
 
 `packaging/test/kubernetes.sh` installs the chart in a throwaway cluster on your own machine with [kind](https://kind.sigs.k8s.io), and tries all of this.

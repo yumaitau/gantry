@@ -25,9 +25,9 @@ COPYFILE_DISABLE=1 tar -C "$work/chart" -czf "$work/$name/gantry-$version.tgz" g
 cp "$here/kubernetes-restore.yaml" "$work/$name/"
 cp "$here/OFFLINE.md" "$work/$name/README.md"
 cp "$here/../LICENSE" "$here/../NOTICE" "$work/$name/"
-for page in KUBERNETES LINUX_AND_OFFLINE ADMIN_GUIDE BACKUP_AND_DR reference/CONFIGURATION; do
-  cp "$here/../docs/$page.md" "$work/$name/docs/"
-done
+# All guides, because they refer to each other, but not the pictures.
+(cd "$here/../docs" && find . -name '*.md' ! -path './research/*' -exec tar -cf - {} +) | tar -C "$work/$name/docs" -xf -
+cp "$here/../CHANGELOG.md" "$work/$name/"
 echo "$image" > "$work/$name/IMAGE"
 (cd "$work/$name" && find . -type f ! -name SHA256SUMS | LC_ALL=C sort | xargs sha256sum > "$work/SHA256SUMS" && mv "$work/SHA256SUMS" .)
 # Not compressed: what is in it is.
