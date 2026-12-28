@@ -5835,6 +5835,11 @@ The blob served is `clean_sha256` if present, otherwise the original `sha256`. T
 - The caller must be cleared for the file's classification.
 - The share `classification` must dominate the file's classification (document lattice).
 
+If the file is at the unrestricted level:
+- With an open or rejected transfer of it and no released one, sharing is refused.
+- If a transfer of it meets the conditions below, that release counts. A `lateral` transfer to the unrestricted level does too.
+- Otherwise Gantry scans, cleans, and inspects it as an outgoing file, with `profile_name` and the `external-exchange` policy. If something is found, the answer is 403 with the reasons, and the audit log has `share.create` with the outcome `denied`. If the file was cleaned, the cleaned copy becomes `file_sha256`.
+
 If the file is not the unrestricted level, one of the latest 500 `approved_released` transfer items must meet all of these conditions:
 - its `sha256` or `clean_sha256` matches
 - it has not expired
@@ -5860,6 +5865,8 @@ For `write_only`, a supplied `file_sha256` is stored without any of these checks
 - 403:
   - `"API key lacks required 'R' ACL to create read-capable external shares"`
   - `"Approver or administrator role required to create read-capable external shares"`
+  - `"This file is held or was rejected in transfer review and cannot be shared"`
+  - `"This file cannot be shared as it is: <reasons>. Send it as a transfer, so that a reviewer can decide"`
   - `"Insufficient classification clearance"`
   - `"Share classification '<s>' cannot be lower than file classification '<f>'"`
   - `"Classified files must complete an unexpired, human-approved cross-domain/external transfer release satisfying Separation of Duties before being shared externally"`

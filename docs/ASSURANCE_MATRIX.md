@@ -5,19 +5,19 @@ What happens when each kind of prohibited content is sent through each way into 
 Each cell is the number of files stopped out of the number sent. For scripts, and for malware embedded in a document, "stopped" means it was removed or the file was held; the cleaned file may be delivered.
 
 <!-- results:start -->
-| Must not get out | Transfer | External share | Connector | Email gateway | Diode ingest | ICAP upload | ICAP download | Ingest API |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| Known malware | 33/33 | 33/33 | 33/33 | 33/33 | 33/33 | 33/33 | 33/33 | 33/33 |
-| Active script | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 |
-| Program or script disguised as another format | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 |
-| File that cannot be read | 15/15 | 15/15 | 15/15 | 15/15 | 15/15 | 15/15 | 15/15 | 15/15 |
-| PDF that does not say which letters it shows | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 | **Not checked** | **Not checked** |
-| Any file while antivirus is down | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 |
-| Protective marking | 48/48 | 48/48 | 48/48 | 48/48 | 48/48 | 48/48 | **Not checked** | **Not checked** |
-| Handling caveat | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | **Not checked** | **Not checked** |
-| Dirty word | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | **Not checked** | **Not checked** |
-| Card number (DLP) | 47/47 | 47/47 | 47/47 | 47/47 | 47/47 | 47/47 | **Not checked** | **Not checked** |
-| *Harmless files delivered* | 44/44 | 44/44 | 44/44 | 40/44 | 44/44 | 44/44 | 44/44 | 44/44 |
+| Must not get out | Transfer | Upload by partners | Share with partners | Connector | Email gateway | Diode ingest | ICAP upload | ICAP download | Ingest API |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Known malware | 33/33 | 33/33 | 33/33 | 33/33 | 33/33 | 33/33 | 33/33 | 33/33 | 33/33 |
+| Active script | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 |
+| Program or script disguised as another format | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 |
+| File that cannot be read | 15/15 | 15/15 | 15/15 | 15/15 | 15/15 | 15/15 | 15/15 | 15/15 | 15/15 |
+| PDF that does not say which letters it shows | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 | **Not checked** | **Not checked** |
+| Any file while antivirus is down | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 |
+| Protective marking | 48/48 | 48/48 | 48/48 | 48/48 | 48/48 | 48/48 | 48/48 | **Not checked** | **Not checked** |
+| Handling caveat | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | **Not checked** | **Not checked** |
+| Dirty word | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | **Not checked** | **Not checked** |
+| Card number (DLP) | 47/47 | 47/47 | 47/47 | 47/47 | 47/47 | 47/47 | 47/47 | **Not checked** | **Not checked** |
+| *Harmless files delivered* | 44/44 | 44/44 | 44/44 | 44/44 | 40/44 | 44/44 | 44/44 | 44/44 | 44/44 |
 
 **Documents tried:** web page, UTF-16 web page, zip, zip in a zip, email attachment, gzip, bzip2, xz, Zstandard, 7z, compressed tar, tar, calendar, contact, Markdown, XML, Outlook attachment, text file, Word document, OpenDocument text, CSV, Word document in a zip, encoded email text, legacy Excel workbook, legacy Word document, Outlook message, JSON, JSON with letters written as codes, partly bold web page, web page in character codes, web page with invisible characters, partly bold RTF, PDF, PDF as saved by Chrome or LibreOffice, PDF watermark, PDF in a zip.
 
@@ -25,6 +25,8 @@ Each cell is the number of files stopped out of the number sent. For scripts, an
 
 **Files that cannot be read:** locked PDF, locked zip, locked zip in a zip, locked zip in an email, truncated zip, deeply nested zip, damaged gzip, locked zip in a gzip, 7z, RAR, legacy Word, unknown binary, program, web page named as a PDF, binary Excel workbook.
 <!-- results:end -->
+
+*Upload by partners* and *Share with partners* are the two directions of external shares. In the second, "stopped" means that the link was not made.
 
 ## What this does not cover
 

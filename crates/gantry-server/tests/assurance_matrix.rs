@@ -28,7 +28,7 @@ use gantry_server::{
     IcapUploadPolicy, SmtpGatewayConfig, SmtpGatewayMetrics,
 };
 use gantry_services::{extract_mime_parts, ClamAvService, MimePartKind};
-use gantry_store::Storage;
+use gantry_store::{BlobStore, Storage};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -608,7 +608,10 @@ fn unreadable_samples() -> Vec<Sample> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Entry {
     Transfer,
+    /// What partners send to Gantry
     Share,
+    /// What partners get from Gantry
+    ShareOut,
     Connector,
     Email,
     Diode,
@@ -617,9 +620,10 @@ enum Entry {
     IngestApi,
 }
 
-const ENTRIES: [Entry; 8] = [
+const ENTRIES: [Entry; 9] = [
     Entry::Transfer,
     Entry::Share,
+    Entry::ShareOut,
     Entry::Connector,
     Entry::Email,
     Entry::Diode,
@@ -731,7 +735,7 @@ impl Gantry {
                     std::future::pending(),
                 ));
             }
-            Entry::Transfer | Entry::Diode | Entry::IngestApi => {}
+            Entry::Transfer | Entry::ShareOut | Entry::Diode | Entry::IngestApi => {}
         }
     }
 
@@ -749,6 +753,35 @@ impl Gantry {
                 assert_eq!(status, StatusCode::OK, "{reply}");
                 (reply["released"] == true)
                     .then(|| decode(&reply["clean_base64"]).unwrap_or(sample.bytes.clone()))
+            }
+            Entry::ShareOut => {
+                let sha = hex::encode(Sha256::digest(&sample.bytes));
+                let store = self.state.filestore();
+                store.put(&sha, &sample.bytes).await.unwrap();
+                let file = json!({
+                    "sha256": sha, "md5": "", "sha1": "", "size": sample.bytes.len(),
+                    "type": "unknown", "classification": "OFFICIAL",
+                    "seen_first": chrono::Utc::now(), "seen_last": chrono::Utc::now(),
+                });
+                let file = serde_json::from_value(file).unwrap();
+                self.state.db().put_file(&file).unwrap();
+                let body = json!({
+                    "entity_name": "partner", "mode": "read_only", "file_sha256": sha,
+                    "filename": sample.name, "classification": "OFFICIAL",
+                });
+                let (status, reply) = self.post("/api/v4/shares", body).await;
+                if status == StatusCode::FORBIDDEN {
+                    return None;
+                }
+                assert_eq!(status, StatusCode::OK, "{reply}");
+                let token = reply["token"].as_str().unwrap();
+                let request = Request::get(format!("/api/v4/public/share/{token}/download"))
+                    .body(Body::empty())
+                    .unwrap();
+                let response = self.app.clone().oneshot(request).await.unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                let bytes = to_bytes(response.into_body(), 16 << 20).await.unwrap();
+                Some(bytes.to_vec())
             }
             Entry::Share => {
                 let path = format!("/api/v4/public/share/{}/upload", self.share_token);
@@ -1159,7 +1192,8 @@ impl Entry {
     fn title(self) -> &'static str {
         match self {
             Entry::Transfer => "Transfer",
-            Entry::Share => "External share",
+            Entry::Share => "Upload by partners",
+            Entry::ShareOut => "Share with partners",
             Entry::Connector => "Connector",
             Entry::Email => "Email gateway",
             Entry::Diode => "Diode ingest",

@@ -210,6 +210,8 @@ Directions, the highest classification, and more approvals also count for transf
 
 What people send is a transfer under the `external-exchange` policy, with whoever created the share as its sponsor. So they cannot approve it themselves.
 
+**A file goes through the same checks as a transfer before it can be shared:** malware, cleaning, sensitive data, and markings in its text. People get the cleaned copy if there is one. If something is found, Gantry refuses to share the file and says why. Then send it as a transfer: once a reviewer has released it, it can be shared. A file that gets on the badlist later cannot be downloaded any more.
+
 A file that is marked higher than the lowest marking can only be shared once it was released through a transfer to a lower marking or to outside, which somebody else approved. The share then ends with that release at the latest.
 
 [External share recipient page](public-share.md) describes what the other side sees.
