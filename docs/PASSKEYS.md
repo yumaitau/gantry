@@ -53,6 +53,10 @@ Before you turn this on, look under **Users** at who has a passkey already. Thos
 
 Administrators cannot reset their own second factor. Somebody who sits down at their screen could do that too.
 
+## If you go back to an older version
+
+**Versions before v0.1.0 do not know passkeys.** With one of them, an account that has a passkey signs in with its password alone, or with the password and a code if it also has codes from an app. They also know neither `GANTRY_REQUIRE_PASSKEY` nor `GANTRY_TWO_ADMINISTRATORS`. If you have to go back, keep people away from the server until you have the new version again, or turn off the accounts with a password first and use single sign-on.
+
 ## If the address changes
 
 Passkeys do not move to another name. After a change of the host in `GANTRY_PUBLIC_URL`, the log says at the start how many do not work, and their owners cannot sign in with them. A recovery code still works; without one, an administrator has to reset them. Nobody gets in with less. Give out new ones before you move, or keep the name.

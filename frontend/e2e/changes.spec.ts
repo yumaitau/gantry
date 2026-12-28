@@ -72,7 +72,11 @@ test('an administrator sees what a change would do, and decides', async ({ page 
       target: 'lee',
       kind: 'delete',
       about: 'lee',
-      differences: [{ field: 'roles', from: ['auditor'], to: null }],
+      differences: [
+        { field: 'is_active', from: true, to: null },
+        { field: 'is_admin', from: true, to: null },
+        { field: 'roles', from: ['auditor'], to: null },
+      ],
     }),
     waits('a4', 'eve', { action: 'user.update', target: ADMIN_USER, kind: 'change', about: ADMIN_USER, differences: [] }),
   ];
@@ -97,6 +101,7 @@ test('an administrator sees what a change would do, and decides', async ({ page 
   const own = page.getByRole('article', { name: 'Delete account lee' });
   await expect(own.getByRole('button', { name: 'Approve' })).toHaveCount(0);
   await expect(own.getByRole('row', { name: /roles auditor$/ })).toBeVisible();
+  await expect(own).toContainText('If only one is left, that one can change everything alone.');
   // Nor refuse what is about their own account.
   const mine = page.getByRole('article', { name: `Change account ${ADMIN_USER}` });
   await expect(mine.getByRole('button', { name: 'Refuse' })).toHaveCount(0);
@@ -169,4 +174,34 @@ test('whoever approves a code for a passkey reads it in a dialog that keeps the 
   expect(await dialog.evaluate((it) => it.contains(document.activeElement))).toBe(true);
   await dialog.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByRole('heading', { name: 'Changes', exact: true })).toBeFocused();
+});
+
+test('an answer that comes late does not bring back a change that was decided', async ({ page }) => {
+  const items = [waits('d1', 'eve', { action: 'user.create', target: 'kim', kind: 'create', about: 'kim', differences: [] })];
+  await signInWithTwo(page, items);
+  await page.clock.install();
+  await page.goto('/changes');
+  const change = page.getByRole('article', { name: 'Add account kim' });
+  await expect(change).toBeVisible();
+  // The next answer is from before the decision, and arrives after it.
+  let arrive = () => {};
+  const isLate = new Promise<void>((resolve) => (arrive = resolve));
+  let asked = 0;
+  await page.route('**/api/v4/change/', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    asked += 1;
+    if (asked > 1) return route.fallback();
+    const old = { is_on: true, for_me: 1, items: [...items] };
+    await isLate;
+    return route.fulfill(reply(old));
+  });
+  await page.clock.runFor(31_000);
+  await expect.poll(() => asked).toBe(1);
+  await change.getByRole('button', { name: 'Refuse' }).click();
+  await expect(page.getByText('No change waits.')).toBeVisible();
+  const last = page.waitForResponse('**/api/v4/change/');
+  arrive();
+  await last;
+  await expect(page.getByText('No change waits.')).toBeVisible();
+  await expect(change).toHaveCount(0);
 });

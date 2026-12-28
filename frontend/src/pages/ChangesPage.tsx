@@ -193,7 +193,12 @@ function ofAccount(change: WaitingChange): string[] {
   const value = (field: string) => change.differences.find((it) => it.field === field);
   const who = change.target;
   const said: string[] = [];
-  if (value('is_active')?.to === false) return said;
+  const wasAdmin = value('is_admin')?.from === true && value('is_active')?.from !== false;
+  const isAdmin = value('is_admin')?.to === true && value('is_active')?.to !== false;
+  // With one administrator, nobody else is asked, or there could never be a second one again.
+  if (wasAdmin && !isAdmin)
+    said.push(`${who} is no administrator then. If only one is left, that one can change everything alone.`);
+  if (change.kind === 'delete' || value('is_active')?.to === false) return said;
   const has = (list: unknown, role: string) => Array.isArray(list) && hasRole(list.map(String), role);
   const gets = (role: string) => has(value('roles')?.to, role) && !has(value('roles')?.from, role);
   if (value('is_admin')?.to === true)
@@ -218,8 +223,8 @@ function ofAccount(change: WaitingChange): string[] {
 
 /** What a change allows, in sentences. */
 function consequences(change: WaitingChange): string[] {
-  if (change.kind === 'delete') return [];
   if (change.about) return ofAccount(change);
+  if (change.kind === 'delete') return [];
   if (change.action.startsWith('directional_policy')) return ofPolicy(change);
   if (!change.action.startsWith('sso')) return [];
   // Whoever is in the group gets the role when they sign in.
@@ -327,11 +332,17 @@ export function ChangesPage() {
   const heading = useRef<HTMLHeadingElement>(null);
   const [code, setCode] = useState<{ passkey_code: string; username: string } | null>(null);
 
+  /** An answer that comes after a newer one is old. */
+  const asked = useRef(0);
   const load = useCallback(async () => {
+    const turn = ++asked.current;
     try {
-      setChanges(await changesApi.list());
+      const found = await changesApi.list();
+      if (turn !== asked.current) return;
+      setChanges(found);
       setError(null);
     } catch (err) {
+      if (turn !== asked.current) return;
       setError(err instanceof Error ? err.message : 'The changes could not be loaded');
     }
   }, []);
