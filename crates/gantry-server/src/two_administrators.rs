@@ -649,7 +649,9 @@ fn visible(text: &str) -> String {
         return format!("{}{}{}", mark(start), visible(inner), mark(end));
     }
     let is_unseen = |c: char| {
-        (c.is_control() && !matches!(c, '\n' | '\t'))
+        // The sign that starts a mark, so that nobody can write one.
+        c == '‹'
+            || (c.is_control() && !matches!(c, '\n' | '\t'))
             || (c.is_whitespace() && !matches!(c, ' ' | '\n' | '\t'))
             || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}'
                 | '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{2800}' | '\u{3164}'
@@ -681,6 +683,7 @@ mod tests {
         assert_eq!(visible("Zoë's plan\n2"), "Zoë's plan\n2");
         assert_eq!(visible(" AUSTEO\u{a0} "), "‹space›AUSTEO‹U+00A0›‹space›");
         assert_eq!(visible("  "), "‹space›‹space›");
+        assert_ne!(visible("a\u{200b}"), visible("a‹U+200B›"));
         assert_eq!(visible("eve\u{3164}"), "eve‹U+3164›");
         assert!(
             !without_password("HTTPS://a.example.org@b.example.org/?k=1").contains("a.example")

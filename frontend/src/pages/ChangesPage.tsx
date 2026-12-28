@@ -267,7 +267,7 @@ function Differences({ change }: { change: WaitingChange }) {
   );
   if (differences.length === 0) {
     return change.kind === 'change' ? (
-      <p className="text-xs text-[var(--color-ink-2)]">No value is different, only how they are arranged, such as the order of entries.</p>
+      <p className="text-xs text-[var(--color-ink-2)]">No value is different, only how they are arranged: the order of entries, or a group without any values.</p>
     ) : null;
   }
   const cell = 'py-1 max-w-md whitespace-pre-wrap break-words';
