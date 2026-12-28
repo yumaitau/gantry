@@ -12,15 +12,9 @@ use gantry_services::dlp::{redact_bytes_dlp, scan_bytes_dlp, DlpAction, DlpPolic
 use gantry_services::picture_text::on_own_thread;
 use gantry_services::sbom_vuln::{
     add_local_advisories, assess_bytes_sbom_vuln, CveSeverity, SbomVulnReport,
+    MAX_ARCHIVE_METADATA_ENTRIES, MAX_MANIFEST_ENTRY_BYTES, MAX_TOTAL_EXTRACTED_BYTES,
 };
 use gantry_services::threat_feeds::check_true_file_type;
-
-/// Mirrors `gantry_services::sbom_vuln::MAX_ARCHIVE_ENTRIES`.
-const SBOM_MAX_ARCHIVE_ENTRIES: usize = 256;
-/// Mirrors `gantry_services::sbom_vuln::MAX_MANIFEST_ENTRY_BYTES` (2 MiB).
-const SBOM_MAX_MANIFEST_ENTRY_BYTES: usize = 2 * 1024 * 1024;
-/// Mirrors `gantry_services::sbom_vuln::MAX_TOTAL_EXTRACTED_BYTES` (16 MiB).
-const SBOM_MAX_TOTAL_EXTRACTED_BYTES: usize = 16 * 1024 * 1024;
 
 /// Complete output of evaluating an artifact through a unified Gatekeeper Workflow Profile.
 #[derive(Debug, Clone)]
@@ -841,9 +835,9 @@ fn inspect_zip_integrity(bytes: &[u8]) -> Option<String> {
     if total_entries == 0xFFFF || cd_size == 0xFFFF_FFFF || cd_offset == 0xFFFF_FFFF {
         return Some("ZIP64 archive exceeds SBOM inspection limits".to_string());
     }
-    if total_entries > SBOM_MAX_ARCHIVE_ENTRIES {
+    if total_entries > MAX_ARCHIVE_METADATA_ENTRIES {
         return Some(format!(
-            "ZIP archive contains {total_entries} entries, exceeding SBOM limit of {SBOM_MAX_ARCHIVE_ENTRIES}"
+            "ZIP archive contains {total_entries} entries, exceeding SBOM limit of {MAX_ARCHIVE_METADATA_ENTRIES}"
         ));
     }
     let Some(cd_end) = cd_offset.checked_add(cd_size) else {
@@ -905,16 +899,18 @@ fn inspect_zip_integrity(bytes: &[u8]) -> Option<String> {
             return Some("ZIP entry contains invalid UTF-8 filename".to_string());
         };
         if is_sbom_manifest_entry_name(entry_name) {
-            if uncomp_size == 0xFFFF_FFFF || uncomp_size > SBOM_MAX_MANIFEST_ENTRY_BYTES {
+            if uncomp_size == 0xFFFF_FFFF || uncomp_size > MAX_MANIFEST_ENTRY_BYTES {
                 return Some(format!(
-                    "ZIP manifest entry '{entry_name}' exceeds SBOM 2 MiB inspection cap"
+                    "ZIP manifest entry '{entry_name}' has more than {} MiB",
+                    MAX_MANIFEST_ENTRY_BYTES >> 20
                 ));
             }
             total_manifest_bytes = total_manifest_bytes.saturating_add(uncomp_size);
-            if total_manifest_bytes > SBOM_MAX_TOTAL_EXTRACTED_BYTES {
-                return Some(
-                    "ZIP archive manifest data exceeds SBOM 16 MiB extraction limit".to_string(),
-                );
+            if total_manifest_bytes > MAX_TOTAL_EXTRACTED_BYTES {
+                return Some(format!(
+                    "ZIP archive has more than {} MiB of package lists",
+                    MAX_TOTAL_EXTRACTED_BYTES >> 20
+                ));
             }
         }
         cursor = next_cursor;
@@ -936,9 +932,10 @@ fn inspect_gzip_integrity(bytes: &[u8]) -> Option<String> {
         bytes[bytes.len() - 2],
         bytes[bytes.len() - 1],
     ]) as usize;
-    if isize_val > SBOM_MAX_TOTAL_EXTRACTED_BYTES || bytes.len() > SBOM_MAX_TOTAL_EXTRACTED_BYTES {
+    if isize_val > MAX_TOTAL_EXTRACTED_BYTES || bytes.len() > MAX_TOTAL_EXTRACTED_BYTES {
         return Some(format!(
-            "GZIP stream exceeds SBOM 16 MiB decompression limit (declared ISIZE={isize_val})"
+            "GZIP stream has more than {} MiB (declared ISIZE={isize_val})",
+            MAX_TOTAL_EXTRACTED_BYTES >> 20
         ));
     }
     None
@@ -979,9 +976,9 @@ fn inspect_tar_integrity(bytes: &[u8]) -> Option<String> {
         }
 
         entries += 1;
-        if entries > SBOM_MAX_ARCHIVE_ENTRIES {
+        if entries > MAX_ARCHIVE_METADATA_ENTRIES {
             return Some(format!(
-                "TAR archive exceeds SBOM entry limit of {SBOM_MAX_ARCHIVE_ENTRIES}"
+                "TAR archive exceeds SBOM entry limit of {MAX_ARCHIVE_METADATA_ENTRIES}"
             ));
         }
 
@@ -1022,16 +1019,18 @@ fn inspect_tar_integrity(bytes: &[u8]) -> Option<String> {
         }
 
         if is_sbom_manifest_entry_name(&entry_name) {
-            if size_usize > SBOM_MAX_MANIFEST_ENTRY_BYTES {
+            if size_usize > MAX_MANIFEST_ENTRY_BYTES {
                 return Some(format!(
-                    "TAR manifest entry '{entry_name}' exceeds SBOM 2 MiB inspection cap"
+                    "TAR manifest entry '{entry_name}' has more than {} MiB",
+                    MAX_MANIFEST_ENTRY_BYTES >> 20
                 ));
             }
             total_manifest_bytes = total_manifest_bytes.saturating_add(size_usize);
-            if total_manifest_bytes > SBOM_MAX_TOTAL_EXTRACTED_BYTES {
-                return Some(
-                    "TAR archive manifest data exceeds SBOM 16 MiB extraction limit".to_string(),
-                );
+            if total_manifest_bytes > MAX_TOTAL_EXTRACTED_BYTES {
+                return Some(format!(
+                    "TAR archive has more than {} MiB of package lists",
+                    MAX_TOTAL_EXTRACTED_BYTES >> 20
+                ));
             }
         }
 
@@ -1067,8 +1066,15 @@ fn problems(report: &CdrAnalysisReport) -> String {
 }
 
 fn packages_and_vulnerabilities(report: &SbomVulnReport) -> String {
+    let count = |n: usize, one: &str, many: &str| match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {many}"),
+    };
     let packages = report.components.len();
-    if packages == 0 {
+    let mut said = Vec::new();
+    if report.truncated {
+        said.push("Its list of packages is too long to check all of it.".to_string());
+    } else if packages == 0 {
         return "It lists no software packages".to_string();
     }
     let vulnerabilities = &report.vulnerabilities;
@@ -1080,10 +1086,15 @@ fn packages_and_vulnerabilities(report: &SbomVulnReport) -> String {
         0 => String::new(),
         n => format!(", {n} of them without a known severity"),
     };
-    let mut said = vec![format!(
-        "{packages} software packages, {} known vulnerabilities{unrated}.",
-        vulnerabilities.len()
-    )];
+    said.push(format!(
+        "{}, {}{unrated}.",
+        count(packages, "software package", "software packages"),
+        count(
+            vulnerabilities.len(),
+            "known vulnerability",
+            "known vulnerabilities"
+        ),
+    ));
     said.extend(report.warnings.iter().chain(&report.remarks).cloned());
     said.join(" ").trim_end_matches('.').to_string()
 }

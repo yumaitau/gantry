@@ -29,13 +29,13 @@ const SERVICE_NAME: &str = "VulnSbom";
 const SERVICE_VERSION: &str = "0.1.0";
 
 /// Maximum number of archive central-directory / TAR headers scanned by filename (no decompression).
-const MAX_ARCHIVE_METADATA_ENTRIES: usize = 16_384;
+pub const MAX_ARCHIVE_METADATA_ENTRIES: usize = 16_384;
 /// Maximum number of manifest entries decompressed and parsed per container.
 const MAX_MANIFEST_ENTRIES_EXTRACTED: usize = 256;
 /// Maximum uncompressed bytes read from any single manifest entry (8 MiB).
-const MAX_MANIFEST_ENTRY_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_MANIFEST_ENTRY_BYTES: usize = 8 * 1024 * 1024;
 /// Maximum aggregate uncompressed bytes extracted from a container (32 MiB).
-const MAX_TOTAL_EXTRACTED_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_TOTAL_EXTRACTED_BYTES: usize = 32 * 1024 * 1024;
 /// Maximum total software components extracted per file/archive.
 const MAX_COMPONENTS: usize = 20_000;
 /// Maximum byte length for individual SBOM component fields (`name`, `version`, `supplier`, `source_path`).
@@ -53,8 +53,8 @@ const MAX_ALIASES: usize = 30;
 const MAX_ID_BYTES: usize = 200;
 /// Maximum table rows and tags emitted in VulnSbom ResultSections.
 const MAX_SECTION_ITEMS: usize = 500;
-/// Maximum serialized byte size of the supplementary `sbom.cdx.json` artifact (2 MiB).
-const MAX_CYCLONEDX_BYTES: usize = 2 * 1024 * 1024;
+/// Maximum serialized byte size of the supplementary `sbom.cdx.json` artifact (16 MiB).
+const MAX_CYCLONEDX_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum bytes scanned inside a PE binary when searching for `VS_VERSION_INFO` strings (4 MiB).
 const MAX_PE_SCAN_BYTES: usize = 4 * 1024 * 1024;
 /// Maximum `.rsrc` sections scanned per PE file.
@@ -2202,7 +2202,8 @@ pub(crate) fn parse_osv_object(val: &Value) -> Vec<VulnAdvisory> {
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .filter(|alias| alias.len() <= MAX_ID_BYTES)
+        .map(str::trim)
+        .filter(|alias| !alias.is_empty() && alias.len() <= MAX_ID_BYTES)
         .take(MAX_ALIASES)
         .map(str::to_string)
         .collect();
@@ -2715,7 +2716,7 @@ impl OfflineVulnDb {
         advisory: &VulnAdvisory,
         comp: &SbomComponent,
         ver: &str,
-        seen: &mut BTreeSet<(String, String, String, String)>,
+        seen: &mut BTreeSet<String>,
         findings: &mut Vec<VulnFinding>,
     ) {
         let compare = |other: &str| versions::compare(&advisory.ecosystem, ver, other);
@@ -2745,36 +2746,29 @@ impl OfflineVulnDb {
             false
         };
 
-        if version_matches {
-            let key = (
-                advisory.id.clone(),
-                comp.name.clone(),
-                ver.to_string(),
-                comp.source_path.clone(),
-            );
-            if seen.insert(key) {
-                findings.push(VulnFinding {
-                    advisory_id: advisory.id.clone(),
-                    package: comp.name.clone(),
-                    ecosystem: comp.ecosystem.clone(),
-                    installed_version: ver.to_string(),
-                    fixed_version: advisory.fixed_version.clone(),
-                    severity: advisory.severity,
-                    summary: advisory.summary.clone(),
-                    source_path: comp.source_path.clone(),
-                    purl: comp.purl.clone(),
-                    aliases: advisory.aliases.clone(),
-                });
-            }
+        if version_matches && seen.insert(advisory.id.clone()) {
+            findings.push(VulnFinding {
+                advisory_id: advisory.id.clone(),
+                package: comp.name.clone(),
+                ecosystem: comp.ecosystem.clone(),
+                installed_version: ver.to_string(),
+                fixed_version: advisory.fixed_version.clone(),
+                severity: advisory.severity,
+                summary: advisory.summary.clone(),
+                source_path: comp.source_path.clone(),
+                purl: comp.purl.clone(),
+                aliases: advisory.aliases.clone(),
+            });
         }
     }
 
     /// Match a list of extracted SBOM components against indexed advisories in this database.
     pub fn match_components(&self, components: &[SbomComponent]) -> Vec<VulnFinding> {
         let mut findings = Vec::new();
-        let mut seen: BTreeSet<(String, String, String, String)> = BTreeSet::new();
 
         for comp in components {
+            // The advisories that were found for this package.
+            let mut seen = BTreeSet::new();
             if findings.len() >= MAX_MATCHES {
                 sort_findings(&mut findings);
                 findings.truncate(MAX_MATCHES / 2);
@@ -2860,58 +2854,105 @@ fn without_twins(findings: Vec<VulnFinding>) -> Vec<VulnFinding> {
         );
         by_package.entry(package).or_default().push(finding);
     }
-    let mut out = Vec::new();
-    for mut findings in by_package.into_values() {
-        sort_findings(&mut findings);
-        // The names of each vulnerability, and the findings about it, with the most severe one first.
-        let mut groups: Vec<(BTreeSet<String>, Vec<VulnFinding>)> = Vec::new();
-        let mut group_of: HashMap<String, usize> = HashMap::new();
-        for finding in findings {
-            let names: BTreeSet<String> = std::iter::once(&finding.advisory_id)
-                .chain(&finding.aliases)
-                .cloned()
-                .collect();
-            let mut same: Vec<usize> = names
-                .iter()
-                .filter_map(|name| group_of.get(name).copied())
-                .collect();
-            same.sort_unstable();
-            same.dedup();
-            let group = same.first().copied().unwrap_or_else(|| {
-                groups.push(Default::default());
-                groups.len() - 1
-            });
-            // This one can show that two groups are about the same vulnerability.
-            for other in same.into_iter().skip(1) {
-                let (names, findings) = std::mem::take(&mut groups[other]);
-                groups[group].0.extend(names);
-                groups[group].1.extend(findings);
-            }
-            groups[group].0.extend(names);
-            groups[group].1.push(finding);
-            for name in &groups[group].0 {
-                group_of.insert(name.clone(), group);
-            }
+    by_package.into_values().flat_map(one_for_each).collect()
+}
+
+/// `findings` are about the same package.
+fn one_for_each(mut findings: Vec<VulnFinding>) -> Vec<VulnFinding> {
+    let names_of = |finding: &VulnFinding| -> BTreeSet<String> {
+        let id = std::iter::once(&finding.advisory_id);
+        id.chain(&finding.aliases).cloned().collect()
+    };
+    let cves = |names: &BTreeSet<String>| {
+        let cves = names.iter().filter(|name| name.starts_with("CVE-"));
+        cves.cloned().collect::<BTreeSet<String>>()
+    };
+    sort_findings(&mut findings);
+    // Some advisories sum several vulnerabilities up. They must not make one out of them.
+    let (single, summaries): (Vec<_>, Vec<_>) = findings
+        .into_iter()
+        .partition(|finding| cves(&names_of(finding)).len() <= 1);
+    // Those with a CVE number first, so that it is known which ones are different.
+    let (numbered, others): (Vec<_>, Vec<_>) = single
+        .into_iter()
+        .partition(|finding| !cves(&names_of(finding)).is_empty());
+
+    let mut groups: Vec<Vec<VulnFinding>> = Vec::new();
+    let mut group_of: HashMap<String, usize> = HashMap::new();
+    for finding in numbered {
+        let names = names_of(&finding);
+        let cve = cves(&names).into_iter().next().unwrap_or_default();
+        let group = *group_of.entry(cve).or_insert_with(|| {
+            groups.push(Vec::new());
+            groups.len() - 1
+        });
+        for name in names {
+            group_of.entry(name).or_insert(group);
         }
-        out.extend(groups.into_iter().filter_map(|(names, mut findings)| {
-            sort_findings(&mut findings);
-            let mut twins = findings.into_iter();
-            let mut one = twins.next()?;
-            for twin in twins {
-                one.fixed_version = one.fixed_version.or(twin.fixed_version);
-            }
-            let named = |start: &str| names.iter().find(|name| name.starts_with(start)).cloned();
-            if let Some(name) = named("MAL-").or_else(|| named("CVE-")) {
-                one.advisory_id = name;
-            }
-            one.aliases = names
-                .into_iter()
-                .filter(|name| *name != one.advisory_id)
-                .collect();
-            Some(one)
-        }));
+        groups[group].push(finding);
     }
-    out
+    for finding in others {
+        let names = names_of(&finding);
+        let known = names.iter().find_map(|name| group_of.get(name).copied());
+        let group = known.unwrap_or_else(|| {
+            groups.push(Vec::new());
+            groups.len() - 1
+        });
+        for name in names {
+            group_of.entry(name).or_insert(group);
+        }
+        groups[group].push(finding);
+    }
+    // OSV often gives each advisory the CVE numbers of all that belong together. Then nothing says which
+    // one is about what, and they are one finding with all of the names.
+    let mut together: HashMap<String, usize> = HashMap::new();
+    for finding in summaries {
+        let numbers = cves(&names_of(&finding));
+        let parts: Option<Vec<usize>> = numbers
+            .iter()
+            .map(|cve| group_of.get(cve).copied())
+            .collect();
+        // Nothing is lost without it if each of its vulnerabilities is there, and as severe.
+        let is_known = parts.is_some_and(|parts| {
+            let severities = parts.iter().flat_map(|part| &groups[*part]);
+            severities.map(|other| other.severity).max() >= Some(finding.severity)
+        });
+        if is_known {
+            continue;
+        }
+        let known = numbers.iter().find_map(|cve| together.get(cve).copied());
+        let group = known.unwrap_or_else(|| {
+            groups.push(Vec::new());
+            groups.len() - 1
+        });
+        for cve in numbers {
+            together.entry(cve).or_insert(group);
+        }
+        groups[group].push(finding);
+    }
+
+    let merged = groups.into_iter().filter_map(|mut group| {
+        sort_findings(&mut group);
+        let names: BTreeSet<String> = group.iter().flat_map(names_of).collect();
+        let fixes = group
+            .iter()
+            .filter_map(|finding| finding.fixed_version.clone());
+        // With a lower one, another of these advisories could still say that it is vulnerable.
+        let ecosystem = group.first()?.ecosystem.to_ascii_lowercase();
+        let fixed_version = fixes.max_by(|a, b| versions::compare(&ecosystem, a, b));
+        let mut one = group.into_iter().next()?;
+        one.fixed_version = fixed_version;
+        let named = |start: &str| names.iter().find(|name| name.starts_with(start)).cloned();
+        if let Some(name) = named("MAL-").or_else(|| named("CVE-")) {
+            one.advisory_id = name;
+        }
+        one.aliases = names
+            .into_iter()
+            .filter(|name| *name != one.advisory_id)
+            .collect();
+        Some(one)
+    });
+    merged.collect()
 }
 
 /// Pure-Rust offline SBOM extraction, vulnerability matching, and CycloneDX 1.5 report generation.
@@ -3391,6 +3432,12 @@ fn build_sbom_service_output(report: &SbomVulnReport) -> ServiceOutput {
                     .ok()
                     .filter(|b| b.len() <= MAX_CYCLONEDX_BYTES)
             });
+        if cdx_bytes.is_none() {
+            out.add_section(
+                SectionBuilder::new("The List of Packages Is Too Long")
+                    .text("There is no file with it in the CycloneDX format."),
+            );
+        }
         if let Some(bytes) = cdx_bytes {
             out.add_supplementary(
                 "sbom.cdx.json",
@@ -3978,33 +4025,76 @@ require (
             purl: String::new(),
             aliases: aliases.iter().map(|a| (*a).to_string()).collect(),
         };
-        let found = without_twins(vec![
-            finding("PYSEC-1", &["CVE-1"], CveSeverity::Unknown, Some("2")),
-            finding("GHSA-1", &["CVE-1"], CveSeverity::High, None),
-            finding("GHSA-2", &[], CveSeverity::Low, None),
-            // Names two that did not name each other.
-            finding("CVE-3", &[], CveSeverity::Low, None),
-            finding("GHSA-3", &[], CveSeverity::Medium, None),
-            finding("PYSEC-3", &["CVE-3", "GHSA-3"], CveSeverity::Unknown, None),
-        ]);
-        let mut short: Vec<_> = found
-            .iter()
-            .map(|f| (f.advisory_id.as_str(), f.severity, f.aliases.join(" ")))
-            .collect();
-        short.sort_unstable();
+        let short = |findings: Vec<VulnFinding>| {
+            let mut short: Vec<_> = without_twins(findings)
+                .into_iter()
+                .map(|f| {
+                    (
+                        f.advisory_id,
+                        f.severity,
+                        f.aliases.join(" "),
+                        f.fixed_version,
+                    )
+                })
+                .collect();
+            short.sort_unstable();
+            short
+        };
+        let row = |id: &str, severity, aliases: &str, fixed: Option<&str>| {
+            let fixed = fixed.map(str::to_string);
+            (id.to_string(), severity, aliases.to_string(), fixed)
+        };
+        use CveSeverity::{High, Low, Medium, Unknown};
         assert_eq!(
-            short,
+            short(vec![
+                finding("PYSEC-1", &["CVE-1"], Unknown, Some("10.0")),
+                finding("GHSA-1", &["CVE-1"], High, Some("9.1")),
+                finding("GHSA-2", &[], Low, None),
+                finding("OSV-2", &["GHSA-2"], Medium, None),
+            ]),
             [
-                ("CVE-1", CveSeverity::High, "GHSA-1 PYSEC-1".to_string()),
-                ("CVE-3", CveSeverity::Medium, "GHSA-3 PYSEC-3".to_string()),
-                ("GHSA-2", CveSeverity::Low, String::new()),
+                row("CVE-1", High, "GHSA-1 PYSEC-1", Some("10.0")),
+                row("OSV-2", Medium, "GHSA-2", None),
             ]
         );
-        let first = found.iter().find(|f| f.advisory_id == "CVE-1").unwrap();
+        // One that sums others up neither joins them nor stays, unless it says something new.
+        let several = ["CVE-3", "CVE-4", "GHSA-3"];
+        let parts = || {
+            vec![
+                finding("GHSA-3", &["CVE-3"], Low, None),
+                finding("GHSA-4", &["CVE-4"], Medium, None),
+            ]
+        };
+        let mut all = parts();
+        all.push(finding("RUSTSEC-3", &several, Unknown, None));
         assert_eq!(
-            (first.summary.as_str(), first.fixed_version.as_deref()),
-            ("GHSA-1", Some("2"))
+            short(all),
+            [
+                row("CVE-3", Low, "GHSA-3", None),
+                row("CVE-4", Medium, "GHSA-4", None),
+            ]
         );
+        let mut all = parts();
+        all.push(finding("RUSTSEC-3", &several, High, None));
+        assert_eq!(short(all).len(), 3);
+        let alone = short(vec![finding("RUSTSEC-3", &several, Unknown, None)]);
+        assert_eq!(
+            alone,
+            [row("CVE-3", Unknown, "CVE-4 GHSA-3 RUSTSEC-3", None)]
+        );
+        // As OSV has them for some packages: each with all numbers.
+        let all_of_them = short(vec![
+            finding("GHSA-7", &["CVE-7", "CVE-8", "GHSA-8"], High, Some("5.3.2")),
+            finding("GHSA-8", &["CVE-7", "CVE-8", "GHSA-7"], Low, Some("5.8.5")),
+        ]);
+        let one = row("CVE-7", High, "CVE-8 GHSA-7 GHSA-8", Some("5.8.5"));
+        assert_eq!(all_of_them, [one]);
+        // Two that share a name by mistake keep their own numbers.
+        let shared = short(vec![
+            finding("A", &["CVE-5", "X"], Low, None),
+            finding("B", &["CVE-6", "X"], Low, None),
+        ]);
+        assert_eq!(shared.len(), 2);
     }
 
     #[test]

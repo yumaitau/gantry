@@ -136,7 +136,7 @@ Click **Add platform**, and enter the kind, a name, the address (for TAXII also 
 
 For administrators, for networks without internet. Without this data, Gantry knows only a few well-known vulnerabilities, and results say so.
 
-[OSV](https://osv.dev) publishes one ZIP file for each of crates.io, Go, Maven, npm, NuGet, Packagist, PyPI, and RubyGems, and Gantry reads them as they are. **Address** copies where each one is.
+[OSV](https://osv.dev) publishes one ZIP file for each of crates.io, Go, Maven, npm, NuGet, Packagist, PyPI, and RubyGems, and Gantry reads them as they are. They are at `https://osv-vulnerabilities.storage.googleapis.com/<name>/all.zip`, with each of these names.
 
 1. Download the files that you need on a computer with internet. The one for npm is the largest, with about 230 MB.
 2. Bring them over, and click **Import ZIP files**. You can choose several at once.
@@ -145,7 +145,7 @@ They are all called `all.zip`, and Gantry sees which one is which. A new file ta
 
 If data is damaged, profiles that do not allow vulnerabilities hold files with such packages until you import it again.
 
-The data also has packages that were made to do harm. They count as critical. Several advisories about one vulnerability become one line, with its CVE number if there is one.
+The data also has packages that were made to do harm. They count as critical. Several advisories about one vulnerability become one line, with its CVE number if there is one, and with the version that fixes it according to all of them.
 
 If a proxy in front of Gantry limits uploads, allow 300 MB, or use the command on the server: `sudo -u gantry gantry --data-dir /var/lib/gantry --import-advisories npm.zip pypi.zip`. OSV does not sign its files, so check where they come from. The audit log has the SHA-256 of each one.
 

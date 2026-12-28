@@ -4,10 +4,13 @@ import { Check, Copy } from 'lucide-react';
 export function CopyButton({
   value,
   label,
+  describedAs,
   className = '',
 }: {
   value: string;
   label?: string;
+  /** What it copies, where several of these are on a page. */
+  describedAs?: string;
   className?: string;
 }) {
   const [copied, setCopied] = useState(false);
@@ -27,7 +30,8 @@ export function CopyButton({
     <button
       type="button"
       onClick={handleCopy}
-      title={copied ? 'Copied!' : `Copy ${label || 'value'}`}
+      title={copied ? 'Copied!' : (describedAs ?? `Copy ${label || 'value'}`)}
+      aria-label={describedAs}
       className={`inline-flex items-center gap-1 rounded-[var(--radius-sm)] px-1.5 py-0.5 text-xs whitespace-nowrap cursor-pointer transition-colors duration-[var(--dur-short)] ${
         copied
           ? 'text-[var(--verdict-safe)] bg-[var(--verdict-safe-bg)]'

@@ -461,6 +461,8 @@ function normalizeSbomReport(raw: unknown): SbomVulnReport {
   };
 }
 
+const counted = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
 /** What a profile does with a file, in the words of its form. */
 const actionName = (action: string) =>
   ({ quarantine: 'Hold', sanitize: 'Clean' })[action] ?? formatSnakeLabel(action);
@@ -2055,7 +2057,7 @@ function SbomVulnTab() {
       const normalized = normalizeSbomReport(raw);
       setReport(normalized);
       toast.success(
-        `${normalized.components.length} packages, ${normalized.vulnerabilities.length} known vulnerabilities`
+        `${counted(normalized.components.length, 'package', 'packages')}, ${counted(normalized.vulnerabilities.length, 'known vulnerability', 'known vulnerabilities')}`
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'SBOM & CVE assessment failed';
@@ -2291,6 +2293,14 @@ function SbomVulnTab() {
                               {alias}
                             </div>
                           ))}
+                          {(vuln.aliases?.length ?? 0) > 3 && (
+                            <div
+                              className="text-[11px] font-normal text-[var(--color-muted)]"
+                              title={vuln.aliases?.slice(3).join(', ')}
+                            >
+                              and {(vuln.aliases?.length ?? 0) - 3} more names
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-2.5 whitespace-nowrap">
                           <StatusIndicator
