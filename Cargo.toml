@@ -63,6 +63,7 @@ parking_lot = "0.13"
 # Crypto, Hashing & Parsing
 sha2 = "0.11"
 sha1 = "0.11"
+hmac = "0.13"
 md-5 = "0.11"
 hex = "0.4"
 base64 = "0.23"
@@ -71,9 +72,8 @@ rand = "0.10"
 jsonwebtoken = { version = "12", default-features = false, features = ["use_pem", "aws_lc_rs"] }
 ed25519-dalek = { version = "3", features = ["pkcs8", "pem"] }
 aws-lc-rs = "1.20"
-# SFTP. Without the old algorithms: no SHA-1 for signatures, no CBC, no finite-field Diffie-Hellman. `hash-sha1`
-# is for the host names in known_hosts, which OpenSSH writes as SHA-1.
-russh = { version = "0.67", default-features = false, features = ["aws-lc-rs", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
+# SFTP. Without the old algorithms: no SHA-1, no CBC, no finite-field Diffie-Hellman.
+russh = { version = "0.67", default-features = false, features = ["aws-lc-rs", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption"] }
 # `raw-string`: a name that is not UTF-8 must not make the whole folder unreadable.
 russh-sftp = { version = "4", features = ["raw-string"] }
 zeroize = "1"
