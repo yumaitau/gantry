@@ -27,6 +27,8 @@ const DAYS: i64 = 7;
 const MINUTES_BETWEEN_MAILS: i64 = 10;
 /// Nobody can fill the list, so that the others can always ask for something.
 const MOST_FOR_EACH: usize = 20;
+const CHOSEN_MEANWHILE: &str =
+    "An administrator chose the password of this account in the meantime";
 
 /// What an administrator wants to change, and what the one who approves it has to know.
 pub struct Change {
@@ -408,9 +410,7 @@ async fn make(state: &AppState, approved_by: String, it: Waiting) -> ApiResult<(
     if let Some(who_knows) = &it.who_knows {
         let knows = who_knows()?;
         if knows.is_some() && (knows != it.knew || knows.as_ref() == Some(&approved_by)) {
-            return Err(fail(
-                "An administrator chose the password of this account in the meantime".to_string(),
-            ));
+            return Err(fail(CHOSEN_MEANWHILE.to_string()));
         }
     }
     let of_interest = |value: &Value| match (it.compares, value) {
@@ -420,6 +420,14 @@ async fn make(state: &AppState, approved_by: String, it: Waiting) -> ApiResult<(
         _ => without_volatile(value),
     };
     match readable((it.now)()) {
+        // The page said that nobody knows the password any more, or that somebody else does.
+        Ok(now)
+            if it.who_knows.is_some()
+                && !now["knows_the_password"].is_null()
+                && now["knows_the_password"] != it.before["knows_the_password"] =>
+        {
+            return Err(fail(CHOSEN_MEANWHILE.to_string()))
+        }
         Ok(now) if of_interest(&now) == of_interest(&it.before) => {}
         Ok(_) => return Err(fail("This was changed in the meantime".to_string())),
         Err(why) => return Err(fail(why.to_string())),

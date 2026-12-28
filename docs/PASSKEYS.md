@@ -49,7 +49,7 @@ Before you turn this on, look under **Users** at who has a passkey already. Thos
 - With a recovery code, they sign in, add a new passkey, and then remove the lost one. Where passkeys are a must, adding one needs a code from an administrator too.
 - If somebody else could know the password as well, they change it.
 - Otherwise, an administrator checks who is asking, opens **Users**, the pencil, and clicks **Reset**. It takes all passkeys and codes from the account, signs it out everywhere, and ends its API keys. If somebody else could know the password, set a new one as well.
-- If no administrator is left who can do that: `gantry --data-dir /data --remove-second-factor admin`, on the server, and with `GANTRY_REQUIRE_PASSKEY` also `--passkey-code admin`. With `GANTRY_TWO_ADMINISTRATORS`, a reset needs two others with a passkey, so with two administrators in all, do it on the server. Changes that the account asked for still wait then. Refuse them, or restart Gantry, if somebody else could have asked.
+- If no administrator is left who can do that: `gantry --data-dir /data --remove-second-factor admin`, on the server. With `GANTRY_REQUIRE_PASSKEY`, then also run `gantry --data-dir /data --passkey-code admin`. With `GANTRY_TWO_ADMINISTRATORS`, a reset needs two others with a passkey, so with two administrators in all, do it on the server. Changes that the account asked for still wait then. Refuse them, or restart Gantry, if somebody else could have asked.
 
 Administrators cannot reset their own second factor. Somebody who sits down at their screen could do that too.
 

@@ -520,15 +520,24 @@ pub async fn save_user(
                 &Some(caller.user.username.clone()),
                 &None,
             );
+            let is_own = caller.user.username == uname;
             if !password_changed {
                 for field in WHO_CHOSE_IT {
                     after[field] = before[field].clone();
                 }
+            } else if is_own {
+                let [knows, chose_before] = WHO_CHOSE_IT.map(|field| before[field].clone());
+                after["knows_the_password"] = Value::Null;
+                after["chose_the_password_before"] = match knows {
+                    Value::Null => chose_before,
+                    knows => knows,
+                };
             }
             let needs_another = is_admin && is_administration && !one_is_enough(before, &after);
             let change = change_of_account("user.update", uname, after);
-            // A new password ends what somebody knows, and nobody can use an account that is off.
-            let is_theirs = proposed.is_active && !password_changed;
+            // A new password from somebody else ends what the last one knows, and nobody can use an account
+            // that is off.
+            let is_theirs = proposed.is_active && (is_own || !password_changed);
             let change = match is_theirs {
                 true => change.not_by(who_can_know(&state, uname)),
                 false => change,

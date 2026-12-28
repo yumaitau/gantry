@@ -1046,8 +1046,26 @@ async fn a_change_is_not_made_after_somebody_else_chose_the_password() {
         status == 409 && why.contains("in the meantime"),
         "{status} {why}"
     );
-    let sam = two.server.engine.db().get_user("sam").unwrap().unwrap();
-    assert!(!sam.is_admin);
+    let account = two.server.engine.db().get_user("sam").unwrap().unwrap();
+    assert!(!account.is_admin);
+
+    // Also if the same person chose the one before, which Sam has changed.
+    let session = two.server.engine.db().create_session("sam", 600).unwrap();
+    let session = format!("gantry_session={}", session.token);
+    let own = json!({ "password": "four louder otters", "current_password": "three quiet otters" });
+    assert_eq!(two.call(&session, "post", sam, &own).await.0, 200);
+    let nothing = json!({});
+    let reset = two
+        .ask_as(&two.eve, "delete", "/api/v4/user/sam/mfa", &nothing)
+        .await;
+    let password = json!({ "password": "five sleepy otters" });
+    let id = two.ask_as(&two.eve, "post", sam, &password).await;
+    assert_eq!(two.decide(&bob, &id, true).await.0, 200);
+    let (status, why) = two.decide(&bob, &reset, true).await;
+    assert!(
+        status == 409 && why.contains("in the meantime"),
+        "{status} {why}"
+    );
 }
 
 /// Approving takes a while if another change is in front, and that one can take the role away.

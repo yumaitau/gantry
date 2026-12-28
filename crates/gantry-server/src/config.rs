@@ -93,7 +93,7 @@ pub struct ServerConfig {
 
     /// Take the codes and all passkeys from an account, for somebody who lost them, and exit. All of its
     /// sessions and API keys end.
-    #[arg(long, value_name = "USERNAME")]
+    #[arg(long, value_name = "USERNAME", conflicts_with = "passkey_code")]
     pub remove_second_factor: Option<String>,
 
     /// Ask for passwords of at least 15 characters, as ISM-0421 does up to PROTECTED.
