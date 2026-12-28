@@ -26,6 +26,10 @@ use tower::ServiceExt;
 const ONE_IS_ENOUGH: &[&str] = &[
     "post /api/v4/change/{id}",
     "post /api/v4/feeds/import",
+    // Like the badlist, it only finds things. Older and much smaller data is refused, and without any, every
+    // result says so.
+    "post /api/v4/advisories",
+    "delete /api/v4/advisories/{ecosystem}",
     "post /api/v4/av/test",
     "post /api/v4/intel/tip/{id}/test",
     "post /api/v4/intel/tip/{id}/sync",
