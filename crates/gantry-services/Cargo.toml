@@ -60,4 +60,4 @@ md-5.workspace = true
 
 [dev-dependencies]
 libc = { workspace = true }
-qrcode = { version = "0.14", default-features = false, features = ["image", "svg"] }
+qrcode = { version = "0.15", default-features = false, features = ["image", "svg"] }
