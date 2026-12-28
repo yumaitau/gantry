@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use gantry_models::ApiKeyRecord;
-use gantry_server::two_administrators::{agreed, Change};
+use gantry_server::two_administrators::{agreed, forget_those_of, Change};
 use gantry_server::unused_accounts::{take_unconfirmed_roles, turn_off_unused};
 use gantry_store::{hash_password, AddedBy, PasskeyRecord, SecondFactor, UserMfaRecord};
 use mail::mail_server;
@@ -483,11 +483,14 @@ async fn who_can_decide_and_what_one_can_do_alone() {
         &json!({ "roles": ["approver"] }),
     )
     .await;
-    let own = json!({ "name": "Ada L", "email": "ada@example.org" });
+    let own = json!({ "name": "Ada L" });
     assert_eq!(
         two.call(&two.ada, "post", "/api/v4/user/ada", &own).await.0,
         200
     );
+    // Gantry writes there that something waits.
+    let own = json!({ "email": "ada@example.org" });
+    two.ask("post", "/api/v4/user/ada", &own).await;
 
     // Whoever asked is no administrator any more.
     db.update_existing_user_atomic("ada", |user| {
@@ -1105,6 +1108,42 @@ async fn an_approver_without_the_role_does_not_count() {
     assert_eq!(first.0, 200, "{}", first.1);
     assert!(
         second.0 == 409 && second.1.contains("eve is no administrator any more"),
+        "{second:?}"
+    );
+}
+
+/// A change that is on its way is not in the list any more, from which a reset drops the others.
+#[tokio::test]
+async fn a_reset_also_stops_what_is_approved_already() {
+    let two = Two::new();
+    let state = &two.server.state;
+    let bob = two.server.engine.db();
+    two.server.person("bob", true);
+    let bob = bob.get_user("bob").unwrap().unwrap();
+    let work = {
+        let state = state.clone();
+        async move {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            forget_those_of(&state, "ada");
+            Ok(())
+        }
+    };
+    let change = |_: &Value| {
+        let after = json!({ "x": 1 });
+        Ok(Some(Change::new("user.mfa.reset", "ada", after)))
+    };
+    let asked = agreed(state, &bob, || Ok(json!({ "x": 0 })), change, work).await;
+    assert!(asked.is_err());
+    let in_front = two.waiting().await[0]["id"].as_str().unwrap().to_string();
+    let policy = json!({ "description": "From a thief" });
+    let id = two.ask("put", "/api/v4/cdr/policy/strict", &policy).await;
+    let (first, second) = tokio::join!(
+        two.decide(&two.eve, &in_front, true),
+        two.decide(&two.eve, &id, true)
+    );
+    assert_eq!(first.0, 200, "{}", first.1);
+    assert!(
+        second.0 == 409 && second.1.contains("ada was signed out in the meantime"),
         "{second:?}"
     );
 }

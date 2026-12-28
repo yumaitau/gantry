@@ -970,7 +970,7 @@ curl -fsS -X POST https://gantry.example/api/v4/user/jsmith \
 **Purpose:** The changes to the rules that wait for a second administrator, if the server has [`GANTRY_TWO_ADMINISTRATORS`](CONFIGURATION.md#--two-administrators--gantry_two_administrators).
 **Response:** `{ is_on, for_me, items }`. `for_me` counts those that somebody else asked for. Each item has `id`, `action` and `target` as in the audit log, `kind` (`create`, `change`, or `delete`), `by`, `at`, `until`, `about` (whose account it is about, or `null`), and `differences`: a list of `{ field, from, to }`. Secrets are `[hidden]`. Entries for the safelist above your clearance are left out.
 
-With that setting, every request that changes a rule gets status `202` and `{ "waits_for_approval": "<id>", "message": "Another administrator has to approve this change" }` instead of its usual response. Nothing has changed then.
+With that setting, a request for a change that needs two administrators gets status `202` and `{ "waits_for_approval": "<id>", "message": "Another administrator has to approve this change" }` instead of its usual response. Nothing has changed then. The [table for the setting](CONFIGURATION.md#--two-administrators--gantry_two_administrators) says which changes need only one. If there is only one active administrator, every change is made at once, with its usual response.
 
 #### `POST /api/v4/change/{id}`
 **Auth:** `AdminUser`, with a session and not with an API key.

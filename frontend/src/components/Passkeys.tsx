@@ -11,7 +11,16 @@ import { Field, FormError } from './Field';
 import { Modal } from './Modal';
 
 /** The passkeys and security keys of whoever is signed in. */
-export function Passkeys({ onCount, onChange }: { onCount: (count: number) => void; onChange: () => void }) {
+export function Passkeys({
+  onCount,
+  onChange,
+  codesChanged,
+}: {
+  onCount: (count: number) => void;
+  onChange: () => void;
+  /** How often codes were turned on or off: adding a passkey asks for something else then. */
+  codesChanged: number;
+}) {
   const toast = useToast();
   const { user, refresh } = useAuth();
   const [mine, setMine] = useState<MyPasskeys | null>(null);
@@ -31,7 +40,7 @@ export function Passkeys({ onCount, onChange }: { onCount: (count: number) => vo
   }, [onCount]);
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, codesChanged]);
   // What the caller may do can be different now.
   const reload = () => {
     void load();

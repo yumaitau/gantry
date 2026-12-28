@@ -8,6 +8,8 @@ mod server;
 
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request};
+use gantry_models::ApiKeyRecord;
+use gantry_store::{hash_api_key, SecondFactor};
 use routes::routes;
 use serde_json::{json, Value};
 use server::Server;
@@ -267,7 +269,7 @@ async fn an_administrator_needs_a_second_factor_for_every_change() {
     let both = server
         .engine
         .db()
-        .create_session_with("boss", 3600, gantry_store::SecondFactor::Code)
+        .create_session_with("boss", 3600, SecondFactor::Code)
         .unwrap();
     let both = format!("gantry_session={}", both.token);
     let missing = |reply: &str| reply.contains("needs multi-factor authentication");
@@ -579,6 +581,60 @@ async fn a_request_that_was_kept_open_does_not_count_after_a_new_password() {
         .call(&boss, "get", "/api/v4/user/whoami", &Value::Null)
         .await;
     assert_eq!(status, 401);
+}
+
+/// The codes that a key was made with can be turned off while a request with it is still arriving.
+#[tokio::test]
+async fn a_key_that_counts_for_less_makes_no_key_that_counts_for_more() {
+    let server = Server::new();
+    server.person("boss", true);
+    let db = server.engine.db().clone();
+    let key = ApiKeyRecord {
+        name: "old".to_string(),
+        acl: vec!["R".to_string(), "W".to_string(), "E".to_string()],
+        key_hash: hash_api_key("gnt_old"),
+        created: chrono::Utc::now(),
+        last_used: None,
+        expiry_ts: None,
+        second_factor: Some(SecondFactor::Code),
+    };
+    assert!(db.add_user_api_key("boss", "old", key).unwrap());
+    for is_turned_off in [false, true] {
+        let name = format!("new-{is_turned_off}");
+        let body = json!({ "name": name, "acl": ["R"] }).to_string();
+        let db = db.clone();
+        // This runs once the headers were read, and the key was found.
+        let body_later = futures::stream::once(async move {
+            if is_turned_off {
+                db.update_existing_user_atomic("boss", |user| {
+                    let key = user.api_keys.get_mut("old").unwrap();
+                    key.second_factor = Some(SecondFactor::None);
+                    Ok(())
+                })
+                .unwrap();
+            }
+            Ok::<_, std::io::Error>(axum::body::Bytes::from(body))
+        });
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/v4/auth/apikey")
+            .header("content-type", "application/json")
+            .header("authorization", "Bearer gnt_old")
+            .body(Body::from_stream(body_later))
+            .unwrap();
+        let reply = server.app.clone().oneshot(request).await.unwrap();
+        let expected = if is_turned_off { 401 } else { 200 };
+        assert_eq!(reply.status().as_u16(), expected);
+        let boss = server.engine.db().get_user("boss").unwrap().unwrap();
+        assert_eq!(boss.api_keys.contains_key(&name), !is_turned_off);
+    }
+    // Taking back a key leaves a newer one with its name.
+    let db = server.engine.db();
+    assert!(!db
+        .remove_this_api_key("boss", "old", "another hash")
+        .unwrap());
+    let hash = hash_api_key("gnt_old");
+    assert!(db.remove_this_api_key("boss", "old", &hash).unwrap());
 }
 
 #[tokio::test]

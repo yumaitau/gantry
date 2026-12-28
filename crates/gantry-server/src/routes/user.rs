@@ -533,7 +533,10 @@ pub async fn save_user(
                     knows => knows,
                 };
             }
-            let needs_another = is_admin && is_administration && !one_is_enough(before, &after);
+            // Gantry writes there that something waits, also to the one who changes it.
+            let is_new_address = before["email"] != after["email"];
+            let needs_another =
+                is_admin && (is_administration || is_new_address) && !one_is_enough(before, &after);
             let change = change_of_account("user.update", uname, after);
             // A new password from somebody else ends what the last one knows, and nobody can use an account
             // that is off.

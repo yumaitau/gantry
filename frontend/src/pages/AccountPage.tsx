@@ -32,6 +32,7 @@ export function AccountPage() {
 
   const [profile, setProfile] = useState<User | null>(null);
   const [passkeyCount, setPasskeyCount] = useState(0);
+  const [codesChanged, setCodesChanged] = useState(0);
   const [keyName, setKeyName] = useState('');
   const [acl, setAcl] = useState<string[]>(['R']);
   const [creating, setCreating] = useState(false);
@@ -323,8 +324,16 @@ export function AccountPage() {
         </form>
       </section>
 
-      <Passkeys onCount={setPasskeyCount} onChange={() => void loadProfile()} />
-      <SecondFactor hasPasskey={passkeyCount > 0} needsPasskey={user?.passkey_required} />
+      <Passkeys onCount={setPasskeyCount} onChange={() => void loadProfile()} codesChanged={codesChanged} />
+      <SecondFactor
+        hasPasskey={passkeyCount > 0}
+        needsPasskey={user?.passkey_required}
+        onChange={() => {
+          setCodesChanged((count) => count + 1);
+          // The API keys can be gone.
+          void loadProfile();
+        }}
+      />
 
       {/* API Keys Generator & Ledger */}
       <section className="g-surface overflow-hidden">

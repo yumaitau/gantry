@@ -524,10 +524,11 @@ pub async fn create_apikey(
     rand::rng().fill_bytes(&mut random_bytes);
     let raw_key = format!("gnt_{}", hex::encode(random_bytes));
 
+    let key_hash = hash_api_key(&raw_key);
     let record = ApiKeyRecord {
         name: name.to_string(),
         acl: acl.clone(),
-        key_hash: hash_api_key(&raw_key),
+        key_hash: key_hash.clone(),
         created: Utc::now(),
         last_used: None,
         expiry_ts: None,
@@ -548,7 +549,7 @@ pub async fn create_apikey(
     if let Err(ended) = StillAllowed::ensure(allowed.map(|it| it.0)) {
         state
             .db()
-            .remove_user_api_key(&caller.user.username, name)?;
+            .remove_this_api_key(&caller.user.username, name, &key_hash)?;
         return Err(ended);
     }
 

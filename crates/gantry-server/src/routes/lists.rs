@@ -539,11 +539,19 @@ pub async fn add_safelist(
 ) -> ApiResult<ApiJson<Value>> {
     let resolved = resolve_entry_fields(&state, &admin, input)?;
     let id = resolved.id.clone();
+    // One administrator can delete an entry at any moment. Then this would store what the request says,
+    // and the second one saw what the entry said.
+    let was_there = state.two_administrators && state.db().get_safelist(&id)?.is_some();
     let work = {
         let (state, user) = (state.clone(), admin.clone());
         let (resolved, id) = (resolved.clone(), id.clone());
         async move {
             let saved = state.db().upsert_safelist_atomic(&id, |existing| {
+                if was_there && existing.is_none() {
+                    return Err(StoreError::Conflict(
+                        "This was deleted in the meantime".to_string(),
+                    ));
+                }
                 merged_safelist(&state, &user, resolved, existing)
             })?;
             let _ = state.db().append_audit_log(

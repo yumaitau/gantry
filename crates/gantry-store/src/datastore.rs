@@ -4146,6 +4146,25 @@ impl Datastore {
     /// Atomically remove a named API key from an existing user inside an IMMEDIATE transaction.
     /// Returns `Ok(false)` if the user or key does not exist.
     pub fn remove_user_api_key(&self, username: &str, key_name: &str) -> StoreResult<bool> {
+        self.remove_api_key_if(username, key_name, |_| true)
+    }
+
+    /// Remove a key only if it is still the one with this hash, and not a newer one with its name.
+    pub fn remove_this_api_key(
+        &self,
+        username: &str,
+        key_name: &str,
+        key_hash: &str,
+    ) -> StoreResult<bool> {
+        self.remove_api_key_if(username, key_name, |key| key.key_hash == key_hash)
+    }
+
+    fn remove_api_key_if(
+        &self,
+        username: &str,
+        key_name: &str,
+        is_meant: impl Fn(&ApiKeyRecord) -> bool,
+    ) -> StoreResult<bool> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let row: Option<(String, String, String)> = tx
@@ -4160,9 +4179,10 @@ impl Datastore {
             return Ok(false);
         };
         let mut user = hydrate_user(&d, ph, &kh)?;
-        if user.api_keys.remove(key_name).is_none() {
+        if !user.api_keys.get(key_name).is_some_and(is_meant) {
             return Ok(false);
         }
+        user.api_keys.remove(key_name);
         let data = serde_json::to_string(&user)?;
         let key_hashes: BTreeMap<String, String> = user
             .api_keys

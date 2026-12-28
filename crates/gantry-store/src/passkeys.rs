@@ -59,9 +59,14 @@ pub enum AddedPasskey {
     Added { session: Session, is_first: bool },
     /// Another account has it, or this one
     InUse,
+    /// The account has [`MOST_PASSKEYS`].
+    TooMany,
     /// The session, the password, or the code does not count any more.
     Refused,
 }
+
+/// As many as an account can have.
+pub const MOST_PASSKEYS: usize = 20;
 
 const COLUMNS: &str = "id, username, name, host, credential_id, data, created_at, last_used_at";
 
@@ -163,6 +168,12 @@ impl Datastore {
         )?;
         if added == 0 {
             return Ok(AddedPasskey::InUse);
+        }
+        // Several can have been begun at once.
+        let sql = "SELECT COUNT(*) FROM passkeys WHERE username = ?1";
+        let count: u32 = tx.query_row(sql, [username], |row| row.get(0))?;
+        if count as usize > MOST_PASSKEYS {
+            return Ok(AddedPasskey::TooMany);
         }
         if is_first {
             tx.execute("DELETE FROM sessions WHERE username = ?1", [username])?;

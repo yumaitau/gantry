@@ -252,9 +252,11 @@ impl FromRequestParts<AppState> for AuthUser {
                     parts.extensions.insert(ApiKeyAcls(rec.acl.clone()));
                     parts.extensions.insert(KeyMadeWith(rec.second_factor));
                     let (db, name) = (state.db().clone(), username.to_string());
-                    let key = apikey.to_string();
+                    // A key also counts for less once its owner turns off the codes that it was made with.
+                    let (key, made_with) = (apikey.to_string(), rec.second_factor);
                     parts.extensions.insert(StillAllowed::new(move || {
-                        Ok(db.find_user_by_username_and_api_key(&name, &key)?.is_some())
+                        let now = db.find_user_by_username_and_api_key(&name, &key)?;
+                        Ok(now.is_some_and(|(_, now)| now.second_factor == made_with))
                     }));
                     let _ = state
                         .db()
@@ -279,8 +281,10 @@ impl FromRequestParts<AppState> for AuthUser {
                     parts.extensions.insert(ApiKeyAcls(rec.acl.clone()));
                     parts.extensions.insert(KeyMadeWith(rec.second_factor));
                     let (db, key) = (state.db().clone(), token.to_string());
+                    let made_with = rec.second_factor;
                     parts.extensions.insert(StillAllowed::new(move || {
-                        Ok(db.find_user_by_api_key(&key)?.is_some())
+                        let now = db.find_user_by_api_key(&key)?;
+                        Ok(now.is_some_and(|(_, now)| now.second_factor == made_with))
                     }));
                     let _ = state
                         .db()

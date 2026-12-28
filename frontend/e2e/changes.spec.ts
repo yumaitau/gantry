@@ -16,7 +16,7 @@ const reply = (body: unknown, code = 200) => ({
 });
 
 /** The server for these tests does not ask for two administrators, so the browser gets what one would say. */
-async function signInWithTwo(page: Page, items: Array<{ id: string; by: string }>) {
+async function signInWithTwo(page: Page, items: Array<{ id: string; by: string; leaves?: object }>) {
   await page.route('**/api/v4/user/whoami/', async (route) => {
     const response = await route.fetch();
     const body = await response.json();
@@ -28,8 +28,8 @@ async function signInWithTwo(page: Page, items: Array<{ id: string; by: string }
     if (route.request().method() === 'POST') {
       const id = new URL(route.request().url()).pathname.split('/')[4];
       decided.push([id, route.request().postDataJSON().approve]);
-      items.splice(items.findIndex((it) => it.id === id), 1);
-      return route.fulfill(reply({ success: true }));
+      const [{ leaves }] = items.splice(items.findIndex((it) => it.id === id), 1);
+      return route.fulfill(reply({ success: true, for_you: leaves }));
     }
     const forMe = items.filter((it) => it.by !== ADMIN_USER).length;
     return route.fulfill(reply({ is_on: true, for_me: forMe, items }));
@@ -143,4 +143,30 @@ test('without the setting there is no such page in the menu', async ({ page }) =
   await expect(page.getByRole('link', { name: 'Changes' })).toHaveCount(0);
   await page.goto('/changes');
   await expect(page.getByText('One administrator is enough for changes on this server')).toBeVisible();
+});
+
+test('whoever approves a code for a passkey reads it in a dialog that keeps the focus', async ({ page }) => {
+  const items = [
+    waits('c1', 'eve', {
+      action: 'user.passkey_code',
+      target: 'kim',
+      kind: 'change',
+      about: 'kim',
+      differences: [{ field: 'chose_the_password_before', from: 'eve', to: 'eve' }],
+      leaves: { passkey_code: 'ABCD-EFGH-JKLM-NPQR', username: 'kim' },
+    }),
+  ];
+  await signInWithTwo(page, items);
+  await page.goto('/changes');
+  const change = page.getByRole('article', { name: 'Make a code for a passkey for kim' });
+  await expect(change).toContainText('eve chose the password before this one. Ask kim whether they have changed it');
+  await change.getByRole('button', { name: 'Approve' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Code for kim to add a passkey' });
+  await expect(dialog).toContainText('ABCD-EFGH-JKLM-NPQR');
+  // The list is loaded again behind it.
+  await expect(page.getByText('No change waits.')).toBeVisible();
+  await expect(change).toHaveCount(0);
+  expect(await dialog.evaluate((it) => it.contains(document.activeElement))).toBe(true);
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  await expect(page.getByRole('heading', { name: 'Changes', exact: true })).toBeFocused();
 });

@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 
 use chrono::{DateTime, Utc};
 use gantry_models::User;
@@ -149,6 +150,7 @@ struct Waiting {
     shown: WaitingChange,
     /// As it is stored, and not as it is shown.
     target: String,
+    asked: Instant,
     /// Where it was asked from.
     origin: Origin,
     before: Value,
@@ -169,9 +171,16 @@ pub struct Changes {
     turn: Arc<tokio::sync::Mutex<()>>,
     /// When the others last got a mail about each person who asks.
     told: Mutex<BTreeMap<String, DateTime<Utc>>>,
+    /// When the access of each person last ended. A change can be on its way then, and not in the list.
+    ended: Mutex<BTreeMap<String, Instant>>,
 }
 
 impl Changes {
+    fn has_ended_since(&self, username: &str, then: Instant) -> bool {
+        let ended = self.ended.lock().unwrap_or_else(|e| e.into_inner());
+        ended.get(username).is_some_and(|at| *at >= then)
+    }
+
     fn lock(&self) -> MutexGuard<'_, Vec<Waiting>> {
         self.waiting.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -269,6 +278,7 @@ where
         waiting.push(Waiting {
             shown: shown.clone(),
             target: change.target.clone(),
+            asked: Instant::now(),
             origin: origin(),
             before,
             compares: change.compares,
@@ -330,6 +340,14 @@ fn readable(now: ApiResult<Value>) -> ApiResult<Value> {
 /// somebody else who asked.
 pub fn forget_those_of(state: &AppState, username: &str) {
     let mut theirs = Vec::new();
+    {
+        let mut ended = state
+            .changes
+            .ended
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        ended.insert(username.to_string(), Instant::now());
+    }
     state.changes.lock().retain(|it| {
         let is_theirs = it.shown.by == username;
         if is_theirs {
@@ -373,12 +391,12 @@ pub async fn approve(state: &AppState, admin: &User, id: &str) -> ApiResult<Opti
         }
         Ok(())
     })?;
-    let (state, approved_by) = (state.clone(), admin.username.clone());
+    let (state, approved_by, approved) = (state.clone(), admin.username.clone(), Instant::now());
     let for_the_other = it.for_the_other.clone();
     // In a task of its own, so that it is not cut short if the connection drops.
     let done = tokio::spawn(asked_from(origin(), async move {
         let _turn = state.changes.turn.clone().lock_owned().await;
-        make(&state, approved_by, it).await?;
+        make(&state, approved_by, approved, it).await?;
         let mut left = for_the_other.lock().unwrap_or_else(|e| e.into_inner());
         Ok(left.take())
     }));
@@ -386,7 +404,12 @@ pub async fn approve(state: &AppState, admin: &User, id: &str) -> ApiResult<Opti
         .map_err(|err| ApiError::Internal(format!("a change failed: {err}")))?
 }
 
-async fn make(state: &AppState, approved_by: String, it: Waiting) -> ApiResult<()> {
+async fn make(
+    state: &AppState,
+    approved_by: String,
+    approved: Instant,
+    it: Waiting,
+) -> ApiResult<()> {
     let (detail, asker) = (detail_of(&it), &it.shown.by);
     let fail = |why: String| {
         let mut detail = detail.clone();
@@ -401,7 +424,11 @@ async fn make(state: &AppState, approved_by: String, it: Waiting) -> ApiResult<(
         ApiError::Conflict(format!("{why}. Nothing was changed, so ask for it again"))
     };
     // Another change can have taken the role from either of them while this one waited for its turn.
-    for who in [asker, &approved_by] {
+    for (who, since) in [(asker, it.asked), (&approved_by, approved)] {
+        // It can have been somebody else in their account.
+        if state.changes.has_ended_since(who, since) {
+            return Err(fail(format!("{who} was signed out in the meantime")));
+        }
         let user = state.db().get_user(who)?;
         if !user.is_some_and(|user| user.is_admin && user.is_active) {
             return Err(fail(format!("{who} is no administrator any more")));

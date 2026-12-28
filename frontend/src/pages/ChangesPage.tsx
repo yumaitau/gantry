@@ -267,7 +267,7 @@ function Differences({ change }: { change: WaitingChange }) {
   );
   if (differences.length === 0) {
     return change.kind === 'change' ? (
-      <p className="text-xs text-[var(--color-ink-2)]">Only the order of entries is different.</p>
+      <p className="text-xs text-[var(--color-ink-2)]">No value is different, only how they are arranged, such as the order of entries.</p>
     ) : null;
   }
   const cell = 'py-1 max-w-md whitespace-pre-wrap break-words';
@@ -343,8 +343,10 @@ export function ChangesPage() {
 
   const decide = async (change: WaitingChange, approve: boolean) => {
     setBusy(change.id);
+    let hasCode = false;
     try {
       const { for_you: left } = await changesApi.decide(change.id, approve);
+      hasCode = Boolean(left);
       if (left) setCode(left);
       const done = approve ? 'Approved' : change.by === user?.username ? 'Taken back' : 'Refused';
       toast.success(`${done}: ${titleOf(change)} ${change.target}.`);
@@ -354,9 +356,14 @@ export function ChangesPage() {
       await load();
       window.dispatchEvent(new Event(CHANGES_DECIDED_EVENT));
       setBusy(null);
-      // The button that was used is gone.
-      heading.current?.focus();
+      // The button that was used is gone. The dialog with a code keeps the focus until it closes.
+      if (!hasCode) heading.current?.focus();
     }
+  };
+
+  const closeCode = () => {
+    setCode(null);
+    window.setTimeout(() => heading.current?.focus());
   };
 
   const items = changes?.items ?? [];
@@ -406,11 +413,11 @@ export function ChangesPage() {
       {code && (
         <Modal
           open
-          onClose={() => setCode(null)}
+          onClose={closeCode}
           title={`Code for ${code.username} to add a passkey`}
           maxWidth="max-w-md"
           footer={
-            <button type="button" onClick={() => setCode(null)} className="g-btn-primary">
+            <button type="button" onClick={closeCode} className="g-btn-primary">
               Done
             </button>
           }

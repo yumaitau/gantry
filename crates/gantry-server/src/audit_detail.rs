@@ -137,9 +137,16 @@ pub(crate) fn without_volatile(setting: &Value) -> Value {
 /// Every value with the path to it, such as `pdf.javascript`.
 pub(crate) fn flat<T: Serialize>(setting: &T) -> BTreeMap<String, Value> {
     fn add(path: String, value: Value, out: &mut BTreeMap<String, Value>) {
-        let join = |name: &str| match path.as_str() {
-            "" => name.to_string(),
-            path => format!("{path}.{name}"),
+        let join = |name: &str| {
+            // Else `a.b` could also be `b` in `a`, and one would hide the other.
+            let name = match name.contains(['.', '"']) {
+                true => format!("{name:?}"),
+                false => name.to_string(),
+            };
+            match path.as_str() {
+                "" => name,
+                path => format!("{path}.{name}"),
+            }
         };
         match value {
             Value::Object(fields) => {
@@ -183,6 +190,14 @@ pub(crate) fn flat<T: Serialize>(setting: &T) -> BTreeMap<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_with_a_dot_hides_nothing() {
+        let all = flat(&json!({ "a": { "b": 1 }, "a.b": 2, "\"a": { "b\"": 3 } }));
+        assert_eq!(all.len(), 3, "{all:?}");
+        assert_eq!(all["a.b"], 1);
+        assert_eq!(all["\"a.b\""], 2);
+    }
 
     #[test]
     fn names_that_somebody_chose_do_not_hide_a_change() {

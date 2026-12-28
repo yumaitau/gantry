@@ -11,7 +11,7 @@ use chrono::Utc;
 use gantry_models::User;
 use gantry_store::{
     hash_api_key, verify_password, AddedBy, AddedPasskey, Datastore, PasskeyRecord, SecondFactor,
-    StoreResult, UsedPasskey,
+    StoreResult, UsedPasskey, MOST_PASSKEYS,
 };
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -33,7 +33,6 @@ use crate::two_administrators::{agreed, forget_those_of, ForTheOther};
 
 /// How long a code for a new passkey counts.
 const SETUP_CODE_HOURS: i64 = 24;
-const MOST_PASSKEYS: usize = 20;
 const LONGEST_NAME: usize = 60;
 const MOST_ATTEMPTS: u32 = 10;
 
@@ -218,6 +217,12 @@ fn checker(state: &AppState) -> ApiResult<&webauthn_rs::Webauthn> {
     state.passkeys.checker().ok_or_else(missing)
 }
 
+fn too_many() -> ApiError {
+    ApiError::Conflict(format!(
+        "An account can have {MOST_PASSKEYS} passkeys. Remove one first"
+    ))
+}
+
 fn hash_of_setup_code(code: &str) -> String {
     let letters = code.chars().filter(|letter| letter.is_ascii_alphanumeric());
     let code: String = letters.map(|letter| letter.to_ascii_uppercase()).collect();
@@ -330,9 +335,7 @@ pub async fn start(
     state.clear_login_failures(&attempts_of(&user.username));
     let known = state.db().passkeys(&user.username)?;
     if known.len() >= MOST_PASSKEYS {
-        return Err(ApiError::Conflict(format!(
-            "An account can have {MOST_PASSKEYS} passkeys. Remove one first"
-        )));
+        return Err(too_many());
     }
     let known = known.iter().map(read).collect::<Result<Vec<_>, _>>()?;
     let known = known.iter().map(|passkey| passkey.cred_id().clone());
@@ -440,6 +443,7 @@ pub async fn finish(
                 "This passkey is in use already".to_string(),
             ))
         }
+        AddedPasskey::TooMany => return Err(too_many()),
         AddedPasskey::Refused => {
             let reason = json!({ "reason": "account_changed_meanwhile" });
             note(&state, client, me, WHAT, "failure", reason);
