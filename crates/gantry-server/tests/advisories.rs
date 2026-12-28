@@ -59,9 +59,11 @@ async fn assess(server: &Server, who: &str) -> Value {
 
 /// What a profile that does not allow vulnerabilities says about the same file.
 async fn pass_the_gate(server: &Server, who: &str) -> Value {
-    let body = json!({
-        "content": LOCK_FILE, "filename": "package-lock.json", "profile": "zero-trust",
-    });
+    evaluate(server, who, "zero-trust", LOCK_FILE).await
+}
+
+async fn evaluate(server: &Server, who: &str, profile: &str, content: &str) -> Value {
+    let body = json!({ "content": content, "filename": "package-lock.json", "profile": profile });
     let (status, reply) = call(server, who, "post", "/api/v4/gatekeeper/evaluate", body).await;
     assert_eq!(status, 200, "{reply}");
     let decision = &reply["api_response"]["decision"];
@@ -159,7 +161,31 @@ async fn imported_advisories_are_used_everywhere_and_damaged_ones_hold_files() {
             .contains("npm cannot be read"),
         "{stage}"
     );
+    let stage = evaluate(&server, &user, "default", LOCK_FILE).await;
+    assert_eq!(stage["status"], "pass");
+    assert!(
+        stage["detail"]
+            .as_str()
+            .unwrap()
+            .contains("npm cannot be read"),
+        "{stage}"
+    );
     assert_eq!(upload(&server, &admin, data).await.0, 200);
+
+    // Nobody knows what is in the part of a list that was not read.
+    let packages: Vec<String> = (0..20_001)
+        .map(|n| format!(r#""node_modules/p{n}":{{"version":"1.0.0"}}"#))
+        .collect();
+    let long = format!(
+        r#"{{"lockfileVersion":3,"packages":{{{}}}}}"#,
+        packages.join(",")
+    );
+    let stage = evaluate(&server, &user, "zero-trust", &long).await;
+    assert_ne!(stage["status"], "pass", "{stage}");
+    assert!(
+        stage["detail"].as_str().unwrap().contains("too large"),
+        "{stage}"
+    );
 
     let gone = || {
         call(
@@ -188,4 +214,36 @@ async fn imported_advisories_are_used_everywhere_and_damaged_ones_hold_files() {
     assert_eq!(count("advisories.import", "success"), 3);
     assert_eq!(count("advisories.import", "failure"), 1);
     assert_eq!(count("advisories.remove", "success"), 2);
+}
+
+/// A result from before an import must not be used again after it.
+#[tokio::test]
+async fn a_file_that_is_submitted_again_is_looked_up_again() {
+    let server = Server::new();
+    let user = server.person("bob", false);
+    let submit = || async {
+        let params =
+            json!({ "classification": "TLP:CLEAR", "services": { "selected": ["VulnSbom"] } });
+        let body =
+            json!({ "content": LOCK_FILE, "filename": "package-lock.json", "params": params });
+        let (status, reply) = call(&server, &user, "post", "/api/v4/submit", body).await;
+        assert_eq!(status, 200, "{reply}");
+        let sid = reply["api_response"]["sid"].as_str().unwrap().to_string();
+        for _ in 0..500 {
+            let path = format!("/api/v4/submission/{sid}");
+            let (_, reply) = call(&server, &user, "get", &path, Value::Null).await;
+            let submission = &reply["api_response"];
+            if submission["state"] == "completed" {
+                let results = submission["results"].as_array().unwrap().clone();
+                let ours = |key: &Value| key.as_str().is_some_and(|key| key.contains("VulnSbom"));
+                return results
+                    .into_iter()
+                    .find(ours)
+                    .expect("a result of VulnSbom");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("the submission does not end");
+    };
+    assert_ne!(submit().await, submit().await);
 }

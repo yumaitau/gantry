@@ -214,11 +214,21 @@ fn main() -> anyhow::Result<()> {
         let place = cfg.data_dir.display();
         anyhow::ensure!(path.is_file(), "There is no Gantry in {place}");
         let db = gantry_store::Datastore::open(&path)?;
+        // What root makes, the account that Gantry runs under could not read.
+        #[cfg(unix)]
+        {
+            let owner = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&path)?);
+            let me = unsafe { libc::geteuid() };
+            anyhow::ensure!(
+                owner == me,
+                "Run this as the user that Gantry runs as, for example with: sudo -u gantry"
+            );
+        }
         let data = gantry_server::routes::advisories::data_in(&cfg.data_dir);
         for zip in &cfg.import_advisories {
             let set = std::fs::File::open(zip)
                 .map_err(Into::into)
-                .and_then(|file| data.import(file, "server"))
+                .and_then(|file| data.import(file, "the command"))
                 .with_context(|| format!("{} was not imported", zip.display()))?;
             db.append_audit_log(
                 "server",

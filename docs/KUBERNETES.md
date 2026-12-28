@@ -58,7 +58,7 @@ A Helm chart installs Gantry in a cluster. It is in [`packaging/helm/gantry`](..
 
 4. Sign in as `admin`, with the password from the file. Then keep the password in a safe place and delete the file. Gantry reads it only when it makes the account.
 
-**Let large files through your Ingress controller.** Gantry takes files of up to 100 MB, but controllers often stop at 1 MB. With ingress-nginx, for example, add `nginx.ingress.kubernetes.io/proxy-body-size: 110m` to `ingress.annotations`.
+**Let large files through your Ingress controller.** Gantry takes files of up to 100 MB, but controllers often stop at 1 MB. With ingress-nginx, for example, add `nginx.ingress.kubernetes.io/proxy-body-size: 110m` to `ingress.annotations`. If you import [vulnerability data](reference/console/gatekeeper.md#vulnerability-data) in the console, allow `300m`.
 
 ## Settings, passwords, and keys
 

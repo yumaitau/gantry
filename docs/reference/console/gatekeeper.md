@@ -136,20 +136,18 @@ Click **Add platform**, and enter the kind, a name, the address (for TAXII also 
 
 For administrators, for networks without internet. Without this data, Gantry knows only a few well-known vulnerabilities, and results say so.
 
-[OSV](https://osv.dev) publishes one ZIP file for each of these, and Gantry reads them as they are:
-
-| Packages of | File |
-| --- | --- |
-| crates.io, Go, Maven, npm, NuGet, Packagist, PyPI, RubyGems | `https://osv-vulnerabilities.storage.googleapis.com/<name>/all.zip` |
+[OSV](https://osv.dev) publishes one ZIP file for each of crates.io, Go, Maven, npm, NuGet, Packagist, PyPI, and RubyGems, and Gantry reads them as they are. **Address** copies where each one is.
 
 1. Download the files that you need on a computer with internet. The one for npm is the largest, with about 230 MB.
 2. Bring them over, and click **Import ZIP files**. You can choose several at once.
 
-A new file takes the place of the old data for the same packages. If something is wrong with it, or it is older, the old data stays. **Data from** says when the newest advisory was changed. After 30 days, results point out that the data is old.
+They are all called `all.zip`, and Gantry sees which one is which. A new file takes the place of the old data for the same packages. If something is wrong with it, it is older, or it has far fewer advisories, the old data stays. **Data from** says when the newest advisory was changed. After 30 days, results point out that the data is old.
 
 If data is damaged, profiles that do not allow vulnerabilities hold files with such packages until you import it again.
 
-For scripts, `gantry --import-advisories npm.zip pypi.zip` does the same on the server. OSV does not sign its files, so check where they come from. The audit log has the SHA-256 of each one.
+The data also has packages that were made to do harm. They count as critical. Several advisories about one vulnerability become one line, with its CVE number if there is one.
+
+If a proxy in front of Gantry limits uploads, allow 300 MB, or use the command on the server: `sudo -u gantry gantry --data-dir /var/lib/gantry --import-advisories npm.zip pypi.zip`. OSV does not sign its files, so check where they come from. The audit log has the SHA-256 of each one.
 
 ### Import a threat feed
 

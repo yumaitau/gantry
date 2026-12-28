@@ -3088,7 +3088,7 @@ fn matches_service_selector(selectors: &[String], spec: &ServiceSpec) -> bool {
     })
 }
 
-/// Antivirus engines whose answer depends on the signatures loaded now. `disable_cache` alone is not
+/// Services whose answer depends on the signatures, or the vulnerability data, loaded now. `disable_cache` alone is not
 /// enough: databases written by earlier versions hold these services with caching on.
 fn never_cached(service: &str) -> bool {
     [
@@ -3096,6 +3096,7 @@ fn never_cached(service: &str) -> bool {
         "IcapMultiAv",
         "MicrosoftDefender",
         "MetaDefenderCore",
+        "VulnSbom",
     ]
     .iter()
     .any(|s| s.eq_ignore_ascii_case(service))

@@ -45,6 +45,7 @@ serde_json = { workspace = true }
 serde_ignored = { workspace = true }
 serde_path_to_error = { workspace = true }
 tempfile = { workspace = true }
+rusqlite = { workspace = true }
 url = { workspace = true }
 webauthn-rs = { workspace = true }
 chrono = { workspace = true }
@@ -78,7 +79,6 @@ tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
 lopdf = { workspace = true }
-rusqlite = { workspace = true }
 tar = { workspace = true }
 image = { workspace = true }
 cfb = { workspace = true }

@@ -10,7 +10,9 @@ use gantry_models::{
 use gantry_services::cdr::{apply_image_watermark, apply_pdf_watermark, protect_bytes};
 use gantry_services::dlp::{redact_bytes_dlp, scan_bytes_dlp, DlpAction, DlpPolicy, DlpReport};
 use gantry_services::picture_text::on_own_thread;
-use gantry_services::sbom_vuln::{add_local_advisories, assess_bytes_sbom_vuln, SbomVulnReport};
+use gantry_services::sbom_vuln::{
+    add_local_advisories, assess_bytes_sbom_vuln, CveSeverity, SbomVulnReport,
+};
 use gantry_services::threat_feeds::check_true_file_type;
 
 /// Mirrors `gantry_services::sbom_vuln::MAX_ARCHIVE_ENTRIES`.
@@ -552,6 +554,7 @@ fn finalize_stages_4_and_5(
         &state.ident.sha256,
         None,
     );
+    let has_more_packages = sbom_rep.truncated;
     let unread_advisories = add_local_advisories(&mut sbom_rep);
     let cve_count = sbom_rep.vulnerabilities.len();
 
@@ -565,7 +568,10 @@ fn finalize_stages_4_and_5(
         let archive_integrity_err =
             inspect_sbom_archive_integrity(bytes, &state.ident.file_type, filename).or_else(|| {
                 let has_packages = !sbom_rep.components.is_empty();
-                (has_packages && !unread_advisories.is_empty()).then(|| unread_advisories.join(" "))
+                if has_packages && !unread_advisories.is_empty() {
+                    return Some(unread_advisories.join(" "));
+                }
+                has_more_packages.then(|| "it is too large, or it lists too many".to_string())
             });
         if !blocking_cves.is_empty() {
             let fail_action = fail_closed_action(profile);
@@ -1065,11 +1071,20 @@ fn packages_and_vulnerabilities(report: &SbomVulnReport) -> String {
     if packages == 0 {
         return "It lists no software packages".to_string();
     }
-    let vulnerabilities = report.vulnerabilities.len();
+    let vulnerabilities = &report.vulnerabilities;
+    let without_severity = vulnerabilities
+        .iter()
+        .filter(|v| v.severity == CveSeverity::Unknown)
+        .count();
+    let unrated = match without_severity {
+        0 => String::new(),
+        n => format!(", {n} of them without a known severity"),
+    };
     let mut said = vec![format!(
-        "{packages} software packages, {vulnerabilities} known vulnerabilities."
+        "{packages} software packages, {} known vulnerabilities{unrated}.",
+        vulnerabilities.len()
     )];
-    said.extend(report.remarks.iter().cloned());
+    said.extend(report.warnings.iter().chain(&report.remarks).cloned());
     said.join(" ").trim_end_matches('.').to_string()
 }
 

@@ -32,20 +32,25 @@ const SERVICE_VERSION: &str = "0.1.0";
 const MAX_ARCHIVE_METADATA_ENTRIES: usize = 16_384;
 /// Maximum number of manifest entries decompressed and parsed per container.
 const MAX_MANIFEST_ENTRIES_EXTRACTED: usize = 256;
-/// Maximum uncompressed bytes read from any single manifest entry (2 MiB).
-const MAX_MANIFEST_ENTRY_BYTES: usize = 2 * 1024 * 1024;
-/// Maximum aggregate uncompressed bytes extracted from a container (16 MiB).
-const MAX_TOTAL_EXTRACTED_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum uncompressed bytes read from any single manifest entry (8 MiB).
+const MAX_MANIFEST_ENTRY_BYTES: usize = 8 * 1024 * 1024;
+/// Maximum aggregate uncompressed bytes extracted from a container (32 MiB).
+const MAX_TOTAL_EXTRACTED_BYTES: usize = 32 * 1024 * 1024;
 /// Maximum total software components extracted per file/archive.
-const MAX_COMPONENTS: usize = 4096;
+const MAX_COMPONENTS: usize = 20_000;
 /// Maximum byte length for individual SBOM component fields (`name`, `version`, `supplier`, `source_path`).
 const MAX_COMPONENT_FIELD_BYTES: usize = 256;
 /// Maximum advisories accepted from an offline OSV bundle.
 const MAX_ADVISORIES_PER_BUNDLE: usize = 100_000;
 /// Maximum vulnerability findings returned per scan.
 const MAX_VULN_FINDINGS: usize = 2048;
-/// Matches that are looked at to find the most severe ones for a report.
-const MAX_MATCHES: usize = 200_000;
+/// Matches that are kept at a time while looking for the most severe ones.
+const MAX_MATCHES: usize = 100_000;
+/// One advisory has at most 812 at the end of 2026.
+pub(crate) const MAX_RANGES: usize = 20_000;
+const MAX_SUMMARY_CHARS: usize = 300;
+const MAX_ALIASES: usize = 30;
+const MAX_ID_BYTES: usize = 200;
 /// Maximum table rows and tags emitted in VulnSbom ResultSections.
 const MAX_SECTION_ITEMS: usize = 500;
 /// Maximum serialized byte size of the supplementary `sbom.cdx.json` artifact (2 MiB).
@@ -158,6 +163,9 @@ pub struct VulnAdvisory {
     pub fixed_version: Option<String>,
     #[serde(default)]
     pub references: Vec<String>,
+    /// Other names of the same vulnerability, such as its CVE number.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
 }
 
 /// Matched vulnerability finding linking an extracted component to a known advisory.
@@ -173,6 +181,9 @@ pub struct VulnFinding {
     pub summary: String,
     pub source_path: String,
     pub purl: String,
+    /// Other names of the same vulnerability.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
 }
 
 /// Combined SBOM + file-based vulnerability assessment report.
@@ -2026,6 +2037,7 @@ fn adv(
         summary: summary.to_string(),
         fixed_version: fixed_version.map(str::to_string),
         references: vec![reference.to_string()],
+        aliases: Vec::new(),
     }
 }
 
@@ -2159,7 +2171,9 @@ pub(crate) fn parse_osv_object(val: &Value) -> Vec<VulnAdvisory> {
             return vec![direct];
         }
     }
-    let Some(id) = obj.get("id").and_then(Value::as_str) else {
+    // Both are repeated for each range.
+    let is_short = |text: &&str| text.len() <= MAX_ID_BYTES;
+    let Some(id) = obj.get("id").and_then(Value::as_str).filter(is_short) else {
         return Vec::new();
     };
     let summary = obj
@@ -2171,19 +2185,27 @@ pub(crate) fn parse_osv_object(val: &Value) -> Vec<VulnAdvisory> {
         .next()
         .unwrap_or("OSV vulnerability advisory")
         .trim()
-        .to_string();
+        .chars()
+        .take(MAX_SUMMARY_CHARS)
+        .collect::<String>();
 
     let (severity, cvss) = parse_osv_severity(obj);
 
-    let references: Vec<String> = obj
-        .get("references")
+    // Packages that were made to do harm. OSV gives them no severity, and any version is bad.
+    let severity = match severity {
+        CveSeverity::Unknown if id.starts_with("MAL-") => CveSeverity::Critical,
+        other => other,
+    };
+    let aliases: Vec<String> = obj
+        .get("aliases")
         .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|r| r.get("url").and_then(Value::as_str).map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|alias| alias.len() <= MAX_ID_BYTES)
+        .take(MAX_ALIASES)
+        .map(str::to_string)
+        .collect();
 
     let Some(affected) = obj.get("affected").and_then(Value::as_array) else {
         return Vec::new();
@@ -2201,7 +2223,8 @@ pub(crate) fn parse_osv_object(val: &Value) -> Vec<VulnAdvisory> {
         };
         let raw_eco = pkg.get("ecosystem").and_then(Value::as_str).unwrap_or("");
         let ecosystem = normalize_osv_ecosystem(raw_eco);
-        let Some(raw_pkg_name) = pkg.get("name").and_then(Value::as_str) else {
+        let raw_pkg_name = pkg.get("name").and_then(Value::as_str);
+        let Some(raw_pkg_name) = raw_pkg_name.filter(|name| name.len() <= 4 * MAX_ID_BYTES) else {
             continue;
         };
         let package = if ecosystem == "maven" {
@@ -2231,6 +2254,9 @@ pub(crate) fn parse_osv_object(val: &Value) -> Vec<VulnAdvisory> {
                     continue;
                 };
                 let mut push = |from: &str, lt: Option<&str>, lte: Option<&str>| {
+                    if out.len() > MAX_RANGES {
+                        return;
+                    }
                     out.push(VulnAdvisory {
                         id: id.to_string(),
                         ecosystem: ecosystem.clone(),
@@ -2243,7 +2269,8 @@ pub(crate) fn parse_osv_object(val: &Value) -> Vec<VulnAdvisory> {
                         cvss,
                         summary: summary.clone(),
                         fixed_version: lt.map(str::to_string),
-                        references: references.clone(),
+                        references: Vec::new(),
+                        aliases: aliases.clone(),
                     });
                 };
                 let mut introduced: Option<&str> = None;
@@ -2277,7 +2304,8 @@ pub(crate) fn parse_osv_object(val: &Value) -> Vec<VulnAdvisory> {
                 cvss,
                 summary: summary.clone(),
                 fixed_version: None,
-                references: references.clone(),
+                references: Vec::new(),
+                aliases: aliases.clone(),
             });
         }
     }
@@ -2690,9 +2718,6 @@ impl OfflineVulnDb {
         seen: &mut BTreeSet<(String, String, String, String)>,
         findings: &mut Vec<VulnFinding>,
     ) {
-        if findings.len() >= MAX_MATCHES {
-            return;
-        }
         let compare = |other: &str| versions::compare(&advisory.ecosystem, ver, other);
         let version_matches = if !advisory.exact_versions.is_empty() {
             advisory
@@ -2738,6 +2763,7 @@ impl OfflineVulnDb {
                     summary: advisory.summary.clone(),
                     source_path: comp.source_path.clone(),
                     purl: comp.purl.clone(),
+                    aliases: advisory.aliases.clone(),
                 });
             }
         }
@@ -2750,7 +2776,8 @@ impl OfflineVulnDb {
 
         for comp in components {
             if findings.len() >= MAX_MATCHES {
-                break;
+                sort_findings(&mut findings);
+                findings.truncate(MAX_MATCHES / 2);
             }
             let ver = comp.version.trim();
             if ver.is_empty() || ver.eq_ignore_ascii_case("unknown") {
@@ -2814,29 +2841,77 @@ fn sort_findings(findings: &mut [VulnFinding]) {
 }
 
 fn merge_findings(primary: &mut Vec<VulnFinding>, additional: Vec<VulnFinding>) {
-    let mut seen: BTreeSet<(String, String, String, String)> = primary
-        .iter()
-        .map(|f| {
-            (
-                f.advisory_id.clone(),
-                f.package.clone(),
-                f.installed_version.clone(),
-                f.source_path.clone(),
-            )
-        })
-        .collect();
-    for f in additional {
-        let key = (
-            f.advisory_id.clone(),
-            f.package.clone(),
-            f.installed_version.clone(),
-            f.source_path.clone(),
-        );
-        if seen.insert(key) {
-            primary.push(f);
-        }
-    }
+    primary.extend(additional);
+    *primary = without_twins(std::mem::take(primary));
     sort_findings(primary);
+}
+
+/// Several advisories can be about one vulnerability: those of GitHub, of the ecosystem, and the one
+/// with the CVE number name each other as aliases. They become one finding with the CVE number.
+fn without_twins(findings: Vec<VulnFinding>) -> Vec<VulnFinding> {
+    let mut by_package: BTreeMap<(String, String, String, String), Vec<VulnFinding>> =
+        BTreeMap::new();
+    for finding in findings {
+        let package = (
+            finding.ecosystem.clone(),
+            finding.package.clone(),
+            finding.installed_version.clone(),
+            finding.source_path.clone(),
+        );
+        by_package.entry(package).or_default().push(finding);
+    }
+    let mut out = Vec::new();
+    for mut findings in by_package.into_values() {
+        sort_findings(&mut findings);
+        // The names of each vulnerability, and the findings about it, with the most severe one first.
+        let mut groups: Vec<(BTreeSet<String>, Vec<VulnFinding>)> = Vec::new();
+        let mut group_of: HashMap<String, usize> = HashMap::new();
+        for finding in findings {
+            let names: BTreeSet<String> = std::iter::once(&finding.advisory_id)
+                .chain(&finding.aliases)
+                .cloned()
+                .collect();
+            let mut same: Vec<usize> = names
+                .iter()
+                .filter_map(|name| group_of.get(name).copied())
+                .collect();
+            same.sort_unstable();
+            same.dedup();
+            let group = same.first().copied().unwrap_or_else(|| {
+                groups.push(Default::default());
+                groups.len() - 1
+            });
+            // This one can show that two groups are about the same vulnerability.
+            for other in same.into_iter().skip(1) {
+                let (names, findings) = std::mem::take(&mut groups[other]);
+                groups[group].0.extend(names);
+                groups[group].1.extend(findings);
+            }
+            groups[group].0.extend(names);
+            groups[group].1.push(finding);
+            for name in &groups[group].0 {
+                group_of.insert(name.clone(), group);
+            }
+        }
+        out.extend(groups.into_iter().filter_map(|(names, mut findings)| {
+            sort_findings(&mut findings);
+            let mut twins = findings.into_iter();
+            let mut one = twins.next()?;
+            for twin in twins {
+                one.fixed_version = one.fixed_version.or(twin.fixed_version);
+            }
+            let named = |start: &str| names.iter().find(|name| name.starts_with(start)).cloned();
+            if let Some(name) = named("MAL-").or_else(|| named("CVE-")) {
+                one.advisory_id = name;
+            }
+            one.aliases = names
+                .into_iter()
+                .filter(|name| *name != one.advisory_id)
+                .collect();
+            Some(one)
+        }));
+    }
+    out
 }
 
 /// Pure-Rust offline SBOM extraction, vulnerability matching, and CycloneDX 1.5 report generation.
@@ -2876,20 +2951,26 @@ pub fn assess_bytes_sbom_vuln(
 /// The sandboxed worker that found the components can reach neither.
 pub async fn add_configured_advisories(report: &mut SbomVulnReport, classification: &str) {
     let mut looked_up = report.clone();
+    let mut about_the_data = Vec::new();
     match tokio::task::spawn_blocking(move || {
-        add_local_advisories(&mut looked_up);
-        looked_up
+        let looked_at = add_advisories_of(&mut looked_up, crate::advisories::imported().as_ref());
+        (looked_up, looked_at.about_the_data)
     })
     .await
     {
-        Ok(looked_up) => *report = looked_up,
+        Ok((looked_up, about)) => {
+            *report = looked_up;
+            about_the_data = about;
+        }
         Err(error) => report.warnings.push(error.to_string()),
     }
 
     let is_allowed = crate::settings::switch("GANTRY_OSV_ONLINE") == Some(true);
     if is_allowed && add_online_advisories(OSV_URL, report, classification).await {
-        // OSV.dev knows what the data here does not.
-        report.remarks.clear();
+        // OSV.dev was asked about every package, and knows what the data here does not.
+        report
+            .remarks
+            .retain(|remark| !about_the_data.contains(remark));
     }
 }
 
@@ -2897,56 +2978,53 @@ pub async fn add_configured_advisories(report: &mut SbomVulnReport, classificati
 /// imported, and the file at `GANTRY_OSV_BUNDLE_PATH`. Returns what could not be read. It is in the
 /// warnings of the report too.
 pub fn add_local_advisories(report: &mut SbomVulnReport) -> Vec<String> {
-    add_advisories_of(report, crate::advisories::imported().as_ref())
+    add_advisories_of(report, crate::advisories::imported().as_ref()).problems
+}
+
+struct LookedAt {
+    /// What could not be read.
+    problems: Vec<String>,
+    /// The remarks that say that data is old, or that there is none.
+    about_the_data: Vec<String>,
 }
 
 fn add_advisories_of(
     report: &mut SbomVulnReport,
     imported: Option<&crate::advisories::Advisories>,
-) -> Vec<String> {
+) -> LookedAt {
     let mut problems = Vec::new();
-    let has_file = match OfflineVulnDb::try_load_from_env_bundle() {
-        Ok(None) => false,
+    let mut about_the_data = Vec::new();
+    match OfflineVulnDb::try_load_from_env_bundle() {
+        Ok(None) => {}
         Ok(Some(db)) => {
             let found = db.match_components(&report.components);
             VulnSbomService::merge_online_findings(report, found);
-            true
         }
-        Err(problem) => {
-            problems.push(format!(
-                "The advisories at GANTRY_OSV_BUNDLE_PATH were not used: {problem}"
-            ));
-            true
-        }
-    };
-    match imported.map(|data| data.find(&report.components, chrono::Utc::now())) {
-        None => {}
-        Some(Ok(found)) => {
-            VulnSbomService::merge_online_findings(report, found.findings);
-            if !has_file && !found.missing.is_empty() {
-                report.remarks.push(format!(
+        Err(problem) => problems.push(format!(
+            "The advisories at GANTRY_OSV_BUNDLE_PATH were not used: {problem}"
+        )),
+    }
+    if let Some(data) = imported {
+        let found = data.find(&report.components, chrono::Utc::now());
+        VulnSbomService::merge_online_findings(report, found.findings);
+        problems.extend(found.problems);
+        if !found.missing.is_empty() {
+            about_the_data.push(format!(
                     "There is no vulnerability data for packages of {}, so only a few well-known vulnerabilities were looked for.",
                     found.missing.join(", ")
-                ));
-            }
-            report.remarks.extend(found.remarks);
+            ));
         }
-        Some(Err(error)) => {
-            tracing::warn!("{error:#}");
-            problems.push(capitalized(&error.to_string()));
-        }
+        about_the_data.extend(found.remarks);
     }
     report.warnings.extend(problems.iter().cloned());
-    problems
+    report.remarks.extend(about_the_data.iter().cloned());
+    LookedAt {
+        problems,
+        about_the_data,
+    }
 }
 
-fn capitalized(text: &str) -> String {
-    let mut chars = text.chars();
-    let first = chars.next().map(|c| c.to_ascii_uppercase());
-    first.into_iter().chain(chars).collect()
-}
-
-/// Whether OSV.dev answered.
+/// Whether OSV.dev was asked about every package that it can know.
 async fn add_online_advisories(
     url: &str,
     report: &mut SbomVulnReport,
@@ -2962,7 +3040,8 @@ async fn add_online_advisories(
     match query_osv(url, &report.components).await {
         Ok(found) => {
             VulnSbomService::merge_online_findings(report, found);
-            true
+            let can_know = report.components.iter().filter(|c| can_be_asked_about(c));
+            can_know.count() <= MAX_OSV_ONLINE_BATCH
         }
         Err(error) => {
             tracing::warn!(%error, "OSV.dev could not be asked");
@@ -2974,6 +3053,11 @@ async fn add_online_advisories(
     }
 }
 
+fn can_be_asked_about(component: &SbomComponent) -> bool {
+    let is_known = !component.version.trim().is_empty() && component.version != "unknown";
+    is_known && component.ecosystem != "pe-binary" && component.ecosystem != "generic"
+}
+
 /// Ask OSV.dev which advisories there are for these components, and then what they say.
 async fn query_osv(
     base_url: &str,
@@ -2981,10 +3065,7 @@ async fn query_osv(
 ) -> anyhow::Result<Vec<VulnFinding>> {
     let asked: Vec<&SbomComponent> = components
         .iter()
-        .filter(|c| {
-            let is_known = !c.version.trim().is_empty() && c.version != "unknown";
-            is_known && c.ecosystem != "pe-binary" && c.ecosystem != "generic"
-        })
+        .filter(|c| can_be_asked_about(c))
         .take(MAX_OSV_ONLINE_BATCH)
         .collect();
     if asked.is_empty() {
@@ -3048,6 +3129,10 @@ async fn query_osv(
         let severity = advisory
             .and_then(Value::as_object)
             .map_or(CveSeverity::Unknown, |obj| parse_osv_severity(obj).0);
+        let severity = match severity {
+            CveSeverity::Unknown if id.starts_with("MAL-") => CveSeverity::Critical,
+            other => other,
+        };
         // The entry for this package says which version has the fix, and perhaps how severe it is.
         let entries = advisory.map(parse_osv_object).unwrap_or_default();
         let only_this =
@@ -3061,7 +3146,8 @@ async fn query_osv(
             summary: summary
                 .unwrap_or_else(|| format!("OSV advisory {id} affecting {}", component.name)),
             severity: own.as_ref().map_or(severity, |f| f.severity.max(severity)),
-            fixed_version: own.and_then(|f| f.fixed_version),
+            fixed_version: own.as_ref().and_then(|f| f.fixed_version.clone()),
+            aliases: own.map(|f| f.aliases).unwrap_or_default(),
             advisory_id: id,
             package: component.name.clone(),
             ecosystem: component.ecosystem.clone(),
@@ -3159,10 +3245,12 @@ impl VulnSbomService {
         if report.vulnerabilities.len() > MAX_VULN_FINDINGS {
             // They are sorted, with the most severe ones first.
             report.vulnerabilities.truncate(MAX_VULN_FINDINGS);
-            report.truncated = true;
-            report.remarks.push(format!(
+            let remark = format!(
                 "There are more vulnerabilities than the {MAX_VULN_FINDINGS} most severe ones that are listed."
-            ));
+            );
+            if !report.remarks.contains(&remark) {
+                report.remarks.push(remark);
+            }
         }
         report.highest_severity = report.vulnerabilities.iter().map(|v| v.severity).max();
     }
@@ -3877,6 +3965,49 @@ require (
     }
 
     #[test]
+    fn advisories_about_one_vulnerability_become_one_finding() {
+        let finding = |id: &str, aliases: &[&str], severity, fixed: Option<&str>| VulnFinding {
+            advisory_id: id.to_string(),
+            package: "p".to_string(),
+            ecosystem: "pypi".to_string(),
+            installed_version: "1".to_string(),
+            fixed_version: fixed.map(str::to_string),
+            severity,
+            summary: id.to_string(),
+            source_path: "requirements.txt".to_string(),
+            purl: String::new(),
+            aliases: aliases.iter().map(|a| (*a).to_string()).collect(),
+        };
+        let found = without_twins(vec![
+            finding("PYSEC-1", &["CVE-1"], CveSeverity::Unknown, Some("2")),
+            finding("GHSA-1", &["CVE-1"], CveSeverity::High, None),
+            finding("GHSA-2", &[], CveSeverity::Low, None),
+            // Names two that did not name each other.
+            finding("CVE-3", &[], CveSeverity::Low, None),
+            finding("GHSA-3", &[], CveSeverity::Medium, None),
+            finding("PYSEC-3", &["CVE-3", "GHSA-3"], CveSeverity::Unknown, None),
+        ]);
+        let mut short: Vec<_> = found
+            .iter()
+            .map(|f| (f.advisory_id.as_str(), f.severity, f.aliases.join(" ")))
+            .collect();
+        short.sort_unstable();
+        assert_eq!(
+            short,
+            [
+                ("CVE-1", CveSeverity::High, "GHSA-1 PYSEC-1".to_string()),
+                ("CVE-3", CveSeverity::Medium, "GHSA-3 PYSEC-3".to_string()),
+                ("GHSA-2", CveSeverity::Low, String::new()),
+            ]
+        );
+        let first = found.iter().find(|f| f.advisory_id == "CVE-1").unwrap();
+        assert_eq!(
+            (first.summary.as_str(), first.fixed_version.as_deref()),
+            ("GHSA-1", Some("2"))
+        );
+    }
+
+    #[test]
     fn the_most_severe_of_very_many_vulnerabilities_are_listed() {
         let advisory = |n: usize, severity| {
             let id = format!("A-{n:05}");
@@ -3915,7 +4046,6 @@ require (
         VulnSbomService::merge_online_findings(&mut report, found);
         assert_eq!(report.vulnerabilities.len(), MAX_VULN_FINDINGS);
         assert_eq!(report.vulnerabilities[0].severity, CveSeverity::Critical);
-        assert!(report.truncated);
         assert!(report.remarks[0].contains("more vulnerabilities than the 2048 most severe"));
     }
 

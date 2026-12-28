@@ -139,6 +139,8 @@ interface VulnFinding {
   summary: string;
   source_path: string;
   purl: string;
+  /** Other names of the same vulnerability. */
+  aliases?: string[];
 }
 
 interface SbomVulnReport {
@@ -2053,7 +2055,7 @@ function SbomVulnTab() {
       const normalized = normalizeSbomReport(raw);
       setReport(normalized);
       toast.success(
-        `Extracted ${normalized.components.length} component(s) and matched ${normalized.vulnerabilities.length} CVE(s)`
+        `${normalized.components.length} packages, ${normalized.vulnerabilities.length} known vulnerabilities`
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'SBOM & CVE assessment failed';
@@ -2284,6 +2286,11 @@ function SbomVulnTab() {
                       >
                         <td className="px-4 py-2.5 font-mono font-medium text-[var(--color-ink)] whitespace-nowrap">
                           {vuln.advisory_id}
+                          {vuln.aliases?.slice(0, 3).map((alias) => (
+                            <div key={alias} className="text-[11px] font-normal text-[var(--color-muted)]">
+                              {alias}
+                            </div>
+                          ))}
                         </td>
                         <td className="px-4 py-2.5 whitespace-nowrap">
                           <StatusIndicator

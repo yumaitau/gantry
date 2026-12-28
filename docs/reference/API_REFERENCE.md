@@ -4479,7 +4479,7 @@ curl -sS -X POST "https://gantry.example/api/v4/sbom/assess" \
 | `advisories`, `packages` | integer | How many, without the ones that were withdrawn |
 | `newest` | RFC 3339 | When the newest advisory was changed |
 | `is_old` | boolean | `newest` is more than 30 days ago |
-| `imported_at`, `imported_by` | RFC 3339, string | `server` stands for `gantry --import-advisories` |
+| `imported_at`, `imported_by` | RFC 3339, string | `the command` stands for `gantry --import-advisories` |
 | `sha256` | string | Of the ZIP file |
 | `problem` | string | Only if the data is damaged. Then there are only `ecosystem` and `name` besides it. |
 
@@ -4488,7 +4488,7 @@ curl -sS -X POST "https://gantry.example/api/v4/sbom/assess" \
 **Purpose:** Takes in the ZIP file that OSV publishes for an ecosystem, in place of the data that is there.
 **Request body:** The file itself, of up to 2 GB. The content type does not matter.
 **Response:** The entry for the ecosystem, as above. The answer comes when the data is in use.
-**Errors:** `400 "Nothing was imported: …"` says why: it is not a ZIP file, something in it is damaged, it is for several ecosystems or for one that Gantry does not look for, or it is older than the data that is there. Then the old data stays.
+**Errors:** `400 "Nothing was imported: …"` says why: it is not a ZIP file, something in it is damaged, it is for several ecosystems or for one that Gantry does not look for, it is older than the data that is there, or it has fewer than half as many advisories. Then the old data stays. `500` if the server could not store it. The import goes on if the client does not wait for the answer.
 **Audit log:** `advisories.import`, with the numbers and the SHA-256, or with the outcome `failure` and the problem.
 
 ```bash

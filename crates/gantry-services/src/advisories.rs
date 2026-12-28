@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::OnceLock;
 
 use anyhow::{bail, ensure, Context, Result};
 use chrono::{DateTime, Utc};
@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 
 use crate::sbom_vuln::{
     normalize_osv_ecosystem, normalize_package_name, parse_osv_object, OfflineVulnDb,
-    SbomComponent, VulnAdvisory, VulnFinding,
+    SbomComponent, VulnAdvisory, VulnFinding, MAX_RANGES,
 };
 
 /// The ecosystems whose packages Gantry finds in files, and what their users call them.
@@ -36,8 +36,13 @@ const ECOSYSTEMS: [(&str, &str); 8] = [
 const MAX_ENTRIES: usize = 3_000_000;
 const MAX_ENTRY_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+/// The data for npm, by far the largest, takes 90 MB.
+const MAX_WRITTEN_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Data that is older than this gets a remark in the results.
 const DAYS_UNTIL_OLD: i64 = 30;
+
+/// How the names of unfinished imports begin.
+const WORK: &str = ".import-";
 
 static FOLDER: OnceLock<PathBuf> = OnceLock::new();
 
@@ -82,6 +87,8 @@ pub struct Found {
     pub missing: Vec<&'static str>,
     /// What people should know about the data that was used.
     pub remarks: Vec<String>,
+    /// Data that is there and cannot be read.
+    pub problems: Vec<String>,
 }
 
 pub struct Advisories {
@@ -110,17 +117,24 @@ impl Advisories {
     }
 
     fn set(&self, ecosystem: &str) -> Result<Option<AdvisorySet>> {
+        self.open(ecosystem)?.as_ref().map(about).transpose()
+    }
+
+    /// Like `set`, and reads all of the data to find damage.
+    fn checked_set(&self, ecosystem: &str) -> Result<Option<AdvisorySet>> {
         let Some(db) = self.open(ecosystem)? else {
             return Ok(None);
         };
-        let about: String = db.query_row("SELECT about FROM about", [], |row| row.get(0))?;
-        Ok(Some(serde_json::from_str(&about)?))
+        let state: String = db.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+        ensure!(state == "ok", "{state}");
+        about(&db).map(Some)
     }
 
     /// What there is, with the ID and the name of each ecosystem. An error is about data that cannot be read.
     pub fn sets(&self) -> Vec<(&'static str, &'static str, Result<AdvisorySet>)> {
-        let set =
-            |(id, name): (&'static str, &'static str)| Some((id, name, self.set(id).transpose()?));
+        let set = |(id, name): (&'static str, &'static str)| {
+            Some((id, name, self.checked_set(id).transpose()?))
+        };
         ECOSYSTEMS.into_iter().filter_map(set).collect()
     }
 
@@ -138,8 +152,17 @@ impl Advisories {
 
     /// Takes in a ZIP file of OSV, in place of the data for its ecosystem.
     pub fn import(&self, mut zip: File, by: &str) -> Result<AdvisorySet> {
-        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-        let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        create_folder(&self.folder)?;
+        // One at a time, also if the command runs next to the server.
+        let turn = File::create(self.folder.join(".lock"))?;
+        turn.lock()?;
+        // Left behind by an import that was killed.
+        for entry in fs::read_dir(&self.folder)? {
+            let entry = entry?;
+            if entry.file_name().to_string_lossy().starts_with(WORK) {
+                fs::remove_file(entry.path())?;
+            }
+        }
 
         let mut hasher = Sha256::new();
         let mut part = vec![0; 1 << 20];
@@ -153,9 +176,8 @@ impl Advisories {
         let sha256 = hex::encode(hasher.finalize());
         zip.seek(SeekFrom::Start(0))?;
 
-        create_folder(&self.folder)?;
         let work = tempfile::Builder::new()
-            .prefix(".import-")
+            .prefix(WORK)
             .suffix(".db")
             .tempfile_in(&self.folder)?
             .into_temp_path();
@@ -169,6 +191,12 @@ impl Advisories {
                 set.newest.date_naive(),
                 before.newest.date_naive()
             );
+            ensure!(
+                set.advisories >= before.advisories / 2,
+                "this has {} advisories, and the data that is here has {}. Remove that first if this is right",
+                set.advisories,
+                before.advisories
+            );
         }
         let db = Connection::open(&work)?;
         db.execute(
@@ -181,8 +209,8 @@ impl Advisories {
         Ok(set)
     }
 
-    /// Looks packages up. An error means that there is data that cannot be read.
-    pub fn find(&self, components: &[SbomComponent], now: DateTime<Utc>) -> Result<Found> {
+    /// Looks packages up.
+    pub fn find(&self, components: &[SbomComponent], now: DateTime<Utc>) -> Found {
         let mut by_ecosystem: BTreeMap<String, Vec<SbomComponent>> = BTreeMap::new();
         for component in components {
             by_ecosystem
@@ -195,33 +223,40 @@ impl Advisories {
             let Some((_, name)) = ECOSYSTEMS.iter().find(|(id, _)| *id == ecosystem) else {
                 continue;
             };
-            let unreadable =
-                || format!("the vulnerability data for {name} cannot be read. Import it again");
-            let Some(set) = self.set(&ecosystem).with_context(unreadable)? else {
-                found.missing.push(name);
-                continue;
-            };
-            if set.is_old(now) {
-                found.remarks.push(format!(
-                    "The vulnerability data for {name} is from {}. Newer vulnerabilities are not known.",
-                    set.newest.date_naive()
-                ));
+            match self.about_packages(&ecosystem, &components) {
+                Ok(None) => found.missing.push(name),
+                Ok(Some((set, advisories))) => {
+                    if set.is_old(now) {
+                        found.remarks.push(format!(
+                            "The vulnerability data for {name} is from {}. Newer vulnerabilities are not known.",
+                            set.newest.date_naive()
+                        ));
+                    }
+                    let matches = OfflineVulnDb::new(advisories).match_components(&components);
+                    found.findings.extend(matches);
+                }
+                Err(error) => {
+                    tracing::warn!("the vulnerability data for {name} cannot be read: {error:#}");
+                    found.problems.push(format!(
+                        "The vulnerability data for {name} cannot be read. Import it again."
+                    ));
+                }
             }
-            let advisories = self
-                .about(&ecosystem, &components)
-                .with_context(unreadable)?;
-            found
-                .findings
-                .extend(OfflineVulnDb::new(advisories).match_components(&components));
         }
-        Ok(found)
+        found
     }
 
-    /// The advisories about these packages, whatever their versions.
-    fn about(&self, ecosystem: &str, components: &[SbomComponent]) -> Result<Vec<VulnAdvisory>> {
+    /// The advisories about these packages, whatever their versions. `None` if there is no data.
+    fn about_packages(
+        &self,
+        ecosystem: &str,
+        components: &[SbomComponent],
+    ) -> Result<Option<(AdvisorySet, Vec<VulnAdvisory>)>> {
+        // Opened once, so that an import or a removal in between changes nothing.
         let Some(db) = self.open(ecosystem)? else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
+        let set = about(&db)?;
         let mut by_package = db.prepare("SELECT advisory FROM advisories WHERE package = ?1")?;
         // Some JAR files say only `log4j-core`, without the group in front.
         let mut by_artifact = db.prepare("SELECT advisory FROM advisories WHERE artifact = ?1")?;
@@ -243,8 +278,13 @@ impl Advisories {
                 advisories.push(serde_json::from_str(&row?)?);
             }
         }
-        Ok(advisories)
+        Ok(Some((set, advisories)))
     }
+}
+
+fn about(db: &Connection) -> Result<AdvisorySet> {
+    let about: String = db.query_row("SELECT about FROM about", [], |row| row.get(0))?;
+    Ok(serde_json::from_str(&about)?)
 }
 
 fn create_folder(folder: &Path) -> Result<()> {
@@ -273,6 +313,9 @@ fn write(zip: File, path: &Path) -> Result<AdvisorySet> {
     let tx = db.transaction()?;
     let mut newest: Option<DateTime<Utc>> = None;
     let mut left = MAX_TOTAL_BYTES;
+    let mut written = 0;
+    // Somebody's clock was wrong if an advisory is from the future. It must not make old data look new.
+    let latest = Utc::now() + chrono::Duration::days(1);
     let mut advisories: HashMap<String, u64> = HashMap::new();
     {
         let mut insert = tx.prepare(
@@ -296,20 +339,18 @@ fn write(zip: File, path: &Path) -> Result<AdvisorySet> {
             left -= size;
             let value: Value = serde_json::from_slice(&json)
                 .with_context(|| format!("{name:?} is not an advisory of OSV"))?;
+            let parsed = parse_osv_object(&value);
+            ensure!(parsed.len() <= MAX_RANGES, "{name:?} has too many versions");
             let mut ecosystems: Vec<String> = Vec::new();
-            for mut advisory in parse_osv_object(&value) {
+            for mut advisory in parsed {
                 let ecosystem = normalize_osv_ecosystem(&advisory.ecosystem);
                 let package = normalize_package_name(&ecosystem, &advisory.package);
-                // Nobody sees them, and they take up most of the space.
-                advisory.references = Vec::new();
                 advisory.ecosystem.clone_from(&ecosystem);
                 let artifact = package.rsplit_once('/').map(|(_, artifact)| artifact);
-                insert.execute(params![
-                    ecosystem,
-                    package,
-                    artifact,
-                    serde_json::to_string(&advisory)?
-                ])?;
+                let advisory = serde_json::to_string(&advisory)?;
+                written += advisory.len() as u64;
+                ensure!(written <= MAX_WRITTEN_BYTES, "this is too large");
+                insert.execute(params![ecosystem, package, artifact, advisory])?;
                 if !ecosystems.contains(&ecosystem) {
                     ecosystems.push(ecosystem);
                 }
@@ -319,7 +360,10 @@ fn write(zip: File, path: &Path) -> Result<AdvisorySet> {
             }
             let modified = value.get("modified").and_then(Value::as_str);
             if let Some(modified) = modified.and_then(|m| DateTime::parse_from_rfc3339(m).ok()) {
-                newest = newest.max(Some(modified.to_utc()));
+                let modified = modified.to_utc();
+                if modified <= latest {
+                    newest = newest.max(Some(modified));
+                }
             }
         }
     }
@@ -450,7 +494,7 @@ mod tests {
             component("pypi", "some-package", "2.0"),
             component("npm", "elsewhere", "1.0"),
         ];
-        let found = data.find(&packages, day("28")).unwrap();
+        let found = data.find(&packages, day("28"));
         let ids: Vec<&str> = found
             .findings
             .iter()
@@ -463,7 +507,7 @@ mod tests {
         assert!(found.remarks.is_empty());
 
         let later = day("20") + chrono::Duration::days(31);
-        let old = data.find(&packages[..1], later).unwrap();
+        let old = data.find(&packages[..1], later);
         assert!(old.remarks[0].contains("is from 2026-12-20"));
 
         assert!(data.remove("pypi").unwrap());
@@ -485,16 +529,14 @@ mod tests {
         );
         data.import(zip_of(&[("L.json", log4j)]), "a").unwrap();
         for name in ["org.example/log-core", "org.example:log-core", "log-core"] {
-            let found = data
-                .find(&[component("maven", name, "2.14")], day("28"))
-                .unwrap();
+            let found = data.find(&[component("maven", name, "2.14")], day("28"));
             assert_eq!(found.findings.len(), 1, "{name}");
         }
         let other = data.find(
             &[component("maven", "org.other/log-core", "2.14")],
             day("28"),
         );
-        assert!(other.unwrap().findings.is_empty());
+        assert!(other.findings.is_empty());
     }
 
     #[test]
@@ -513,9 +555,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(set.advisories, 1);
-        let found = data
-            .find(&[component("npm", "gone", "1")], day("28"))
-            .unwrap();
+        let found = data.find(&[component("npm", "gone", "1")], day("28"));
         assert!(found.findings.is_empty());
     }
 
@@ -558,18 +598,23 @@ mod tests {
             assert!(err.contains(says), "{err}");
         }
         assert_eq!(data.sets()[0].2.as_ref().unwrap(), &set);
-        assert_eq!(
-            fs::read_dir(folder.path()).unwrap().count(),
-            1,
-            "nothing is left behind"
-        );
+        let mut names: Vec<_> = fs::read_dir(folder.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names, [".lock", "npm.db"], "nothing is left behind");
 
         fs::write(folder.path().join("npm.db"), "damaged").unwrap();
         assert!(data.sets()[0].2.is_err());
-        let err = data
-            .find(&[component("npm", "a", "1")], day("28"))
-            .unwrap_err();
-        assert!(err.to_string().contains("for npm cannot be read"));
+        // What is known about other packages is still found.
+        let pypi = zip_of(&[("P.json", advisory("P", "PyPI", "p", "2", &at("20")))]);
+        data.import(pypi, "a").unwrap();
+        let packages = [component("npm", "a", "1"), component("pypi", "p", "1")];
+        let found = data.find(&packages, day("28"));
+        assert_eq!(found.findings[0].advisory_id, "P");
+        assert_eq!(found.problems.len(), 1);
+        assert!(found.problems[0].contains("for npm cannot be read"));
         // It can be repaired by importing it again.
         data.import(
             zip_of(&[("A.json", advisory("A", "npm", "a", "2", &at("20")))]),
@@ -577,5 +622,65 @@ mod tests {
         )
         .unwrap();
         assert!(data.sets()[0].2.is_ok());
+    }
+
+    #[test]
+    fn a_wrong_clock_a_partial_file_and_a_killed_import_do_no_harm() {
+        let folder = tempfile::tempdir().unwrap();
+        let data = Advisories::new(folder.path().to_path_buf());
+        fs::write(folder.path().join(".import-killed.db"), "half").unwrap();
+        let of = |n: usize, modified: &str| {
+            let id = format!("A{n}");
+            (
+                format!("{id}.json"),
+                advisory(&id, "npm", &id, "2", modified),
+            )
+        };
+        let mut many: Vec<_> = (0..10).map(|n| of(n, "2026-12-20T00:00:00Z")).collect();
+        many.push(of(10, "2099-01-01T00:00:00Z"));
+        let zip = |files: &[(String, String)]| {
+            let files: Vec<_> = files.iter().map(|(n, c)| (n.as_str(), c.clone())).collect();
+            zip_of(&files)
+        };
+        let set = data.import(zip(&many), "a").unwrap();
+        assert_eq!((set.advisories, set.newest), (11, day("20")));
+        assert!(!folder.path().join(".import-killed.db").exists());
+
+        let few = [of(0, "2026-12-21T00:00:00Z")];
+        let err = data.import(zip(&few), "a").unwrap_err().to_string();
+        assert!(err.contains("has 1 advisories"), "{err}");
+        assert!(data.remove("npm").unwrap());
+        data.import(zip(&few), "a").unwrap();
+    }
+
+    #[test]
+    fn malicious_packages_are_critical_and_long_texts_are_cut() {
+        let folder = tempfile::tempdir().unwrap();
+        let data = Advisories::new(folder.path().to_path_buf());
+        let mut bad: Value = serde_json::from_str(&advisory(
+            "MAL-1",
+            "npm",
+            "bad",
+            "9",
+            "2026-12-20T00:00:00Z",
+        ))
+        .unwrap();
+        bad["summary"] = "x".repeat(1 << 20).into();
+        let events: Vec<Value> = (0..2_000)
+            .flat_map(|n| {
+                [
+                    serde_json::json!({ "introduced": format!("{n}.0.0") }),
+                    serde_json::json!({ "fixed": format!("{n}.0.1") }),
+                ]
+            })
+            .collect();
+        bad["affected"][0]["ranges"][0]["events"] = events.into();
+        data.import(zip_of(&[("MAL-1.json", bad.to_string())]), "a")
+            .unwrap();
+        let size = fs::metadata(folder.path().join("npm.db")).unwrap().len();
+        assert!(size < 4 << 20, "{size}");
+        let found = data.find(&[component("npm", "bad", "1.0.0")], day("28"));
+        assert_eq!(found.findings.len(), 1);
+        assert_eq!(found.findings[0].severity.as_str(), "critical");
     }
 }
