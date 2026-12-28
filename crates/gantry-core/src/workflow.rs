@@ -8,9 +8,19 @@ use tracing::{debug, warn};
 
 use crate::error::{CoreError, CoreResult};
 
-/// Maximum number of alerts scanned/updated in a single retroactive workflow execution
-/// (`X-6d800fe0f5`).
+/// Maximum number of alerts changed in a single retroactive workflow execution
+/// (`X-6d800fe0f5`). The next run goes on with the rest.
 const MAX_RETROACTIVE_ALERTS: usize = 5_000;
+
+/// What came of running a workflow on the alerts that exist already.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkflowRun {
+    /// How many alerts it looked at that match, also those that it had nothing to change on.
+    pub matched: u64,
+    pub updated: u64,
+    /// There are more to change than one run may, so somebody has to run it again.
+    pub has_more: bool,
+}
 
 fn all_bounds_accessible(
     markings: &ClassificationEngine,
@@ -213,8 +223,7 @@ impl WorkflowEngine {
     /// Retroactively run a single workflow (by `workflow_id`) against all matching
     /// alerts accessible to the workflow's classification.
     ///
-    /// Returns `(matched, updated)` counts.
-    pub fn run_workflow_retroactive(&self, workflow_id: &str) -> CoreResult<(u64, u64)> {
+    pub fn run_workflow_retroactive(&self, workflow_id: &str) -> CoreResult<WorkflowRun> {
         self.run_workflow_retroactive_as(workflow_id, None)
     }
 
@@ -225,7 +234,16 @@ impl WorkflowEngine {
         &self,
         workflow_id: &str,
         caller_classification: Option<&str>,
-    ) -> CoreResult<(u64, u64)> {
+    ) -> CoreResult<WorkflowRun> {
+        self.run_and_change_at_most(MAX_RETROACTIVE_ALERTS, workflow_id, caller_classification)
+    }
+
+    fn run_and_change_at_most(
+        &self,
+        most: usize,
+        workflow_id: &str,
+        caller_classification: Option<&str>,
+    ) -> CoreResult<WorkflowRun> {
         let Some(wf) = self.storage.db.get_workflow(workflow_id)? else {
             return Err(CoreError::NotFound(format!(
                 "workflow '{workflow_id}' not found"
@@ -303,26 +321,24 @@ impl WorkflowEngine {
         let mut matched: u64 = 0;
         let mut updated: u64 = 0;
 
-        const PAGE_SIZE: u64 = 500;
+        // Each page counts all that match, so there should not be many.
+        const PAGE_SIZE: u64 = 5_000;
         let mut offset: u64 = 0;
 
-        // X-6d800fe0f5: Collect ONLY matching `alert_id` strings (capped at MAX_RETROACTIVE_ALERTS)
+        // X-6d800fe0f5: Collect ONLY the `alert_id` strings of alerts that it would change (capped at `most`)
         // during pagination so we neither materialize unbounded `Vec<Alert>` in RAM nor overwrite
-        // concurrent alert updates/deletions from stale snapshots.
-        let mut matching_alert_ids: Vec<String> = Vec::new();
-        loop {
-            let remaining = MAX_RETROACTIVE_ALERTS.saturating_sub(matching_alert_ids.len());
-            if remaining == 0 {
-                break;
-            }
-            let rows = PAGE_SIZE.min(remaining as u64);
+        // concurrent alert updates/deletions from stale snapshots. Those that have everything already do not
+        // count, or every run would end at the same ones.
+        let mut to_change: Vec<String> = Vec::new();
+        let mut has_more = false;
+        'pages: loop {
             let page = self
                 .storage
                 .db
                 .search_alerts(
                     &wf.query,
                     offset,
-                    rows,
+                    PAGE_SIZE,
                     Some("reporting_ts asc"),
                     search_c12n.as_deref(),
                     Some(&self.storage.markings),
@@ -330,28 +346,31 @@ impl WorkflowEngine {
                 .map_err(|e| CoreError::Workflow(format!("invalid workflow query: {e}")))?;
 
             let count = page.items.len() as u64;
-            for alert in page.items {
-                if all_bounds_accessible(
+            for mut alert in page.items {
+                if !all_bounds_accessible(
                     &self.storage.markings,
                     &clearance_bounds,
                     &alert.classification,
                 ) {
-                    matching_alert_ids.push(alert.alert_id);
-                    if matching_alert_ids.len() >= MAX_RETROACTIVE_ALERTS {
-                        break;
-                    }
+                    continue;
                 }
+                if !apply_workflow_to_alert(&mut alert, &wf, now) {
+                    matched = matched.saturating_add(1);
+                    continue;
+                }
+                if to_change.len() >= most {
+                    has_more = true;
+                    break 'pages;
+                }
+                to_change.push(alert.alert_id);
             }
             offset = offset.saturating_add(count);
-            if count < rows
-                || offset >= page.total
-                || matching_alert_ids.len() >= MAX_RETROACTIVE_ALERTS
-            {
+            if count < PAGE_SIZE || offset >= page.total {
                 break;
             }
         }
 
-        for alert_id in matching_alert_ids {
+        for alert_id in to_change {
             let mut was_accessible = false;
             let mut did_change = false;
             let updated_alert = self.storage.db.update_alert_atomic(&alert_id, |alert| {
@@ -401,7 +420,11 @@ impl WorkflowEngine {
             updated,
             "completed retroactive workflow execution"
         );
-        Ok((matched, updated))
+        Ok(WorkflowRun {
+            matched,
+            updated,
+            has_more,
+        })
     }
 
     fn alert_matches_query(&self, alert_id: &str, query: &str) -> CoreResult<bool> {
@@ -654,11 +677,10 @@ mod tests {
         );
 
         // Retroactive run of TLP:CLEAR workflow by TLP:RED caller MUST NOT touch TLP:RED alert
-        let (matched, updated) = engine
+        let run = engine
             .run_workflow_retroactive_as("wf-clear", Some("TLP:RED"))
             .unwrap();
-        assert_eq!(matched, 1);
-        assert_eq!(updated, 1);
+        assert_eq!((run.matched, run.updated), (1, 1));
         let red_check = storage.db.get_alert("alert-red").unwrap().unwrap();
         assert!(red_check.labels.is_empty());
         let clear_check = storage.db.get_alert("alert-clear").unwrap().unwrap();
@@ -666,5 +688,30 @@ mod tests {
 
         // X-d13367ed77: retroactive run with None caller and deleted creator fails closed
         assert!(engine.run_workflow_retroactive("wf-deleted").is_err());
+    }
+
+    /// Each run took the oldest alerts, also if they had everything already, so the rest never had their turn.
+    #[test]
+    fn the_next_run_goes_on_where_the_last_one_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::open(dir.path(), ClassificationEngine::default()).unwrap();
+        storage
+            .db
+            .put_user(&make_user("ada", "TLP:CLEAR", true))
+            .unwrap();
+        let workflow = make_wf("wf", "TLP:CLEAR", "ada", "ada");
+        storage.db.put_workflow(&workflow).unwrap();
+        for n in 0..5 {
+            let mut alert = make_alert(&format!("alert-{n}"), "TLP:CLEAR");
+            alert.reporting_ts += chrono::Duration::seconds(n);
+            storage.db.put_alert(&alert).unwrap();
+        }
+        let engine = WorkflowEngine::new(storage.clone());
+        let runs = [(); 4].map(|()| engine.run_and_change_at_most(2, "wf", None).unwrap());
+        assert_eq!(runs.map(|run| run.updated), [2, 2, 1, 0]);
+        assert_eq!(runs.map(|run| run.has_more), [true, true, false, false]);
+        assert_eq!(runs[3].matched, 5);
+        let last = storage.db.get_alert("alert-4").unwrap().unwrap();
+        assert_eq!(last.status, Some(AlertStatus::NonMalicious));
     }
 }

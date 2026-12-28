@@ -595,9 +595,8 @@ async fn e2e_workflows_auto_triage_precedence_and_retroactive_run() {
     };
     engine.db().put_workflow(&wf_retro).unwrap();
 
-    let (matched, updated) = engine.run_workflow_retroactive("wf-retro").unwrap();
-    assert_eq!(matched, 2);
-    assert_eq!(updated, 2);
+    let run = engine.run_workflow_retroactive("wf-retro").unwrap();
+    assert_eq!((run.matched, run.updated, run.has_more), (2, 2, false));
 
     // EICAR alert got RETRO_REVIEWED label but retained its decided MALICIOUS status & HIGH priority
     let eicar_after = engine.db().get_alert(&sub.sid).unwrap().unwrap();
@@ -612,9 +611,8 @@ async fn e2e_workflows_auto_triage_precedence_and_retroactive_run() {
     assert_eq!(low_after.priority, Some(AlertPriority::Medium));
 
     // Running again is idempotent: matches 2, updates 0!
-    let (matched2, updated2) = engine.run_workflow_retroactive("wf-retro").unwrap();
-    assert_eq!(matched2, 2);
-    assert_eq!(updated2, 0);
+    let run = engine.run_workflow_retroactive("wf-retro").unwrap();
+    assert_eq!((run.matched, run.updated, run.has_more), (2, 0, false));
 
     let wf_retro_after = engine.db().get_workflow("wf-retro").unwrap().unwrap();
     assert_eq!(wf_retro_after.hit_count, 2);

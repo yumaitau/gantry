@@ -28,7 +28,7 @@ use crate::error::{CoreError, CoreResult};
 use crate::housekeeping::{spawn_housekeeping, HousekeepingHandle};
 use crate::registry::{ExternalTaskQueue, ServiceRegistry};
 use crate::sinks::{SinkHandle, SinkManager};
-use crate::workflow::WorkflowEngine;
+use crate::workflow::{WorkflowEngine, WorkflowRun};
 
 const SLOT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// How many restarts may interrupt a submission before it is marked failed.
@@ -1186,7 +1186,7 @@ impl GantryEngine {
         self.workflows.evaluate_alert(alert_id)
     }
 
-    pub fn run_workflow_retroactive(&self, workflow_id: &str) -> CoreResult<(u64, u64)> {
+    pub fn run_workflow_retroactive(&self, workflow_id: &str) -> CoreResult<WorkflowRun> {
         self.workflows.run_workflow_retroactive(workflow_id)
     }
 
@@ -1194,7 +1194,7 @@ impl GantryEngine {
         &self,
         workflow_id: &str,
         caller_classification: Option<&str>,
-    ) -> CoreResult<(u64, u64)> {
+    ) -> CoreResult<WorkflowRun> {
         self.workflows
             .run_workflow_retroactive_as(workflow_id, caller_classification)
     }

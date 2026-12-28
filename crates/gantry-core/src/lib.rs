@@ -98,4 +98,4 @@ pub use structured_data::{
     StructuredSchemaKind, StructuredSchemaRule, StructuredValidationResult,
 };
 pub use tls_client::{tls_crypto, use_tls_crypto};
-pub use workflow::WorkflowEngine;
+pub use workflow::{WorkflowEngine, WorkflowRun};

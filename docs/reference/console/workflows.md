@@ -20,7 +20,7 @@ Change what the form has at first. Saved as it is, the workflow marks every aler
 
 ## Use it on alerts that exist already
 
-**Run on existing alerts** does so at once, without a question, also if the workflow is paused. The message says how many alerts matched, and how many were changed.
+**Run on existing alerts** does so at once, without a question, also if the workflow is paused. The message says how many alerts matched, and how many were changed. One run changes at most 5,000, the oldest first. If there are more, the message says so, and the next run goes on with them.
 
 ## Change, pause, or delete a workflow
 

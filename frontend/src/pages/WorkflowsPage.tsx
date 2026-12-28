@@ -112,7 +112,8 @@ export function WorkflowsPage() {
     try {
       const res = await workflowApi.run(id);
       toast.success(
-        `Workflow "${wf.name}" ran retroactively: ${res.matched} matched, ${res.updated} updated`
+        `Workflow "${wf.name}" ran retroactively: ${res.matched.toLocaleString()} matched, ${res.updated.toLocaleString()} updated` +
+          (res.has_more ? ' so far. There are more alerts to change. Run it again to go on.' : '')
       );
       void load();
     } catch (err) {

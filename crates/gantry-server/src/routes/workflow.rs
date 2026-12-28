@@ -1,6 +1,7 @@
 use axum::extract::{Path, State};
 use chrono::Utc;
 use gantry_models::{AlertPriority, AlertStatus, SearchResult, Workflow};
+use gantry_store::asked_from::{asked_from, origin};
 use gantry_store::{compile_query, ALERTS_SCHEMA};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -333,24 +334,29 @@ pub async fn run_workflow(
         .ensure_accessible(&user, &wf.classification)
         .map_err(|_| ApiError::NotFound(format!("Workflow '{id}' not found")))?;
 
-    let engine = state.engine.clone();
-    let wf_id = id.clone();
-    let user_c12n = user.classification.clone();
-    let (matched, updated) = tokio::task::spawn_blocking(move || {
-        engine.run_workflow_retroactive_as(&wf_id, Some(&user_c12n))
-    })
-    .await
-    .map_err(|e| ApiError::Internal(format!("Workflow retroactive run task panicked: {e}")))??;
-
-    let _ = state.db().append_audit_log(
-        &user.username,
-        "workflow.run",
-        &id,
-        "success",
-        json!({ "matched": matched, "updated": updated }),
-    );
+    // In a task of its own, so that it is in the audit log also if somebody does not wait for the end.
+    let work = async move {
+        let engine = state.engine.clone();
+        let (wf_id, user_c12n) = (id.clone(), user.classification.clone());
+        let run = move || engine.run_workflow_retroactive_as(&wf_id, Some(&user_c12n));
+        let run = tokio::task::spawn_blocking(run).await.map_err(|e| {
+            ApiError::Internal(format!("Workflow retroactive run task panicked: {e}"))
+        })??;
+        let _ = state.db().append_audit_log(
+            &user.username,
+            "workflow.run",
+            &id,
+            "success",
+            json!({ "matched": run.matched, "updated": run.updated, "has_more": run.has_more }),
+        );
+        Ok::<_, ApiError>(run)
+    };
+    let run = tokio::spawn(asked_from(origin(), work))
+        .await
+        .map_err(|e| ApiError::Internal(format!("Workflow run failed: {e}")))??;
     ok(json!({
-        "matched": matched,
-        "updated": updated,
+        "matched": run.matched,
+        "updated": run.updated,
+        "has_more": run.has_more,
     }))
 }

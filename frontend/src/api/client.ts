@@ -465,7 +465,7 @@ export const workflowApi = {
       method: 'DELETE',
     }),
   run: (id: string) =>
-    apiRequest<{ matched: number; updated: number }>(
+    apiRequest<{ matched: number; updated: number; has_more: boolean }>(
       `/api/v4/workflow/${encodeURIComponent(id)}/run/`,
       { method: 'POST' }
     ),

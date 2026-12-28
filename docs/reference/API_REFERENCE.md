@@ -3322,10 +3322,11 @@ curl -s -X POST -H "Authorization: Bearer $GANTRY_ADMIN_APIKEY" -H 'Content-Type
 
 **Request body:** None.
 
-**Response:** `{ "matched": <u64>, "updated": <u64> }`.
+**Response:** `{ "matched": <u64>, "updated": <u64>, "has_more": <bool> }`.
 
-- `matched` is the number of matching alerts that were accessible.
-- `updated` is the number of those alerts that actually changed.
+- `matched` is the number of matching alerts that were accessible and that the run looked at.
+- `updated` is the number of those alerts that actually changed. One run changes at most 5,000, the oldest first.
+- `has_more` says that there are more to change. The next run goes on with them.
 
 **Errors:**
 
