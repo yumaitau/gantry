@@ -24,6 +24,7 @@ import { bytesToSize, downloadJsonFile } from '../lib/format';
 import { Field } from '../components/Field';
 import { DlpPolicyDialog } from '../components/DlpPolicyDialog';
 import { ThreatPlatforms } from '../components/ThreatPlatforms';
+import { VulnerabilityData } from '../components/VulnerabilityData';
 import { useConfirm } from '../hooks/useConfirm';
 import { useUrlValue } from '../hooks/useUrlValue';
 import { BUILTIN_DLP_POLICIES } from '../lib/dlpPolicy';
@@ -145,13 +146,16 @@ interface SbomVulnReport {
   vulnerabilities: VulnFinding[];
   highest_severity?: CveSeverity | null;
   cyclonedx_json: Record<string, unknown>;
+  /** What could not be checked. */
+  warnings: string[];
+  /** How old the vulnerability data is, or that there is none. */
+  remarks: string[];
 }
 
 type ThreatFeedKind =
   | 'malware_bazaar_sha256'
   | 'threat_fox_ioc'
   | 'yara_ruleset'
-  | 'osv_advisory_bundle'
   | 'stix2';
 
 interface ThreatFeedSyncSummary {
@@ -226,12 +230,6 @@ const FEED_KIND_META: Record<
     defaultSource: 'local-yara-bundle',
     placeholder: 'rule Suspicious_Dropper_Marker {\n  meta:\n    description = "Example detection rule"\n  strings:\n    $a = "GANTRY_TEST_MARKER"\n  condition:\n    $a\n}',
     accept: '.yar,.yara,.txt',
-  },
-  osv_advisory_bundle: {
-    label: 'OSV Advisory Bundle',
-    defaultSource: 'osv-offline-bundle',
-    placeholder: '[{"id":"CVE-2021-44228","ecosystem":"Maven","package":"org.apache.logging.log4j:log4j-core","affected_lt":"2.17.0","severity":"critical","summary":"Log4Shell RCE"}]',
-    accept: '.json',
   },
   stix2: {
     label: 'STIX 2.1 Bundle',
@@ -456,6 +454,8 @@ function normalizeSbomReport(raw: unknown): SbomVulnReport {
       rep.cyclonedx_json && typeof rep.cyclonedx_json === 'object'
         ? (rep.cyclonedx_json as Record<string, unknown>)
         : { bomFormat: 'CycloneDX', specVersion: '1.5', components: [] },
+    warnings: Array.isArray(rep.warnings) ? rep.warnings : [],
+    remarks: Array.isArray(rep.remarks) ? rep.remarks : [],
   };
 }
 
@@ -2250,9 +2250,18 @@ function SbomVulnTab() {
               </button>
             </div>
 
+            {report.warnings.length + report.remarks.length > 0 && (
+              <ul className="px-4 py-3 border-b border-[var(--color-rule)] text-xs space-y-1 text-[var(--verdict-suspicious)]">
+                {[...report.warnings, ...report.remarks].map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            )}
             {report.vulnerabilities.length === 0 ? (
               <div className="px-4 py-6 text-xs text-[var(--color-ink-2)]">
-                None of the packages has a known vulnerability.
+                {report.components.length === 0
+                  ? 'The file lists no packages.'
+                  : 'None of the packages has a vulnerability that Gantry knows.'}
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -2654,6 +2663,7 @@ function ThreatFeedsIntelTab({ isAdmin }: { isAdmin: boolean }) {
       )}
 
       {isAdmin && <ThreatPlatforms />}
+      {isAdmin && <VulnerabilityData />}
 
       {/* Lower Two-Column Grid: Feed Importer + IOC Lookup */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">

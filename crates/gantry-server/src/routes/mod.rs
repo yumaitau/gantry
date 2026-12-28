@@ -1,3 +1,4 @@
+pub mod advisories;
 pub mod alert;
 pub mod auth;
 pub mod cdr;
@@ -93,6 +94,11 @@ pub fn api_router() -> Router<AppState> {
             "/api/v4/sbom/assess",
             post(gatekeeper::assess_sbom).layer(DefaultBodyLimit::max(crate::upload_limit())),
         )
+        .route(
+            "/api/v4/advisories",
+            get(advisories::list).post(advisories::import),
+        )
+        .route("/api/v4/advisories/{ecosystem}", delete(advisories::remove))
         .route(
             "/api/v4/feeds/import",
             post(gatekeeper::import_feed).layer(DefaultBodyLimit::max(crate::upload_limit())),

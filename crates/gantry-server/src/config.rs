@@ -341,6 +341,11 @@ pub struct ServerConfig {
     #[arg(long, value_name = "BACKUP")]
     pub restore: Option<PathBuf>,
 
+    /// Import vulnerability data, and exit: the ZIP files that OSV publishes for ecosystems such as npm.
+    /// Gantry can keep running.
+    #[arg(long, value_name = "FILE", num_args = 1..)]
+    pub import_advisories: Vec<PathBuf>,
+
     /// Check an AI model, or every one in a folder, without running it, and exit (`0` if nothing was
     /// found, `2` if something was). There is no limit on the size.
     #[arg(long, value_name = "PATH")]

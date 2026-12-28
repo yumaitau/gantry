@@ -131,10 +131,29 @@ fn gatekeeper_and_transfer_paths() -> Value {
                 "responses": { "200": { "description": "SbomVulnReport with CycloneDX 1.5 JSON" } }
             }
         },
+        "/api/v4/advisories": {
+            "get": {
+                "tags": ["Gatekeeper, DLP & SBOM"],
+                "summary": "What vulnerability data was imported for each ecosystem, and how old it is",
+                "responses": { "200": { "description": "One entry for each ecosystem with data" } }
+            },
+            "post": {
+                "tags": ["Gatekeeper, DLP & SBOM"],
+                "summary": "Import the ZIP file that OSV publishes for an ecosystem, as the body (Admin only)",
+                "responses": { "200": { "description": "The data that is there now" }, "400": { "description": "Nothing was imported, and why" }, "403": { "description": "Admin required" } }
+            }
+        },
+        "/api/v4/advisories/{ecosystem}": {
+            "delete": {
+                "tags": ["Gatekeeper, DLP & SBOM"],
+                "summary": "Remove the vulnerability data for an ecosystem (Admin only)",
+                "responses": { "200": { "description": "Removed" }, "403": { "description": "Admin required" }, "404": { "description": "There was none" } }
+            }
+        },
         "/api/v4/feeds/import": {
             "post": {
                 "tags": ["Gatekeeper, DLP & SBOM"],
-                "summary": "Import open-source threat feeds (MalwareBazaar, ThreatFox, YARA, OSV) (Admin only)",
+                "summary": "Import open-source threat feeds (MalwareBazaar, ThreatFox, YARA, STIX) (Admin only)",
                 "responses": { "200": { "description": "ThreatFeedSyncSummary" }, "403": { "description": "Admin required" } }
             }
         },

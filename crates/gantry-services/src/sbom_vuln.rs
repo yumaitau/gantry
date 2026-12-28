@@ -44,6 +44,8 @@ const MAX_COMPONENT_FIELD_BYTES: usize = 256;
 const MAX_ADVISORIES_PER_BUNDLE: usize = 100_000;
 /// Maximum vulnerability findings returned per scan.
 const MAX_VULN_FINDINGS: usize = 2048;
+/// Matches that are looked at to find the most severe ones for a report.
+const MAX_MATCHES: usize = 200_000;
 /// Maximum table rows and tags emitted in VulnSbom ResultSections.
 const MAX_SECTION_ITEMS: usize = 500;
 /// Maximum serialized byte size of the supplementary `sbom.cdx.json` artifact (2 MiB).
@@ -184,6 +186,9 @@ pub struct SbomVulnReport {
     pub truncated: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// What people should know about the vulnerability data that was used, such as its age.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remarks: Vec<String>,
 }
 
 // ============================================================================
@@ -2024,7 +2029,7 @@ fn adv(
     }
 }
 
-fn normalize_osv_ecosystem(eco: &str) -> String {
+pub(crate) fn normalize_osv_ecosystem(eco: &str) -> String {
     let eco = eco.trim().to_ascii_lowercase();
     // `Maven:https://repo.example.com` names a repository.
     match eco.split(':').next().unwrap_or_default() {
@@ -2040,7 +2045,7 @@ fn normalize_osv_ecosystem(eco: &str) -> String {
     }
 }
 
-fn normalize_package_name(ecosystem: &str, name: &str) -> String {
+pub(crate) fn normalize_package_name(ecosystem: &str, name: &str) -> String {
     let lower = name.trim().to_ascii_lowercase();
     match ecosystem {
         "maven" => lower.replace(':', "/"),
@@ -2139,10 +2144,14 @@ fn cvss_score(vector: &str) -> Option<f32> {
     Some(score as f32)
 }
 
-fn parse_osv_object(val: &Value) -> Vec<VulnAdvisory> {
+pub(crate) fn parse_osv_object(val: &Value) -> Vec<VulnAdvisory> {
     let Some(obj) = val.as_object() else {
         return Vec::new();
     };
+    // It turned out to be wrong, or to be the same as another one.
+    if obj.get("withdrawn").is_some_and(|when| !when.is_null()) {
+        return Vec::new();
+    }
     // Only attempt direct `VulnAdvisory` deserialization if the object carries Gantry's
     // top-level `ecosystem` + `package` fields (avoiding deep-cloning every standard OSV object).
     if obj.contains_key("ecosystem") && obj.contains_key("package") {
@@ -2605,62 +2614,31 @@ impl OfflineVulnDb {
         let parsed: Value = serde_json::from_str(raw)
             .with_context(|| "failed to parse offline OSV/advisory JSON bundle")?;
 
-        let mut out = Vec::new();
-        match parsed {
-            Value::Array(items) => {
-                for item in &items {
-                    if out.len() >= MAX_ADVISORIES_PER_BUNDLE {
-                        break;
-                    }
-                    for adv in parse_osv_object(item) {
-                        if out.len() >= MAX_ADVISORIES_PER_BUNDLE {
-                            break;
-                        }
-                        out.push(adv);
-                    }
-                }
-            }
-            Value::Object(ref map) => {
-                if let Some(arr) = map
-                    .get("advisories")
-                    .or_else(|| map.get("vulns"))
-                    .and_then(Value::as_array)
-                {
-                    for item in arr {
-                        if out.len() >= MAX_ADVISORIES_PER_BUNDLE {
-                            break;
-                        }
-                        for adv in parse_osv_object(item) {
-                            if out.len() >= MAX_ADVISORIES_PER_BUNDLE {
-                                break;
-                            }
-                            out.push(adv);
-                        }
-                    }
-                } else {
-                    out.extend(parse_osv_object(&parsed));
-                }
-            }
+        let items = match &parsed {
+            Value::Array(items) => items.as_slice(),
+            Value::Object(map) => map
+                .get("advisories")
+                .or_else(|| map.get("vulns"))
+                .and_then(Value::as_array)
+                .map_or(std::slice::from_ref(&parsed), Vec::as_slice),
             _ => {
                 return Err(anyhow!(
                     "expected JSON object or array for offline vulnerability bundle"
-                ));
+                ))
             }
+        };
+        let out: Vec<VulnAdvisory> = items.iter().flat_map(parse_osv_object).collect();
+        if out.len() > MAX_ADVISORIES_PER_BUNDLE {
+            return Err(anyhow!(
+                "it has {} advisories, and at most {MAX_ADVISORIES_PER_BUNDLE} are possible. Import the ZIP files of OSV instead",
+                out.len()
+            ));
         }
         Ok(out)
     }
 
-    /// Load an optional air-gapped OSV JSON bundle from `GANTRY_OSV_BUNDLE_PATH`.
-    /// Cached across calls by `(path, mtime, size)` so repeated file assessments do not re-read
-    /// or re-parse a multi-megabyte JSON bundle from disk.
-    pub fn load_from_env_bundle() -> Option<Self> {
-        Self::try_load_from_env_bundle().unwrap_or_else(|problem| {
-            tracing::warn!(%problem, "no advisories are used from GANTRY_OSV_BUNDLE_PATH");
-            None
-        })
-    }
-
-    /// Like `load_from_env_bundle`, and says what is wrong if the file cannot be used.
+    /// The OSV JSON file at `GANTRY_OSV_BUNDLE_PATH`, if one is set up, or what is wrong with it.
+    /// Cached by `(path, mtime, size)`, so that it is not read again for every file.
     fn try_load_from_env_bundle() -> Result<Option<Self>, String> {
         static CACHE: OnceLock<RwLock<Option<CachedEnvBundle>>> = OnceLock::new();
 
@@ -2712,7 +2690,7 @@ impl OfflineVulnDb {
         seen: &mut BTreeSet<(String, String, String, String)>,
         findings: &mut Vec<VulnFinding>,
     ) {
-        if findings.len() >= MAX_VULN_FINDINGS {
+        if findings.len() >= MAX_MATCHES {
             return;
         }
         let compare = |other: &str| versions::compare(&advisory.ecosystem, ver, other);
@@ -2771,7 +2749,7 @@ impl OfflineVulnDb {
         let mut seen: BTreeSet<(String, String, String, String)> = BTreeSet::new();
 
         for comp in components {
-            if findings.len() >= MAX_VULN_FINDINGS {
+            if findings.len() >= MAX_MATCHES {
                 break;
             }
             let ver = comp.version.trim();
@@ -2889,6 +2867,7 @@ pub fn assess_bytes_sbom_vuln(
         cyclonedx_json,
         truncated: extracted.truncated,
         warnings: extracted.warnings,
+        remarks: Vec::new(),
     }
 }
 
@@ -2896,39 +2875,101 @@ pub fn assess_bytes_sbom_vuln(
 /// at `GANTRY_OSV_BUNDLE_PATH`, and OSV.dev if `GANTRY_OSV_ONLINE` allows it and the marking does.
 /// The sandboxed worker that found the components can reach neither.
 pub async fn add_configured_advisories(report: &mut SbomVulnReport, classification: &str) {
-    match tokio::task::spawn_blocking(OfflineVulnDb::try_load_from_env_bundle).await {
-        Ok(Ok(None)) => {}
-        Ok(Ok(Some(db))) => {
-            let found = db.match_components(&report.components);
-            VulnSbomService::merge_online_findings(report, found);
-        }
-        Ok(Err(problem)) => report.warnings.push(format!(
-            "The advisories at GANTRY_OSV_BUNDLE_PATH were not used: {problem}"
-        )),
+    let mut looked_up = report.clone();
+    match tokio::task::spawn_blocking(move || {
+        add_local_advisories(&mut looked_up);
+        looked_up
+    })
+    .await
+    {
+        Ok(looked_up) => *report = looked_up,
         Err(error) => report.warnings.push(error.to_string()),
     }
 
     let is_allowed = crate::settings::switch("GANTRY_OSV_ONLINE") == Some(true);
-    if is_allowed {
-        add_online_advisories(OSV_URL, report, classification).await;
+    if is_allowed && add_online_advisories(OSV_URL, report, classification).await {
+        // OSV.dev knows what the data here does not.
+        report.remarks.clear();
     }
 }
 
-async fn add_online_advisories(url: &str, report: &mut SbomVulnReport, classification: &str) {
+/// Look the components of a report up in the advisories that are on this server: what administrators
+/// imported, and the file at `GANTRY_OSV_BUNDLE_PATH`. Returns what could not be read. It is in the
+/// warnings of the report too.
+pub fn add_local_advisories(report: &mut SbomVulnReport) -> Vec<String> {
+    add_advisories_of(report, crate::advisories::imported().as_ref())
+}
+
+fn add_advisories_of(
+    report: &mut SbomVulnReport,
+    imported: Option<&crate::advisories::Advisories>,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    let has_file = match OfflineVulnDb::try_load_from_env_bundle() {
+        Ok(None) => false,
+        Ok(Some(db)) => {
+            let found = db.match_components(&report.components);
+            VulnSbomService::merge_online_findings(report, found);
+            true
+        }
+        Err(problem) => {
+            problems.push(format!(
+                "The advisories at GANTRY_OSV_BUNDLE_PATH were not used: {problem}"
+            ));
+            true
+        }
+    };
+    match imported.map(|data| data.find(&report.components, chrono::Utc::now())) {
+        None => {}
+        Some(Ok(found)) => {
+            VulnSbomService::merge_online_findings(report, found.findings);
+            if !has_file && !found.missing.is_empty() {
+                report.remarks.push(format!(
+                    "There is no vulnerability data for packages of {}, so only a few well-known vulnerabilities were looked for.",
+                    found.missing.join(", ")
+                ));
+            }
+            report.remarks.extend(found.remarks);
+        }
+        Some(Err(error)) => {
+            tracing::warn!("{error:#}");
+            problems.push(capitalized(&error.to_string()));
+        }
+    }
+    report.warnings.extend(problems.iter().cloned());
+    problems
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    let first = chars.next().map(|c| c.to_ascii_uppercase());
+    first.into_iter().chain(chars).collect()
+}
+
+/// Whether OSV.dev answered.
+async fn add_online_advisories(
+    url: &str,
+    report: &mut SbomVulnReport,
+    classification: &str,
+) -> bool {
     if is_tlp_red(classification) {
         tracing::info!(
             classification,
             "Skipping online OSV.dev lookup due to TLP:RED / TLP:AMBER+STRICT guardrail"
         );
-        return;
+        return false;
     }
     match query_osv(url, &report.components).await {
-        Ok(found) => VulnSbomService::merge_online_findings(report, found),
+        Ok(found) => {
+            VulnSbomService::merge_online_findings(report, found);
+            true
+        }
         Err(error) => {
             tracing::warn!(%error, "OSV.dev could not be asked");
             report
                 .warnings
                 .push(format!("OSV.dev could not be asked: {error}"));
+            false
         }
     }
 }
@@ -3116,8 +3157,12 @@ impl VulnSbomService {
         }
         merge_findings(&mut report.vulnerabilities, online_hits);
         if report.vulnerabilities.len() > MAX_VULN_FINDINGS {
+            // They are sorted, with the most severe ones first.
             report.vulnerabilities.truncate(MAX_VULN_FINDINGS);
             report.truncated = true;
+            report.remarks.push(format!(
+                "There are more vulnerabilities than the {MAX_VULN_FINDINGS} most severe ones that are listed."
+            ));
         }
         report.highest_severity = report.vulnerabilities.iter().map(|v| v.severity).max();
     }
@@ -3281,6 +3326,12 @@ fn build_sbom_service_output(report: &SbomVulnReport) -> ServiceOutput {
             SectionBuilder::new("SBOM Inspection Truncated / Warnings")
                 .text(body)
                 .tag("file.behavior", "sbom_inspection_incomplete"),
+        );
+    }
+
+    if !report.remarks.is_empty() {
+        out.add_section(
+            SectionBuilder::new("About the Vulnerability Data").text(report.remarks.join("\n")),
         );
     }
 
@@ -3826,6 +3877,49 @@ require (
     }
 
     #[test]
+    fn the_most_severe_of_very_many_vulnerabilities_are_listed() {
+        let advisory = |n: usize, severity| {
+            let id = format!("A-{n:05}");
+            let fixed = Some("2.0");
+            adv(
+                &id,
+                "npm",
+                "old",
+                None,
+                fixed,
+                &[],
+                severity,
+                1.0,
+                fixed,
+                "x",
+                "x",
+            )
+        };
+        let many = MAX_VULN_FINDINGS + 500;
+        let mut advisories: Vec<_> = (0..many).map(|n| advisory(n, CveSeverity::Low)).collect();
+        advisories.push(advisory(many, CveSeverity::Critical));
+        let components = vec![make_component(
+            "npm",
+            "old",
+            "1.0",
+            "package-lock.json",
+            None,
+        )];
+        let found = OfflineVulnDb::new(advisories).match_components(&components);
+        assert_eq!(found.len(), many + 1);
+
+        let lock = r#"{"lockfileVersion":3,"packages":{"node_modules/old":{"version":"1.0"}}}"#;
+        let mut report =
+            assess_bytes_sbom_vuln(lock.as_bytes(), "code/json", "package-lock.json", "", None);
+        assert!(!report.truncated);
+        VulnSbomService::merge_online_findings(&mut report, found);
+        assert_eq!(report.vulnerabilities.len(), MAX_VULN_FINDINGS);
+        assert_eq!(report.vulnerabilities[0].severity, CveSeverity::Critical);
+        assert!(report.truncated);
+        assert!(report.remarks[0].contains("more vulnerabilities than the 2048 most severe"));
+    }
+
+    #[test]
     fn test_offline_osv_bundle_parsing() {
         // 1. Standard OSV JSON advisory format
         let osv_json = r#"[
@@ -4040,6 +4134,7 @@ require (
             cyclonedx_json: Value::Null,
             truncated: false,
             warnings: Vec::new(),
+            remarks: Vec::new(),
         };
 
         // Nobody learns about a restricted file.

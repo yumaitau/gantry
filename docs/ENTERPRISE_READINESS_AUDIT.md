@@ -32,7 +32,7 @@ Gantry can be evaluated and piloted now, on a single server. These three things 
 | Bootstrap password | A generated one has to be changed at the first sign-in. One given as `GANTRY_ADMIN_PASSWORD` does not, because scripts may sign in with it. |
 | Sandbox | File parsers run with system call filtering (seccomp) and resource limits, but without Landlock or a separate network namespace. Text recognition and the marking and DLP checks run in the main process. |
 | Kubernetes and offline installation | There is a [Helm chart](KUBERNETES.md), and a [service for systemd and an archive for networks without internet](LINUX_AND_OFFLINE.md) since 28 December 2026. They were tried on throwaway machines, not yet in an agency's cluster. There are no `.deb` or `.rpm` packages and no operator. OpenShift has not been tried. |
-| Vulnerability data | The offline OSV file is not signature-checked and there is no screen to upload it. |
+| Vulnerability data | For networks without internet, administrators [import the files of OSV](reference/console/gatekeeper.md#vulnerability-data). OSV does not sign them, so nobody can check who made them. |
 
 ### Limits of the content checks
 

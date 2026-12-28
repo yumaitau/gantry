@@ -10,7 +10,7 @@ use gantry_models::{
 use gantry_services::cdr::{apply_image_watermark, apply_pdf_watermark, protect_bytes};
 use gantry_services::dlp::{redact_bytes_dlp, scan_bytes_dlp, DlpAction, DlpPolicy, DlpReport};
 use gantry_services::picture_text::on_own_thread;
-use gantry_services::sbom_vuln::{assess_bytes_sbom_vuln, OfflineVulnDb, SbomVulnReport};
+use gantry_services::sbom_vuln::{add_local_advisories, assess_bytes_sbom_vuln, SbomVulnReport};
 use gantry_services::threat_feeds::check_true_file_type;
 
 /// Mirrors `gantry_services::sbom_vuln::MAX_ARCHIVE_ENTRIES`.
@@ -545,14 +545,14 @@ fn finalize_stages_4_and_5(
     // ------------------------------------------------------------------------
     // Stage 5: File-Based Vulnerability Assessment & CycloneDX SBOM Gate
     // ------------------------------------------------------------------------
-    let extra_db = OfflineVulnDb::load_from_env_bundle();
-    let sbom_rep = assess_bytes_sbom_vuln(
+    let mut sbom_rep = assess_bytes_sbom_vuln(
         bytes,
         &state.ident.file_type,
         filename,
         &state.ident.sha256,
-        extra_db.as_ref(),
+        None,
     );
+    let unread_advisories = add_local_advisories(&mut sbom_rep);
     let cve_count = sbom_rep.vulnerabilities.len();
 
     if profile.cve_gate != CveSeverityGate::None {
@@ -563,7 +563,10 @@ fn finalize_stages_4_and_5(
             .map(|v| v.advisory_id.as_str())
             .collect();
         let archive_integrity_err =
-            inspect_sbom_archive_integrity(bytes, &state.ident.file_type, filename);
+            inspect_sbom_archive_integrity(bytes, &state.ident.file_type, filename).or_else(|| {
+                let has_packages = !sbom_rep.components.is_empty();
+                (has_packages && !unread_advisories.is_empty()).then(|| unread_advisories.join(" "))
+            });
         if !blocking_cves.is_empty() {
             let fail_action = fail_closed_action(profile);
             let reason = format!(
@@ -605,14 +608,14 @@ fn finalize_stages_4_and_5(
             state.stages.push(GatekeeperStageOutcome {
                 stage: "vuln_sbom".to_string(),
                 status: "pass".to_string(),
-                detail: packages_and_vulnerabilities(sbom_rep.components.len(), cve_count),
+                detail: packages_and_vulnerabilities(&sbom_rep),
             });
         }
     } else {
         state.stages.push(GatekeeperStageOutcome {
             stage: "vuln_sbom".to_string(),
             status: "pass".to_string(),
-            detail: packages_and_vulnerabilities(sbom_rep.components.len(), cve_count),
+            detail: packages_and_vulnerabilities(&sbom_rep),
         });
     }
 
@@ -1057,11 +1060,17 @@ fn problems(report: &CdrAnalysisReport) -> String {
     }
 }
 
-fn packages_and_vulnerabilities(packages: usize, vulnerabilities: usize) -> String {
-    match packages {
-        0 => "It lists no software packages".to_string(),
-        _ => format!("{packages} software packages, {vulnerabilities} known vulnerabilities"),
+fn packages_and_vulnerabilities(report: &SbomVulnReport) -> String {
+    let packages = report.components.len();
+    if packages == 0 {
+        return "It lists no software packages".to_string();
     }
+    let vulnerabilities = report.vulnerabilities.len();
+    let mut said = vec![format!(
+        "{packages} software packages, {vulnerabilities} known vulnerabilities."
+    )];
+    said.extend(report.remarks.iter().cloned());
+    said.join(" ").trim_end_matches('.').to_string()
 }
 
 fn escalate_action(current: GatekeeperAction, next: GatekeeperAction) -> GatekeeperAction {

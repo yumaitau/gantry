@@ -16,7 +16,7 @@ use gantry_models::{
 };
 use gantry_services::dlp::{redact_bytes_dlp, scan_bytes_dlp, DlpAction, DlpPolicy};
 use gantry_services::external_intel::is_tlp_red;
-use gantry_services::sbom_vuln::{assess_bytes_sbom_vuln, OfflineVulnDb};
+use gantry_services::sbom_vuln::{add_local_advisories, assess_bytes_sbom_vuln};
 use gantry_services::threat_feeds::{
     fetch_metadefender_status, lookup_metadefender_ioc, parse_malwarebazaar_sha256_feed,
     parse_threatfox_json_feed, parse_yara_bundle,
@@ -736,14 +736,14 @@ pub async fn assess_sbom(
 
     let (sha256, file_type, report) = tokio::task::spawn_blocking(move || {
         let ident = identify_bytes_with_name(&bytes, Some(&task_filename));
-        let extra_db = OfflineVulnDb::load_from_env_bundle();
-        let report = assess_bytes_sbom_vuln(
+        let mut report = assess_bytes_sbom_vuln(
             &bytes,
             &ident.file_type,
             &task_filename,
             &ident.sha256,
-            extra_db.as_ref(),
+            None,
         );
+        add_local_advisories(&mut report);
         (ident.sha256, ident.file_type, report)
     })
     .await
@@ -894,7 +894,6 @@ pub async fn import_feed(
     let mut imported = 0usize;
     let mut skipped: usize;
     let errors: Vec<String>;
-    let mut audit_note: Option<&'static str> = None;
 
     match body.kind {
         ThreatFeedKind::MalwareBazaarSha256 => {
@@ -957,21 +956,11 @@ pub async fn import_feed(
             }
             errors = parsed_errors;
         }
-        ThreatFeedKind::OsvAdvisoryBundle => match OfflineVulnDb::load_osv_json_str(&body.data) {
-            Ok(advisories) => {
-                let total = advisories.len();
-                imported = total.min(max_entries);
-                skipped = total.saturating_sub(imported);
-                errors = Vec::new();
-                audit_note = Some(
-                    "OSV advisory bundle validated; place file at GANTRY_OSV_BUNDLE_PATH for persistent offline loading",
-                );
-            }
-            Err(err) => {
-                skipped = 1;
-                errors = vec![format!("invalid OSV advisory bundle: {err}")];
-            }
-        },
+        // Until December 2026 this only checked the file, and said that it was imported.
+        ThreatFeedKind::OsvAdvisoryBundle => return Err(ApiError::BadRequest(
+            "Vulnerability data is imported as the ZIP files of OSV, with POST /api/v4/advisories"
+                .to_string(),
+        )),
         ThreatFeedKind::Stix2 => {
             let (entries, parsed_skipped, mut parsed_errors) =
                 gantry_services::parse_stix_bundle_to_badlist(
@@ -1023,7 +1012,6 @@ pub async fn import_feed(
             "imported": summary.imported,
             "skipped": summary.skipped,
             "error_count": summary.errors.len(),
-            "note": audit_note,
         }),
     );
 

@@ -389,7 +389,8 @@ In the console, choose a **Format** under **Import a threat feed**, paste the fe
 | `threat_fox_ioc` | Abuse.ch **ThreatFox** JSON IOCs (domains, IPs, URLs, hashes). Also accepts normalized IOC JSON exported from **URLhaus**, **Feodo Tracker**, **OpenPhish**, or **CISA KEV** pipelines | Local Badlist | Stage JSON export → transfer across air gap → import via UI or API |
 | `yara_ruleset` | Community or internal `.yar` rule bundles | Local YARA Signature Store | Import `.yar` bundle → immediately compiled by `YaraScanner` |
 | `stix2` | **STIX 2.1** bundles (indicators with file hashes, IPs, domains, URLs) | Local Badlist | Export a bundle from your TIP → transfer via approved media → paste/upload or `POST /api/v4/feeds/import` |
-| `osv_advisory_bundle` | **OSV** JSON vulnerability advisory bundles for CycloneDX SBOM/CVE gating | Validated via API; persisted via `GANTRY_OSV_BUNDLE_PATH` | Place JSON bundle on disk (e.g. `/data/osv-bundle.json`) and set `GANTRY_OSV_BUNDLE_PATH=/data/osv-bundle.json` |
+
+**Vulnerability data** comes from the ZIP files of OSV, one for each of npm, PyPI, Maven, and five others. Import them on the same page, or with `gantry --import-advisories`, and bring in new ones every month at least. See [Vulnerability data](reference/console/gatekeeper.md#vulnerability-data).
 
 > **Online OSV (Optional, Non-Air-Gapped):** Set `GANTRY_OSV_ONLINE=true` to allow `api.osv.dev` batch lookups for **Vulnerabilities** (off by default; automatically skips `TLP:RED` files).
 

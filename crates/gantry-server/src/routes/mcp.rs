@@ -1172,14 +1172,11 @@ async fn dispatch_tool(
                 .unwrap_or_else(|| format!("{sha}.bin"));
             let ftype = info.file_type;
             let report = tokio::task::spawn_blocking(move || {
-                let extra = gantry_services::sbom_vuln::OfflineVulnDb::load_from_env_bundle();
-                gantry_services::sbom_vuln::assess_bytes_sbom_vuln(
-                    &raw,
-                    &ftype,
-                    &fname,
-                    &sha,
-                    extra.as_ref(),
-                )
+                let mut report = gantry_services::sbom_vuln::assess_bytes_sbom_vuln(
+                    &raw, &ftype, &fname, &sha, None,
+                );
+                gantry_services::add_local_advisories(&mut report);
+                report
             })
             .await
             .map_err(|e| format!("SBOM assessment task failed: {e}"))?;

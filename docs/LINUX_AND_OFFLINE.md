@@ -114,6 +114,6 @@ These need files that you bring in yourself, because Gantry cannot fetch them:
 | New versions of Gantry | The archive of the next release. Watch the [changelog](../CHANGELOG.md) for security fixes. |
 | Antivirus signatures | As the antivirus that you connect describes it, for example a mirror for ClamAV |
 | Known malware, YARA rules, and indicators | [Threat feeds](ADMIN_GUIDE.md#3-importing-offline-open-threat-feeds--air-gap-bundles-threat-feeds-tab) |
-| Known vulnerabilities of software packages | [`GANTRY_OSV_BUNDLE_PATH`](reference/CONFIGURATION.md#14-sbom-and-vulnerability-extras) |
+| Known vulnerabilities of software packages | [The ZIP files of OSV](reference/console/gatekeeper.md#vulnerability-data) |
 
 [An example of the settings](reference/CONFIGURATION.md#24-example-air-gapped-configuration) for a network without internet is in the configuration reference.

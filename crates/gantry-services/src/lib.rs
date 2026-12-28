@@ -1,3 +1,4 @@
+pub mod advisories;
 pub mod ai_instructions;
 pub mod ai_models;
 pub mod binary_inspector;
@@ -127,9 +128,9 @@ pub use qr_code_reader::QrCodeReaderService;
 pub use safe_text::{safe_text, LeftOut, SafeText};
 pub use safelist_badlist::SafelistBadlistService;
 pub use sbom_vuln::{
-    add_configured_advisories, assess_bytes_sbom_vuln, build_cyclonedx_sbom, compare_versions,
-    extract_components, CveSeverity, OfflineVulnDb, SbomComponent, SbomVulnReport, VulnAdvisory,
-    VulnFinding, VulnSbomService,
+    add_configured_advisories, add_local_advisories, assess_bytes_sbom_vuln, build_cyclonedx_sbom,
+    compare_versions, extract_components, CveSeverity, OfflineVulnDb, SbomComponent,
+    SbomVulnReport, VulnAdvisory, VulnFinding, VulnSbomService,
 };
 pub use script_doc::ScriptDocAnalyzerService;
 pub use sdk::{

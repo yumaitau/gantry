@@ -209,6 +209,35 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
+    if !cfg.import_advisories.is_empty() {
+        let path = cfg.data_dir.join("gantry.db");
+        let place = cfg.data_dir.display();
+        anyhow::ensure!(path.is_file(), "There is no Gantry in {place}");
+        let db = gantry_store::Datastore::open(&path)?;
+        let data = gantry_server::routes::advisories::data_in(&cfg.data_dir);
+        for zip in &cfg.import_advisories {
+            let set = std::fs::File::open(zip)
+                .map_err(Into::into)
+                .and_then(|file| data.import(file, "server"))
+                .with_context(|| format!("{} was not imported", zip.display()))?;
+            db.append_audit_log(
+                "server",
+                "advisories.import",
+                &set.ecosystem,
+                "success",
+                serde_json::json!(set),
+            )?;
+            println!(
+                "{}: {} advisories about {} packages, the newest from {}",
+                set.name,
+                set.advisories,
+                set.packages,
+                set.newest.date_naive()
+            );
+        }
+        return Ok(());
+    }
+
     if let Some(path) = &cfg.check_model {
         std::process::exit(gantry_server::check_model::check(path)?);
     }
@@ -321,6 +350,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
         }
     };
     gantry_services::settings::check()?;
+    gantry_services::advisories::use_folder(cfg.data_dir.join("advisories"));
     if let Some(path) = &cfg.extra_ca_file {
         let count = std::fs::read(path)
             .map_err(Into::into)

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Networks without internet can have all known vulnerabilities.** Administrators import the files that OSV publishes for npm, PyPI, Maven, Go, NuGet, crates.io, Packagist, and RubyGems, in the console or with `gantry --import-advisories`. Before, there was room for one file of 32 MB, and Gantry knew about 20 vulnerabilities without it. Results say when there is no data for a package, or only old data. See [Vulnerability data](docs/reference/console/gatekeeper.md#vulnerability-data).
 - **Gantry can be installed on Kubernetes** with a Helm chart. It runs as one pod without any rights, which can connect only to what you list. The chart refuses passwords in its values, and never deletes a volume. See [Kubernetes](docs/KUBERNETES.md).
 - **Gantry can be installed as a service on Linux,** without containers. An installer sets it up with systemd under an account of its own, and updates it later. See [Linux](docs/LINUX_AND_OFFLINE.md).
 - **Each release has an archive for networks without internet,** with the image, the Helm chart, the program, and the guides. Its signature can be checked there too.
@@ -92,6 +93,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The audit log can be sent to a SIEM.** Tick **Also send the audit log** when adding a sink, or set `GANTRY_SIEM_AUDIT_EVENTS=true` for those set up through the environment. File names stay in Gantry. Each entry has its hash, so the copy shows if Gantry's own log is altered.
 
 ### Changed
+- **The feed format "OSV Advisory Bundle" is gone.** It said that advisories were imported, but only checked the file. Import the ZIP files of OSV instead.
+- **Vulnerability data that cannot be read holds files.** Gatekeeper profiles that do not allow vulnerabilities let files through if the file at `GANTRY_OSV_BUNDLE_PATH` could not be read, and did not say so.
 - **The master key can come from a Kubernetes Secret.** `GANTRY_MASTER_KEY_FILE` may now be readable for its group if the file belongs to root.
 - **SFTP works without another program, also in the container.** The connector used the program `sftp`, which the image does not have. It has a client of its own now, with the same rules: a private key to sign in, and only servers whose key is in `known_hosts`. It says in plain words what is wrong, such as a key that was changed, and takes private keys with a passphrase. `~/.ssh/config` is not read any more. Files that a connector leaves on the server are fetched once more after the update, because Gantry knows now to the second when they were changed. See the [Administrator Guide](docs/ADMIN_GUIDE.md).
 - **TLS connections are encrypted with AES-GCM only** (ISM-1369), in both directions. Clients could choose ChaCha20-Poly1305 before. All that know TLS 1.3 know AES-GCM too.
@@ -206,6 +209,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Profiles and connectors can no longer name a policy that does not exist,** and a profile or policy that a connector uses cannot be deleted. A DLP policy that is turned off is reported as skipped, not as passed.
 
 ### Fixed
+- **Files with more than 2,048 vulnerabilities** list the most severe ones, and say that there are more. Before, some were left out without a word, whatever their severity.
+- **Advisories that were withdrawn are not reported any more.**
 - **An SMB connector says at once if this server cannot run it.** It needs the program `smbclient`, which the container image does not have. Before, such a connector could be saved, and each run failed with a technical message.
 - The audit log lists a changed mapping, label, or other entry also if somebody gave it a name like `stats` or `updated`. It left these out, because fields of Gantry itself have such names.
 - **The kinds of files that a policy allows also count in forwarded mails.** Attachments of a mail in a mail were not looked at.

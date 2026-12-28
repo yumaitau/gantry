@@ -142,7 +142,7 @@ export const PAGES: DocPage[] = [
         heading: 'Fill the badlist from a feed',
         paragraphs: [
           'For administrators. Without a connection to the internet, choose a **Format** under **Import a threat feed**, load the file, and click **Import feed**. Up to 5,000 entries are taken at once. Through the API, send `{ "kind": …, "source": …, "data": … }` to `POST /api/v4/feeds/import`.',
-          'OSV advisories are only checked there. To use them, put the file on the server and set `GANTRY_OSV_BUNDLE_PATH`.',
+          'Vulnerabilities of software packages have a section of their own: under **Vulnerability data**, import the ZIP files that OSV publishes for npm, PyPI, Maven, and others.',
         ],
       },
       {
@@ -494,12 +494,6 @@ export const PAGES: DocPage[] = [
               cells: ['**YARA Ruleset Bundle**', 'The signatures'],
               actionLabel: 'signatures',
               actionTo: '/docs/console-signatures',
-            },
-            {
-              cells: [
-                '**OSV Advisory Bundle**',
-                'Nowhere: it is only checked. Put the file on the server, and set `GANTRY_OSV_BUNDLE_PATH`.',
-              ],
             },
           ],
         },

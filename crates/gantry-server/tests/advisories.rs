@@ -1,0 +1,191 @@
+//! Vulnerability data that administrators import is used wherever Gantry looks for vulnerabilities.
+
+#[path = "support/server.rs"]
+mod server;
+
+use std::io::Write;
+
+use axum::body::{to_bytes, Body};
+use axum::http::{header, Request};
+use serde_json::{json, Value};
+use server::Server;
+use tower::ServiceExt;
+
+fn zip_of(id: &str, package: &str, modified: &str) -> Vec<u8> {
+    let advisory = json!({
+        "id": id, "modified": modified, "summary": "Runs what it is given",
+        "affected": [{
+            "package": { "ecosystem": "npm", "name": package },
+            "ranges": [{ "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": "2.0.0" }] }],
+        }],
+        "database_specific": { "severity": "CRITICAL" },
+    });
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file(
+        format!("{id}.json"),
+        zip::write::SimpleFileOptions::default(),
+    )
+    .unwrap();
+    zip.write_all(advisory.to_string().as_bytes()).unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+async fn upload(server: &Server, who: &str, zip: Vec<u8>) -> (u16, Value) {
+    let request = Request::post("/api/v4/advisories")
+        .header(header::CONTENT_TYPE, "application/zip")
+        .header(header::COOKIE, who)
+        .body(Body::from(zip))
+        .unwrap();
+    let response = server.app.clone().oneshot(request).await.unwrap();
+    let status = response.status().as_u16();
+    let body = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap())
+}
+
+async fn call(server: &Server, who: &str, method: &str, path: &str, body: Value) -> (u16, Value) {
+    let (status, reply) = server.call(who, method, path, &body).await;
+    (status, serde_json::from_str(&reply).unwrap())
+}
+
+const LOCK_FILE: &str = r#"{"name":"app","version":"1.0.0","lockfileVersion":3,"packages":{"node_modules/made-up-package":{"version":"1.2.3"}}}"#;
+
+/// The report about a file that uses version 1.2.3 of a package.
+async fn assess(server: &Server, who: &str) -> Value {
+    let body = json!({ "content": LOCK_FILE, "filename": "package-lock.json" });
+    let (status, reply) = call(server, who, "post", "/api/v4/sbom/assess", body).await;
+    assert_eq!(status, 200, "{reply}");
+    reply["api_response"]["report"].clone()
+}
+
+/// What a profile that does not allow vulnerabilities says about the same file.
+async fn pass_the_gate(server: &Server, who: &str) -> Value {
+    let body = json!({
+        "content": LOCK_FILE, "filename": "package-lock.json", "profile": "zero-trust",
+    });
+    let (status, reply) = call(server, who, "post", "/api/v4/gatekeeper/evaluate", body).await;
+    assert_eq!(status, 200, "{reply}");
+    let decision = &reply["api_response"]["decision"];
+    let stages = decision["stages"].as_array().expect("stages").iter();
+    let stage = stages.clone().find(|stage| stage["stage"] == "vuln_sbom");
+    stage.unwrap_or_else(|| panic!("{reply}")).clone()
+}
+
+#[tokio::test]
+async fn imported_advisories_are_used_everywhere_and_damaged_ones_hold_files() {
+    let server = Server::new();
+    let (admin, user) = (server.person("alice", true), server.person("bob", false));
+    let folder = server.state.data_dir().join("advisories");
+    gantry_services::advisories::use_folder(folder.clone());
+
+    let report = assess(&server, &user).await;
+    assert_eq!(report["vulnerabilities"], json!([]));
+    let remark = report["remarks"][0].as_str().unwrap();
+    assert!(
+        remark.contains("no vulnerability data for packages of npm"),
+        "{remark}"
+    );
+    let stage = pass_the_gate(&server, &user).await;
+    assert_eq!(stage["status"], "pass");
+    assert!(stage["detail"]
+        .as_str()
+        .unwrap()
+        .contains("no vulnerability data"));
+
+    let today = chrono::Utc::now().to_rfc3339();
+    let data = zip_of("GHSA-made-up", "made-up-package", &today);
+    assert_eq!(upload(&server, &user, data.clone()).await.0, 403);
+    let (status, reply) = upload(&server, &admin, b"no zip".to_vec()).await;
+    assert_eq!(status, 400);
+    let said = reply["api_error_message"].as_str().unwrap();
+    assert!(
+        said.starts_with("Nothing was imported: this is not a ZIP file"),
+        "{said}"
+    );
+
+    let (status, reply) = upload(&server, &admin, data.clone()).await;
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["api_response"]["name"], "npm");
+    assert_eq!(reply["api_response"]["imported_by"], "alice");
+    assert_eq!(reply["api_response"]["is_old"], false);
+    let (_, list) = call(&server, &user, "get", "/api/v4/advisories", Value::Null).await;
+    assert_eq!(list["api_response"], json!([reply["api_response"]]));
+
+    let report = assess(&server, &user).await;
+    assert_eq!(report["vulnerabilities"][0]["advisory_id"], "GHSA-made-up");
+    assert_eq!(report["highest_severity"], "critical");
+    assert_eq!(report["remarks"], Value::Null);
+    let stage = pass_the_gate(&server, &user).await;
+    assert_ne!(stage["status"], "pass", "{stage}");
+    assert!(
+        stage["detail"].as_str().unwrap().contains("GHSA-made-up"),
+        "{stage}"
+    );
+
+    // Old data stays in use, and says so.
+    let (status, _) = call(
+        &server,
+        &admin,
+        "delete",
+        "/api/v4/advisories/npm",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let old = zip_of("GHSA-old", "made-up-package", "2025-01-02T00:00:00Z");
+    let (_, reply) = upload(&server, &admin, old.clone()).await;
+    assert_eq!(reply["api_response"]["is_old"], true);
+    let report = assess(&server, &user).await;
+    assert_eq!(report["vulnerabilities"][0]["advisory_id"], "GHSA-old");
+    assert!(report["remarks"][0]
+        .as_str()
+        .unwrap()
+        .contains("is from 2025-01-02"));
+
+    // Nobody can say that a file is fine while the data cannot be read.
+    std::fs::write(folder.join("npm.db"), "damaged").unwrap();
+    let (_, list) = call(&server, &user, "get", "/api/v4/advisories", Value::Null).await;
+    assert!(list["api_response"][0]["problem"].is_string(), "{list}");
+    let report = assess(&server, &user).await;
+    assert!(report["warnings"][0]
+        .as_str()
+        .unwrap()
+        .contains("npm cannot be read"));
+    let stage = pass_the_gate(&server, &user).await;
+    assert_ne!(stage["status"], "pass", "{stage}");
+    assert!(
+        stage["detail"]
+            .as_str()
+            .unwrap()
+            .contains("npm cannot be read"),
+        "{stage}"
+    );
+    assert_eq!(upload(&server, &admin, data).await.0, 200);
+
+    let gone = || {
+        call(
+            &server,
+            &admin,
+            "delete",
+            "/api/v4/advisories/npm",
+            Value::Null,
+        )
+    };
+    assert_eq!((gone().await.0, gone().await.0), (200, 404));
+    let feed = json!({ "kind": "osv_advisory_bundle", "data": "[]" });
+    let (status, reply) = call(&server, &admin, "post", "/api/v4/feeds/import", feed).await;
+    assert_eq!(status, 400);
+    assert!(reply["api_error_message"]
+        .as_str()
+        .unwrap()
+        .contains("/api/v4/advisories"));
+
+    let (log, _) = server.engine.db().list_audit_logs(100, 0, None).unwrap();
+    let count = |action: &str, outcome: &str| {
+        log.iter()
+            .filter(|entry| entry.action == action && entry.outcome == outcome)
+            .count()
+    };
+    assert_eq!(count("advisories.import", "success"), 3);
+    assert_eq!(count("advisories.import", "failure"), 1);
+    assert_eq!(count("advisories.remove", "success"), 2);
+}

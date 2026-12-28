@@ -110,6 +110,9 @@ export async function apiRequest<T>(url: string, opts: RequestOptions = {}): Pro
       const problem = whyTooLarge(body);
       if (problem) throw new ApiError(413, problem);
       payload = body;
+    } else if (body instanceof Blob) {
+      headers['Content-Type'] = headers['Content-Type'] ?? 'application/octet-stream';
+      payload = body;
     } else if (typeof body === 'string') {
       headers['Content-Type'] = headers['Content-Type'] ?? 'text/plain';
       payload = body;

@@ -843,9 +843,17 @@ curl -sS -H "Authorization: Bearer $GANTRY_APIKEY" "$GANTRY/api/v4/alert?rows=10
           rows: [
             {
               cells: [
+                'GET, POST, DELETE',
+                '`/api/v4/advisories`',
+                'List, import, and remove vulnerability data. The body of `POST` is a ZIP file of OSV.',
+                'Admin (`GET`: any user)',
+              ],
+            },
+            {
+              cells: [
                 'POST',
                 '`/api/v4/feeds/import`',
-                'Import a feed you supply in the body (`kind`: `malware_bazaar_sha256`, `threat_fox_ioc`, `yara_ruleset`, `osv_advisory_bundle`, `stix2`; text in `data`). OSV bundles are validated only, not stored.',
+                'Import a feed you supply in the body (`kind`: `malware_bazaar_sha256`, `threat_fox_ioc`, `yara_ruleset`, `stix2`; text in `data`).',
                 'Admin',
               ],
             },

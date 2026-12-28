@@ -569,6 +569,9 @@ All of them but `/submit` take one file at a time, and refuse a request that has
 | 217 | POST | `/api/v4/auth/passkeys/finish` | User, in a browser session | Passkeys |
 | 218 | POST | `/api/v4/auth/passkeys/{id}/remove` | User, in a browser session | Passkeys |
 | 219 | POST | `/api/v4/user/{username}/passkey-code` | Admin | Passkeys |
+| 220 | GET | `/api/v4/advisories` | User | Gatekeeper, DLP, SBOM, feeds and intel |
+| 221 | POST | `/api/v4/advisories` | Admin | Gatekeeper, DLP, SBOM, feeds and intel |
+| 222 | DELETE | `/api/v4/advisories/{ecosystem}` | Admin | Gatekeeper, DLP, SBOM, feeds and intel |
 
 ---
 
@@ -4454,7 +4457,7 @@ curl -sS -X POST "https://gantry.example/api/v4/dlp/scan?policy=strict&redact=tr
 - `500` when the assessment task fails
 
 **Behaviour notes:**
-- Uses the built-in offline DB, plus the OSV JSON bundle at `GANTRY_OSV_BUNDLE_PATH`. The bundle is cached by path, mtime and size, and an oversized bundle is ignored with a warning.
+- Uses the few built-in advisories, the [imported ones](#get-apiv4advisories), and the OSV JSON file at `GANTRY_OSV_BUNDLE_PATH`. `report.warnings` says if some of them could not be read, and `report.remarks` if there is no data for a kind of package, or only old data.
 - No online OSV query is made from this route.
 - There is no audit-log entry.
 
@@ -4463,6 +4466,41 @@ curl -sS -X POST "https://gantry.example/api/v4/sbom/assess" \
   -H "Authorization: Bearer $GANTRY_APIKEY" -F "file=@Cargo.lock"
 ```
 
+#### `GET /api/v4/advisories`
+**Auth:** `AuthUser`.
+**Purpose:** Says what [vulnerability data](console/gatekeeper.md#vulnerability-data) was imported.
+
+**Response:** `api_response` has one entry for each ecosystem with data:
+
+| Field | Type | Notes |
+|---|---|---|
+| `ecosystem` | string | `cargo`, `golang`, `maven`, `npm`, `nuget`, `composer`, `pypi`, or `rubygems` |
+| `name` | string | As OSV writes it, such as `crates.io` |
+| `advisories`, `packages` | integer | How many, without the ones that were withdrawn |
+| `newest` | RFC 3339 | When the newest advisory was changed |
+| `is_old` | boolean | `newest` is more than 30 days ago |
+| `imported_at`, `imported_by` | RFC 3339, string | `server` stands for `gantry --import-advisories` |
+| `sha256` | string | Of the ZIP file |
+| `problem` | string | Only if the data is damaged. Then there are only `ecosystem` and `name` besides it. |
+
+#### `POST /api/v4/advisories`
+**Auth:** `AdminUser`.
+**Purpose:** Takes in the ZIP file that OSV publishes for an ecosystem, in place of the data that is there.
+**Request body:** The file itself, of up to 2 GB. The content type does not matter.
+**Response:** The entry for the ecosystem, as above. The answer comes when the data is in use.
+**Errors:** `400 "Nothing was imported: …"` says why: it is not a ZIP file, something in it is damaged, it is for several ecosystems or for one that Gantry does not look for, or it is older than the data that is there. Then the old data stays.
+**Audit log:** `advisories.import`, with the numbers and the SHA-256, or with the outcome `failure` and the problem.
+
+```bash
+curl -sS -X POST "https://gantry.example/api/v4/advisories" \
+  -H "Authorization: Bearer $GANTRY_APIKEY" -H "Content-Type: application/zip" --data-binary @all.zip
+```
+
+#### `DELETE /api/v4/advisories/{ecosystem}`
+**Auth:** `AdminUser`.
+**Purpose:** Removes the data for an ecosystem. `404` if there is none.
+**Audit log:** `advisories.remove`.
+
 #### `POST /api/v4/feeds/import`
 **Auth:** `AdminUser`. No MFA check.
 **Purpose:** Imports an open-source feed that you supply in the request body into the local badlist or signature stores.
@@ -4470,8 +4508,8 @@ curl -sS -X POST "https://gantry.example/api/v4/sbom/assess" \
 
 | Body field | Type | Required | Default | Notes |
 |---|---|---|---|---|
-| `kind` | enum | yes | — | `malware_bazaar_sha256` \| `threat_fox_ioc` \| `yara_ruleset` \| `osv_advisory_bundle` \| `stix2` |
-| `source` | string | no | `malwarebazaar` / `threatfox` / `yara_feed` / `osv_bundle` / `stix2_bundle`, by kind | Provenance source name |
+| `kind` | enum | yes | — | `malware_bazaar_sha256` \| `threat_fox_ioc` \| `yara_ruleset` \| `stix2` |
+| `source` | string | no | `malwarebazaar` / `threatfox` / `yara_feed` / `stix2_bundle`, by kind | Provenance source name |
 | `data` | string | yes | — | Feed text. Must not be blank. `content` is accepted as an alias. |
 | `max_entries` | usize | no | 5000 | Clamped to 1..10,000 |
 
@@ -4480,7 +4518,7 @@ curl -sS -X POST "https://gantry.example/api/v4/sbom/assess" \
 - `threat_fox_ioc`: ThreatFox JSON. IPs, domains and URLs become tag entries (`network.static.ip` / `.domain` / `.uri`); `sha256_hash` becomes a file badlist entry.
 - `yara_ruleset`: each rule becomes a deployed YARA signature.
 - `stix2`: a STIX bundle becomes badlist entries, with the unrestricted marking as the default classification.
-- `osv_advisory_bundle`: **validated only, not persisted.** `imported` is `min(count, max_entries)`. The audit note tells you to place the file at `GANTRY_OSV_BUNDLE_PATH`.
+- `osv_advisory_bundle` is refused since December 2026, because it only checked the file. Use [`POST /api/v4/advisories`](#post-apiv4advisories).
 
 **Response:** `api_response` is a `ThreatFeedSyncSummary`:
 

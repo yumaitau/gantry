@@ -611,7 +611,7 @@ Example: `GANTRY_CDR_SANDBOX=false` (development only)
 
 ## 8. One-shot command-line modes
 
-These flags run a task and exit instead of starting the server. They have no environment variables. Gantry checks them in this order: `--cdr-worker`, `--parser-worker`, `--sandbox-selftest`, `--verify-audit-log`, `--backup`, `--remove-second-factor`, `--passkey-code`, `--check-model`, `--check-drive`, `--convert-model`, `--verify-backup`, `--restore`, `--change-master-key`, `--healthcheck`.
+These flags run a task and exit instead of starting the server. They have no environment variables. Gantry checks them in this order: `--cdr-worker`, `--parser-worker`, `--sandbox-selftest`, `--verify-audit-log`, `--backup`, `--remove-second-factor`, `--passkey-code`, `--import-advisories`, `--check-model`, `--check-drive`, `--convert-model`, `--verify-backup`, `--restore`, `--change-master-key`, `--healthcheck`.
 
 | Flag | Value | Exit codes | Description |
 | :--- | :--- | :--- | :--- |
@@ -625,6 +625,7 @@ These flags run a task and exit instead of starting the server. They have no env
 | `--check-model <PATH>` | An AI model, or a folder | `0` nothing found; `2` something found, or a file could not be checked | Says what each AI model is and what it can do, without running it. There is no limit on the size. See [AI models](../AI_MODELS.md). |
 | `--check-drive <FOLDER> --public-key <FILE>` | A drive, and the public key as PEM | `0` everything is as Gantry released it; `2` something was changed, added, or taken away, or there is no valid list; `1` the drive or key cannot be read | Compares a drive with the signed lists that Gantry put on it. Needs no server. See [Files from USB drives](../DRIVES.md). |
 | `--public-key <FILE>` | A PEM file | | Only for `--check-drive`: the public key of the Gantry that released the files, from `GET /api/v4/drive/public-key`. |
+| `--import-advisories <FILE>...` | ZIP files of OSV | `0` imported; `1` failed | Imports [vulnerability data](console/gatekeeper.md#vulnerability-data), as the console does. Gantry can keep running. Stops at the first file that cannot be used. |
 | `--convert-model <FILE>` | A PyTorch model | `0` converted; `1` failed | Writes the weights next to the model as `.safetensors`, which cannot hold code. Does not replace a file. |
 | `--change-master-key <FILE>` | File with the new key | `0` done; `1` failed | Encrypts everything in `--data-dir` with another master key. Gantry must be stopped. See [Changing the master key](#changing-the-master-key). |
 | `--sandbox-selftest` | (none) | `0` on success; non-zero on failure | Applies the worker sandbox and runs a small CDR job. With `--sandbox-selftest-probe=<open|socket|exec>`, then attempts that forbidden action; on Linux with seccomp the process is expected to be killed. Fails with an error if the probe was not killed. |
@@ -916,13 +917,15 @@ Source: `crates/gantry-services/src/sbom_vuln.rs`, `crates/gantry-services/src/c
 
 | Environment variable | Type / values | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `GANTRY_OSV_BUNDLE_PATH` | Path to an OSV JSON file (object or array) | Unset | Offline vulnerability advisories. |
+| `GANTRY_OSV_BUNDLE_PATH` | Path to an OSV JSON file (object or array) | Unset | Advisories of your own, for example about software that you make. |
 | `GANTRY_OSV_ONLINE` | `true` or `false` | Unset (`false`) | Allow online lookups at `https://api.osv.dev` (`/v1/querybatch` and `/v1/vulns/<id>`). |
+
+**For the advisories of OSV itself, no setting is needed:** [import its ZIP files](console/gatekeeper.md#vulnerability-data).
 
 ### `GANTRY_OSV_BUNDLE_PATH`
 
-- Files over 32 MiB are ignored with a warning. The parsed bundle is cached by path, modification time and size.
-- If it cannot be read, the result of `VulnSbom` says so.
+- Files over 32 MiB, or with more than 100,000 advisories, are not used. The parsed bundle is cached by path, modification time and size.
+- If it cannot be read, results say so, and Gatekeeper profiles that do not allow vulnerabilities hold files with packages in them.
 - Used by the Gatekeeper SBOM stage, Gatekeeper API routes, and the MCP server, all in the server process.
 - Also used by the `VulnSbom` service. With the sandbox on, the worker lists the components and the server looks them up, so the worker needs no access to the file.
 - Example: `GANTRY_OSV_BUNDLE_PATH=/data/osv-bundle.json`
@@ -1063,6 +1066,7 @@ Examples: `GANTRY_OIDC_CLIENT_SECRET=...`, `GANTRY_MFT_S3_SECRET=...`, `GANTRY_M
 | `gantry.db-wal`, `gantry.db-shm` | SQLite | Write-ahead log and shared memory | `0600` | Do not delete while running. Remove only with the server stopped and when restoring a backup (see `docs/BACKUP_AND_DR.md`). |
 | `filestore/` | Server start | Content-addressed file blobs, sharded as `filestore/a/b/c/d/<sha256>` | Inherits | Files cannot be downloaded, re-analysed or released. Metadata in `gantry.db` remains. |
 | `transfers/` | Admin, when creating watched folder connectors | Connector watch, output and quarantine subfolders. All connector paths are confined under this folder. | Inherits | Pending files in those folders are lost. |
+| `advisories/` | Import of vulnerability data | One database for each ecosystem | `0700` | Import the ZIP files again. They are not in backups. |
 | `sinks/` | API, when an NDJSON sink is given a bare file name | Elastic NDJSON output | Inherits | Log output only. |
 | `health.sock` | Server start | Socket for `gantry --healthcheck` | `0600` | Made again at the next start. |
 | `gantry.lock` | Server start | Shows that a Gantry is running, so that the master key is not changed at the same time | `0600` | Made again at the next start. |

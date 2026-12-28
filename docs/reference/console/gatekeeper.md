@@ -132,6 +132,25 @@ Click **Add platform**, and enter the kind, a name, the address (for TAXII also 
 
 **Test** signs in without fetching anything. **Sync now** fetches what is new. **Delete** removes the connection; indicators that came from it stay on the badlist.
 
+### Vulnerability data
+
+For administrators, for networks without internet. Without this data, Gantry knows only a few well-known vulnerabilities, and results say so.
+
+[OSV](https://osv.dev) publishes one ZIP file for each of these, and Gantry reads them as they are:
+
+| Packages of | File |
+| --- | --- |
+| crates.io, Go, Maven, npm, NuGet, Packagist, PyPI, RubyGems | `https://osv-vulnerabilities.storage.googleapis.com/<name>/all.zip` |
+
+1. Download the files that you need on a computer with internet. The one for npm is the largest, with about 230 MB.
+2. Bring them over, and click **Import ZIP files**. You can choose several at once.
+
+A new file takes the place of the old data for the same packages. If something is wrong with it, or it is older, the old data stays. **Data from** says when the newest advisory was changed. After 30 days, results point out that the data is old.
+
+If data is damaged, profiles that do not allow vulnerabilities hold files with such packages until you import it again.
+
+For scripts, `gantry --import-advisories npm.zip pypi.zip` does the same on the server. OSV does not sign its files, so check where they come from. The audit log has the SHA-256 of each one.
+
 ### Import a threat feed
 
 For administrators, for networks without a connection. Choose the **Format**, paste the feed under **Content** or click **Load from file**, and click **Import feed**.
@@ -140,7 +159,6 @@ For administrators, for networks without a connection. Choose the **Format**, pa
 | --- | --- |
 | **MalwareBazaar SHA-256**, **ThreatFox IOC JSON**, **STIX 2.1 Bundle** | The badlist |
 | **YARA Ruleset Bundle** | The [signatures](signatures.md) |
-| **OSV Advisory Bundle** | Nowhere: it is only checked. Put the file on the server, and set `GANTRY_OSV_BUNDLE_PATH`. |
 
 Up to 5,000 entries are taken at once. Entries that you turned off stay off if you import them again.
 
@@ -172,6 +190,7 @@ Only there if a key is set up (`GANTRY_METADEFENDER_API_KEY`). It says whether t
 | GET, PUT, DELETE | `/api/v4/dlp/policy`, `/{name}` | DLP policies |
 | POST | `/api/v4/dlp/scan` | **Scan** |
 | POST | `/api/v4/sbom/assess` | **Vulnerabilities** |
+| GET, POST, DELETE | `/api/v4/advisories` | **Vulnerability data** |
 | GET, POST, DELETE | `/api/v4/intel/tip`, `/{id}`, `/{id}/test`, `/{id}/sync` | Threat intelligence platforms |
 | POST | `/api/v4/feeds/import` | **Import feed** |
 | POST | `/api/v4/intel/ioc` | **Look up** |
