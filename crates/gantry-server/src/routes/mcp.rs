@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use crate::auth::CallerAuth;
 use crate::error::ApiError;
 use crate::request::RawBody;
-use crate::routes::lists::safelist_agreed;
+use crate::routes::lists::{safelist_agreed, SeenEntry};
 use crate::safe_text::{note_reading, stored_file, text_of, Wanted};
 use crate::state::{AppState, SecondFactorFor};
 
@@ -1475,19 +1475,13 @@ async fn add_list_entry_mcp(
                 Ok(existing)
             }
         };
-        // As for `POST /api/v4/safelist`: one administrator can delete the entry at any moment.
-        let is_there = || state.db().get_safelist(&id).map(|it| it.is_some());
-        let was_there = state.two_administrators && is_there().map_err(|e| e.to_string())?;
+        let seen = SeenEntry::default();
         let work = {
-            let (state, user) = (state.clone(), user.clone());
+            let (state, user, seen) = (state.clone(), user.clone(), seen.clone());
             let (merge, id) = (merge.clone(), id.clone());
             async move {
                 let saved = state.db().upsert_safelist_atomic(&id, |existing| {
-                    if was_there && existing.is_none() {
-                        return Err(StoreError::Conflict(
-                            "This was deleted in the meantime".to_string(),
-                        ));
-                    }
+                    seen.is_still(existing.as_ref())?;
                     merge(existing)
                 });
                 let saved = saved.map_err(|e| ApiError::BadRequest(e.to_string()))?;
@@ -1501,7 +1495,8 @@ async fn add_list_entry_mcp(
                 Ok(())
             }
         };
-        let done = safelist_agreed(state, user, "mcp.safelist.upsert", &id, merge, work).await;
+        let done =
+            safelist_agreed(state, user, "mcp.safelist.upsert", &id, merge, &seen, work).await;
         if let Err(err @ ApiError::Waits(_)) = &done {
             return Ok(json!({ "id": id, "success": false, "message": err.to_string() }));
         }

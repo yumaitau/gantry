@@ -1,4 +1,6 @@
 use axum::extract::{Path, State};
+use std::sync::{Arc, Mutex};
+
 use chrono::{DateTime, Utc};
 use gantry_models::{
     list_entry_id, BadlistEntry, ListEntryType, ListFileInfo, ListHashes, ListSource,
@@ -539,19 +541,13 @@ pub async fn add_safelist(
 ) -> ApiResult<ApiJson<Value>> {
     let resolved = resolve_entry_fields(&state, &admin, input)?;
     let id = resolved.id.clone();
-    // One administrator can delete an entry at any moment. Then this would store what the request says,
-    // and the second one saw what the entry said.
-    let was_there = state.two_administrators && state.db().get_safelist(&id)?.is_some();
+    let seen = SeenEntry::default();
     let work = {
-        let (state, user) = (state.clone(), admin.clone());
+        let (state, user, seen) = (state.clone(), admin.clone(), seen.clone());
         let (resolved, id) = (resolved.clone(), id.clone());
         async move {
             let saved = state.db().upsert_safelist_atomic(&id, |existing| {
-                if was_there && existing.is_none() {
-                    return Err(StoreError::Conflict(
-                        "This was deleted in the meantime".to_string(),
-                    ));
-                }
+                seen.is_still(existing.as_ref())?;
                 merged_safelist(&state, &user, resolved, existing)
             })?;
             let _ = state.db().append_audit_log(
@@ -575,7 +571,40 @@ pub async fn add_safelist(
         }
     };
     let merge = |existing| merged_safelist(&state, &admin, resolved, existing);
-    safelist_agreed(&state, &admin, "safelist.upsert", &id, merge, work).await
+    safelist_agreed(&state, &admin, "safelist.upsert", &id, merge, &seen, work).await
+}
+
+/// The entry of the safelist that a change was last compared with. One administrator can delete it right
+/// after that. What is stored then has to follow from the same entry, or nobody has seen it.
+#[derive(Clone, Default)]
+pub(crate) struct SeenEntry(Arc<Mutex<Option<Value>>>);
+
+impl SeenEntry {
+    fn note(&self, entry: Option<&SafelistEntry>) -> Value {
+        let entry = json!(entry.map(shown_entry));
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(entry.clone());
+        entry
+    }
+
+    /// For the transaction that stores it.
+    pub(crate) fn is_still(&self, entry: Option<&SafelistEntry>) -> Result<(), StoreError> {
+        let seen = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match seen.as_ref() {
+            Some(seen) if *seen != json!(entry.map(shown_entry)) => Err(StoreError::Conflict(
+                "This was changed in the meantime".to_string(),
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
+fn shown_entry(entry: &SafelistEntry) -> Value {
+    json!({
+        "enabled": entry.enabled, "type": entry.entry_type, "hashes": entry.hashes,
+        "tag": entry.tag, "signature": entry.signature, "file": entry.file,
+        "expires": entry.expiry_ts, "classification": entry.classification,
+        "sources": entry.sources,
+    })
 }
 
 /// The entry with what somebody adds to it. This says what a second administrator is shown, and what is
@@ -644,28 +673,21 @@ pub(crate) async fn safelist_agreed<T, W>(
     action: &'static str,
     id: &str,
     change: impl FnOnce(Option<SafelistEntry>) -> Result<SafelistEntry, StoreError>,
+    seen: &SeenEntry,
     work: W,
 ) -> ApiResult<T>
 where
     W: std::future::Future<Output = ApiResult<T>> + Send + 'static,
 {
-    let shown = |entry: &SafelistEntry| {
-        json!({
-            "enabled": entry.enabled, "type": entry.entry_type, "hashes": entry.hashes,
-            "tag": entry.tag, "signature": entry.signature, "file": entry.file,
-            "expires": entry.expiry_ts, "classification": entry.classification,
-            "sources": entry.sources,
-        })
-    };
     let now = {
-        let (db, id) = (state.db().clone(), id.to_string());
-        move || Ok(json!(db.get_safelist(&id)?.as_ref().map(shown)))
+        let (db, id, seen) = (state.db().clone(), id.to_string(), seen.clone());
+        move || Ok(seen.note(db.get_safelist(&id)?.as_ref()))
     };
     let of_entry = |_: &Value| {
         let existing = state.db().get_safelist(id)?;
         let marking = existing.as_ref().map(|it| it.classification.clone());
         let after = change(existing)?;
-        let change = Change::new(action, id, shown(&after))
+        let change = Change::new(action, id, shown_entry(&after))
             .with_everything()
             .classified(&after.classification)
             .classified(marking.as_deref().unwrap_or(&after.classification));
@@ -715,7 +737,9 @@ pub async fn enable_safelist(
             ..it
         })
     };
-    safelist_agreed(&state, &user, "safelist.enable", &id, change, work).await
+    // This makes no entry, so it needs no second look.
+    let seen = SeenEntry::default();
+    safelist_agreed(&state, &user, "safelist.enable", &id, change, &seen, work).await
 }
 
 /// `DELETE /api/v4/safelist/{id}` (Admin only — `F-6cd41002f3`)
@@ -738,4 +762,31 @@ pub async fn delete_safelist(
             .db()
             .append_audit_log(&user.username, "safelist.delete", &id, "success", json!({}));
     ok(json!({ "success": true }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_entry_is_stored_only_as_somebody_saw_it() {
+        let entry = |byte: &str| -> SafelistEntry {
+            serde_json::from_value(json!({
+                "id": "payroll", "type": "file", "hashes": { "sha256": byte.repeat(32) },
+                "classification": "TLP:CLEAR", "enabled": false,
+                "added": Utc::now(), "updated": Utc::now(),
+            }))
+            .unwrap()
+        };
+        let seen = SeenEntry::default();
+        // Without a second administrator, nobody looks first.
+        assert!(seen.is_still(None).is_ok());
+        seen.note(Some(&entry("aa")));
+        assert!(seen.is_still(Some(&entry("aa"))).is_ok());
+        assert!(seen.is_still(Some(&entry("bb"))).is_err());
+        assert!(seen.is_still(None).is_err(), "it was deleted");
+        seen.note(None);
+        assert!(seen.is_still(None).is_ok());
+        assert!(seen.is_still(Some(&entry("aa"))).is_err());
+    }
 }
