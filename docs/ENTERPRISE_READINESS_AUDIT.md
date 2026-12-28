@@ -1,6 +1,6 @@
 # Enterprise and government readiness
 
-What a security or procurement team would find missing in Gantry today, and what they would find in place. Every line was checked against the code on 24 December 2026.
+What a security or procurement team would find missing in Gantry today, and what they would find in place. Every line was checked against the code on 24 December 2026. Passkeys, backups, two administrators, and the reviews of roles and logs were added on 28 December.
 
 This is the project's own assessment. It is not an accreditation, and nobody outside the project has reviewed it.
 
@@ -21,7 +21,7 @@ Gantry can be evaluated and piloted now, on a single server. These four things s
 | :--- | :--- |
 | Penetration test and IRAP assessment | Both need accredited assessors. The [ISM controls matrix](ISM_CONTROLS_MATRIX.md) and `scripts/generate-assurance-bundle.sh` give them a starting point. |
 | High availability | One SQLite writer and one local file store (`LocalFileStore` is the only `BlobStore`). Live events, rate limits, and sign-in throttling are held in memory. Several servers would need a shared database, shared storage, and a shared queue. |
-| Recovery is manual | [Backup, check, and restore](BACKUP_AND_DR.md) are commands (`--backup`, `--verify-backup`, `--restore`). A schedule, a copy on another machine, and the move to a new server are for the administrator to set up. |
+| Recovery is manual | Gantry can make a [backup](BACKUP_AND_DR.md) every day by itself, and check it (`GANTRY_BACKUP_DIR`). A copy on another machine, the restore (`--restore`), and the move to a new server are for the administrator. |
 
 ### Likely to be raised
 
@@ -47,13 +47,17 @@ Gantry can be evaluated and piloted now, on a single server. These four things s
 
 | Area | What exists | Turned on by default |
 | :--- | :--- | :--- |
-| Sign-in | OpenID Connect with PKCE for Entra ID, Okta, Keycloak, and others; TOTP with recovery codes; sessions that end after 15 minutes without activity | Yes |
+| Sign-in | OpenID Connect with PKCE for Entra ID, Okta, Keycloak, and others; passkeys; TOTP with recovery codes; sessions that end after 15 minutes without activity | Yes |
 | Encryption in transit | TLS 1.3 for the console, API, and ICAP; client certificates; syslog over TLS | When you supply certificates |
 | Encryption at rest | AES-256-GCM for stored files and secrets; optional FIPS 140-3 build | No: `--encrypt-at-rest` |
 | Audit log | Hash-chained, protected from changes by database triggers, verifiable offline, and exported with a signature | Yes |
 | Recovery from crashes | Interrupted scans resume at start-up; SIEM events are retried and kept if they cannot be delivered | Yes |
 | Failing safely | Files are held if an antivirus engine, rule, or content check cannot finish | Yes |
 | Separation of duties | Nobody can approve their own transfer; up to 10 approvers can be required | Yes |
+| Changes to the rules | A second administrator [approves](reference/console/changes.md) changes to policies, accounts, sign-in, scanners, and where the logs go | No: `GANTRY_TWO_ADMINISTRATORS` |
+| Review of access | Accounts that nobody uses are turned off, and roles end unless another administrator confirms them | No: `GANTRY_DISABLE_UNUSED_DAYS`, `GANTRY_CONFIRM_ROLES_DAYS` |
+| Review of transfers | [A monthly check](LOG_CHECKS.md) compares each transfer with the audit log and the rules, and ends in a signed report | Yes, but somebody has to do it |
+| Backups | One each day, checked, with a mail to the administrators if one fails | No: `GANTRY_BACKUP_DIR` |
 | Australian content | PSPF and ISM markings and caveats; ABN, ACN, BSB, TFN, Medicare, and passport numbers | Markings: `--classification-preset au-pspf-ism` |
 | Supply chain | Image scanning, component list, and build provenance in CI; pinned actions; licence and advisory checks | Yes |
 | Evidence | Formal proofs of the core rules, fuzzing of the file parsers, and tests of every release path | — |
