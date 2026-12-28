@@ -5,7 +5,7 @@ use gantry_models::{is_secret_name, ServiceParam, ServiceSpec, ServiceStage};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::audit_detail::with_changes;
+use crate::audit_detail::{with_changes, HIDDEN};
 use crate::auth::{AdminUser, AuthUser, CallerAuth};
 use crate::error::{ApiError, ApiResult};
 use crate::request::Json;
@@ -16,9 +16,20 @@ use crate::two_administrators::{agreed, Change};
 const REDACTED_VALUE: &str = "[REDACTED]";
 
 /// Redact `ServiceSpec.config` values and hidden/sensitive `submission_params` for non-admin
-/// callers (`F-0ac26612e1`, `F-ecab9c10fb`).
+/// callers (`F-0ac26612e1`, `F-ecab9c10fb`). Administrators see the settings, and that there is a key, but not
+/// the key itself.
 pub(crate) fn redact_service_spec_for_caller(spec: &mut ServiceSpec, is_admin: bool) {
     if is_admin {
+        for (name, value) in &mut spec.config {
+            hide_secrets(value, is_key(name));
+        }
+        for param in &mut spec.submission_params {
+            let is_secret = is_key(&param.name);
+            let values = [&mut param.value, &mut param.default];
+            for value in values.into_iter().chain(&mut param.list) {
+                hide_secrets(value, is_secret);
+            }
+        }
         return;
     }
     for val in spec.config.values_mut() {
@@ -32,6 +43,85 @@ pub(crate) fn redact_service_spec_for_caller(spec: &mut ServiceSpec, is_admin: b
             p.list.clear();
         }
     }
+}
+
+fn is_key(name: &str) -> bool {
+    let end = name.to_ascii_lowercase();
+    is_secret_name(name) || end.ends_with("key") || end.ends_with("keys")
+}
+
+/// Numbers and switches stay, such as `max_tokens`.
+fn hide_secrets(value: &mut Value, is_secret: bool) {
+    match value {
+        Value::String(text) if is_secret && !text.is_empty() => *text = HIDDEN.to_string(),
+        Value::Array(items) => {
+            for item in items {
+                hide_secrets(item, is_secret);
+            }
+        }
+        Value::Object(fields) => {
+            for (name, value) in fields {
+                hide_secrets(value, is_secret || is_key(name));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Put back what is stored where `value` only says that something is hidden. Returns whether there was any.
+fn put_back(name: &str, value: &mut Value, stored: Option<&Value>) -> ApiResult<bool> {
+    let mut is_any = false;
+    match value {
+        Value::String(text) if text == HIDDEN => match stored {
+            Some(Value::String(stored)) => {
+                *text = stored.clone();
+                is_any = true;
+            }
+            _ => {
+                return Err(ApiError::BadRequest(format!(
+                    "No value is stored for '{name}', so enter one instead of {HIDDEN}"
+                )))
+            }
+        },
+        Value::Array(items) => {
+            for (index, item) in items.iter_mut().enumerate() {
+                is_any |= put_back(name, item, stored.and_then(|it| it.get(index)))?;
+            }
+        }
+        Value::Object(fields) => {
+            for (name, value) in fields {
+                is_any |= put_back(name, value, stored.and_then(|it| it.get(name)))?;
+            }
+        }
+        _ => {}
+    }
+    Ok(is_any)
+}
+
+/// Every setting that says where a service connects to.
+fn places(spec: &ServiceSpec) -> Vec<(String, Value)> {
+    fn add(name: &str, value: &Value, out: &mut Vec<(String, Value)>) {
+        if is_url_or_host_key(name) || name.to_ascii_lowercase().contains("addr") {
+            out.push((name.to_string(), value.clone()));
+        } else if let Value::Object(fields) = value {
+            for (name, value) in fields {
+                add(name, value, out);
+            }
+        } else if let Value::Array(items) = value {
+            for item in items {
+                add("", item, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (name, value) in &spec.config {
+        add(name, value, &mut out);
+    }
+    for param in &spec.submission_params {
+        add(&param.name, &param.value, &mut out);
+        add(&param.name, &param.default, &mut out);
+    }
+    out
 }
 
 fn is_url_or_host_key(key: &str) -> bool {
@@ -126,10 +216,8 @@ pub async fn list_services(
 ) -> ApiResult<ApiJson<Vec<ServiceSpec>>> {
     let is_admin = caller.is_effective_admin();
     let mut services = state.engine.registry().list_specs()?;
-    if !is_admin {
-        for svc in &mut services {
-            redact_service_spec_for_caller(svc, false);
-        }
+    for svc in &mut services {
+        redact_service_spec_for_caller(svc, is_admin);
     }
     ok(services)
 }
@@ -271,18 +359,40 @@ pub async fn update_service(
     if let Some(stage) = patch.stage {
         spec.stage = stage;
     }
-    if let Some(config) = patch.config {
+    let mut keeps_a_secret = false;
+    if let Some(mut config) = patch.config {
+        for (name, value) in &mut config {
+            keeps_a_secret |= put_back(name, value, before.config.get(name))?;
+        }
         for (k, v) in &config {
             validate_setting(&spec.name, k, v)?;
         }
         spec.config = config;
     }
-    if let Some(params) = patch.submission_params {
+    if let Some(mut params) = patch.submission_params {
+        for param in &mut params {
+            let mut stored = before.submission_params.iter();
+            let stored = stored.find(|it| it.name == param.name);
+            let name = param.name.clone();
+            keeps_a_secret |= put_back(&name, &mut param.value, stored.map(|it| &it.value))?;
+            keeps_a_secret |= put_back(&name, &mut param.default, stored.map(|it| &it.default))?;
+            for (index, value) in param.list.iter_mut().enumerate() {
+                let stored = stored.and_then(|it| it.list.get(index));
+                keeps_a_secret |= put_back(&name, value, stored)?;
+            }
+        }
         for p in &params {
             validate_setting(&spec.name, &p.name, &p.value)?;
             validate_setting(&spec.name, &p.name, &p.default)?;
         }
         spec.submission_params = params;
+    }
+
+    // Else somebody could send a key that they cannot see to a server of their own.
+    if keeps_a_secret && places(&spec) != places(&before) {
+        return Err(ApiError::BadRequest(
+            "Enter the key again, because the address leads to another server".to_string(),
+        ));
     }
 
     let detail = with_changes(json!({ "enabled": spec.enabled }), Some(&before), &spec);

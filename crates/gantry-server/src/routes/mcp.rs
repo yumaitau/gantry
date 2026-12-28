@@ -896,10 +896,8 @@ async fn dispatch_tool(
                 .registry()
                 .list_specs()
                 .map_err(|e| e.to_string())?;
-            if !is_admin {
-                for spec in &mut specs {
-                    crate::routes::service::redact_service_spec_for_caller(spec, false);
-                }
+            for spec in &mut specs {
+                crate::routes::service::redact_service_spec_for_caller(spec, is_admin);
             }
             serde_json::to_value(specs).map_err(|e| e.to_string())
         }

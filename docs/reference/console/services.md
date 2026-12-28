@@ -59,7 +59,7 @@ Use the switch at the end of its row. It counts at once, without a question. A s
    | **Timeout (seconds)** | How long the service may take for one file |
    | **Kinds of files to look at (pattern)** | The file types that it gets, such as `document/.*`. `.*` is all. |
    | **Kinds of files to leave out (pattern)** | File types that it does not get |
-   | **Settings (JSON)** | Settings of the service itself, such as `{ "addr": "clamav.internal:3310" }` for ClamAV. They replace all that were there. Addresses that Gantry must not connect to are refused. |
+   | **Settings (JSON)** | Settings of the service itself, such as `{ "addr": "clamav.internal:3310" }` for ClamAV. They replace all that were there. Addresses that Gantry must not connect to are refused. A key that is stored is shown as `[hidden]`: leave that to keep it, or enter a new one. If you change an address, enter the key again, because it goes to another server. |
 
 3. Click **Save changes**.
 
@@ -69,6 +69,6 @@ Each change is in the audit log, with the values before and after.
 
 ## API
 
-- `GET /api/v4/service/all`: any signed-in user. Only administrators see `config`.
+- `GET /api/v4/service/all`: any signed-in user. Only administrators see `config`, and keys are `[hidden]` for them too.
 - `PUT /api/v4/service/{name}`: administrators. It also takes `disable_cache`, `default_result_classification`, `description`, `category`, `stage`, and `submission_params`.
 - `GET /api/v4/av/health`: whether the engines answer

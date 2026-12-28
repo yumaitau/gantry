@@ -299,7 +299,10 @@ export function ServicesPage() {
               className="g-input font-mono"
             />
           </Field>
-          <Field label="Settings (JSON)">
+          <Field
+            label="Settings (JSON)"
+            hint="Keys that are stored are shown as [hidden]. Leave that to keep one, or replace it with a new key."
+          >
             <textarea
               rows={8}
               value={configJson}

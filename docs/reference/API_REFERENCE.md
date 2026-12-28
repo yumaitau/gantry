@@ -2765,7 +2765,9 @@ Alias lists come first; the SQL column follows `→`. "(sort)" marks a sortable 
 - `list` any[]
 - `hide` bool
 
-**Redaction for callers who are not effective admins** (`redact_service_spec_for_caller`, `service.rs:31`):
+**Redaction for administrators:** text under a name that contains one of the words below, or ends in `key` or `keys`, is `"[hidden]"`, also inside of objects and lists. Send that back in a `PUT` to keep what is stored.
+
+**Redaction for callers who are not effective admins** (`redact_service_spec_for_caller`):
 
 - Every value in `config` is replaced with the string `"[REDACTED]"`.
 - Every `submission_params` entry with `hide: true` is removed.
@@ -3423,7 +3425,7 @@ curl -s -H "Authorization: Bearer $GANTRY_APIKEY" --get \
 
 **Errors:** Common auth errors.
 
-**Behaviour notes:** If `caller.is_effective_admin()` is false, every spec is redacted as described under ServiceSpec.
+**Behaviour notes:** Every spec is redacted as described under ServiceSpec, for administrators less than for others.
 
 #### `GET /api/v4/service/constants`
 
@@ -3449,7 +3451,7 @@ curl -s -H "Authorization: Bearer $GANTRY_APIKEY" --get \
 
 **Path parameters:** `name` (string, required).
 
-**Response:** `ServiceSpec`, redacted when the caller is not an effective admin.
+**Response:** `ServiceSpec`, redacted as described under ServiceSpec.
 
 **Errors:** Common auth errors; 404 `Service '<name>' not found`.
 
@@ -3474,7 +3476,7 @@ curl -s -H "Authorization: Bearer $GANTRY_APIKEY" --get \
 | `description` | string | |
 | `category` | string | Free text; not checked against `constants`. |
 | `stage` | enum | `FILTER`, `EXTRACT`, `CORE`, `SECONDARY` or `POST`. Otherwise 400. |
-| `config` | map<string, JSON> | **Replaces the whole map.** Checked for SSRF. |
+| `config` | map<string, JSON> | **Replaces the whole map.** Checked for SSRF. `"[hidden]"` keeps the text that is stored under that name. |
 | `submission_params` | ServiceParam[] | **Replaces the whole list.** Each `value` and `default` is checked for SSRF using the parameter's `name` as the key. |
 
 **SSRF checks** (`service.rs:60`), applied recursively through arrays and objects (nested object keys are used as the key):
@@ -3492,6 +3494,8 @@ curl -s -H "Authorization: Bearer $GANTRY_APIKEY" --get \
 
 - Common auth errors.
 - 404 `Service '<name>' not found`.
+- 400 `Enter the key again, because the address leads to another server`: a setting with an address is different, and a key is `"[hidden]"`.
+- 400 `No value is stored for '<key>', so enter one instead of [hidden]`.
 - 400 `Service timeout must be greater than 0`.
 - 400 `Service 'accepts' regex cannot be empty`.
 - 400 classification normalisation error text.
