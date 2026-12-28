@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::dispatcher::{compute_expiry_ts, file_info_from_ident, EphemeralDispatchResult};
 use crate::error::{CoreError, CoreResult};
 use crate::ingester::GantryEngine;
-use crate::release_scan::{names_known_malware, EngineRun};
+use crate::release_scan::{names_known_malware, points_for_outages, EngineRun};
 
 fn default_ingress_timeout_secs() -> u64 {
     30
@@ -112,6 +112,9 @@ pub struct StrelkaScanSummary {
     /// later may succeed.
     #[serde(skip)]
     pub outage: bool,
+    /// The score without what engines gave because they could not scan.
+    #[serde(skip)]
+    pub found_score: i32,
     /// A service took too long. The same can happen again, so nothing waits for it to get better.
     #[serde(skip)]
     pub slow: bool,
@@ -444,6 +447,7 @@ impl GantryEngine {
         let mut any_filtered = false;
         let mut malware = BTreeSet::new();
         let mut visible_per_file_scores: BTreeMap<String, i32> = BTreeMap::new();
+        let mut for_outages: BTreeMap<String, i32> = BTreeMap::new();
 
         for res in results_map.values() {
             if !is_ingress_item_visible(
@@ -471,9 +475,15 @@ impl GantryEngine {
                 &mut tags_sets,
             );
             let sha = res.sha256.to_ascii_lowercase();
+            let outage = for_outages.entry(sha.clone()).or_insert(0);
+            *outage = outage.saturating_add(points_for_outages(&res.sections));
             let entry = visible_per_file_scores.entry(sha).or_insert(0);
             *entry = entry.saturating_add(res_visible_score);
         }
+        let found = visible_per_file_scores
+            .iter()
+            .map(|(sha, score)| score.saturating_sub(for_outages[sha]));
+        let found_score = found.max().unwrap_or(0);
 
         let extracted_count = edges
             .iter()
@@ -517,6 +527,7 @@ impl GantryEngine {
                 engines: coverage.engines,
                 incomplete_reasons: coverage.incomplete_reasons,
                 outage: coverage.outage,
+                found_score,
                 slow: coverage.slow,
                 withheld_detection,
                 failed_services: failed_set.into_iter().collect(),

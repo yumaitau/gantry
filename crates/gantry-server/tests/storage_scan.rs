@@ -246,6 +246,130 @@ async fn files_that_should_not_be_there_are_put_away() {
     }
 }
 
+/// An engine that is told to fail closed gives every file 1,000 points while it is down, and also if it may not get
+/// the file because of its marking.
+#[tokio::test(flavor = "multi_thread")]
+async fn files_stay_if_an_engine_cannot_look_at_them() {
+    for (address, marking) in [
+        ("127.0.0.1:1", "TLP:GREEN"),
+        ("203.0.113.9:3310", "TLP:RED"),
+    ] {
+        let place = Place::new("s3").await;
+        let cloud = &place.cloud;
+        cloud.put("worm.com", EICAR);
+        cloud.put("note.txt", b"Lunch is at noon.");
+        let registry = place.server.engine.registry();
+        let clam = gantry_services::ClamAvService::with_addr_fail_closed(address, true);
+        registry.register_native(std::sync::Arc::new(clam));
+        let settings = json!({ "on_malware": "delete", "classification": marking });
+        let id = place.add(settings).await;
+        place.run(&id, "").await;
+        // The built-in rules found the other one.
+        assert_eq!(cloud.names(), ["note.txt"], "{marking}");
+        let note = place.object(&id, "note").await;
+        let nothing = (&Value::Null, &Value::Null);
+        assert_eq!((&note["verdict"], &note["action"]), nothing, "{note}");
+
+        let clam = gantry_services::ClamAvService::new();
+        registry.register_native(std::sync::Arc::new(clam));
+        place.run(&id, "?full=true").await;
+        let note = place.object(&id, "note").await;
+        assert_eq!(note["verdict"], "info", "{note}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_found_after_an_outage_is_announced() {
+    let place = Place::new("s3").await;
+    let cloud = &place.cloud;
+    let content = b"Only the other engine knows what this is.";
+    cloud.put("note.txt", content);
+    let registry = place.server.engine.registry();
+    let clam = gantry_services::ClamAvService::with_addr_fail_closed("127.0.0.1:1", true);
+    registry.register_native(std::sync::Arc::new(clam));
+    let id = place.add(json!({})).await;
+    place.run(&id, "").await;
+    let db = place.server.engine.db();
+    let announced = || {
+        let log = db.list_audit_logs(10, 0, Some("storage.finding"));
+        log.unwrap().1
+    };
+    assert_eq!(announced(), 0);
+
+    let now = chrono::Utc::now();
+    let entry = json!({
+        "id": "bad", "type": "file", "classification": "TLP:CLEAR", "enabled": true,
+        "hashes": { "sha256": place.object(&id, "note").await["sha256"] },
+        "added": now, "updated": now,
+    });
+    db.put_badlist(&serde_json::from_value(entry).unwrap())
+        .unwrap();
+    let clam = gantry_services::ClamAvService::new();
+    registry.register_native(std::sync::Arc::new(clam));
+    for _ in 0..2 {
+        place.run(&id, "?full=true").await;
+        assert_eq!(announced(), 1, "once");
+    }
+}
+
+/// Programs that read the tag must not let people have the file again.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_found_is_not_forgotten_while_an_engine_cannot_look() {
+    let place = Place::new("s3").await;
+    let cloud = &place.cloud;
+    // The built-in rules find nothing in the first, and not much in the second.
+    cloud.put("note.txt", b"Only the other engine knows what this is.");
+    cloud.put(
+        "odd.txt",
+        b"powershell.exe -NoProfile -WindowStyle Hidden -Command Get-Date\n",
+    );
+    let settings = json!({ "write_tags": true, "classification": "TLP:RED" });
+    let id = place.add(settings.clone()).await;
+    place.run(&id, "").await;
+    let odd = place.object(&id, "odd").await;
+    assert_eq!(odd["verdict"], "suspicious", "{odd}");
+    let db = place.server.engine.db();
+    let names = ["note.txt", "odd.txt"];
+    for (_, mut known) in db.storage_objects_named(&id, &names).unwrap() {
+        known.verdict = Some(gantry_models::Verdict::HighlyMalicious);
+        (known.score, known.sid) = (1000, Some("s1".to_string()));
+        db.put_storage_object(&id, 1, &known).unwrap();
+    }
+
+    // It is down, or it may not get the files.
+    let registry = place.server.engine.registry();
+    for address in ["127.0.0.1:1", "203.0.113.9:3310"] {
+        let clam = gantry_services::ClamAvService::with_addr_fail_closed(address, true);
+        registry.register_native(std::sync::Arc::new(clam));
+        place.run(&id, "?full=true").await;
+        for name in names {
+            let object = place.object(&id, name).await;
+            let is = (&object["score"], &object["sid"]);
+            assert_eq!(is, (&json!(1000), &json!("s1")), "{address}: {object}");
+            let tag = cloud.tag(name, "gantry-verdict");
+            assert_eq!(tag.as_deref(), Some("malicious"));
+        }
+    }
+
+    // Somebody has looked at one of them, and says that it is harmless.
+    let now = chrono::Utc::now();
+    let entry = json!({
+        "id": "ok", "type": "file", "added": now, "updated": now,
+        "hashes": { "sha256": place.object(&id, "note").await["sha256"] },
+    });
+    db.put_safelist(&serde_json::from_value(entry).unwrap())
+        .unwrap();
+    let mut settings = place.settings(settings);
+    settings["on_malware"] = json!("delete");
+    place.admin("put", &format!("/{id}"), &settings).await;
+    place.run(&id, "?full=true").await;
+    assert_eq!(cloud.names(), ["note.txt"]);
+    assert_ne!(
+        place.object(&id, "note").await["verdict"],
+        "highly_malicious"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_that_is_replaced_in_between_gets_no_verdict() {
     let place = Place::new("s3").await;

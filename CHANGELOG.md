@@ -215,6 +215,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Profiles and connectors can no longer name a policy that does not exist,** and a profile or policy that a connector uses cannot be deleted. A DLP policy that is turned off is reported as skipped, not as passed.
 
 ### Fixed
+- **A storage scan could put away files in which nothing was found while an engine was down,** or may not get them because of their marking, if that engine is set to `fail_closed`: it says that every file is malicious then. Indicators for Defender had the same problem. These points do not count there any more, and files on their way out are held as before. After an outage, the next run scans the file again. What an earlier scan found stays on record until then. And what one of several ICAP appliances finds counts also if another one is down.
 - **A finding of look back that somebody had dealt with stayed closed if the same file went out again later and was listed once more.** Nobody was told who got it then. It opens again now.
 - **If two people voted on the same submission, or wrote a note on the same finding of look back, at the same moment, only one of them was kept.**
 - **An alert that was closed stayed closed if its submission was analysed again and got a worse verdict.** It is **To assess** again now, with a higher priority unless somebody or a workflow chose one, and its history says why. An analysis of such a new analysis belongs to the same alert too. What somebody changes in an alert during such an analysis is no longer lost.

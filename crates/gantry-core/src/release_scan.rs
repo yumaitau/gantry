@@ -41,6 +41,19 @@ const KNOWN_MALWARE_HEURISTICS: &[&str] = &["SB-1", "CLAMAV-1", "MDE-1"];
 /// way instead of returning an error.
 const SCAN_FAILED_HEURISTICS: &[&str] = &["CLAMAV-2", "ICAPAV-3", "MDCORE-3", "MDE-2"];
 
+/// The points that engines gave because they could not scan. They hold a file that is on its way out, but nobody has
+/// found anything in it.
+pub(crate) fn points_for_outages(sections: &[ResultSection]) -> i32 {
+    let points = |section: &ResultSection| {
+        let heuristic = section.heuristic.as_ref();
+        let heuristic =
+            heuristic.filter(|it| SCAN_FAILED_HEURISTICS.contains(&it.heur_id.as_str()));
+        let own = heuristic.map_or(0, |it| it.score);
+        own.saturating_add(points_for_outages(&section.subsections))
+    };
+    sections.iter().map(points).fold(0, i32::saturating_add)
+}
+
 /// So that the evidence of a transfer stays small. What is left out counts as not known.
 const MOST_MALWARE_NAMED: usize = 200;
 

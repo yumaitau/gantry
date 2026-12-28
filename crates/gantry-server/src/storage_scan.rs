@@ -16,6 +16,7 @@ use gantry_models::{
     Verdict,
 };
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use tokio::sync::{watch, Semaphore};
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
@@ -281,8 +282,23 @@ async fn check(
         }
     };
     object.size = Some(read.bytes.len() as u64);
-    judge(state, scan, policy, &file.filename, &read, &mut object).await?;
+    let sha256 = hex::encode(Sha256::digest(&read.bytes));
+    let is_cleared = state
+        .db()
+        .find_safelist_by_hash(Some(&sha256), None, None)?
+        .is_some();
+    object.sha256 = Some(sha256);
+    let is_complete = judge(state, scan, policy, &file.filename, &read, &mut object).await?;
 
+    // A scan that could not be completed does not take back what an earlier one found in the same content, unless
+    // somebody has said that the file is harmless.
+    let same = known.filter(|known| known.sha256 == object.sha256 && known.is_malware());
+    let same = same.filter(|_| !is_complete && !is_cleared && object.score >= 0);
+    if let Some(known) = same.filter(|known| object.verdict < known.verdict) {
+        (object.verdict, object.score) = (known.verdict, known.score);
+        object.heuristics.clone_from(&known.heuristics);
+        object.version.clear();
+    }
     let is_bad = object.is_malware() || object.is_spill;
     // A copy of a spilled file would be another spill.
     if object.is_malware() && !object.is_spill {
@@ -300,7 +316,10 @@ async fn check(
     note_tagging(&mut object, tagged);
     if is_bad {
         put_away(scan, store, &read, &mut object).await;
-        let is_new = known.is_none_or(|known| known.sha256 != object.sha256);
+        // The same content without a verdict was not scanned to the end.
+        let is_new = known.is_none_or(|known| {
+            known.sha256 != object.sha256 || !(known.is_malware() || known.is_spill)
+        });
         if is_new || object.action.is_some() {
             announce(state, scan, &object);
         }
@@ -308,7 +327,8 @@ async fn check(
     Ok(object)
 }
 
-/// Look for malware and markings in a file, and write into `object` what comes out.
+/// Look for malware and markings in a file, and write into `object` what comes out. Returns whether everything was
+/// looked at.
 async fn judge(
     state: &AppState,
     scan: &StorageScan,
@@ -316,7 +336,7 @@ async fn judge(
     name: &str,
     read: &StoredObject,
     object: &mut StorageObject,
-) -> Result<()> {
+) -> Result<bool> {
     let (bytes, filename) = (read.bytes.clone(), name.to_string());
     let (marking, policy) = (scan.classification.clone(), policy.clone());
     let engine = state.engine.clone();
@@ -344,17 +364,22 @@ async fn judge(
     let inspection: ContentInspectionReport = inspection.await?;
 
     let mut notes = Vec::new();
+    let mut is_complete = false;
     match scanned {
         Ok(event) => {
+            is_complete = event.scan.complete;
             object.sha256 = Some(event.file.sha256.clone());
-            object.score = event.scan.score;
+            // An engine that is down, or may not get the file, can say that every file is malicious. That holds what
+            // is on its way out, but nobody has found anything, and what is stored here would be deleted.
+            let score = event.scan.found_score;
+            let verdict = Verdict::from_score(score);
+            object.score = score;
             for id in event.scan.heuristics.iter().take(MAX_REASONS) {
                 let known = state.db().get_heuristic(id)?;
                 let name = known.map_or_else(|| id.clone(), |heuristic| heuristic.name);
                 object.heuristics.insert(id.clone(), name);
             }
             // A low score says nothing if a part of the file was not looked at.
-            let verdict = event.scan.verdict;
             let is_conclusive = event.scan.complete || verdict >= Verdict::Suspicious;
             object.verdict = is_conclusive.then_some(verdict);
             if !event.scan.complete {
@@ -380,7 +405,7 @@ async fn judge(
     }
     notes.truncate(3);
     object.detail = (!notes.is_empty()).then(|| shortened(&notes.join("; ")));
-    Ok(())
+    Ok(is_complete)
 }
 
 /// Keep the file with everything that is found in it, for whoever looks into it.

@@ -851,6 +851,17 @@ async fn wave1_outbound_icap_multi_av_and_http_routes_e2e() {
         .sum();
     assert_eq!(subq_score, 500, "1-of-2 sub-quorum hit must score 500");
 
+    // What one of them found counts also if another one is down.
+    let half_cfg = format!("sophos={sophos_uri},down=icap://127.0.0.1:1/avscan");
+    let half_req = make_service_request("eicar.com", eicar.to_vec(), &half_cfg, true, 2);
+    let half_out = svc.execute(&half_req).await.unwrap();
+    let ids: Vec<&str> = half_out
+        .sections
+        .iter()
+        .filter_map(|s| s.heuristic.as_ref().map(|h| h.heur_id.as_str()))
+        .collect();
+    assert_eq!(ids, ["ICAPAV-2", "ICAPAV-3"]);
+
     // 4. Downed ICAP engine with fail_closed=true -> score 1000
     let dead_cfg = "dead=icap://127.0.0.1:1/avscan";
     let dead_req = make_service_request("brief.pdf", b"%PDF-1.7".to_vec(), dead_cfg, true, 1);

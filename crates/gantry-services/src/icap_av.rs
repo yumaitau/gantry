@@ -829,6 +829,7 @@ impl GantryService for IcapMultiAvService {
         }
 
         let infected_count = infected.len() as u32;
+        let is_held = infected_count < min_consensus && !errors.is_empty() && fail_closed;
         if infected_count >= min_consensus {
             let summary = infected
                 .iter()
@@ -852,7 +853,7 @@ impl GantryService for IcapMultiAvService {
                 sec = sec.tag("av.virus_name", threat);
             }
             rb.add_section(sec);
-        } else if infected_count > 0 && !(fail_closed && !errors.is_empty()) {
+        } else if infected_count > 0 {
             let summary = infected
                 .iter()
                 .map(|(e, t, _)| format!("{e}:{t}"))
@@ -874,7 +875,17 @@ impl GantryService for IcapMultiAvService {
                 sec = sec.tag("av.virus_name", threat);
             }
             rb.add_section(sec);
-        } else if !errors.is_empty() && fail_closed {
+        } else if (clean_count > 0 || !errors.is_empty()) && !is_held {
+            rb.add_section(
+                SectionBuilder::new(format!(
+                    "ICAP Multi-AV Clean ({clean_count}/{} engines clean)",
+                    endpoints.len()
+                ))
+                .table(&rows),
+            );
+        }
+        // What one of them found counts too, and is not taken back because another one is down.
+        if is_held {
             let err_summary = errors
                 .iter()
                 .map(|(e, m)| format!("{e}: {m}"))
@@ -896,14 +907,6 @@ impl GantryService for IcapMultiAvService {
                         fail_sigs,
                         err_summary,
                     )),
-            );
-        } else if clean_count > 0 || !errors.is_empty() {
-            rb.add_section(
-                SectionBuilder::new(format!(
-                    "ICAP Multi-AV Clean ({clean_count}/{} engines clean)",
-                    endpoints.len()
-                ))
-                .table(&rows),
             );
         }
 
