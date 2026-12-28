@@ -215,6 +215,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Profiles and connectors can no longer name a policy that does not exist,** and a profile or policy that a connector uses cannot be deleted. A DLP policy that is turned off is reported as skipped, not as passed.
 
 ### Fixed
+- **If a mail had the same content attached under two names, look back knew only the copy of the last one,** although cleaning depends on the name too.
 - **A workflow that was run on existing alerts never got past the oldest 5,000 that matched,** and nothing said so. Running it again took the same ones. It goes on where it ended now, and the message says if there are more.
 - **The live progress of a submission always ends.** Programs that read it slowly could miss the message that the submission is complete, and waited for ever.
 - **Changing a sink lost the events that were still waiting in its queue,** up to 256, also those of the audit log. They go out with the new settings now. Entries of the audit log do not if it was turned off for the sink.

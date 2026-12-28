@@ -867,7 +867,8 @@ async fn process_and_relay_message(
         std::collections::BTreeMap::new();
     let mut scanned: Vec<(String, String, ReleaseScan)> = Vec::new();
     let mut names_of_files: HashSet<String> = HashSet::new();
-    let mut cleaned: HashMap<String, String> = HashMap::new();
+    // By content and name, because cleaning depends on both.
+    let mut cleaned: HashMap<(String, String), String> = HashMap::new();
     // What was scanned, and the locked attachments that it came in.
     let mut locked: Vec<(String, String)> = Vec::new();
     for (idx, leaf) in leaves.into_iter().enumerate() {
@@ -1069,7 +1070,7 @@ async fn process_and_relay_message(
             let now = hex::encode(Sha256::digest(&rebuilt));
             if now != original {
                 note_copy(&storage.db, Some(&now), &original, &att_name, &rebuilt).await;
-                cleaned.insert(original, now);
+                cleaned.insert((original, att_name.clone()), now);
             }
         }
         any_sanitised |= gk_eval.decision.sanitized || rebuilt != att_bytes;
@@ -1109,7 +1110,8 @@ async fn process_and_relay_message(
     for (sha, name, scan) in &scanned {
         let mut scan = scan.clone();
         let was_held = scan.hold_reason.is_some();
-        let clean = cleaned.get(sha).map(String::as_str);
+        let clean = cleaned.get(&(sha.clone(), name.clone()));
+        let clean = clean.map(String::as_str);
         let came_in = locked.iter().filter(|(inside, _)| inside == sha);
         for received in came_in.map(|(_, outer)| outer).chain([sha]) {
             engine.hold_if_listed_since(&mut scan, received, clean);
@@ -1121,6 +1123,9 @@ async fn process_and_relay_message(
         if !scan.known_malware {
             bail!("the message cannot be delivered now: {summary}");
         }
+        // It is stored as it came, so with its signatures.
+        let mut report = eml_report.clone();
+        report.signatures.clone_from(&signatures.signatures);
         let qid = quarantine_smtp_message(
             storage,
             sender,
@@ -1131,7 +1136,7 @@ async fn process_and_relay_message(
             &profile,
             &message_cls,
             &target_cls,
-            &eml_report,
+            &report,
             vec![
                 QuarantineReason::ManualHold,
                 QuarantineReason::ThreatScoreExceeded,
@@ -1157,7 +1162,7 @@ async fn process_and_relay_message(
             at: Utc::now(),
             channel: "mail".to_string(),
             sha256: sha.clone(),
-            clean_sha256: cleaned.get(sha).cloned(),
+            clean_sha256: cleaned.get(&(sha.clone(), name.clone())).cloned(),
             name: name.clone(),
             sender: sender.to_string(),
             receiver: recipients.join(", "),
@@ -1745,10 +1750,11 @@ mod tests {
         )
     }
 
-    struct ListsTheFirst(Arc<gantry_store::Datastore>);
+    /// While a part with this name is scanned, a feed lists the file with this SHA-256.
+    struct FeedLists(Arc<gantry_store::Datastore>, &'static str, String);
 
     #[async_trait::async_trait]
-    impl gantry_services::GantryService for ListsTheFirst {
+    impl gantry_services::GantryService for FeedLists {
         fn spec(&self) -> gantry_models::ServiceSpec {
             ClamAvService::new().spec()
         }
@@ -1756,16 +1762,20 @@ mod tests {
             &self,
             req: &gantry_services::ServiceRequest,
         ) -> anyhow::Result<gantry_services::ServiceOutput> {
-            if req.file_name == "two.html" {
-                let now = Utc::now();
-                self.0.put_badlist(&serde_json::from_value(json!({
-                    "id": "feed", "type": "file", "classification": "TLP:CLEAR", "enabled": true,
-                    "hashes": { "sha256": hex::encode(Sha256::digest("<p>The first one</p>")) },
-                    "added": now, "updated": now,
-                }))?)?;
+            if req.file_name == self.1 {
+                self.0.put_badlist(&listed(&self.2))?;
             }
             Ok(Default::default())
         }
+    }
+
+    fn listed(sha256: &str) -> gantry_models::BadlistEntry {
+        let now = Utc::now();
+        serde_json::from_value(json!({
+            "id": sha256, "type": "file", "classification": "TLP:CLEAR", "enabled": true,
+            "hashes": { "sha256": sha256 }, "added": now, "updated": now,
+        }))
+        .unwrap()
     }
 
     #[tokio::test]
@@ -1881,9 +1891,11 @@ mod tests {
             )
         });
         let both = mixed_email(&parts.join("\r\n"));
-        engine
-            .registry()
-            .register_native(Arc::new(ListsTheFirst(engine.db().clone())));
+        engine.registry().register_native(Arc::new(FeedLists(
+            engine.db().clone(),
+            "two.html",
+            hex::encode(Sha256::digest("<p>The first one</p>")),
+        )));
         let reply = send(both).await;
         assert!(reply.starts_with("550 5.7.1"), "{reply}");
         assert_eq!(delivered.lock().await.len(), 3);
@@ -1916,12 +1928,7 @@ mod tests {
         ));
         let reply = send(mail.clone()).await;
         assert!(reply.starts_with("250 "), "{reply}");
-        let now = Utc::now();
-        let entry = json!({
-            "id": "locked", "type": "file", "classification": "TLP:CLEAR", "enabled": true,
-            "hashes": { "sha256": hex::encode(Sha256::digest(&zip)) }, "added": now, "updated": now,
-        });
-        let entry = serde_json::from_value(entry).unwrap();
+        let entry = listed(&hex::encode(Sha256::digest(&zip)));
         engine.db().put_badlist(&entry).unwrap();
         let reply = send(mail).await;
         assert!(reply.starts_with("550 5.7.1"), "{reply}");
@@ -2211,6 +2218,69 @@ mod tests {
             assert!(held.reasons.contains(&reason), "{:?}", held.reason_details);
         }
         assert!(delivered.lock().await.is_empty());
+
+        // Whoever reviews it sees who signed it, also if it is held for something else right before delivery.
+        let entries = engine
+            .db()
+            .list_audit_logs(1, 0, Some("smtp.gateway.forward"));
+        let parts = &entries.unwrap().0[0].detail["malware_scan"];
+        let text = parts[0]["sha256"].as_str().unwrap().to_string();
+        let feed = FeedLists(engine.db().clone(), "plan.csv", text);
+        engine.registry().register_native(Arc::new(feed));
+        let reply = send_raw_smtp(&addr, from, to, opaque).await;
+        assert!(reply.starts_with("550 5.7.1"), "{reply}");
+        let id = reply.split("id=").nth(1).unwrap();
+        let id = id.split(')').next().unwrap();
+        let held = engine.db().get_quarantine_item(id).unwrap().unwrap();
+        assert_eq!(held.filename, "message.eml");
+        let signatures = held.signatures.unwrap();
+        assert!(signatures[0].signer.starts_with("Sam Hill"));
+    }
+
+    /// Whether and how a file is cleaned depends on its name too.
+    #[tokio::test]
+    async fn the_same_content_under_two_names_has_two_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = test_engine(dir.path());
+        let (upstream, _delivered) = start_mock_upstream_exchange().await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let config = SmtpGatewayConfig {
+            upstream: Some(MailServer::plain(upstream)),
+            cdr_sandbox: false,
+            ..Default::default()
+        };
+        tokio::spawn(serve_smtp_gateway(
+            listener,
+            engine.clone(),
+            Arc::new(SmtpGatewayMetrics::new()),
+            config,
+            std::future::pending(),
+        ));
+        let page = "a,b\r\n=1+1,<b>2</b>\r\n";
+        let part = |name: &str| {
+            format!(
+                "--OUT\r\nContent-Type: application/octet-stream; name=\"{name}\"\r\n\
+                 Content-Transfer-Encoding: base64\r\n\r\n{}",
+                STANDARD.encode(page)
+            )
+        };
+        let mail = mixed_email(&[part("one.csv"), part("two.txt")].join("\r\n"));
+        let reply = send_raw_smtp(&addr, "a@b.example", "c@agency.gov.au", &mail).await;
+        assert!(reply.starts_with("250 "), "{reply}");
+        let hash = hex::encode(Sha256::digest(page));
+        let (passages, _) = engine.db().passages_of(&hash, 10).unwrap();
+        let copy_of = |name: &str| {
+            let passage = passages.iter().find(|it| it.name == name);
+            passage.unwrap().clean_sha256.clone()
+        };
+        let (one, two) = (copy_of("one.csv"), copy_of("two.txt"));
+        assert_ne!(one, two);
+
+        // The first copy counts as much as the last.
+        engine.db().put_badlist(&listed(&one.unwrap())).unwrap();
+        let reply = send_raw_smtp(&addr, "a@b.example", "c@agency.gov.au", &mail).await;
+        assert!(reply.starts_with("550 5.7.1"), "{reply}");
     }
 
     #[tokio::test]
