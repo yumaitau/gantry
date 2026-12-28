@@ -575,24 +575,30 @@ pub async fn add_safelist(
 }
 
 /// The entry of the safelist that a change was last compared with. One administrator can delete it right
-/// after that. What is stored then has to follow from the same entry, or nobody has seen it.
+/// after that. What the second one is shown, and what is stored then, have to follow from this same entry.
 #[derive(Clone, Default)]
-pub(crate) struct SeenEntry(Arc<Mutex<Option<Value>>>);
+pub(crate) struct SeenEntry(Arc<Mutex<Option<Option<SafelistEntry>>>>);
 
 impl SeenEntry {
-    fn note(&self, entry: Option<&SafelistEntry>) -> Value {
-        let entry = json!(entry.map(shown_entry));
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(entry.clone());
-        entry
+    /// Keep the entry, and return what is compared.
+    fn note(&self, entry: Option<SafelistEntry>) -> Value {
+        let shown = json!(entry.as_ref().map(shown_entry));
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(entry);
+        shown
+    }
+
+    fn last(&self) -> Option<SafelistEntry> {
+        let seen = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        seen.clone().flatten()
     }
 
     /// For the transaction that stores it.
     pub(crate) fn is_still(&self, entry: Option<&SafelistEntry>) -> Result<(), StoreError> {
         let seen = self.0.lock().unwrap_or_else(|e| e.into_inner());
         match seen.as_ref() {
-            Some(seen) if *seen != json!(entry.map(shown_entry)) => Err(StoreError::Conflict(
-                "This was changed in the meantime".to_string(),
-            )),
+            Some(seen) if seen.as_ref().map(shown_entry) != entry.map(shown_entry) => Err(
+                StoreError::Conflict("This was changed in the meantime".to_string()),
+            ),
             _ => Ok(()),
         }
     }
@@ -681,10 +687,11 @@ where
 {
     let now = {
         let (db, id, seen) = (state.db().clone(), id.to_string(), seen.clone());
-        move || Ok(seen.note(db.get_safelist(&id)?.as_ref()))
+        move || Ok(seen.note(db.get_safelist(&id)?))
     };
     let of_entry = |_: &Value| {
-        let existing = state.db().get_safelist(id)?;
+        // Not read again, or it could be another one than the one that is compared.
+        let existing = seen.last();
         let marking = existing.as_ref().map(|it| it.classification.clone());
         let after = change(existing)?;
         let change = Change::new(action, id, shown_entry(&after))
@@ -781,11 +788,16 @@ mod tests {
         let seen = SeenEntry::default();
         // Without a second administrator, nobody looks first.
         assert!(seen.is_still(None).is_ok());
-        seen.note(Some(&entry("aa")));
+        seen.note(Some(entry("aa")));
+        assert_eq!(
+            shown_entry(&seen.last().unwrap()),
+            shown_entry(&entry("aa"))
+        );
         assert!(seen.is_still(Some(&entry("aa"))).is_ok());
         assert!(seen.is_still(Some(&entry("bb"))).is_err());
         assert!(seen.is_still(None).is_err(), "it was deleted");
         seen.note(None);
+        assert!(seen.last().is_none());
         assert!(seen.is_still(None).is_ok());
         assert!(seen.is_still(Some(&entry("aa"))).is_err());
     }
