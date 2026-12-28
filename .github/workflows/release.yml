@@ -112,23 +112,22 @@ jobs:
           ignore-unfixed: true
           severity: HIGH,CRITICAL
 
-      - name: Take the program out of the image
+      - name: Make the archives, and install from them
         env:
           TAG: ${{ env.IMAGE }}:${{ needs.check.outputs.version }}-${{ matrix.arch }}
-          NAME: gantry-${{ needs.check.outputs.version }}-linux-${{ matrix.arch }}
+          VERSION: ${{ needs.check.outputs.version }}
+          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          mkdir -p "$NAME/models"
-          docker cp gantry:/usr/local/bin/gantry "$NAME/gantry"
-          docker cp gantry:/usr/share/gantry/ocr "$NAME/models/ocr"
-          cp LICENSE NOTICE README.md CHANGELOG.md "$NAME/"
-          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" -czf "$NAME.tar.gz" "$NAME"
+          packaging/program-archive.sh "$VERSION" "$ARCH" "$TAG" dist
+          packaging/test/systemd.sh "dist/gantry-$VERSION-linux-$ARCH.tar.gz"
+          packaging/offline-bundle.sh "$VERSION" "$ARCH" "$TAG" "dist/gantry-$VERSION-linux-$ARCH.tar.gz" dist
 
       - name: Upload the archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: archive-${{ matrix.arch }}
-          path: gantry-*.tar.gz
+          path: dist/gantry-*
           if-no-files-found: error
           retention-days: 1
 

@@ -205,7 +205,7 @@ GANTRY_MASTER_KEY_FILE=/run/secrets/gantry_master_key`,
         heading: 'Master key resolution and what is encrypted',
         steps: [
           { title: '`GANTRY_MASTER_KEY`', body: 'Used if non-empty after trimming.' },
-          { title: '`GANTRY_MASTER_KEY_FILE`', body: 'Used if non-empty. Read errors stop start-up.' },
+          { title: '`GANTRY_MASTER_KEY_FILE`', body: 'Used if non-empty. Read errors stop start-up, and so does a file that others can read. The group may read it only if it belongs to root.' },
           { title: '`<data-dir>/gantry.master.key`', body: 'Used if the file exists.' },
           {
             title: 'Generate a new key',

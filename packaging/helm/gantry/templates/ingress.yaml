@@ -1,0 +1,34 @@
+{{- if .Values.ingress.enabled }}
+{{- $host := (urlParse .Values.publicUrl).hostname }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "gantry.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gantry.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if hasPrefix "https://" .Values.publicUrl }}
+  tls:
+    - hosts: [{{ $host | quote }}]
+      {{- with .Values.ingress.tlsSecret }}
+      secretName: {{ . }}
+      {{- end }}
+  {{- end }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "gantry.name" . }}
+                port:
+                  name: http
+{{- end }}

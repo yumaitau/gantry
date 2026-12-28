@@ -1,17 +1,16 @@
 # Enterprise and government readiness
 
-What a security or procurement team would find missing in Gantry today, and what they would find in place. Every line was checked against the code on 24 December 2026. Passkeys, backups, two administrators, and the reviews of roles and logs were added on 28 December.
+What a security or procurement team would find missing in Gantry today, and what they would find in place. Every line was checked against the code on 24 December 2026. Passkeys, backups, two administrators, the reviews of roles and logs, and the packages for Kubernetes, systemd, and offline installation were added on 28 December.
 
 This is the project's own assessment. It is not an accreditation, and nobody outside the project has reviewed it.
 
 ## Summary
 
-Gantry can be evaluated and piloted now, on a single server. These four things stand between it and a production purchase by a government agency or a large enterprise:
+Gantry can be evaluated and piloted now, on a single server. These three things stand between it and a production purchase by a government agency or a large enterprise:
 
 1. **No independent assurance.** There has been no outside penetration test and no IRAP assessment.
 2. **No high availability.** It runs as one server, with SQLite and local disk.
 3. **No SAML, and no direct Active Directory connection.** Sign-in uses OpenID Connect.
-4. **No packaging for Kubernetes or for offline installation.** There is a container image and a binary.
 
 ## Gaps
 
@@ -32,7 +31,7 @@ Gantry can be evaluated and piloted now, on a single server. These four things s
 | MFA and single sign-on | `GANTRY_REQUIRE_MFA` relies on the identity provider for people who use single sign-on. If the provider's tokens do not say that a second factor was used, an administrator has to vouch for it. |
 | Bootstrap password | A generated one has to be changed at the first sign-in. One given as `GANTRY_ADMIN_PASSWORD` does not, because scripts may sign in with it. |
 | Sandbox | File parsers run with system call filtering (seccomp) and resource limits, but without Landlock or a separate network namespace. Text recognition and the marking and DLP checks run in the main process. |
-| Kubernetes and offline installation | No Helm chart, signed offline bundle, or systemd unit. |
+| Kubernetes and offline installation | There is a [Helm chart](KUBERNETES.md), and a [service for systemd and an archive for networks without internet](LINUX_AND_OFFLINE.md) since 28 December 2026. They were tried on throwaway machines, not yet in an agency's cluster. There are no `.deb` or `.rpm` packages and no operator. |
 | Vulnerability data | The offline OSV file is not signature-checked and there is no screen to upload it. |
 
 ### Limits of the content checks

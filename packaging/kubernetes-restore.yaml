@@ -1,0 +1,48 @@
+# Restores a backup into a new volume, for the release "gantry" in the namespace "gantry".
+# docs/KUBERNETES.md has the steps around it. Change what is marked with <-.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data-gantry-0
+  namespace: gantry
+spec:
+  accessModes: [ReadWriteOnce]
+  # storageClassName:                               <- as in persistence.storageClass
+  resources:
+    requests:
+      storage: 50Gi                               # <- as in persistence.size
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gantry-restore
+  namespace: gantry
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile: { type: RuntimeDefault }
+  containers:
+    - name: gantry
+      image: ghcr.io/yumaitau/gantry:0.1.0        # <- the image that Gantry ran with
+      args:
+        - --data-dir=/data/gantry
+        - --restore=/backups/gantry/NAME          # <- the name of the backup
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: [ALL] }
+      volumeMounts:
+        - { name: data, mountPath: /data }
+        - { name: backups, mountPath: /backups }
+  volumes:
+    - name: data
+      persistentVolumeClaim: { claimName: data-gantry-0 }
+    - name: backups
+      persistentVolumeClaim: { claimName: backups-gantry-0 }

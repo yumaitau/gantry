@@ -43,6 +43,15 @@ pub fn master_key_custody_source() -> &'static str {
     }
 }
 
+/// Whether others than the owner can read a key file. The group may read one that belongs to root,
+/// as PostgreSQL allows it: Kubernetes gives a program its secrets that way, and so does an
+/// administrator who does not want the program to be able to change its key.
+#[cfg(unix)]
+fn key_file_is_too_open(mode: u32, owner: u32) -> bool {
+    let allowed = if owner == 0 { 0o740 } else { 0o700 };
+    mode & 0o777 & !allowed != 0
+}
+
 const STRING_ENVELOPE_PREFIX: &str = "enc:v1:";
 const BLOB_MAGIC: &[u8; 5] = b"GNTE1";
 const BLOB_KEY_ID_LEN: usize = 8;
@@ -147,12 +156,12 @@ impl AtRestCipher {
             if !trimmed.is_empty() {
                 #[cfg(unix)]
                 {
-                    use std::os::unix::fs::PermissionsExt;
-                    let mode = std::fs::metadata(trimmed)?.permissions().mode() & 0o777;
-                    if mode & 0o077 != 0 {
+                    use std::os::unix::fs::MetadataExt;
+                    let file = std::fs::metadata(trimmed)?;
+                    if key_file_is_too_open(file.mode(), file.uid()) {
                         return Err(StoreError::Crypto(format!(
-                            "Refusing to load GANTRY_MASTER_KEY_FILE '{trimmed}' with overly permissive mode {:04o} (expected 0600 or 0400)",
-                            mode
+                            "Refusing to load GANTRY_MASTER_KEY_FILE '{trimmed}' with overly permissive mode {:04o} (expected 0600 or 0400, or 0640 or 0440 if it belongs to root)",
+                            file.mode() & 0o777
                         )));
                     }
                 }
@@ -382,6 +391,23 @@ pub fn is_encrypted_blob(stored: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_key_file_of_root_may_be_readable_for_its_group() {
+        for mode in [0o400, 0o600] {
+            assert!(!key_file_is_too_open(0o100_000 | mode, 0));
+            assert!(!key_file_is_too_open(0o100_000 | mode, 1000));
+        }
+        for mode in [0o440, 0o640] {
+            assert!(!key_file_is_too_open(0o100_000 | mode, 0));
+            assert!(key_file_is_too_open(0o100_000 | mode, 1000));
+        }
+        for mode in [0o444, 0o404, 0o660, 0o602, 0o450] {
+            assert!(key_file_is_too_open(0o100_000 | mode, 0), "{mode:o}");
+            assert!(key_file_is_too_open(0o100_000 | mode, 1000), "{mode:o}");
+        }
+    }
 
     #[test]
     fn aes_256_gcm_string_and_blob_roundtrip_and_aad_tamper_rejection() {

@@ -1,0 +1,23 @@
+{{- $root := . }}
+{{- $services := list (dict "suffix" "" "port" "http" "values" .Values.service) }}
+{{- if .Values.icap.enabled }}{{ $services = append $services (dict "suffix" "-icap" "port" "icap" "values" .Values.icap.service) }}{{ end }}
+{{- if .Values.smtp.enabled }}{{ $services = append $services (dict "suffix" "-smtp" "port" "smtp" "values" .Values.smtp.service) }}{{ end }}
+{{- range $services }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "gantry.name" $root }}{{ .suffix }}
+  namespace: {{ $root.Release.Namespace }}
+  labels: {{- include "gantry.labels" $root | nindent 4 }}
+  {{- with .values.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .values.type }}
+  selector: {{- include "gantry.selector" $root | nindent 4 }}
+  ports:
+    - name: {{ .port }}
+      port: {{ .values.port }}
+      targetPort: {{ .port }}
+{{- end }}

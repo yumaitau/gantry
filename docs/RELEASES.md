@@ -8,11 +8,12 @@ docker pull ghcr.io/yumaitau/gantry:0.1.0
 
 | File | What it is |
 | :--- | :--- |
-| `gantry-<version>-linux-<arch>.tar.gz` | The program, the text recognition models, and the licences. Needs glibc 2.36 or later, as in Debian 12, Ubuntu 24.04, or RHEL 10. |
+| `gantry-<version>-linux-<arch>.tar.gz` | The program, the text recognition models, a service for systemd with an [installer](LINUX_AND_OFFLINE.md#as-a-service-on-linux), and the licences. Needs glibc 2.36 or later, as in Debian 12, Ubuntu 24.04, or RHEL 10. |
+| `gantry-<version>-offline-linux-<arch>.tar` | Everything to install Gantry [without a network](LINUX_AND_OFFLINE.md#without-a-network): the image, the Helm chart, the archive above, and the guides |
 | `gantry-<version>.cdx.json` | The Debian and Rust packages in the image, in CycloneDX format. The console's JavaScript packages are in `frontend/package-lock.json`. |
 | `SHA256SUMS` and `SHA256SUMS.sigstore.json` | Checksums and their signature |
 
-The image has the text recognition models built in and turned on. For the archive, set `GANTRY_OCR_MODELS` to its `models/ocr` folder.
+The image has the text recognition models built in and turned on. The installer of the archive turns them on too. If you run the program without it, set `GANTRY_OCR_MODELS` to the folder `models/ocr`.
 
 ## Check what you downloaded
 
@@ -35,10 +36,10 @@ sha256sum --check --ignore-missing SHA256SUMS
 
 `gh attestation verify <file> --repo yumaitau/gantry` shows which commit and workflow run a file was built from.
 
-Do this before you move files to a network without internet access, because Cosign needs to fetch Sigstore's current keys.
+Do this before you move files to a network without internet access, because Cosign needs to fetch Sigstore's current keys. You can also [take the keys with you](LINUX_AND_OFFLINE.md#without-a-network).
 
 ## Publish a version (maintainers)
 
-1. Set `version` in `Cargo.toml` and `frontend/package.json`, and move the notes in `CHANGELOG.md` under a heading for it.
+1. Set `version` in `Cargo.toml`, `frontend/package.json`, and `packaging/helm/gantry/Chart.yaml` (there also `appVersion`), and move the notes in `CHANGELOG.md` under a heading for it.
 2. Merge to `main` and wait for CI to pass. The release stops if it has not.
 3. Push a tag: `git tag -a v0.1.0 -m "Gantry 0.1.0" && git push origin v0.1.0`. Add a suffix, such as `v0.1.0-rc.1`, for a pre-release, which does not become `latest`.

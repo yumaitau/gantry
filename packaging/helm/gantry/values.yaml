@@ -1,0 +1,127 @@
+# Settings of the Gantry chart. docs/KUBERNETES.md explains them.
+# Gantry runs as one pod. It keeps its database on its volume, so there is no setting for more.
+
+image:
+  repository: ghcr.io/yumaitau/gantry
+  # The version of the chart, if this is empty.
+  tag: ""
+  # Such as sha256:0123... It wins over the tag, and nobody can change what it stands for.
+  digest: ""
+  pullPolicy: IfNotPresent
+  # Names of Secrets with the sign-in of your registry.
+  pullSecrets: []
+
+# Name of a Secret whose entries become environment variables. It needs GANTRY_ADMIN_PASSWORD, and
+# is the place for every other password, token, and key. You make it yourself, so that no password
+# is in the values or in what Helm stores.
+existingSecret: ""
+
+# Every other setting from docs/reference/CONFIGURATION.md, for example:
+#   GANTRY_CLASSIFICATION_PRESET: au_pspf_ism
+#   GANTRY_REQUIRE_MFA: "true"
+settings: {}
+
+# Address of the console in the browser, such as https://gantry.agency.gov.au.
+# Passkeys need it, the Ingress takes its host from it, and cookies are only sent encrypted if it
+# starts with https.
+publicUrl: ""
+
+# HTTPS by Gantry itself.
+tls:
+  # Name of a Secret of the type kubernetes.io/tls.
+  existingSecret: ""
+
+# Encryption of the stored files and of secrets in the database, with keys that are not on the
+# volume with the data.
+keys:
+  # Name of a Secret with master.key (64 hexadecimal digits), signing.pem (Ed25519, PKCS#8), or both.
+  existingSecret: ""
+  masterKey: true
+  signingKey: true
+
+service:
+  type: ClusterIP
+  port: 8080
+  annotations: {}
+
+# Checks and cleans files for web proxies. Whoever reaches the port can use it, without a password:
+# say in networkPolicy.icapFrom who may.
+icap:
+  enabled: false
+  service:
+    type: ClusterIP
+    port: 1344
+    annotations: {}
+
+# Checks and cleans mail between two mail servers. It needs GANTRY_SMTP_UPSTREAM in the settings.
+smtp:
+  enabled: false
+  service:
+    type: ClusterIP
+    port: 25
+    annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # Name of a Secret with the certificate. Without one, the Ingress controller uses its own.
+  tlsSecret: ""
+
+networkPolicy:
+  enabled: true
+  # Who may connect, as NetworkPolicy peers. An empty list means everybody who reaches the cluster's
+  # network.
+  from: []
+  icapFrom: []
+  smtpFrom: []
+  # Where Gantry may connect to, as NetworkPolicy egress rules. Name servers are always allowed, and
+  # nothing else is: add your identity provider, SIEM, antivirus, and mail server.
+  egress: []
+
+persistence:
+  size: 50Gi
+  # The default class of the cluster, if this is empty. It has to be a disk, not a network share:
+  # the database can be damaged on NFS and SMB.
+  storageClass: ""
+  accessModes: [ReadWriteOnce]
+  # Name of a PersistentVolumeClaim that you made, instead of one made by the chart.
+  existingClaim: ""
+
+# A backup every day, on a volume of its own.
+backup:
+  enabled: false
+  everyHours: 24
+  keep: 30
+  size: 100Gi
+  storageClass: ""
+  accessModes: [ReadWriteOnce]
+  existingClaim: ""
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    # Cleaning a video takes about twelve times its size.
+    memory: 4Gi
+
+serviceAccount:
+  create: true
+  # The name of the release, if this is empty.
+  name: ""
+  annotations: {}
+
+# Seconds that Gantry gets to finish what it is doing when it is stopped.
+terminationGracePeriodSeconds: 60
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""
+
+# For more files, such as certificates of your own authority.
+extraVolumes: []
+extraVolumeMounts: []

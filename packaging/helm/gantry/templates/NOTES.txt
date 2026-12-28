@@ -1,0 +1,28 @@
+Gantry {{ .Chart.AppVersion }} is being started. Wait until it is ready:
+
+  kubectl -n {{ .Release.Namespace }} rollout status statefulset/{{ include "gantry.name" . }}
+{{ if .Values.ingress.enabled }}
+Then open {{ .Values.publicUrl }} and sign in as "admin".
+{{- else }}
+Then open http{{ if .Values.tls.existingSecret }}s{{ end }}://localhost:8080 and sign in as "admin", while this runs:
+
+  kubectl -n {{ .Release.Namespace }} port-forward service/{{ include "gantry.name" . }} 8080:{{ .Values.service.port }}
+{{- end }}
+{{ if and .Values.networkPolicy.enabled (not .Values.networkPolicy.egress) }}
+* Gantry can connect to nothing but name servers. Add your identity provider, SIEM, antivirus, and
+  mail server to networkPolicy.egress.
+{{- end }}
+{{- if not .Values.backup.enabled }}
+* No backups are made. Set backup.enabled, or back up the volume another way.
+{{- end }}
+{{- if not .Values.keys.existingSecret }}
+* The signing key is on the volume with the data. Keep a copy of it somewhere else, or give Gantry
+  keys with keys.existingSecret.
+{{- end }}
+{{- if and .Values.ingress.enabled (not (hasKey .Values.settings "GANTRY_TRUSTED_PROXIES")) }}
+* Set GANTRY_TRUSTED_PROXIES in the settings to the addresses of your Ingress controller. Until then,
+  everybody shares one limit for wrong passwords.
+{{- end }}
+{{- if and .Values.icap.enabled (or (not .Values.networkPolicy.enabled) (not .Values.networkPolicy.icapFrom)) }}
+* Everybody who reaches the ICAP port can use it. Name your web proxies in networkPolicy.icapFrom.
+{{- end }}

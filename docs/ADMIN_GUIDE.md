@@ -142,7 +142,7 @@ cd frontend && npm ci && npm run build && cd ..
 cargo build --release -p gantry-server --bin gantry
 ```
 
-Run Gantry directly (or wrap in `systemd` under a dedicated unprivileged `gantry` service account):
+To run it as a service, use the [installer for systemd](LINUX_AND_OFFLINE.md). To try it, run it directly:
 
 ```bash
 GANTRY_ADMIN_PASSWORD="replace-with-32-char-random-password" \
@@ -156,6 +156,10 @@ GANTRY_LOG_FORMAT=json \
   --icap-bind 127.0.0.1:1344 \
   --icap-policy default
 ```
+
+### Option C: Kubernetes
+
+There is a [Helm chart](KUBERNETES.md).
 
 ### Verify Health & Readiness
 
@@ -656,7 +660,7 @@ Under the **Detection** section in the left rail:
 
 ### 1. Health, Metrics, Structured Logs & Audit Trail
 
-- **Liveness:** `GET /healthz` (unauthenticated — wire to container/Kubernetes liveness probe).
+- **Liveness:** `GET /healthz` (unauthenticated — for a liveness probe; the [Helm chart](KUBERNETES.md) uses `gantry --healthcheck` instead, which works with client certificates too).
 - **Readiness:** `GET /readyz` (unauthenticated — verifies SQLite datastore + filestore accessibility; wire to load balancer & readiness probe).
 - **Prometheus Metrics:** `GET /metrics` — exposes `gantry_uptime_seconds`, `gantry_storage_bytes`, `gantry_queue_depth`, `gantry_active_submissions`, `gantry_external_queue_depth`, `gantry_live_ws_subscribers`, `gantry_audit_write_failures_total`, `gantry_records_total{collection=...}`, and `gantry_icap_*` counters. Requires admin auth by default; set `GANTRY_METRICS_PUBLIC=true` only if `/metrics` is restricted to an internal scrape network.
 - **JSON Logging:** Set `GANTRY_LOG_FORMAT=json` and `GANTRY_LOG_LEVEL=info` (or fine-grained `RUST_LOG=info,gantry_server=debug`) for log shippers. `RUST_LOG` takes precedence when set, and the container image and compose file always set it, so in Docker change `RUST_LOG` rather than `GANTRY_LOG_LEVEL`.

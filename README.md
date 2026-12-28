@@ -33,6 +33,8 @@
 - [**Product Positioning & Buyer Assurance Guide**](docs/PRODUCT_POSITIONING.md) — Crystal-clear explanation of what Gantry solves natively vs. where it orchestrates third-party tools (MetaDefender, MDE, ClamAV, CAPEv2, SIEMs), deployment profiles, and verifiable malicious-file containment assurances.
 - [**User & Analyst Guide**](docs/USER_GUIDE.md) — Step-by-step walkthrough for cleaning files, triaging alerts, running Gatekeeper/DLP/SBOM checks, reviewing quarantined transfers, and using external dropboxes.
 - [**Administrator & Deployment Guide**](docs/ADMIN_GUIDE.md) — Production security checklist, Docker & binary deployment, RBAC/SoD, MFA/SSO, CDR policies, ICAP, SIEM sinks, backups, and troubleshooting.
+- [**Kubernetes**](docs/KUBERNETES.md) — The Helm chart: installation, keys, network rules, updates, backups, and what to do if it does not start.
+- [**Linux Service & Installation Without a Network**](docs/LINUX_AND_OFFLINE.md) — Gantry as a service with systemd, and how to bring it into a network without internet and check it there.
 - [**Enterprise & Government Readiness Audit**](docs/ENTERPRISE_READINESS_AUDIT.md) — What is missing and what is in place for government and enterprise use, checked against the code.
 - [**ISM Controls Matrix**](docs/ISM_CONTROLS_MATRIX.md) — 85 controls of the Australian Information Security Manual: what Gantry does for each, what it does not, and what is up to you.
 
@@ -184,7 +186,11 @@ Released images are [signed so that you can check them](docs/RELEASES.md).
 
 See [docker-compose.yml](docker-compose.yml) for the commented `worker-example` template showing how to attach external containerized analyzers alongside Gantry.
 
-### Option 3: Local Development (Vite HMR Proxy)
+### Option 3: Kubernetes, or a Service on Linux
+
+The [Helm chart](docs/KUBERNETES.md) installs Gantry in a cluster, as one pod that has no rights and can connect only to what you list. For a Linux machine without containers, an installer sets it up [as a service with systemd](docs/LINUX_AND_OFFLINE.md). Both work [without a network](docs/LINUX_AND_OFFLINE.md#without-a-network).
+
+### Option 4: Local Development (Vite HMR Proxy)
 
 Run the Rust API server and the Vite dev server side by side for instant React/Tailwind hot reload:
 

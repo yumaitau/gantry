@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Gantry can be installed on Kubernetes** with a Helm chart. It runs as one pod without any rights, which can connect only to what you list, and the chart refuses passwords in its values and volumes that would damage the database. See [Kubernetes](docs/KUBERNETES.md).
+- **Gantry can be installed as a service on Linux,** without containers. An installer sets it up with systemd under an account of its own, and updates it later. See [Linux](docs/LINUX_AND_OFFLINE.md).
+- **Each release has an archive for networks without internet,** with the image, the Helm chart, the program, and the guides. Its signature can be checked there too.
 - **WebM, Matroska, Ogg, and FLAC recordings are cleaned.** Browsers, screen recorders, OBS, and voice messages make these, and every one was held. Every picture and sound stays as it is. Titles, names, places, chapters, subtitles, attached files, and data that no player shows go. A recording of a browser gets its length, so that players can jump in it. See [Video, sound, and pictures of phones](docs/RECORDINGS.md).
 - **Sign in with passkeys and security keys,** which false pages cannot ask for (ISM-1682). Set `GANTRY_PUBLIC_URL`, and everybody can add one under **Account**. `GANTRY_REQUIRE_PASSKEY` makes them a must for reviewers and administrators. `gantry --passkey-code` helps the first administrator, and `gantry --remove-second-factor` one who lost everything. See [Passkeys](docs/PASSKEYS.md).
 - **Signatures of PDF files and mails are checked** before cleaning removes them (ISM-0677). A file that does not match its signature is held. Each transfer and its receipt say who signed, and a transfer policy can let only files through that are signed by people whom it trusts. See [Signed files](docs/SIGNED_FILES.md).
@@ -89,6 +92,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The audit log can be sent to a SIEM.** Tick **Also send the audit log** when adding a sink, or set `GANTRY_SIEM_AUDIT_EVENTS=true` for those set up through the environment. File names stay in Gantry. Each entry has its hash, so the copy shows if Gantry's own log is altered.
 
 ### Changed
+- **The master key can come from a Kubernetes Secret.** `GANTRY_MASTER_KEY_FILE` may now be readable for its group if the file belongs to root.
 - **SFTP works without another program, also in the container.** The connector used the program `sftp`, which the image does not have. It has a client of its own now, with the same rules: a private key to sign in, and only servers whose key is in `known_hosts`. It says in plain words what is wrong, such as a key that was changed, and takes private keys with a passphrase. `~/.ssh/config` is not read any more. Files that a connector leaves on the server are fetched once more after the update, because Gantry knows now to the second when they were changed. See the [Administrator Guide](docs/ADMIN_GUIDE.md).
 - **TLS connections are encrypted with AES-GCM only** (ISM-1369), in both directions. Clients could choose ChaCha20-Poly1305 before. All that know TLS 1.3 know AES-GCM too.
 - **Every entry of the audit log about something that somebody asked for has the address of their computer** (ISM-0585), and so do the events for a SIEM. Before, only entries about signing in had it. Behind a load balancer, set `GANTRY_TRUSTED_PROXIES`, or it is the address of the load balancer.

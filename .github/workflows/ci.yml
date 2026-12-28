@@ -284,6 +284,13 @@ jobs:
             test "$rc" -eq 159
           done
 
+      - name: Install it with Helm in a cluster, and as a service with systemd
+        run: |
+          set -euo pipefail
+          packaging/check.sh
+          packaging/test/kubernetes.sh gantry:ci-smoke
+          packaging/test/systemd.sh "$(packaging/program-archive.sh ci amd64 gantry:ci-smoke /tmp/dist)"
+
       - name: Scan Distroless container image with Trivy (HIGH/CRITICAL gate)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:

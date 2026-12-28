@@ -500,7 +500,7 @@ Source: `crates/gantry-store/src/crypto.rs`, `crates/gantry-store/src/datastore.
 At start-up Gantry looks for a master key in this order and uses the first one found:
 
 1. `GANTRY_MASTER_KEY` (if non-empty after trimming).
-2. `GANTRY_MASTER_KEY_FILE` (if non-empty). Read errors stop start-up.
+2. `GANTRY_MASTER_KEY_FILE` (if non-empty). Read errors stop start-up, and so does a file that others can read: it needs the mode `0600` or `0400`. If it belongs to root, `0640` or `0440` is fine too, so that Gantry's group can read it.
 3. `<data-dir>/gantry.master.key`, if the file exists.
 4. If none of the above, and `--encrypt-at-rest` (or `GANTRY_ENCRYPT_AT_REST=true`) is on, a new random 256-bit key is written to `<data-dir>/gantry.master.key` as hex, mode `0600`, via a temporary file `.gantry.master.key.<uuid>.tmp`. If the data in the directory is already encrypted with a key, start-up stops instead.
 5. Otherwise, encryption is off.
@@ -1091,6 +1091,8 @@ Back up with `gantry --backup`, which copies `gantry.db`, `filestore/` and `tran
 | Entrypoint | `/usr/local/bin/gantry` (arguments after the image name become flags) |
 
 Because `GANTRY_BIND` is `0.0.0.0:8080`, the first-boot rules for non-loopback binds apply (§3): `GANTRY_ADMIN_PASSWORD` must be set to something other than `gantry-admin`, unless `GANTRY_NO_AUTH=true` (in which case a password file is generated).
+
+For Kubernetes there is a [Helm chart](../KUBERNETES.md).
 
 ### `docker-compose.yml`
 

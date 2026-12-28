@@ -1,0 +1,37 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "gantry.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gantry.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "gantry.selector" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports:
+        - port: http
+      {{- with .Values.networkPolicy.from }}
+      from: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- if .Values.icap.enabled }}
+    - ports:
+        - port: icap
+      {{- with .Values.networkPolicy.icapFrom }}
+      from: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- end }}
+    {{- if .Values.smtp.enabled }}
+    - ports:
+        - port: smtp
+      {{- with .Values.networkPolicy.smtpFrom }}
+      from: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- end }}
+  egress:
+    - ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    {{- with .Values.networkPolicy.egress }}{{ toYaml . | nindent 4 }}{{ end }}
+{{- end }}
