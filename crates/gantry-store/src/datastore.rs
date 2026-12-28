@@ -1669,6 +1669,31 @@ impl Datastore {
         Ok(())
     }
 
+    /// Change what a submission has only in its document, such as votes, without undoing what somebody else changes
+    /// at the same time. `change` returns whether there is something to store.
+    pub fn update_submission_document(
+        &self,
+        sid: &str,
+        change: impl FnOnce(&mut Submission) -> bool,
+    ) -> StoreResult<()> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let sql = "SELECT data FROM submissions WHERE sid = ?1";
+        let data: Option<String> = tx.query_row(sql, [sid], |r| r.get(0)).optional()?;
+        let Some(data) = data else {
+            return Ok(());
+        };
+        let mut submission: Submission = serde_json::from_str(&data)?;
+        if change(&mut submission) {
+            tx.execute(
+                "UPDATE submissions SET data = ?1 WHERE sid = ?2",
+                params![serde_json::to_string(&submission)?, sid],
+            )?;
+            tx.commit()?;
+        }
+        Ok(())
+    }
+
     /// Atomically update an existing submission row without resurrecting a deleted submission.
     /// Returns `Ok(true)` if the row existed and was updated, `Ok(false)` if missing.
     pub fn update_submission_if_exists(&self, submission: &Submission) -> StoreResult<bool> {

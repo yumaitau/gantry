@@ -174,7 +174,7 @@ pub async fn close_finding(
     ensure_reviewer(&caller)?;
     let user = &caller.user;
     let missing = || ApiError::NotFound(format!("Finding '{id}' not found"));
-    let mut finding = state.db().get_look_back_finding(&id)?.ok_or_else(missing)?;
+    let finding = state.db().get_look_back_finding(&id)?.ok_or_else(missing)?;
     let may_see = state.ensure_accessible(user, &finding.classification);
     may_see.map_err(|_| missing())?;
     let note = request.note.map(|n| n.trim().to_string());
@@ -186,14 +186,17 @@ pub async fn close_finding(
         let why = format!("note must have at most {MAX_NOTE_CHARS} characters");
         return Err(ApiError::BadRequest(why));
     }
-    finding.is_closed = request.is_closed;
-    finding.reviews.push(LookBackReview {
+    let review = LookBackReview {
         at: Utc::now(),
         by: user.username.clone(),
         is_closed: request.is_closed,
         note: note.clone(),
-    });
-    state.db().update_look_back_finding(&finding)?;
+    };
+    let finding = state.db().change_look_back_finding(&id, |finding| {
+        finding.is_closed = request.is_closed;
+        finding.reviews.push(review);
+    })?;
+    let finding = finding.ok_or_else(missing)?;
     let outcome = if request.is_closed {
         "closed"
     } else {

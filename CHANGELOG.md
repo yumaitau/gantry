@@ -215,6 +215,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Profiles and connectors can no longer name a policy that does not exist,** and a profile or policy that a connector uses cannot be deleted. A DLP policy that is turned off is reported as skipped, not as passed.
 
 ### Fixed
+- **If two people voted on the same submission, or wrote a note on the same finding of look back, at the same moment, only one of them was kept.**
 - **An alert that was closed stayed closed if its submission was analysed again and got a worse verdict.** It is **To assess** again now, with a higher priority unless somebody or a workflow chose one, and its history says why. An analysis of such a new analysis belongs to the same alert too. What somebody changes in an alert during such an analysis is no longer lost.
 - **If a mail had the same content attached under two names, look back knew only the copy of the last one,** although cleaning depends on the name too.
 - **A workflow that was run on existing alerts never got past the oldest 5,000 that matched,** and nothing said so. Running it again took the same ones. It goes on where it ended now, and the message says if there are more.

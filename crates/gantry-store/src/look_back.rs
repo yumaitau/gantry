@@ -538,17 +538,27 @@ impl Datastore {
         Ok(added == 1)
     }
 
-    pub fn update_look_back_finding(&self, finding: &LookBackFinding) -> StoreResult<()> {
-        let conn = self.conn()?;
-        conn.execute(
+    /// Change a finding without undoing what somebody else changes at the same time. `None` if it is not there.
+    pub fn change_look_back_finding(
+        &self,
+        id: &str,
+        change: impl FnOnce(&mut LookBackFinding),
+    ) -> StoreResult<Option<LookBackFinding>> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let sql = "SELECT data FROM look_back_findings WHERE id = ?1";
+        let data: Option<String> = tx.query_row(sql, [id], |r| r.get(0)).optional()?;
+        let Some(data) = data else {
+            return Ok(None);
+        };
+        let mut finding: LookBackFinding = serde_json::from_str(&data)?;
+        change(&mut finding);
+        tx.execute(
             "UPDATE look_back_findings SET is_open = ?2, data = ?3 WHERE id = ?1",
-            params![
-                finding.id,
-                !finding.is_closed,
-                serde_json::to_string(finding)?,
-            ],
+            params![id, !finding.is_closed, serde_json::to_string(&finding)?],
         )?;
-        Ok(())
+        tx.commit()?;
+        Ok(Some(finding))
     }
 
     pub fn get_look_back_finding(&self, id: &str) -> StoreResult<Option<LookBackFinding>> {

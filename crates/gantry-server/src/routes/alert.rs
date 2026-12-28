@@ -397,27 +397,19 @@ fn record_submission_vote(
     verdict: &str,
 ) -> ApiResult<()> {
     let malicious = is_malicious_verdict(verdict)?;
-    let Some(mut sub) = state.db().get_submission(sid)? else {
-        return Ok(());
-    };
-    if state.ensure_accessible(user, &sub.classification).is_err() {
-        return Ok(());
-    }
-    let votes = &mut sub.verdict_votes;
-    if malicious {
-        cast_vote(
-            &user.username,
-            &mut votes.malicious,
-            &mut votes.non_malicious,
-        );
-    } else {
-        cast_vote(
-            &user.username,
-            &mut votes.non_malicious,
-            &mut votes.malicious,
-        );
-    }
-    state.db().update_submission_if_exists(&sub)?;
+    state.db().update_submission_document(sid, |sub| {
+        if state.ensure_accessible(user, &sub.classification).is_err() {
+            return false;
+        }
+        let votes = &mut sub.verdict_votes;
+        let (votes_for, votes_against) = if malicious {
+            (&mut votes.malicious, &mut votes.non_malicious)
+        } else {
+            (&mut votes.non_malicious, &mut votes.malicious)
+        };
+        cast_vote(&user.username, votes_for, votes_against);
+        true
+    })?;
     Ok(())
 }
 
