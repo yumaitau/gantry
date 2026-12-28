@@ -45,7 +45,7 @@ The first line says what happened:
 | **Only cleaned copies went out, to …** | The malicious file is in none of them |
 
 - **Copy details** has the names, hashes, and deliveries, to send to those who have the file.
-- **Mark as dealt with** asks what was done. **Open again** asks what changed. All notes stay with the finding, and in the audit log.
+- **Mark as dealt with** asks what was done. **Open again** asks what changed. All notes stay with the finding, and in the audit log. If the file goes out once more after that, and gets on the badlist again or another entry or scan names it, the finding opens by itself and says so.
 - **deliveries** opens the list of each time that the file went out, the latest 25.
 - With more than five findings, a list narrows them by what happened.
 

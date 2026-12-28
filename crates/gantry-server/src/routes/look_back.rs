@@ -192,11 +192,19 @@ pub async fn close_finding(
         is_closed: request.is_closed,
         note: note.clone(),
     };
+    let mut is_theirs = true;
     let finding = state.db().change_look_back_finding(&id, |finding| {
+        // It can have opened again with a higher marking just now.
+        is_theirs = state
+            .ensure_accessible(user, &finding.classification)
+            .is_ok();
+        if !is_theirs {
+            return;
+        }
         finding.is_closed = request.is_closed;
         finding.reviews.push(review);
     })?;
-    let finding = finding.ok_or_else(missing)?;
+    let finding = finding.filter(|_| is_theirs).ok_or_else(missing)?;
     let outcome = if request.is_closed {
         "closed"
     } else {

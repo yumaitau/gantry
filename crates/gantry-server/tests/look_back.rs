@@ -176,6 +176,45 @@ async fn a_released_archive_is_found_by_the_hash_of_a_file_in_it() {
     assert!(log.contains("lookback.finding") && log.contains("lookback.review"));
 }
 
+/// Those who got it later were not among those whom somebody has told.
+#[tokio::test]
+async fn a_finding_that_was_dealt_with_comes_back_if_the_file_goes_out_again() {
+    let server = Server::new();
+    let admin = server.person("ada", true);
+    let archive = zip(&[("towns/list.csv", LIST)]);
+    let policy = "one-way-low-to-high";
+    let hashes = json!({ "md5": md5(LIST.as_bytes()) });
+    let turn = |on: bool| {
+        let db = server.engine.db();
+        let mut entry = db.get_badlist(&hashes.to_string()).unwrap().unwrap();
+        entry.enabled = on;
+        db.put_badlist(&entry).unwrap();
+        look_back(&server.state).unwrap()
+    };
+    transfer(&server, &admin, "towns.zip", &archive, policy).await;
+    put_bad(&server, hashes.clone(), "Emotet");
+    assert_eq!(look_back(&server.state).unwrap(), 1);
+    let (_, found) = call(&server, &admin, "get", "", &Value::Null).await;
+    let path = format!("/{}", found["items"][0]["id"].as_str().unwrap());
+    let body = json!({ "is_closed": true, "note": "Partner agency deleted it." });
+    let (status, _) = call(&server, &admin, "post", &path, &body).await;
+    assert_eq!(status, 200);
+    assert_eq!((turn(false), turn(true)), (0, 0), "nobody else got it");
+
+    turn(false);
+    let (_, status) = transfer(&server, &admin, "towns.zip", &archive, policy).await;
+    assert_eq!(status, "approved_released");
+    assert_eq!(turn(true), 1);
+    let (_, found) = call(&server, &admin, "get", "", &Value::Null).await;
+    let items = found["items"].as_array().unwrap();
+    assert_eq!((&found["open"], items.len()), (&json!(1), 1));
+    let finding = &found["items"][0];
+    assert_eq!(finding["times"], 2);
+    let reviews = finding["reviews"].as_array().unwrap();
+    assert_eq!(reviews[0]["note"], "Partner agency deleted it.");
+    assert_eq!(reviews[1]["is_closed"], false);
+}
+
 /// Telling people is not enough: nobody else must get the file.
 #[tokio::test]
 async fn a_released_file_that_became_known_as_malicious_is_not_handed_over_any_more() {
@@ -636,4 +675,41 @@ async fn those_who_can_deal_with_it_get_a_mail() {
     }
     let red = sent.iter().find(|(_, text)| text.contains("mailed.zip"));
     assert!(red.unwrap().1.contains("[TLP:RED]"));
+
+    // If it goes out again after somebody dealt with it, the mail is about those who got it then.
+    let list = "name,town\nAlex,Broken Hill\n";
+    let hashes = json!({ "md5": md5(list.as_bytes()) });
+    let (_, found) = call(&server, &admin, "get", "", &Value::Null).await;
+    let items = found["items"].as_array().unwrap();
+    let finding = items.iter().find(|it| it["outer_name"] == "mailed.csv");
+    let path = format!("/{}", finding.unwrap()["id"].as_str().unwrap());
+    let body = json!({ "is_closed": true, "note": "They deleted it." });
+    call(&server, &admin, "post", &path, &body).await;
+    let db = server.engine.db();
+    let mut entry = db.get_badlist(&hashes.to_string()).unwrap().unwrap();
+    entry.enabled = false;
+    db.put_badlist(&entry).unwrap();
+    let policy = "one-way-low-to-high";
+    transfer(&server, &admin, "mailed.csv", list.as_bytes(), policy).await;
+    entry.enabled = true;
+    db.put_badlist(&entry).unwrap();
+    assert_eq!(look_back(&server.state).unwrap(), 1);
+    let again = async || {
+        for _ in 0..200 {
+            let sent = mails.lock().unwrap().clone();
+            let again = sent
+                .into_iter()
+                .find(|(_, text)| text.contains("Somebody dealt with this on"));
+            if let Some((_, text)) = again {
+                return text;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("no mail");
+    };
+    let text = again().await;
+    assert!(
+        text.contains("Partner agency got the malicious file."),
+        "{text}"
+    );
 }

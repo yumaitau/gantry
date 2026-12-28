@@ -5,12 +5,12 @@ use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use gantry_core::{spawn_notices, Notice, ReleaseScan, SinkEvent};
 use gantry_identify::open_zip_validated;
 use gantry_models::{
     user_can_approve, user_can_audit, AnalysisResult, ContainedFile, LookBackFinding,
-    LookBackReason, Passage, Received, Receiver, ResultSection,
+    LookBackReason, LookBackReview, Passage, Received, Receiver, ResultSection,
 };
 use gantry_services::cdr::extract_mime_parts;
 use gantry_store::{Datastore, LookBackMatch, StoreResult};
@@ -268,9 +268,14 @@ fn report(state: &AppState, found: LookBackMatch) -> StoreResult<Option<LookBack
         is_closed: false,
         reviews: Vec::new(),
     };
-    if !state.db().add_look_back_finding(&finding)? {
-        return Ok(None);
-    }
+    let finding = if state.db().add_look_back_finding(&finding)? {
+        finding
+    } else {
+        match open_again(state, finding)? {
+            Some(finding) => finding,
+            None => return Ok(None),
+        }
+    };
     // The names can say more than everybody with access to the SIEM may know.
     let detail = json!({
         "sha256": finding.sha256,
@@ -278,6 +283,7 @@ fn report(state: &AppState, found: LookBackMatch) -> StoreResult<Option<LookBack
         "times": times,
         "only_cleaned_copies": is_harmless,
         "reason": finding.reason,
+        "opened_again": dealt_with_before(&finding).is_some(),
     });
     let (action, outcome) = ("lookback.finding", "malicious");
     let mut event = SinkEvent::from_audit(ACTOR, action, &finding.id, outcome, &detail);
@@ -288,6 +294,36 @@ fn report(state: &AppState, found: LookBackMatch) -> StoreResult<Option<LookBack
         .db()
         .append_audit_log(ACTOR, action, &finding.id, outcome, detail);
     Ok(Some(finding))
+}
+
+/// When somebody dealt with a finding that has opened by itself again.
+fn dealt_with_before(finding: &LookBackFinding) -> Option<DateTime<Utc>> {
+    let (last, earlier) = finding.reviews.split_last()?;
+    let mut earlier = earlier.iter().rev();
+    let closed = earlier.find(|it| it.is_closed)?;
+    (last.by == ACTOR).then_some(closed.at)
+}
+
+/// Somebody dealt with it, and the file went out again after that. Those who got it then do not know.
+fn open_again(state: &AppState, new: LookBackFinding) -> StoreResult<Option<LookBackFinding>> {
+    let db = state.db();
+    let Some(id) = db.closed_look_back_finding(&new.outer_sha256, &new.sha256)? else {
+        return Ok(None);
+    };
+    db.change_look_back_finding(&id, |finding| {
+        finding.is_closed = false;
+        finding.reviews.push(LookBackReview {
+            at: new.found_at,
+            by: ACTOR.to_string(),
+            is_closed: false,
+            note: Some("The file went out again after this was dealt with.".to_string()),
+        });
+        // Those can have changed, and the marking can only be higher.
+        (finding.reason, finding.why) = (new.reason, new.why);
+        let markings = state.markings();
+        let highest = markings.max_classification(&finding.classification, &new.classification);
+        finding.classification = highest.unwrap_or_else(|_| markings.restricted().to_string());
+    })
 }
 
 /// Who got what, in a line.
@@ -317,7 +353,11 @@ fn tell(state: &AppState, found: &[LookBackFinding]) -> StoreResult<()> {
     const MOST_IN_A_MAIL: usize = 20;
     let mut about = Vec::with_capacity(found.len());
     for finding in found {
-        let (all, _) = deliveries(state.db(), &finding.outer_sha256, &finding.sha256)?;
+        let (mut all, _) = deliveries(state.db(), &finding.outer_sha256, &finding.sha256)?;
+        // Those from before know already.
+        if let Some(at) = dealt_with_before(finding) {
+            all.retain(|(passage, _)| passage.at > at);
+        }
         about.push((finding, receivers(&all)));
     }
     about.sort_by_key(|(_, receivers)| receivers.first().map(|r| r.received));
@@ -329,6 +369,7 @@ fn tell(state: &AppState, found: &[LookBackFinding]) -> StoreResult<()> {
             "outer_name": finding.outer_name, "outer_sha256": finding.outer_sha256,
             "why": finding.why, "classification": finding.classification,
             "receivers": receivers,
+            "opened_again": dealt_with_before(finding).is_some(),
         })).collect::<Vec<_>>(),
         "total": found.len(),
     });
@@ -360,8 +401,12 @@ fn tell(state: &AppState, found: &[LookBackFinding]) -> StoreResult<()> {
             classification = highest.unwrap_or_else(|_| state.markings().restricted().to_string());
             let name = shown_name(finding);
             let (why, who) = (&finding.why, in_words(receivers));
+            let since = dealt_with_before(finding).map_or_else(String::new, |at| {
+                let day = at.format("%-d %B %Y");
+                format!("  Somebody dealt with this on {day}. It went out again after that.\n")
+            });
             text += &format!(
-                "{name}\n  {why}.\n  {who}\n  SHA-256: {}\n\n",
+                "{name}\n  {why}.\n{since}  {who}\n  SHA-256: {}\n\n",
                 finding.sha256
             );
         }

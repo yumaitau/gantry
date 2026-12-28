@@ -333,8 +333,12 @@ impl Datastore {
                  )
                  SELECT kind, ref, outer_sha256, sha256, MIN(name) FROM found
                  WHERE EXISTS (SELECT 1 FROM passages p WHERE p.sha256 = outer_sha256)
+                    -- One that was dealt with is found again if the file went out after that.
                     AND NOT EXISTS (SELECT 1 FROM look_back_findings f
-                        WHERE f.outer_sha256 = found.outer_sha256 AND f.sha256 = found.sha256)
+                        WHERE f.outer_sha256 = found.outer_sha256 AND f.sha256 = found.sha256
+                            AND (f.is_open = 1 OR NOT EXISTS (SELECT 1 FROM passages p
+                                WHERE p.sha256 = f.outer_sha256
+                                    AND p.at > json_extract(f.data, '$.reviews[#-1].at'))))
                  GROUP BY outer_sha256, sha256",
             )?;
             let now = fmt_dt(Utc::now());
@@ -538,6 +542,22 @@ impl Datastore {
         Ok(added == 1)
     }
 
+    /// The ID of the finding about `sha256` in `outer_sha256`, if somebody has dealt with it.
+    pub fn closed_look_back_finding(
+        &self,
+        outer_sha256: &str,
+        sha256: &str,
+    ) -> StoreResult<Option<String>> {
+        let conn = self.conn()?;
+        let id = conn.query_row(
+            "SELECT id FROM look_back_findings
+             WHERE outer_sha256 = ?1 AND sha256 = ?2 AND is_open = 0",
+            [outer_sha256, sha256],
+            |r| r.get(0),
+        );
+        Ok(id.optional()?)
+    }
+
     /// Change a finding without undoing what somebody else changes at the same time. `None` if it is not there.
     pub fn change_look_back_finding(
         &self,
@@ -554,8 +574,13 @@ impl Datastore {
         let mut finding: LookBackFinding = serde_json::from_str(&data)?;
         change(&mut finding);
         tx.execute(
-            "UPDATE look_back_findings SET is_open = ?2, data = ?3 WHERE id = ?1",
-            params![id, !finding.is_closed, serde_json::to_string(&finding)?],
+            "UPDATE look_back_findings SET is_open = ?2, classification = ?3, data = ?4 WHERE id = ?1",
+            params![
+                id,
+                !finding.is_closed,
+                finding.classification,
+                serde_json::to_string(&finding)?
+            ],
         )?;
         tx.commit()?;
         Ok(Some(finding))
