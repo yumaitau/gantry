@@ -214,6 +214,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Profiles and connectors can no longer name a policy that does not exist,** and a profile or policy that a connector uses cannot be deleted. A DLP policy that is turned off is reported as skipped, not as passed.
 
 ### Fixed
+- **The live progress of a submission always ends.** Programs that read it slowly could miss the message that the submission is complete, and waited for ever.
 - **Files with more than 2,048 vulnerabilities** list the most severe ones, and say that there are more. Before, some were left out without a word, whatever their severity.
 - **Advisories that were withdrawn are not reported any more.**
 - The audit log lists a changed mapping, label, or other entry also if somebody gave it a name like `stats` or `updated`. It left these out, because fields of Gantry itself have such names.

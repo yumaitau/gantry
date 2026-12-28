@@ -59,6 +59,7 @@ impl Server {
         self._dir.path().join("gantry.db")
     }
 
+    #[allow(dead_code)]
     pub async fn call(&self, who: &str, method: &str, path: &str, body: &Value) -> (u16, String) {
         let request = Request::builder()
             .method(method.to_uppercase().as_str())

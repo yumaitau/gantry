@@ -323,6 +323,18 @@ pub async fn ws_submission(
     }))
 }
 
+/// The last message about a submission, and the end of the stream.
+async fn send_completed(socket: &mut WebSocket, sid: String, sub: gantry_models::Submission) {
+    let evt = SubmissionEvent::Completed {
+        sid,
+        submission: Box::new(sub),
+    };
+    if let Ok(text) = serde_json::to_string(&evt) {
+        let _ = socket.send(Message::Text(text.into())).await;
+    }
+    let _ = socket.send(Message::Close(None)).await;
+}
+
 async fn handle_submission_socket(
     mut socket: WebSocket,
     state: AppState,
@@ -342,15 +354,10 @@ async fn handle_submission_socket(
             .ensure_accessible(&live_user, &initial.classification)
             .is_ok()
         {
-            let evt = SubmissionEvent::Completed {
-                sid,
-                submission: Box::new(initial),
-            };
-            if let Ok(text) = serde_json::to_string(&evt) {
-                let _ = socket.send(Message::Text(text.into())).await;
-            }
+            send_completed(&mut socket, sid, initial).await;
+        } else {
+            let _ = socket.send(Message::Close(None)).await;
         }
-        let _ = socket.send(Message::Close(None)).await;
         return;
     }
 
@@ -377,6 +384,11 @@ async fn handle_submission_socket(
                 if let Ok(Some(sub)) = state.db().get_submission(&sid) {
                     if state.ensure_accessible(&live_user, &sub.classification).is_err() {
                         let _ = socket.send(Message::Close(None)).await;
+                        break;
+                    }
+                    // Whoever falls far behind misses events, and this one is the last that comes.
+                    if sub.state != SubmissionState::Submitted {
+                        send_completed(&mut socket, sid, sub).await;
                         break;
                     }
                 }
