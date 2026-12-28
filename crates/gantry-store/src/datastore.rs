@@ -8455,6 +8455,23 @@ pub(crate) fn secrets_in<'a>(
 ) -> Vec<&'a mut serde_json::Value> {
     use gantry_models::is_secret_name;
     use serde_json::Value;
+    /// The texts that are secret themselves or inside of something that is.
+    fn texts<'a>(value: &'a mut Value, is_secret: bool, found: &mut Vec<&'a mut Value>) {
+        match value {
+            Value::Object(fields) => {
+                for (name, value) in fields {
+                    texts(value, is_secret || is_secret_name(name), found);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    texts(item, is_secret, found);
+                }
+            }
+            value if is_secret => found.push(value),
+            _ => {}
+        }
+    }
     let Some(document) = document.as_object_mut() else {
         return Vec::new();
     };
@@ -8464,18 +8481,15 @@ pub(crate) fn secrets_in<'a>(
             ("directional_policies", "decryption_passwords", Value::Array(passwords)) => {
                 found.extend(passwords);
             }
-            ("services", "config", Value::Object(config)) => {
-                let secret = config.iter_mut().filter(|(name, _)| is_secret_name(name));
-                found.extend(secret.map(|(_, value)| value));
-            }
+            ("services", "config", config @ Value::Object(_)) => texts(config, false, &mut found),
             ("services", "submission_params", Value::Array(params)) => {
                 for param in params.iter_mut().filter_map(Value::as_object_mut) {
                     let name = param.get("name").and_then(Value::as_str);
-                    if name.is_some_and(is_secret_name) {
-                        let values = param.iter_mut();
-                        let values =
-                            values.filter(|(key, _)| ["value", "default"].contains(&key.as_str()));
-                        found.extend(values.map(|(_, value)| value));
+                    let is_secret = name.is_some_and(is_secret_name);
+                    for (key, value) in param {
+                        if ["value", "default", "list"].contains(&key.as_str()) {
+                            texts(value, is_secret, &mut found);
+                        }
                     }
                 }
             }

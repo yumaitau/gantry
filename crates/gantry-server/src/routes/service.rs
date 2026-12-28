@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use axum::extract::{Path, State};
-use gantry_models::{ServiceParam, ServiceSpec, ServiceStage};
+use gantry_models::{is_secret_name, ServiceParam, ServiceSpec, ServiceStage};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::audit_detail::{is_key, is_key_of_a_service, with_changes, HIDDEN};
+use crate::audit_detail::{is_key_of_a_service, with_changes, HIDDEN};
 use crate::auth::{AdminUser, AuthUser, CallerAuth};
 use crate::error::{ApiError, ApiResult};
 use crate::request::Json;
@@ -21,10 +21,10 @@ const REDACTED_VALUE: &str = "[REDACTED]";
 pub(crate) fn redact_service_spec_for_caller(spec: &mut ServiceSpec, is_admin: bool) {
     if is_admin {
         for (name, value) in &mut spec.config {
-            hide_secrets(value, is_key(name));
+            hide_secrets(value, is_secret_name(name));
         }
         for param in &mut spec.submission_params {
-            let is_secret = is_key(&param.name);
+            let is_secret = is_secret_name(&param.name);
             let values = [&mut param.value, &mut param.default];
             for value in values.into_iter().chain(&mut param.list) {
                 hide_secrets(value, is_secret);
@@ -37,7 +37,7 @@ pub(crate) fn redact_service_spec_for_caller(spec: &mut ServiceSpec, is_admin: b
     }
     spec.submission_params.retain(|p| !p.hide);
     for p in &mut spec.submission_params {
-        if is_key(&p.name) {
+        if is_secret_name(&p.name) {
             p.value = Value::String(REDACTED_VALUE.to_string());
             p.default = Value::String(REDACTED_VALUE.to_string());
             p.list.clear();
@@ -61,7 +61,7 @@ fn hide_secrets(value: &mut Value, is_secret: bool) {
         }
         Value::Object(fields) => {
             for (name, value) in fields {
-                hide_secrets(value, is_secret || is_key(name));
+                hide_secrets(value, is_secret || is_secret_name(name));
             }
         }
         _ => {}
@@ -71,16 +71,22 @@ fn hide_secrets(value: &mut Value, is_secret: bool) {
 /// Whether there is something that [`hide_secrets`] would hide.
 fn has_secret(name: &str, value: &Value) -> bool {
     let mut hidden = value.clone();
-    hide_secrets(&mut hidden, is_key(name));
+    hide_secrets(&mut hidden, is_secret_name(name));
     hidden != *value
 }
 
 /// Put back what is stored where `value` only says that something is hidden. Returns whether there was any.
-fn put_back(name: &str, value: &mut Value, stored: Option<&Value>) -> ApiResult<bool> {
+fn put_back(
+    name: &str,
+    value: &mut Value,
+    stored: Option<&Value>,
+    is_secret: bool,
+) -> ApiResult<bool> {
+    let is_secret = is_secret || is_secret_name(name);
     let mut is_any = false;
     match value {
         Value::String(text) if text == HIDDEN => match stored {
-            Some(Value::String(stored)) => {
+            Some(Value::String(stored)) if is_secret => {
                 *text = stored.clone();
                 is_any = true;
             }
@@ -91,20 +97,26 @@ fn put_back(name: &str, value: &mut Value, stored: Option<&Value>) -> ApiResult<
             }
         },
         Value::Array(items) => {
-            // The keys in a list have no names, so another one could get the place of one that is gone.
-            let count = stored.and_then(Value::as_array).map(Vec::len);
-            if items.iter().any(|item| item == HIDDEN) && count != Some(items.len()) {
-                return Err(ApiError::BadRequest(format!(
-                    "The list '{name}' is longer or shorter than before, so enter all of its keys again"
-                )));
+            // Entries have only their place, so one could get the key of another that is gone.
+            let empty = Vec::new();
+            let stored = stored.and_then(Value::as_array).unwrap_or(&empty);
+            for (index, item) in items.iter().enumerate().filter(|(_, it)| has_hidden(it)) {
+                let mut seen = stored.get(index).cloned().unwrap_or_default();
+                hide_secrets(&mut seen, is_secret);
+                if stored.len() != items.len() || seen != *item {
+                    return Err(ApiError::BadRequest(format!(
+                        "The list '{name}' is different, so enter its keys again"
+                    )));
+                }
             }
-            for (index, item) in items.iter_mut().enumerate() {
-                is_any |= put_back(name, item, stored.and_then(|it| it.get(index)))?;
+            for (item, stored) in items.iter_mut().zip(stored) {
+                is_any |= put_back(name, item, Some(stored), is_secret)?;
             }
         }
         Value::Object(fields) => {
             for (name, value) in fields {
-                is_any |= put_back(name, value, stored.and_then(|it| it.get(name)))?;
+                let stored = stored.and_then(|it| it.get(name));
+                is_any |= put_back(name, value, stored, is_secret)?;
             }
         }
         _ => {}
@@ -112,46 +124,63 @@ fn put_back(name: &str, value: &mut Value, stored: Option<&Value>) -> ApiResult<
     Ok(is_any)
 }
 
-/// Every setting that says where a service connects to.
-fn places(spec: &ServiceSpec) -> Vec<(String, Value)> {
+fn has_hidden(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text == HIDDEN,
+        Value::Array(items) => items.iter().any(has_hidden),
+        Value::Object(fields) => fields.values().any(has_hidden),
+        _ => false,
+    }
+}
+
+/// Every setting that says where a service connects to, with the path to it. Also those that are empty: one in
+/// `config` still counts for more than the parameter with its name.
+fn places(spec: &ServiceSpec) -> Vec<(Vec<String>, Value)> {
     fn is_place(name: &str, value: &Value) -> bool {
         let name = name.to_ascii_lowercase();
         let has = |words: &[&str]| words.iter().any(|word| name.contains(word));
-        let is = |words: &[&str]| {
-            name.split(['_', '-', '.'])
-                .any(|part| words.contains(&part))
-        };
+        let mut words = name.split(|c: char| !c.is_ascii_alphanumeric());
         let is_link = value.as_str().is_some_and(|text| text.contains("://"));
         is_link
             || is_url_or_host_key(&name)
-            || has(&["addr", "host", "server", "domain"])
-            || is(&["ip", "port"])
+            || has(&["addr", "host", "server", "domain", "gateway", "upstream"])
+            || words.any(|word| ["ip", "port"].contains(&word))
     }
-    fn add(name: &str, value: &Value, out: &mut Vec<(String, Value)>) {
-        // One that is empty leads nowhere, like one that is not there.
-        if value.is_null() || value == "" {
+    fn add(path: &[String], name: &str, value: &Value, out: &mut Vec<(Vec<String>, Value)>) {
+        let path = [path, &[name.to_string()]].concat();
+        // A new key is no new address, whatever it is called.
+        if is_secret_name(name) && !value.is_object() && !value.is_array() {
             return;
         }
         if is_place(name, value) {
-            out.push((name.to_string(), value.clone()));
+            let mut value = value.clone();
+            hide_secrets(&mut value, false);
+            out.push((path, value));
         } else if let Value::Object(fields) = value {
             for (name, value) in fields {
-                add(name, value, out);
+                add(&path, name, value, out);
             }
         } else if let Value::Array(items) = value {
-            for item in items {
-                add("", item, out);
+            for (index, item) in items.iter().enumerate() {
+                add(&path, &index.to_string(), item, out);
             }
         }
     }
     let mut out = Vec::new();
     for (name, value) in &spec.config {
-        add(name, value, &mut out);
+        add(&["config".to_string()], name, value, &mut out);
     }
     for param in &spec.submission_params {
-        add(&param.name, &param.value, &mut out);
-        add(&param.name, &param.default, &mut out);
+        let list = Value::Array(param.list.clone());
+        for (part, value) in [
+            ("value", &param.value),
+            ("default", &param.default),
+            ("list", &list),
+        ] {
+            add(&[part.to_string()], &param.name, value, &mut out);
+        }
     }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
     out
 }
 
@@ -404,7 +433,7 @@ pub async fn update_service(
         || (patch.submission_params.is_none() && before.submission_params.iter().any(is_kept));
     if let Some(mut config) = patch.config {
         for (name, value) in &mut config {
-            keeps_a_secret |= put_back(name, value, before.config.get(name))?;
+            keeps_a_secret |= put_back(name, value, before.config.get(name), false)?;
         }
         for (k, v) in &config {
             validate_setting(&spec.name, k, v)?;
@@ -422,11 +451,16 @@ pub async fn update_service(
             let mut stored = before.submission_params.iter();
             let stored = stored.find(|it| it.name == param.name);
             let name = param.name.clone();
-            keeps_a_secret |= put_back(&name, &mut param.value, stored.map(|it| &it.value))?;
-            keeps_a_secret |= put_back(&name, &mut param.default, stored.map(|it| &it.default))?;
+            keeps_a_secret |= put_back(&name, &mut param.value, stored.map(|it| &it.value), false)?;
+            keeps_a_secret |= put_back(
+                &name,
+                &mut param.default,
+                stored.map(|it| &it.default),
+                false,
+            )?;
             let mut list = Value::Array(std::mem::take(&mut param.list));
             let stored = stored.map(|it| Value::Array(it.list.clone()));
-            keeps_a_secret |= put_back(&name, &mut list, stored.as_ref())?;
+            keeps_a_secret |= put_back(&name, &mut list, stored.as_ref(), false)?;
             if let Value::Array(items) = list {
                 param.list = items;
             }

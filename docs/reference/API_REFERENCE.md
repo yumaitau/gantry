@@ -2765,14 +2765,14 @@ Alias lists come first; the SQL column follows `→`. "(sort)" marks a sortable 
 - `list` any[]
 - `hide` bool
 
-**Redaction for administrators:** text under a name that contains one of the words below, or ends in `key` or `keys`, is `"[hidden]"`, also inside of objects and lists. Send that back in a `PUT` to keep what is stored.
+**Redaction for administrators:** text under a name that says that it is a secret (`is_secret_name` in `gantry-models`) is `"[hidden]"`, also inside of objects and lists. The same text is encrypted in the database and left out of the audit log. Send that back in a `PUT` to keep what is stored.
 
 **Redaction for callers who are not effective admins** (`redact_service_spec_for_caller`):
 
 - Every value in `config` is replaced with the string `"[REDACTED]"`.
 - Every `submission_params` entry with `hide: true` is removed.
 - Keys inside of other parameters are `"[hidden]"`.
-- For each remaining parameter whose name ends in `key` or `keys`, or contains (case-insensitive) `secret`, `token`, `api_key`, `apikey`, `password`, `passwd`, `credential`, `private_key` or `auth_header`: `value` and `default` become `"[REDACTED]"` and `list` is emptied.
+- For each remaining parameter whose name (case-insensitive) has a word that ends in `key` or `keys` or is `pwd`, `bearer`, or `cookie`, or contains `secret`, `token`, `api_key`, `apikey`, `password`, `passwd`, `credential`, `passphrase`, `authorization` or `auth_header`: `value` and `default` become `"[REDACTED]"` and `list` is emptied.
 - `heuristics`, `stats` and all other fields are returned unchanged.
 
 ### Signature (`gantry_models::Signature`)
@@ -3496,7 +3496,7 @@ curl -s -H "Authorization: Bearer $GANTRY_APIKEY" --get \
 - Common auth errors.
 - 404 `Service '<name>' not found`.
 - 400 `Enter the keys of this service again, …`: a setting with an address is different, and a key would stay, because it is `"[hidden]"` or because the request leaves out `config` or `submission_params` with one in it.
-- 400 `The list '<key>' is longer or shorter than before, …`: with `"[hidden]"` in it.
+- 400 `The list '<key>' is different, …`: with `"[hidden]"` in an entry that changed or moved.
 - 400 `Two parameters have the same name`.
 - 400 `No value is stored for '<key>', so enter one instead of [hidden]`.
 - 400 `Service timeout must be greater than 0`.
@@ -7830,7 +7830,7 @@ All worker endpoints use `WorkerAuth`. Task grants ("leases") are held in server
 | `heuristics` | array | No | `[]` | `Heuristic`: `heur_id` (required, non-empty), `name`, `description`, `filetype` (default `*`), `score`, `max_score`, `signature_score_map`, `attack_id`, `classification`, `service_name` (forced to the service name), `stats` |
 | `stats` | object | No | — | `{ runs, errors, avg_ms, last_run }` |
 
-**Response:** The stored `ServiceSpec`, with every `config` value replaced by `"[REDACTED]"`.
+**Response:** The stored `ServiceSpec`, with every `config` value replaced, and keys in `submission_params` as `"[hidden]"`.
 **Errors** (all 400 unless noted):
 - `External service manifest must include a non-empty 'name'`
 - `external service name must be non-empty, <= 128 bytes, and contain no control characters`

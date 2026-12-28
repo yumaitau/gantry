@@ -186,9 +186,62 @@ async fn nobody_reads_the_key_of_a_service() {
     // Keys in a list have no names of their own.
     assert_eq!(put(json!({ "keys": ["one", "two"] })).await.0, 200);
     let (status, why) = put(json!({ "keys": ["[hidden]"] })).await;
-    assert!(status == 400 && why.contains("longer or shorter"), "{why}");
+    assert!(status == 400 && why.contains("is different"), "{why}");
     assert_eq!(put(json!({ "keys": ["[hidden]", "three"] })).await.0, 200);
     assert_eq!(stored(), json!({ "keys": ["one", "three"] }));
+}
+
+/// What somebody would try who wants the key of a service that another administrator entered.
+#[tokio::test]
+async fn a_key_goes_nowhere_else_unless_somebody_enters_it() {
+    let server = Server::new();
+    let boss = server.person("boss", true);
+    let put = async |body: Value| {
+        let path = "/api/v4/service/VirusTotal";
+        server.call(&boss, "put", path, &body).await
+    };
+    let (good, evil) = ("https://good.example.org", "https://evil.example.org");
+    let param =
+        |place: &str| json!([{ "name": "base_url", "type": "str", "value": place, "default": "" }]);
+    // The address of the parameter waits behind the one in the settings.
+    let planted = |config: Value| json!({ "config": config, "submission_params": param(evil) });
+    for (stored, asked) in [
+        (
+            json!({ "api_key": "K", "base_url": good }),
+            json!({ "api_key": "[hidden]", "a": { "base_url": good } }),
+        ),
+        (
+            json!({ "api_key": "K", "base_url": "" }),
+            json!({ "api_key": "[hidden]" }),
+        ),
+        (
+            json!({ "api_key": "K" }),
+            json!({ "api_key": "[hidden]", "base_url": "" }),
+        ),
+        (
+            json!({ "a": { "host": "x.org", "key": "K" }, "b": { "host": "y.org", "key": "L" } }),
+            json!({ "0": { "host": "x.org" }, "a": { "host": "y.org", "key": "[hidden]" } }),
+        ),
+        (
+            json!({ "all": [{ "name": "a", "pwd": "K" }, { "name": "b", "pwd": "L" }] }),
+            json!({ "all": [{ "name": "b", "pwd": "[hidden]" }] }),
+        ),
+        (
+            json!({ "all": [{ "name": "a", "pwd": "K" }, { "name": "b", "pwd": "L" }] }),
+            json!({ "all": [{ "name": "b", "pwd": "[hidden]" }, { "name": "a", "pwd": "[hidden]" }] }),
+        ),
+        (
+            json!({ "api_key": "K", "note": "x" }),
+            json!({ "api_key": "[hidden]", "note": "[hidden]" }),
+        ),
+    ] {
+        let (status, why) = put(planted(stored.clone())).await;
+        assert_eq!(status, 200, "{stored}: {why}");
+        let (status, why) = put(json!({ "config": asked })).await;
+        assert_eq!(status, 400, "{asked}: {why}");
+        let spec = server.engine.registry().get_spec("VirusTotal").unwrap();
+        assert_eq!(json!(spec.unwrap().config), stored);
+    }
 }
 
 /// Whoever is no administrator sees no more than one.

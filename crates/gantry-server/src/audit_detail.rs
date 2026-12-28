@@ -40,22 +40,11 @@ const SECRET: &[&str] = &[
     "dirty_words",
 ];
 
-/// Whether a setting with this name is a key. Each service has names of its own.
-pub(crate) fn is_key(name: &str) -> bool {
-    let end = name.to_ascii_lowercase();
-    is_secret_name(name) || end.ends_with("key") || end.ends_with("keys")
-}
-
-/// The same for the path to a setting of a service, from [`flat`]: everything inside of a key is secret, and
-/// a parameter has its value under its name.
+/// Whether the path to a setting of a service, from [`flat`], leads to a secret: everything inside of a key is
+/// one, and a parameter has its value under its name.
 pub(crate) fn is_key_of_a_service(path: &str) -> bool {
     let is_setting = path.starts_with("config.") || path.starts_with("submission_params.");
-    // Two with one name have a number behind it.
-    let name = |part: &str| {
-        let part = part.trim_matches('"');
-        part.split(" (").next().map(str::to_string)
-    };
-    is_setting && path.split('.').filter_map(name).any(|name| is_key(&name))
+    is_setting && path.split('.').any(is_secret_name)
 }
 
 /// Add to `detail` which fields differ between two versions of a setting, with both values. Without
@@ -177,7 +166,7 @@ pub(crate) fn flat<T: Serialize>(setting: &T) -> BTreeMap<String, Value> {
                     }
                 }
             }
-            Value::Array(items) if items.iter().any(Value::is_object) => {
+            Value::Array(items) if items.iter().any(|it| it.is_object() || it.is_array()) => {
                 let mut names = BTreeSet::new();
                 for (index, item) in items.into_iter().enumerate() {
                     let name = ["id", "name"]
@@ -212,8 +201,7 @@ mod tests {
     #[test]
     fn the_secret_parameter_of_a_service_is_not_recorded() {
         let spec = |key: &str, limit: u32| {
-            let config =
-                json!({ "auth_header": key, "api_keys": { "vt": key }, "a.auth_key": key });
+            let config = json!({ "auth_header": key, "api_keys": { "vt": key }, "a.auth_key": key, "Login (password)": key, "in": [[{ "pwd": key }]] });
             json!({ "config": config, "submission_params": [
                 { "name": "api_key", "value": key, "default": key, "list": [key] },
                 { "name": "limit", "value": limit, "default": 1 },

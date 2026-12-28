@@ -68,22 +68,31 @@ pub struct ServiceParam {
     pub hide: bool,
 }
 
-/// Whether a setting called `name` is a secret, such as an API key.
+/// Whether a setting called `name` is a secret, such as an API key. This one rule says what is encrypted, what
+/// nobody is shown, and what the audit log leaves out.
 pub fn is_secret_name(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    [
-        "secret",
-        "token",
-        "api_key",
-        "apikey",
-        "password",
-        "passwd",
-        "credential",
-        "private_key",
-        "auth_header",
-    ]
-    .iter()
-    .any(|part| name.contains(part))
+    let mut words = name.split(|c: char| !c.is_ascii_alphanumeric());
+    let is_word = words.any(|word| {
+        word.ends_with("key")
+            || word.ends_with("keys")
+            || ["pwd", "bearer", "cookie"].contains(&word)
+    });
+    is_word
+        || [
+            "secret",
+            "token",
+            "api_key",
+            "apikey",
+            "password",
+            "passwd",
+            "credential",
+            "passphrase",
+            "authorization",
+            "auth_header",
+        ]
+        .iter()
+        .any(|part| name.contains(part))
 }
 
 /// Runtime execution metrics for a service.

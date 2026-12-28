@@ -774,7 +774,7 @@ export const PAGES: DocPage[] = [
         id: 'api',
         heading: 'API',
         bullets: [
-          '`GET /api/v4/service/all`: any signed-in user. Only administrators see `config`.',
+          '`GET /api/v4/service/all`: any signed-in user. Only administrators see `config`, and keys are `[hidden]` for them too.',
           '`PUT /api/v4/service/{name}`: administrators. It also takes `disable_cache`, `default_result_classification`, `description`, `category`, `stage`, and `submission_params`.',
           '`GET /api/v4/av/health`: whether the engines answer',
         ],
