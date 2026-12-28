@@ -950,7 +950,7 @@ GANTRY_SYSLOG_CA_PEM="$(cat /etc/gantry/siem-ca.pem)"`,
           [
             ['`RUST_LOG`', 'Server log set-up; passed to sandbox workers', 'Overrides `GANTRY_LOG_LEVEL` when valid.'],
             ['`HOSTNAME`', 'SIEM sinks', 'Fallback for `GANTRY_SINK_HOSTNAME`.'],
-            ['`PATH`', 'Tools for connectors (`sftp`, `smbclient`) and Defender; passed to sandbox workers', 'Normal search path.'],
+            ['`PATH`', 'Tools for connectors (`smbclient`) and Defender; passed to sandbox workers', 'Normal search path.'],
             ['`TMPDIR`, `TEMP`, `TMP`', 'Standard library temporary directory; passed to CDR workers', 'Location of temporary files (for example SMB connector credential files and CDR work directories).'],
           ],
         ),

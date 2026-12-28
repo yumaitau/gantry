@@ -6088,8 +6088,8 @@ All fields default (`#[serde(default)]`).
 | `port` | u16 \| null | null | |
 | `username_or_client_id` | string \| null | null | Non-secret identifier. |
 | `secret_env` | string \| null | null | Name of an environment variable. Must start with `GANTRY_MFT_`, be longer than that prefix, be at most 128 characters, and use only `A-Z0-9_`. The variable must be set and non-empty at use time. |
-| `ssh_identity_file` | string \| null | null | SFTP. |
-| `ssh_known_hosts_file` | string \| null | null | SFTP strict host-key file. |
+| `ssh_identity_file` | string \| null | null | SFTP: the file with the private key. `secret_env` names the variable with its passphrase, if it has one. Without it: `id_ed25519`, `id_ecdsa`, and `id_rsa` in `~/.ssh`. |
+| `ssh_known_hosts_file` | string \| null | null | SFTP: the file with the key of the server, as OpenSSH writes it. Without it: `~/.ssh/known_hosts` and `/etc/ssh/ssh_known_hosts`. A server that is not in it, or has another key, is refused. |
 | `bucket_or_drive` | string \| null | null | Required (non-empty) for `s3` (bucket) and `sharepoint` (Graph drive ID). |
 | `region_or_tenant` | string \| null | null | S3 region or Entra ID tenant ID. |
 | `remote_inbound_path` | string | `""` | Must not contain `..` or control characters. |
@@ -6131,7 +6131,7 @@ All fields default (`#[serde(default)]`).
 | 400 | `"Gatekeeper profile '<name>' not found"`, `"Directional policy '<name>' not found"` |
 | 400 | `"Connector kind '<kind>' requires 'mft_config'"` (kinds `sftp`, `smb`, `s3`, `sharepoint`) |
 | 400 | `mft_config` validation message (see above) |
-| 400 | ``"This server has no program `sftp`, which this connector needs. …"`` (or `smbclient`), if `enabled` is `true` |
+| 400 | ``"This server has no program `smbclient`, which this connector needs. …"`` (kind `smb`), if `enabled` is `true` |
 | 400 | `"Invalid watch_subdir: <reason>"`, `"Invalid output_subdir: <reason>"`, `"Invalid quarantine_subdir: <reason>"` |
 | 400 | `"<a> and <b> must be distinct and non-nested directories"` (for example `watch_subdir and output_subdir`) |
 

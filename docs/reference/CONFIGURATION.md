@@ -1045,7 +1045,7 @@ Examples: `GANTRY_OIDC_CLIENT_SECRET=...`, `GANTRY_MFT_S3_SECRET=...`, `GANTRY_M
 | :--- | :--- | :--- |
 | `RUST_LOG` | Server log set-up; passed to sandbox workers | Overrides `GANTRY_LOG_LEVEL` when valid (see §2). |
 | `HOSTNAME` | SIEM sinks | Fallback for `GANTRY_SINK_HOSTNAME`. |
-| `PATH` | Tools for connectors (`sftp`, `smbclient`) and Defender; passed to sandbox workers | Normal search path. |
+| `PATH` | Tools for connectors (`smbclient`) and Defender; passed to sandbox workers | Normal search path. |
 | `TMPDIR`, `TEMP`, `TMP` | Standard library temporary directory; passed to CDR workers | Location of temporary files (for example SMB connector credential files and CDR work directories). |
 
 `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` are not dependable: some connections use them and others ignore them on purpose. Set `GANTRY_OUTBOUND_PROXY` (§2) instead; then all of them are ignored.

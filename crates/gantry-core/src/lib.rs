@@ -23,6 +23,7 @@ pub mod notifications;
 pub mod object_store;
 pub mod registry;
 pub mod release_scan;
+mod sftp;
 mod signature_rules;
 pub mod signing;
 pub mod sinks;

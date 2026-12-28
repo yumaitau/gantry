@@ -1,6 +1,6 @@
 //! Native Managed File Transfer (MFT) connectors (Priority 2 Item 9):
 //! - **SharePoint / OneDrive via Microsoft Graph** (OAuth2 client credentials + Graph DriveItem API)
-//! - **SFTP pull/push** (OpenSSH `sftp` batch mode with strict host-key checking and zero shell interpolation)
+//! - **SFTP pull/push** (a client of its own, which only talks to servers whose key is known)
 //! - **SMB/CIFS pull/push** (`smbclient` with 0600 credentials file and strict path confinement)
 //!
 //! All secret credentials are loaded strictly from `GANTRY_MFT_*` environment variables so secrets
@@ -15,6 +15,8 @@ use chrono::{DateTime, Utc};
 use gantry_models::{ConnectorKind, MftEndpointConfig};
 use gantry_services::cdr::largest_file;
 use gantry_services::net_guard::{is_metadata_host, is_never_a_server};
+
+use crate::sftp::{Entry, Sftp};
 use gantry_services::with_plain_letters;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -598,7 +600,7 @@ pub async fn sharepoint_upload_item(
 }
 
 // ============================================================================
-// 2. SFTP Batch Connector (OpenSSH `sftp`, zero shell interpolation)
+// 2. SFTP Connector
 // ============================================================================
 
 /// Timeout for one SFTP or SMB session that only lists or deletes.
@@ -609,7 +611,6 @@ const REMOTE_FETCH_TIMEOUT: Duration = Duration::from_secs(300);
 /// The program that a connector of this kind needs and this server does not have.
 pub fn missing_program(kind: ConnectorKind) -> Option<&'static str> {
     let program = match kind {
-        ConnectorKind::Sftp => "sftp",
         ConnectorKind::Smb => "smbclient",
         _ => return None,
     };
@@ -630,76 +631,20 @@ fn not_started(program: &str, why: std::io::Error) -> anyhow::Error {
     }
 }
 
-async fn run_sftp_batch(
+/// Do `work` on the SFTP server, within `limit` for all of it.
+async fn on_sftp<T>(
     cfg: &MftEndpointConfig,
-    batch_commands: &str,
-    timeout: Duration,
-) -> Result<String> {
+    limit: Duration,
+    work: impl AsyncFnOnce(&Sftp) -> Result<T>,
+) -> Result<T> {
     validate_mft_config(ConnectorKind::Sftp, cfg)?;
-    let user = cfg
-        .username_or_client_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| anyhow::anyhow!("SFTP username required"))?;
-    if user.starts_with('-')
-        || !user
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
-    {
-        bail!("Invalid SFTP username");
-    }
-    let port = cfg.port.unwrap_or(22).to_string();
-    let mut cmd = tokio::process::Command::new("sftp");
-    cmd.arg("-o")
-        .arg("BatchMode=yes")
-        .arg("-o")
-        .arg("ConnectTimeout=10")
-        .arg("-o")
-        .arg("StrictHostKeyChecking=yes")
-        .arg("-P")
-        .arg(&port);
-    if let Some(ref key_path) = cfg
-        .ssh_identity_file
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        cmd.arg("-i").arg(key_path);
-    }
-    if let Some(ref kh) = cfg
-        .ssh_known_hosts_file
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        cmd.arg("-o").arg(format!("UserKnownHostsFile={kh}"));
-    }
-    cmd.arg("-b")
-        .arg("-")
-        .arg(format!("{user}@{}", cfg.endpoint.trim()))
-        // Fixes the month names in listings and keeps UTF-8 file names readable.
-        .env("LC_ALL", "C.UTF-8")
-        // Keeps listed times, which mark file versions, the same across daylight saving.
-        .env("TZ", "UTC")
-        .kill_on_drop(true)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-
-    let mut child = cmd.spawn().map_err(|why| not_started("sftp", why))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        use tokio::io::AsyncWriteExt;
-        stdin.write_all(batch_commands.as_bytes()).await?;
-    }
-    let output = tokio::time::timeout(timeout, child.wait_with_output())
-        .await
-        .context("SFTP operation timed out")??;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        bail!("SFTP command failed: {}", stderr.trim());
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    let passphrase = resolve_mft_secret(cfg)?;
+    let all = async {
+        let server = Sftp::connect(cfg, passphrase.as_deref()).await?;
+        work(&server).await
+    };
+    let done = tokio::time::timeout(limit, all).await;
+    done.context("SFTP operation timed out")?
 }
 
 /// Whether a remote name can be quoted safely in an `sftp` or `smbclient` command.
@@ -801,72 +746,74 @@ fn remote_inbound_dir(cfg: &MftEndpointConfig) -> Result<&str> {
     Ok(dir)
 }
 
-/// Build an SFTP batch that runs `commands` in the inbound directory and then lists it.
-fn sftp_inbound_batch(cfg: &MftEndpointConfig, commands: &str) -> Result<String> {
-    let dir = remote_inbound_dir(cfg)?;
-    let cd = if dir.is_empty() {
-        String::new()
-    } else {
-        format!("cd -- \"{dir}\"\n")
-    };
-    Ok(format!("{cd}{commands}ls -ln\n"))
+/// The path of `name` in the inbound folder.
+fn sftp_path(folder: &str, name: &str) -> Result<String> {
+    if !is_safe_remote_name(name) {
+        bail!("Unsafe SFTP file name");
+    }
+    Ok(match folder.trim_end_matches('/') {
+        "" if folder.is_empty() => name.to_string(),
+        folder => format!("{folder}/{name}"),
+    })
 }
 
-/// Parse `ls -ln` output from OpenSSH `sftp`, keeping regular files only.
-fn parse_sftp_listing(output: &str) -> Vec<RemoteMftObject> {
-    static LINE: OnceLock<Regex> = OnceLock::new();
-    let line_re = LINE.get_or_init(|| {
-        Regex::new(
-            r"(?m)^-\S{9,10}\s+\S+\s+\S+\s+\S+\s+(\d+)\s+([A-Z][a-z]{2}\s+\d{1,2}\s+(?:\d{2}:\d{2}|\d{4}))\s([^\r\n]+)",
-        )
-        .expect("valid SFTP listing pattern")
-    });
-    line_re
-        .captures_iter(output)
-        .map(|c| RemoteMftObject {
-            remote_key: c[3].to_string(),
-            filename: sanitize_leaf_filename(original_name(&c[3])),
-            size: c[1].parse().ok(),
-            version: format!("{};{}", &c[1], &c[2]),
-            etag: None,
-        })
-        .collect()
+async fn sftp_listing(server: &Sftp, folder: &str) -> Result<Vec<RemoteMftObject>> {
+    let object = |file: Entry| RemoteMftObject {
+        filename: sanitize_leaf_filename(original_name(&file.name)),
+        version: format!("{};{}", file.size.unwrap_or(0), file.changed.unwrap_or(0)),
+        size: file.size,
+        etag: None,
+        remote_key: file.name,
+    };
+    Ok(server.list(folder).await?.into_iter().map(object).collect())
 }
 
 /// List regular files in the SFTP inbound directory.
 pub async fn sftp_list_files(cfg: &MftEndpointConfig) -> Result<Vec<RemoteMftObject>> {
-    let batch = sftp_inbound_batch(cfg, "")?;
-    let output = run_sftp_batch(cfg, &batch, REMOTE_COMMAND_TIMEOUT).await?;
-    Ok(parse_sftp_listing(&output))
+    let folder = remote_inbound_dir(cfg)?;
+    on_sftp(cfg, REMOTE_COMMAND_TIMEOUT, async |server| {
+        sftp_listing(server, folder).await
+    })
+    .await
 }
 
 /// Rename files as given in `renames`, download `files` into `dest_dir`, naming each by its index,
 /// then list the inbound directory again so the caller can tell whether anything changed.
+///
+/// One file that cannot be renamed or read does not keep the others from it.
 pub async fn sftp_fetch_files(
     cfg: &MftEndpointConfig,
     renames: &[(&str, &str)],
     files: &[RemoteMftObject],
     dest_dir: &Path,
 ) -> Result<Vec<RemoteMftObject>> {
-    let mut commands = String::new();
-    for (from, to) in renames {
-        if !is_safe_remote_name(from) || !is_safe_remote_name(to) {
-            bail!("Unsafe SFTP file name");
+    let folder = remote_inbound_dir(cfg)?;
+    let path = |name: &str| sftp_path(folder, name);
+    let renames = renames
+        .iter()
+        .map(|(from, to)| Ok((path(from)?, path(to)?)));
+    let renames = renames.collect::<Result<Vec<_>>>()?;
+    let sources = files
+        .iter()
+        .map(|file| Ok((path(&file.remote_key)?, file.size.unwrap_or(0))));
+    let sources = sources.collect::<Result<Vec<_>>>()?;
+    on_sftp(cfg, time_to_fetch(files), async |server| {
+        for (from, to) in &renames {
+            if let Err(why) = server.rename(from, to).await {
+                tracing::debug!("'{from}' was not renamed: {why:#}");
+            }
         }
-        commands.push_str(&format!("-rename -- \"{from}\" \"{to}\"\n"));
-    }
-    for (idx, file) in files.iter().enumerate() {
-        if !is_safe_remote_name(&file.remote_key) {
-            bail!("Unsafe SFTP file name");
+        for (index, (from, size)) in sources.iter().enumerate() {
+            let to = dest_dir.join(index.to_string());
+            if let Err(why) = server.fetch(from, &to, *size).await {
+                tracing::debug!("'{from}' was not downloaded: {why:#}");
+                // Half of a file must not be taken for all of it.
+                let _ = tokio::fs::remove_file(&to).await;
+            }
         }
-        let dest = quoted_local_path(&dest_dir.join(idx.to_string()))?;
-        // The leading '-' lets the batch continue when one file cannot be read.
-        commands.push_str(&format!("-get -- \"{}\" {dest}\n", file.remote_key));
-    }
-    let batch = sftp_inbound_batch(cfg, &commands)?;
-    let download = run_sftp_batch(cfg, &batch, time_to_fetch(files));
-    let output = within_listed_size(download, files, dest_dir).await?;
-    Ok(parse_sftp_listing(&output))
+        sftp_listing(server, folder).await
+    })
+    .await
 }
 
 /// Delete `files` from the SFTP inbound directory and return what is left there.
@@ -874,16 +821,18 @@ pub async fn sftp_delete_files(
     cfg: &MftEndpointConfig,
     files: &[RemoteMftObject],
 ) -> Result<Vec<RemoteMftObject>> {
-    let mut commands = String::new();
-    for file in files {
-        if !is_safe_remote_name(&file.remote_key) {
-            bail!("Unsafe SFTP file name");
+    let folder = remote_inbound_dir(cfg)?;
+    let paths = files.iter().map(|file| sftp_path(folder, &file.remote_key));
+    let paths = paths.collect::<Result<Vec<_>>>()?;
+    on_sftp(cfg, REMOTE_COMMAND_TIMEOUT, async |server| {
+        for path in &paths {
+            if let Err(why) = server.delete(path).await {
+                tracing::debug!("'{path}' was not deleted: {why:#}");
+            }
         }
-        commands.push_str(&format!("-rm -- \"{}\"\n", file.remote_key));
-    }
-    let batch = sftp_inbound_batch(cfg, &commands)?;
-    let output = run_sftp_batch(cfg, &batch, REMOTE_COMMAND_TIMEOUT).await?;
-    Ok(parse_sftp_listing(&output))
+        sftp_listing(server, folder).await
+    })
+    .await
 }
 
 /// Push a cleaned file from `local_src` to an SFTP server.
@@ -895,10 +844,12 @@ pub async fn sftp_push_file(
     if remote_dest.contains(['\n', '\r', '"']) || remote_dest.contains("..") {
         bail!("Unsafe SFTP destination path");
     }
-    let batch = format!("put -- \"{}\" \"{remote_dest}\"\n", local_src.display());
     let size = tokio::fs::metadata(local_src).await?.len();
-    run_sftp_batch(cfg, &batch, time_to_move(size as usize)).await?;
-    Ok(())
+    let limit = time_to_move(size as usize);
+    on_sftp(cfg, limit, async |server| {
+        server.push(local_src, remote_dest).await
+    })
+    .await
 }
 
 // ============================================================================
@@ -1160,19 +1111,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_sftp_and_smb_listings_and_rejects_unsafe_names() {
-        // Captured from OpenSSH `sftp -b -`; the uid column is blank-padded and links show `?`.
-        let sftp = "sftp> cd \"/in\"\nsftp> ls -ln\n\
-            -rw-r--r--    ? 501      0               5 Dec 23 19:39 a file (1).txt\n\
-            lrwxr-xr-x    ? 501      0              10 Dec 23 19:39 link\n\
-            -rw-r--r--    1 501      0            1234 Mar  4  2025 naïve.txt\n\
-            drwxr-xr-x    ? 501      0              64 Dec 23 19:39 sub\n";
-        let files = parse_sftp_listing(sftp);
-        let names: Vec<_> = files.iter().map(|f| f.remote_key.as_str()).collect();
-        assert_eq!(names, ["a file (1).txt", "naïve.txt"]);
-        assert_eq!(files[1].size, Some(1234));
-        assert_ne!(files[0].version, files[1].version);
-
+    fn parses_smb_listings_and_rejects_unsafe_names() {
         let smb = "  .                                   D        0  Wed Dec 23 10:11:12 2026\n\
             \x20 ..                                  D        0  Wed Dec 23 10:11:12 2026\n\
             \x20 Bob's report.pdf                    A     4096  Tue Dec  1 08:00:00 2026\n\

@@ -471,7 +471,14 @@ Connectors pick up files automatically and put each one through decryption, mark
 - **Approvals:** The administrator who last saved a connector cannot approve transfers it submits on a schedule.
 - **Unfinished files:** Scheduled runs skip local files changed in the last 5 seconds. SFTP and SMB files must keep the same size and time across the download, and names such as `.part`, `.filepart`, and `.tmp` are ignored. Uploaders should write to a temporary name and rename it when done.
 - **Source files:** With `delete_source_after_ingest: true`, a remote file is deleted only after it is safely stored in Gantry, and only if it has not been replaced since. On SFTP and SMB servers, Gantry first renames the file to `<name>.<12 characters>.gantry-claim`, so the account needs permission to rename. A file with such a name was left by an interrupted run; the next run picks it up. With `false`, each version of a file is ingested once by scheduled runs; a manual run ingests everything again. Gantry never deletes from SharePoint, so files there are always ingested once.
-- **SFTP and SMB:** These use the `sftp` and `smbclient` commands, which must be installed on the host. The container image does not include them. Without its command, a connector can only be saved while it is off. SFTP needs key authentication and a known host key. File names containing `"`, `\`, `/`, `;`, `*`, `?`, `[`, or `]` are reported and left in place.
+- **SFTP:** Gantry signs in with a private key (`ssh_identity_file`), and talks only to servers whose key is known. Both files have to be readable for Gantry, for example from a volume or a secret of the container:
+
+  1. Make a key for Gantry with `ssh-keygen -t ed25519 -f gantry_sftp`, and give `gantry_sftp.pub` to the owner of the server. If the key has a passphrase, put that into a variable, and its name into `secret_env`.
+  2. Get the key of the server with `ssh-keyscan -p 22 files.example.org > known_hosts`, and **compare it with what the owner says**, for example on the phone. `ssh-keygen -lf known_hosts` shows it in short. Name the file in `ssh_known_hosts_file`.
+
+  If the server later shows another key, the connector stops and says so. Without these two settings, Gantry looks into `.ssh` in its home folder, and for the keys of servers also into `/etc/ssh/ssh_known_hosts`. It offers only AES with SHA-2, elliptic curves, and ML-KEM, so very old servers need an update. A build with FIPS 140-3 uses parts for SSH that are not validated. `~/.ssh/config`, certificates, and passwords are not used.
+- **SMB:** This uses the program `smbclient`, which must be installed on the host. The container image does not have it. Without it, a connector can only be saved while it is off.
+- **Names on SFTP and SMB servers:** Files with names that contain `"`, `\`, `/`, `;`, `*`, `?`, `[`, or `]` are reported and left in place.
 
 ### Files that somebody signed
 
