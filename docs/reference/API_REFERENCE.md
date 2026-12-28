@@ -6771,7 +6771,7 @@ A `DriveFile` has `path`, `size`, `transfer_id` (or `null`), `why`, `copy_to` (w
 #### `POST /api/v4/drive/{id}/files`
 **Auth:** `CallerAuth`, and only whoever started the import (`403` for others).
 **Purpose:** Notes files that are on the drive. A file with the same path is replaced, unless it was copied already.
-**Body:** `{ "files": [{ "path", "size", "transfer_id"?, "why"?, "is_left_out"? }] }`, up to 500 at a time and 50,000 in an import. A file needs a `transfer_id`, which has to be of the caller and follow the policy of the import, or `why` there is none. `is_left_out` says that this was on purpose.
+**Body:** `{ "files": [{ "path", "size", "transfer_id"?, "why"?, "is_left_out"? }] }`, up to 500 at a time and 50,000 in an import. A file needs a `transfer_id`, which has to be of the caller, follow the policy of the import, be about a file of `size` bytes, and not have a higher `target_classification` than the import, or `why` there is none. Otherwise the answer is `400`. `is_left_out` says that this was on purpose.
 **Response:** a `DriveFile` for each.
 
 #### `POST /api/v4/drive/{id}/list`
@@ -6779,7 +6779,7 @@ A `DriveFile` has `path`, `size`, `transfer_id` (or `null`), `why`, `copy_to` (w
 **Purpose:** Takes the hashes of the copies on the other drive, and signs the list of them. Audit action `drive.list`; without an entry there is no list.
 **Body:** `{ "files": [{ "path", "sha256" }] }`, with the paths on the first drive.
 **Response:** `folder`, and what belongs in it: `sums` (`SHA256SUMS`), `signature_b64` (`SHA256SUMS.sig`, 64 bytes when decoded), and `about` (`import.json`).
-**Errors:** `403 "'<path>' was not released"`; `404` for a file that is not in the import; `409` if the hash is not that of the file that was released.
+**Errors:** `400` for a file whose transfer has a higher `target_classification` than the import; `403 "'<path>' was not released"`; `404` for a file that is not in the import; `409` if the hash is not that of the file that was released.
 
 #### `GET /api/v4/drive/public-key`
 **Auth:** `CallerAuth`. **Response:** `key_id` and `public_key_pem`, for `gantry --check-drive`.

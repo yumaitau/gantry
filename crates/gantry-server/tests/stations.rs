@@ -185,16 +185,16 @@ async fn a_visitor_cannot_see_those_before_them() {
 
     let jo = done(&server, &gate, "post", "station/visit", visit("Jo")).await;
     let sent = send(&server, &gate, "a.txt", "What Jo brought", json!({})).await;
-    let file = |sent: &Value| json!({ "files": [{ "path": "a.txt", "size": 9, "transfer_id": sent["transfer"]["id"] }] });
+    let file = |sent: &Value, size: usize| json!({ "files": [{ "path": "a.txt", "size": size, "transfer_id": sent["transfer"]["id"] }] });
     let jo_id = jo["id"].as_str().unwrap();
     let files = format!("drive/{jo_id}/files");
-    done(&server, &gate, "post", &files, file(&sent)).await;
+    done(&server, &gate, "post", &files, file(&sent, 15)).await;
     let sees_jo = async || {
         let id = sent["transfer"]["id"].as_str().unwrap();
         let mut seen = Vec::new();
         for (method, path, body) in [
             ("get", format!("drive/{jo_id}"), json!({})),
-            ("post", files.clone(), file(&sent)),
+            ("post", files.clone(), file(&sent, 15)),
             (
                 "get",
                 format!("transfer/quarantine/{id}/download"),
@@ -216,13 +216,13 @@ async fn a_visitor_cannot_see_those_before_them() {
     assert_eq!(sees_jo().await, [404, 404, 403]);
     // Nor can Kim put a file of Jo on their own list.
     let files = format!("drive/{}/files", kim["id"].as_str().unwrap());
-    let (status, _) = call(&server, &gate, "post", &files, file(&sent)).await;
+    let (status, _) = call(&server, &gate, "post", &files, file(&sent, 15)).await;
     assert_eq!(status, 404);
     let sent = send(&server, &gate, "a.txt", "What Kim brought", json!({})).await;
-    done(&server, &gate, "post", &files, file(&sent)).await;
+    done(&server, &gate, "post", &files, file(&sent, 16)).await;
 
     done(&server, &gate, "post", "station/visit/over", json!({})).await;
-    let (status, _) = call(&server, &gate, "post", &files, file(&sent)).await;
+    let (status, _) = call(&server, &gate, "post", &files, file(&sent, 16)).await;
     assert_eq!(status, 404);
     assert_eq!(
         done(&server, &ada, "get", "drive", json!({}))

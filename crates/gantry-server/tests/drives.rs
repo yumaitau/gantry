@@ -77,9 +77,9 @@ async fn the_list_for_another_drive_has_what_was_released_and_nothing_else() {
     );
 
     let files = json!({ "files": [
-        { "path": "2026/a: b/notes.html", "size": 30, "transfer_id": fine["id"] },
-        { "path": "2026/a? b/notes.html", "size": 18, "transfer_id": twin["id"] },
-        { "path": "plan.html", "size": 21, "transfer_id": held["id"] },
+        { "path": "2026/a: b/notes.html", "size": fine["size"], "transfer_id": fine["id"] },
+        { "path": "2026/a? b/notes.html", "size": twin["size"], "transfer_id": twin["id"] },
+        { "path": "plan.html", "size": held["size"], "transfer_id": held["id"] },
         { "path": "empty.txt", "size": 0, "why": "It is empty", "is_left_out": true },
         { "path": "torn.bin", "size": 9, "why": "It could not be read" },
     ]});
@@ -235,4 +235,34 @@ async fn an_import_belongs_to_whoever_brought_the_drive() {
     );
     let log = done(&server, &ada, "get", "system/audit?limit=50", Value::Null).await;
     assert!(log.to_string().contains("drive.start"));
+}
+
+/// The browser says which transfer belongs to which file, and the signed list has the marking of the import.
+#[tokio::test]
+async fn a_transfer_counts_only_for_its_own_file_and_marking() {
+    let (server, ada, id) = ready().await;
+    let files = format!("drive/{id}/files");
+    let fine = send(&server, &ada, "notes.txt", "Notes").await;
+    let note = |transfer: &Value, size: &Value| json!({ "files": [{ "path": "worm.exe", "size": size, "transfer_id": transfer["id"] }] });
+    let (status, reply) = call(&server, &ada, "post", &files, note(&fine, &json!(90_000))).await;
+    assert_eq!(status, 400, "{reply}");
+    assert!(reply
+        .as_str()
+        .unwrap()
+        .contains("is about a file of 5 bytes"));
+
+    let file = json!({
+        "filename": "names.txt", "content": "Names", "policy": "from-drives",
+        "classification": "TLP:CLEAR", "target_classification": "TLP:AMBER",
+    });
+    let higher = done(&server, &ada, "post", "transfer/submit", file).await["transfer"].clone();
+    assert_eq!(higher["status"], "approved_released");
+    let (status, reply) = call(&server, &ada, "post", &files, note(&higher, &json!(5))).await;
+    assert_eq!(status, 400, "{reply}");
+    assert!(
+        reply.as_str().unwrap().contains("is for TLP:AMBER"),
+        "{reply}"
+    );
+    let whole = done(&server, &ada, "get", &format!("drive/{id}"), Value::Null).await;
+    assert_eq!(whole["counts"]["files"], 0);
 }

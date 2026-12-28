@@ -4,7 +4,9 @@
 use axum::extract::{Path, State};
 use chrono::Utc;
 use gantry_core::drive_list::{self, AboutImport, ListedFile, SignedList, LISTS};
-use gantry_models::{DriveCounts, DriveFile, DriveFileState, DriveImport, QuarantineStatus};
+use gantry_models::{
+    DriveCounts, DriveFile, DriveFileState, DriveImport, QuarantineStatus, TransferQuarantineItem,
+};
 use gantry_services::safe_name;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -308,6 +310,14 @@ fn note_file(
                     import.policy_name
                 )));
             }
+            // The browser says which transfer belongs to which file. One that was not checked must not count as released.
+            if transfer.size != file.size {
+                return Err(ApiError::BadRequest(format!(
+                    "Transfer '{id}' is about a file of {} bytes, and '{path}' has {}",
+                    transfer.size, file.size
+                )));
+            }
+            ensure_fits(state, import, &transfer)?;
             Some(transfer)
         }
     };
@@ -341,6 +351,25 @@ fn note_file(
     };
     noted.copy_to = state.db().put_drive_file(&import.id, &noted)?;
     Ok(noted)
+}
+
+/// The signed list on the other drive has the marking of the import, so nothing on it may be marked higher.
+fn ensure_fits(
+    state: &AppState,
+    import: &DriveImport,
+    transfer: &TransferQuarantineItem,
+) -> ApiResult<()> {
+    let marking = &transfer.target_classification;
+    let fits = state
+        .markings()
+        .document_dominates(&import.target_classification, marking);
+    if fits.unwrap_or(false) {
+        return Ok(());
+    }
+    Err(ApiError::BadRequest(format!(
+        "Transfer '{}' is for {marking}, and this import is for {}",
+        transfer.id, import.target_classification
+    )))
 }
 
 /// Where the cleaned copy of the file at `path` goes, with names that every computer accepts.
@@ -401,6 +430,7 @@ pub async fn sign_list(
         if item.status != QuarantineStatus::ApprovedReleased {
             return Err(ApiError::Forbidden(format!("'{path}' was not released")));
         }
+        ensure_fits(&state, &import, &item)?;
         let released = authorise_release_blob(&state, &item)?;
         refuse_if_malicious_since(&state, &item, &released, &item.submitter)?;
         if !released.eq_ignore_ascii_case(copy.sha256.trim()) {

@@ -160,7 +160,7 @@ export async function checkFile(
   root: FileSystemDirectoryHandle,
   file: FoundFile
 ): Promise<DriveFile> {
-  const note = async (rest: { transfer_id?: string; why?: string }) =>
+  const note = async (rest: { transfer_id?: string; why?: string; size?: number }) =>
     (await noteFiles(drive.id, [{ path: file.path, size: file.size, ...rest }]))[0];
   try {
     const content = await file.handle.getFile();
@@ -181,7 +181,8 @@ export async function checkFile(
         throw err;
       }
     });
-    return await note({ transfer_id: sent.transfer.id });
+    // It can have changed since the drive was read, and this is what was sent.
+    return await note({ transfer_id: sent.transfer.id, size: content.size });
   } catch (err) {
     if (err instanceof SignedOut || err instanceof DriveIsGone) throw err;
     if (!(await canRead(root))) throw new DriveIsGone();
