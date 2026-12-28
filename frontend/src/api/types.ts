@@ -101,6 +101,30 @@ export interface WhoAmIResponse {
   single_sign_on?: boolean;
   /** Whether the server enforces the strict password rule (`GANTRY_ISM_PASSWORD_POLICY`). */
   password_min_chars?: number;
+  /** Whether a second administrator has to approve changes to the rules (`GANTRY_TWO_ADMINISTRATORS`). */
+  two_administrators?: boolean;
+}
+
+/** A change to the rules that waits until a second administrator approves it. */
+export interface WaitingChange {
+  id: string;
+  /** As in the audit log, such as `cdr.policy.save`. */
+  action: string;
+  target: string;
+  kind: 'create' | 'change' | 'delete';
+  by: string;
+  at: string;
+  until: string;
+  /** Whose account it is about. They cannot refuse it. */
+  about: string | null;
+  differences: Array<{ field: string; from: unknown; to: unknown }>;
+}
+
+export interface WaitingChanges {
+  is_on: boolean;
+  /** How many of them somebody else asked for. */
+  for_me: number;
+  items: WaitingChange[];
 }
 
 export interface SsoProviderSummary {

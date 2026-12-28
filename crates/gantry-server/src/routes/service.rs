@@ -11,6 +11,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::request::Json;
 use crate::response::{ok, ApiJson};
 use crate::state::AppState;
+use crate::two_administrators::{agreed, Change};
 
 const REDACTED_VALUE: &str = "[REDACTED]";
 
@@ -285,10 +286,38 @@ pub async fn update_service(
     }
 
     let detail = with_changes(json!({ "enabled": spec.enabled }), Some(&before), &spec);
-    state.engine.registry().update_service_spec(spec)?;
-    let _ =
-        state
-            .db()
-            .append_audit_log(&admin.username, "service.update", &name, "success", detail);
-    ok(json!({ "success": true }))
+    let change = Change::new("service.update", &name, json!(spec)).with_secrets(is_secret);
+    let now = {
+        let (state, name) = (state.clone(), name.clone());
+        move || Ok(json!(state.engine.registry().get_spec(&name)?))
+    };
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            // It may have run in the meantime.
+            if let Some(now) = state.engine.registry().get_spec(&name)? {
+                spec.stats = now.stats;
+            }
+            state.engine.registry().update_service_spec(spec)?;
+            let _ = state.db().append_audit_log(
+                &admin.username,
+                "service.update",
+                &name,
+                "success",
+                detail,
+            );
+            ok(json!({ "success": true }))
+        }
+    };
+    agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
+}
+
+/// Whether a setting of a service is a key. Each service has names of its own.
+fn is_secret(field: &str) -> bool {
+    let is_setting = field.starts_with("config.") || field.starts_with("submission_params.");
+    let name = field.to_ascii_lowercase();
+    is_setting
+        && ["secret", "password", "token", "key", "credential"]
+            .iter()
+            .any(|word| name.contains(word))
 }

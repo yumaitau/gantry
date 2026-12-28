@@ -50,10 +50,13 @@ function normalizeMfaStatus(raw: unknown): MfaStatus {
 export function SecondFactor({
   hasPasskey = false,
   needsPasskey = false,
+  onChange,
 }: {
   hasPasskey?: boolean;
   /** Whether this server does not take codes for what needs a second factor. */
   needsPasskey?: boolean;
+  /** After codes were turned on or off. */
+  onChange: () => void;
 }) {
   const toast = useToast();
   const { user } = useAuth();
@@ -139,6 +142,7 @@ export function SecondFactor({
       toast.success('Two-factor authentication is on.');
       setVerifyCode('');
       setEnrollment(null);
+      onChange();
       await loadMfaStatus();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'That code did not work');
@@ -184,6 +188,7 @@ export function SecondFactor({
       setDisablePassword('');
       setShowDisableForm(false);
       setEnrollment(null);
+      onChange();
       await loadMfaStatus();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Two-factor authentication could not be turned off');

@@ -17,6 +17,7 @@ import {
   History,
   KeyRound,
   LayoutDashboard,
+  ListChecks,
   LogOut,
   Menu,
   Moon,
@@ -33,7 +34,10 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { CHANGE_WAITS_EVENT } from '../api/client';
+import { useToast } from '../context/ToastContext';
 import { useOpenFindings } from '../hooks/useOpenFindings';
+import { useWaitingChanges } from '../hooks/useWaitingChanges';
 import { hasRole, TRANSFER_ROLES } from '../lib/roles';
 import { useAuth } from '../context/AuthContext';
 import { useDriveWork } from '../context/DriveWorkContext';
@@ -51,6 +55,8 @@ interface NavSection {
     adminOnly?: boolean;
     /** For approvers, auditors, and administrators. */
     reviewersOnly?: boolean;
+    /** Only if a second administrator has to approve changes. */
+    twoAdministrators?: boolean;
     /** The top bar has it too, so the list shows it only where the top bar has no room. */
     inTopBar?: boolean;
   }>;
@@ -96,6 +102,7 @@ const NAV_SECTIONS: NavSection[] = [
     items: [
       { to: '/status', label: 'Status', icon: Activity },
       { to: '/admin/users', label: 'Users', icon: Users, adminOnly: true },
+      { to: '/changes', label: 'Changes', icon: ListChecks, adminOnly: true, twoAdministrators: true },
       { to: '/account', label: 'Account', icon: KeyRound, inTopBar: true },
       { to: '/docs', label: 'Documentation', icon: BookOpen, inTopBar: true },
     ],
@@ -112,6 +119,19 @@ export function Layout() {
   const isReviewer =
     Boolean(user?.is_admin) || TRANSFER_ROLES.some(({ role }) => hasRole(user?.roles, role));
   const openFindings = useOpenFindings(isReviewer);
+  const needsTwo = Boolean(user?.is_admin && user.two_administrators);
+  const waitingChanges = useWaitingChanges(needsTwo);
+  const counts: Record<string, number> = { '/look-back': openFindings, '/changes': waitingChanges };
+  const toast = useToast();
+
+  useEffect(() => {
+    const onWaits = () => {
+      toast.info('Another administrator has to approve this change.');
+      navigate('/changes');
+    };
+    window.addEventListener(CHANGE_WAITS_EVENT, onWaits);
+    return () => window.removeEventListener(CHANGE_WAITS_EVENT, onWaits);
+  }, [navigate, toast]);
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -223,7 +243,9 @@ export function Layout() {
         <nav className="flex-1 overflow-y-auto py-2 px-2 space-y-3">
           {NAV_SECTIONS.map((section) => {
             const visibleItems = section.items.filter(
-              (item) => user?.is_admin || (!item.adminOnly && (isReviewer || !item.reviewersOnly))
+              (item) =>
+                (needsTwo || !item.twoAdministrators) &&
+                (user?.is_admin || (!item.adminOnly && (isReviewer || !item.reviewersOnly)))
             );
             if (visibleItems.length === 0) return null;
             return (
@@ -252,13 +274,13 @@ export function Layout() {
                     >
                       <Icon className="w-[15px] h-[15px] shrink-0" strokeWidth={1.6} />
                       {!collapsed && <span className="truncate">{item.label}</span>}
-                      {item.to === '/look-back' && openFindings > 0 && (
+                      {counts[item.to] > 0 && (
                         <span
                           className={`min-w-[18px] px-1 rounded-full bg-[var(--verdict-critical-bg)] text-center text-[11px] font-medium leading-[18px] tabular-nums text-[var(--verdict-critical)] ${
                             collapsed ? 'absolute right-0.5 top-0' : 'ml-auto'
                           }`}
                         >
-                          {openFindings > 99 ? '99+' : openFindings}
+                          {counts[item.to] > 99 ? '99+' : counts[item.to]}
                           <span className="sr-only"> to deal with</span>
                         </span>
                       )}

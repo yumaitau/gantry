@@ -320,8 +320,8 @@ fn no_repetitive_document_takes_long() {
             "a.pdf",
             pdf(format!(
                 "{}9 w 0 0 m {}S",
-                text.repeat(10_000),
-                "9 9 l 300 400 l ".repeat(10_000)
+                text.repeat(40_000),
+                "9 9 l 300 400 l ".repeat(40_000)
             )),
         ),
         ("forms in forms", "a.pdf", pdf("/X Do ".repeat(100))),
@@ -381,7 +381,12 @@ fn no_repetitive_document_takes_long() {
         let started = Instant::now();
         let _ = safe_text(&bytes, name);
         let took = started.elapsed();
-        assert!(took < LIMIT, "{what} in {name}: {took:?}");
+        // This one does all the comparisons that are allowed, and would do thirty times as many.
+        let limit = match what {
+            "a drawing over words" => LIMIT * 3,
+            _ => LIMIT,
+        };
+        assert!(took < limit, "{what} in {name}: {took:?}");
         println!("{what}: {took:?}");
     }
 }

@@ -12,7 +12,7 @@ use gantry_server::routes::passkeys::new_setup_code;
 use gantry_server::{build_router, AppState};
 use gantry_store::{
     hash_password, AddedBy, AddedPasskey, PasskeyRecord, SecondFactor, Storage, UsedPasskey,
-    UserMfaRecord,
+    UserMfaRecord, MOST_PASSKEYS,
 };
 use ring::rand::SystemRandom;
 use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING};
@@ -426,6 +426,31 @@ async fn a_passkey_is_not_added_after_the_owner_changed_the_password() {
         password_hash,
         setup_code: None,
     };
+    // Several can be begun before the last one that fits is there.
+    let hash = db.get_user("ada").unwrap().unwrap().password_hash;
+    let mut session = db.create_session("ada", 60).unwrap();
+    for number in 0..=MOST_PASSKEYS {
+        let more = PasskeyRecord {
+            id: format!("pk-more-{number}"),
+            credential_id: format!("more-{number}"),
+            username: "ada".to_string(),
+            ..record.clone()
+        };
+        let token = session.token.clone();
+        let by = AddedBy {
+            token: &token,
+            password_hash: &hash,
+            setup_code: None,
+        };
+        match db.add_passkey(&more, &by, 60).unwrap() {
+            AddedPasskey::Added { session: next, .. } => session = next,
+            other => {
+                assert!(matches!(other, AddedPasskey::TooMany) && number == MOST_PASSKEYS);
+            }
+        }
+    }
+    assert_eq!(db.passkeys("ada").unwrap().len(), MOST_PASSKEYS);
+
     for by in [by(token, "another"), by("another", &before)] {
         let added = db.add_passkey(&record, &by, 60).unwrap();
         assert!(matches!(added, AddedPasskey::Refused));
@@ -613,7 +638,7 @@ async fn an_answer_can_only_be_as_long_as_one_is() {
     let gantry = Gantry::new(Some(ADDRESS), false);
     let long = json!({ "id": "x".repeat(20_000), "credential": {} });
     let Reply(status, ..) = gantry.call("", "POST", "auth/login/passkey", long).await;
-    assert!(status == 400 || status == 413, "{status}");
+    assert_eq!(status, 413);
 }
 
 /// Whoever had a passkey, and lost it to a reset, does not get in with what they began before it.

@@ -11,7 +11,7 @@ use chrono::Utc;
 use gantry_models::User;
 use gantry_store::{
     hash_api_key, verify_password, AddedBy, AddedPasskey, Datastore, PasskeyRecord, SecondFactor,
-    StoreResult, UsedPasskey,
+    StoreResult, UsedPasskey, MOST_PASSKEYS,
 };
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -27,11 +27,12 @@ use crate::error::{ApiError, ApiResult};
 use crate::passkeys::{number_of, read, About, Question};
 use crate::request::Json;
 use crate::response::{ok, ApiJson};
+use crate::routes::user::{change_of_account, who_can_know, who_chose};
 use crate::state::AppState;
+use crate::two_administrators::{agreed, forget_those_of, ForTheOther};
 
 /// How long a code for a new passkey counts.
 const SETUP_CODE_HOURS: i64 = 24;
-const MOST_PASSKEYS: usize = 20;
 const LONGEST_NAME: usize = 60;
 const MOST_ATTEMPTS: u32 = 10;
 
@@ -216,6 +217,12 @@ fn checker(state: &AppState) -> ApiResult<&webauthn_rs::Webauthn> {
     state.passkeys.checker().ok_or_else(missing)
 }
 
+fn too_many() -> ApiError {
+    ApiError::Conflict(format!(
+        "An account can have {MOST_PASSKEYS} passkeys. Remove one first"
+    ))
+}
+
 fn hash_of_setup_code(code: &str) -> String {
     let letters = code.chars().filter(|letter| letter.is_ascii_alphanumeric());
     let code: String = letters.map(|letter| letter.to_ascii_uppercase()).collect();
@@ -258,15 +265,47 @@ pub async fn make_setup_code(
                 .to_string(),
         ));
     }
-    let code = new_setup_code(state.db(), &user.username)?;
-    state.db().append_audit_log(
-        &admin.username,
-        "user.passkey_code",
-        &user.username,
-        "success",
-        json!({ "hours": SETUP_CODE_HOURS, "client_ip": client.map(|c| c.0) }),
-    )?;
-    ok(json!({ "code": code, "hours": SETUP_CODE_HOURS }))
+    let shown = |user: &User, can_add: bool, chose: (Option<String>, Option<String>)| {
+        let (knows, before) = chose;
+        json!({
+            "can_add_a_passkey_with_a_code": can_add, "is_admin": user.is_admin,
+            "roles": user.roles, "knows_the_password": knows,
+            "chose_the_password_before": before,
+        })
+    };
+    let after = shown(&user, true, who_chose(state.db(), &user.username)?);
+    // Whoever asks can have chosen the password, so the other one gets the code, who must not have.
+    let for_the_other = ForTheOther::default();
+    let change = change_of_account("user.passkey_code", username, after)
+        .compares_only(&["is_admin"])
+        .not_by(who_can_know(&state, &user.username))
+        .leaves(&for_the_other);
+    let now = {
+        let (db, name) = (state.db().clone(), user.username.clone());
+        move || {
+            let chose = who_chose(&db, &name)?;
+            let user = db.get_user(&name)?;
+            Ok(user.map_or(Value::Null, |user| shown(&user, false, chose)))
+        }
+    };
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            let code = new_setup_code(state.db(), &user.username)?;
+            state.db().append_audit_log(
+                &admin.username,
+                "user.passkey_code",
+                &user.username,
+                "success",
+                json!({ "hours": SETUP_CODE_HOURS, "client_ip": client.map(|c| c.0) }),
+            )?;
+            let made = json!({ "code": code, "hours": SETUP_CODE_HOURS });
+            let left = json!({ "passkey_code": code, "username": user.username });
+            *for_the_other.lock().unwrap_or_else(|e| e.into_inner()) = Some(left);
+            ok(made)
+        }
+    };
+    agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
 }
 
 /// `POST /api/v4/auth/passkeys/start`: what the browser needs to add a passkey.
@@ -296,9 +335,7 @@ pub async fn start(
     state.clear_login_failures(&attempts_of(&user.username));
     let known = state.db().passkeys(&user.username)?;
     if known.len() >= MOST_PASSKEYS {
-        return Err(ApiError::Conflict(format!(
-            "An account can have {MOST_PASSKEYS} passkeys. Remove one first"
-        )));
+        return Err(too_many());
     }
     let known = known.iter().map(read).collect::<Result<Vec<_>, _>>()?;
     let known = known.iter().map(|passkey| passkey.cred_id().clone());
@@ -406,6 +443,7 @@ pub async fn finish(
                 "This passkey is in use already".to_string(),
             ))
         }
+        AddedPasskey::TooMany => return Err(too_many()),
         AddedPasskey::Refused => {
             let reason = json!({ "reason": "account_changed_meanwhile" });
             note(&state, client, me, WHAT, "failure", reason);
@@ -418,6 +456,10 @@ pub async fn finish(
         "id": record.id, "name": record.name, "is_first": is_first,
         "with_setup_code": setup_code.is_some(),
     });
+    if is_first {
+        // The other sessions ended, and somebody else can have asked in one of them.
+        forget_those_of(&state, me);
+    }
     note(&state, client, me, WHAT, "success", detail);
     let mut resp = ApiJson::ok(shown(&record)).into_response();
     attach_no_store_headers(&mut resp);
@@ -445,6 +487,8 @@ pub async fn remove(
     let name = removed.ok_or_else(|| ApiError::NotFound("There is no such passkey".to_string()))?;
     let detail = json!({ "id": id.trim(), "name": name });
     note(&state, client, me, WHAT, "success", detail);
+    // Whoever has the lost one can have asked for changes too.
+    forget_those_of(&state, me);
     ok(json!({ "removed": true }))
 }
 

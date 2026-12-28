@@ -37,6 +37,7 @@ use crate::response::{ok, ApiJson};
 use crate::routes::transfers::refuse_if_connectors_use;
 use crate::scanners::ScannerSettings;
 use crate::state::AppState;
+use crate::two_administrators::{agreed, Change};
 
 const MAX_FEED_IMPORT_ENTRIES: usize = 10_000;
 const DEFAULT_FEED_IMPORT_ENTRIES: usize = 5_000;
@@ -228,29 +229,48 @@ pub async fn put_profile(
         updated: Utc::now(),
     };
 
-    // A profile that names a policy which does not exist would hold or refuse every file.
+    policies_exist(&state, &profile)?;
+    let change = Change::new("gatekeeper_profile.save", &profile.name, json!(profile));
+    let now = {
+        let (state, profile) = (state.clone(), profile.clone());
+        move || {
+            policies_exist(&state, &profile)?;
+            Ok(json!(state.db().get_gatekeeper_profile(&profile.name)?))
+        }
+    };
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            state.db().put_gatekeeper_profile(&profile)?;
+            let _ = state.db().append_audit_log(
+                &admin.username,
+                "gatekeeper_profile.save",
+                &profile.name,
+                "success",
+                with_changes(
+                    json!({
+                        "is_builtin": profile.is_builtin,
+                        "channel": profile.channel,
+                    }),
+                    existing.as_ref(),
+                    &profile,
+                ),
+            );
+            ok(profile)
+        }
+    };
+    agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
+}
+
+/// A profile that names a policy which does not exist would hold or refuse every file.
+fn policies_exist(state: &AppState, profile: &GatekeeperProfile) -> ApiResult<()> {
     let exists = policies::cdr_policy(state.db(), &profile.cdr_policy_name)
         .map(drop)
         .and_then(|()| policies::dlp_policy(state.db(), &profile.dlp_policy_name).map(drop));
     if let Err(ApiError::NotFound(why)) = exists {
         return Err(ApiError::BadRequest(why));
     }
-    state.db().put_gatekeeper_profile(&profile)?;
-    let _ = state.db().append_audit_log(
-        &admin.username,
-        "gatekeeper_profile.save",
-        &profile.name,
-        "success",
-        with_changes(
-            json!({
-                "is_builtin": profile.is_builtin,
-                "channel": profile.channel,
-            }),
-            existing.as_ref(),
-            &profile,
-        ),
-    );
-    ok(profile)
+    Ok(())
 }
 
 /// `DELETE /api/v4/gatekeeper/profile/{name}` — Delete a Gatekeeper profile (Admin only).
@@ -263,36 +283,65 @@ pub async fn delete_profile(
     // The mail gateway and others name built-in profiles, so these only go back to how they were
     // shipped.
     if let Some(shipped) = builtin_profile_preset(&normalized) {
-        let before = state.db().get_gatekeeper_profile(&normalized)?;
-        state.db().put_gatekeeper_profile(&shipped)?;
-        let _ = state.db().append_audit_log(
-            &admin.username,
-            "gatekeeper_profile.reset",
-            &normalized,
-            "success",
-            with_changes(json!({}), before.as_ref(), &shipped),
-        );
-        return ok(json!({ "deleted": false, "reset": true, "name": normalized }));
+        let change = Change::new("gatekeeper_profile.reset", &normalized, json!(shipped));
+        let now = {
+            let (db, name) = (state.db().clone(), normalized.clone());
+            move || Ok(json!(db.get_gatekeeper_profile(&name)?))
+        };
+        let work = {
+            let (state, admin) = (state.clone(), admin.clone());
+            async move {
+                let before = state.db().get_gatekeeper_profile(&normalized)?;
+                state.db().put_gatekeeper_profile(&shipped)?;
+                let _ = state.db().append_audit_log(
+                    &admin.username,
+                    "gatekeeper_profile.reset",
+                    &normalized,
+                    "success",
+                    with_changes(json!({}), before.as_ref(), &shipped),
+                );
+                ok(json!({ "deleted": false, "reset": true, "name": normalized }))
+            }
+        };
+        return agreed(&state, &admin, now, |_| Ok(Some(change)), work).await;
     }
-    refuse_if_connectors_use("Gatekeeper profile", &normalized, &state, |conn| {
+    no_connector_uses(&state, &normalized)?;
+    let change = Change::new("gatekeeper_profile.delete", &normalized, Value::Null);
+    let now = {
+        let (state, name) = (state.clone(), normalized.clone());
+        move || {
+            no_connector_uses(&state, &name)?;
+            Ok(json!(state.db().get_gatekeeper_profile(&name)?))
+        }
+    };
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            if !state.db().delete_gatekeeper_profile(&normalized)? {
+                return Err(ApiError::NotFound(format!(
+                    "Gatekeeper profile '{normalized}' not found"
+                )));
+            }
+            let _ = state.db().append_audit_log(
+                &admin.username,
+                "gatekeeper_profile.delete",
+                &normalized,
+                "success",
+                json!({}),
+            );
+            ok(json!({
+                "deleted": true,
+                "name": normalized,
+            }))
+        }
+    };
+    agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
+}
+
+fn no_connector_uses(state: &AppState, profile: &str) -> ApiResult<()> {
+    refuse_if_connectors_use("Gatekeeper profile", profile, state, |conn| {
         &conn.profile_name
-    })?;
-    if !state.db().delete_gatekeeper_profile(&normalized)? {
-        return Err(ApiError::NotFound(format!(
-            "Gatekeeper profile '{normalized}' not found"
-        )));
-    }
-    let _ = state.db().append_audit_log(
-        &admin.username,
-        "gatekeeper_profile.delete",
-        &normalized,
-        "success",
-        json!({}),
-    );
-    ok(json!({
-        "deleted": true,
-        "name": normalized,
-    }))
+    })
 }
 
 /// `POST /api/v4/gatekeeper/evaluate` — Evaluate a file through the 5-stage Gatekeeper pipeline.
@@ -478,26 +527,37 @@ pub async fn put_dlp_policy(
     }
 
     let value = serde_json::to_value(&policy)?;
-    let before = state.db().get_dlp_policy_json(&policy.name)?;
-    state
-        .db()
-        .put_dlp_policy_json(&policy.name, is_builtin, &value)?;
-    let _ = state.db().append_audit_log(
-        &admin.username,
-        "dlp_policy.save",
-        &policy.name,
-        "success",
-        with_changes(
-            json!({
-                "is_builtin": is_builtin,
-                "enabled": policy.enabled,
-                "custom_rule_count": policy.custom_rules.len(),
-            }),
-            before.as_ref(),
-            &value,
-        ),
-    );
-    ok(policy)
+    let change = Change::new("dlp_policy.save", &policy.name, value.clone());
+    let now = {
+        let (db, name) = (state.db().clone(), policy.name.clone());
+        move || dlp_policy_now(&db, &name)
+    };
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            let before = state.db().get_dlp_policy_json(&policy.name)?;
+            state
+                .db()
+                .put_dlp_policy_json(&policy.name, is_builtin, &value)?;
+            let _ = state.db().append_audit_log(
+                &admin.username,
+                "dlp_policy.save",
+                &policy.name,
+                "success",
+                with_changes(
+                    json!({
+                        "is_builtin": is_builtin,
+                        "enabled": policy.enabled,
+                        "custom_rule_count": policy.custom_rules.len(),
+                    }),
+                    before.as_ref(),
+                    &value,
+                ),
+            );
+            ok(policy)
+        }
+    };
+    agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
 }
 
 /// `DELETE /api/v4/dlp/policy/{name}` — Delete a custom Proactive DLP policy (Admin only).
@@ -508,49 +568,85 @@ pub async fn delete_dlp_policy(
 ) -> ApiResult<ApiJson<Value>> {
     let normalized = name.trim().to_ascii_lowercase();
     if is_builtin(&BUILTIN_DLP_POLICY_NAMES, &normalized) {
-        // Only changes to it are stored, so this brings back how it was shipped.
-        state.db().delete_dlp_policy(&normalized)?;
-        let _ = state.db().append_audit_log(
-            &admin.username,
-            "dlp_policy.reset",
-            &normalized,
-            "success",
-            json!({}),
-        );
-        return ok(json!({ "deleted": false, "reset": true, "name": normalized }));
+        let shipped = DlpPolicy::from_mode(&normalized);
+        let change = Change::new("dlp_policy.reset", &normalized, json!(shipped));
+        let now = {
+            let (db, name) = (state.db().clone(), normalized.clone());
+            move || dlp_policy_now(&db, &name)
+        };
+        let work = {
+            let (state, admin) = (state.clone(), admin.clone());
+            async move {
+                // Only changes to it are stored, so this brings back how it was shipped.
+                state.db().delete_dlp_policy(&normalized)?;
+                let _ = state.db().append_audit_log(
+                    &admin.username,
+                    "dlp_policy.reset",
+                    &normalized,
+                    "success",
+                    json!({}),
+                );
+                ok(json!({ "deleted": false, "reset": true, "name": normalized }))
+            }
+        };
+        return agreed(&state, &admin, now, |_| Ok(Some(change)), work).await;
     }
 
+    no_profile_uses(state.db(), &normalized)?;
+    let change = Change::new("dlp_policy.delete", &normalized, Value::Null);
+    let now = {
+        let (db, name) = (state.db().clone(), normalized.clone());
+        move || {
+            no_profile_uses(&db, &name)?;
+            dlp_policy_now(&db, &name)
+        }
+    };
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            if !state.db().delete_dlp_policy(&normalized)? {
+                return Err(ApiError::NotFound(format!(
+                    "DLP policy '{normalized}' not found"
+                )));
+            }
+            let _ = state.db().append_audit_log(
+                &admin.username,
+                "dlp_policy.delete",
+                &normalized,
+                "success",
+                json!({}),
+            );
+            ok(json!({
+                "deleted": true,
+                "name": normalized,
+            }))
+        }
+    };
+    agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
+}
+
+fn no_profile_uses(db: &gantry_store::Datastore, name: &str) -> ApiResult<()> {
     // Prevent deleting a custom DLP policy still referenced by any Gatekeeper profile (X-b721ebec49).
-    let referencing_profiles: Vec<String> = state
-        .db()
+    let referencing_profiles: Vec<String> = db
         .list_gatekeeper_profiles()?
         .into_iter()
-        .filter(|p| p.dlp_policy_name.trim().eq_ignore_ascii_case(&normalized))
+        .filter(|p| p.dlp_policy_name.trim().eq_ignore_ascii_case(name))
         .map(|p| p.name)
         .collect();
     if !referencing_profiles.is_empty() {
         return Err(ApiError::Conflict(format!(
-            "Cannot delete DLP policy '{normalized}': still referenced by Gatekeeper profile(s): {}",
+            "Cannot delete DLP policy '{name}': still referenced by Gatekeeper profile(s): {}",
             referencing_profiles.join(", ")
         )));
     }
+    Ok(())
+}
 
-    if !state.db().delete_dlp_policy(&normalized)? {
-        return Err(ApiError::NotFound(format!(
-            "DLP policy '{normalized}' not found"
-        )));
-    }
-    let _ = state.db().append_audit_log(
-        &admin.username,
-        "dlp_policy.delete",
-        &normalized,
-        "success",
-        json!({}),
-    );
-    ok(json!({
-        "deleted": true,
-        "name": normalized,
-    }))
+/// The policy as it is stored, also if it cannot be used. `null` if there is none.
+fn dlp_policy_now(db: &gantry_store::Datastore, name: &str) -> ApiResult<Value> {
+    // The built-in ones are only stored once somebody has changed them.
+    let shipped = is_builtin(&BUILTIN_DLP_POLICY_NAMES, name).then(|| DlpPolicy::from_mode(name));
+    Ok(db.get_dlp_policy_json(name)?.unwrap_or(json!(shipped)))
 }
 
 /// `POST /api/v4/dlp/scan` — On-demand Proactive DLP scan and optional inline redaction.

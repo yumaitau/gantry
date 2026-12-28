@@ -22,6 +22,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::request::{check_size, read_json, Json, OtherBody, Upload};
 use crate::response::{ok, save_as, ApiJson};
 use crate::state::AppState;
+use crate::two_administrators::{agreed, Change};
 
 const BUILTIN_POLICY_NAMES: [&str; 3] = ["default", "strict", "permissive"];
 const MAX_DYNAMIC_POLICY_BYTES: usize = 64 * 1024;
@@ -566,19 +567,30 @@ pub async fn put_policy(
         is_builtin_policy_name(&normalized_name),
     )?;
 
-    state.db().put_cdr_policy(&policy)?;
-    let _ = state.db().append_audit_log(
-        &admin.username,
-        "cdr.policy.save",
-        &policy.name,
-        "success",
-        with_changes(
-            json!({ "is_builtin": policy.is_builtin }),
-            existing.as_ref(),
-            &policy,
-        ),
-    );
-    ok(policy_to_json(&policy))
+    let change = Change::new("cdr.policy.save", &policy.name, json!(policy));
+    let now = {
+        let (db, name) = (state.db().clone(), policy.name.clone());
+        move || Ok(json!(db.get_cdr_policy(&name)?))
+    };
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            state.db().put_cdr_policy(&policy)?;
+            let _ = state.db().append_audit_log(
+                &admin.username,
+                "cdr.policy.save",
+                &policy.name,
+                "success",
+                with_changes(
+                    json!({ "is_builtin": policy.is_builtin }),
+                    existing.as_ref(),
+                    &policy,
+                ),
+            );
+            ok(policy_to_json(&policy))
+        }
+    };
+    agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
 }
 
 /// `DELETE /api/v4/cdr/policy/{name}` (Admin only)
@@ -594,35 +606,52 @@ pub async fn delete_policy(
         )));
     }
 
+    nothing_uses(state.db(), &normalized)?;
+    let change = Change::new("cdr.policy.delete", &normalized, Value::Null);
+    let now = {
+        let (db, normalized) = (state.db().clone(), normalized.clone());
+        move || {
+            nothing_uses(&db, &normalized)?;
+            Ok(json!(db.get_cdr_policy(&normalized)?))
+        }
+    };
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            let deleted = state.db().delete_cdr_policy(&normalized)?;
+            if !deleted {
+                return Err(ApiError::NotFound(format!(
+                    "CDR policy '{normalized}' not found"
+                )));
+            }
+            let _ = state.db().append_audit_log(
+                &admin.username,
+                "cdr.policy.delete",
+                &normalized,
+                "success",
+                json!({}),
+            );
+            ok(json!({ "success": true }))
+        }
+    };
+    agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
+}
+
+fn nothing_uses(db: &gantry_store::Datastore, name: &str) -> ApiResult<()> {
     // Prevent deleting a custom CDR policy that is still referenced by a Gatekeeper profile (X-b721ebec49).
-    let referencing_profiles: Vec<String> = state
-        .db()
+    let referencing_profiles: Vec<String> = db
         .list_gatekeeper_profiles()?
         .into_iter()
-        .filter(|p| p.cdr_policy_name.trim().eq_ignore_ascii_case(&normalized))
+        .filter(|p| p.cdr_policy_name.trim().eq_ignore_ascii_case(name))
         .map(|p| p.name)
         .collect();
     if !referencing_profiles.is_empty() {
         return Err(ApiError::Conflict(format!(
-            "Cannot delete CDR policy '{normalized}': still referenced by Gatekeeper profile(s): {}",
+            "Cannot delete CDR policy '{name}': still referenced by Gatekeeper profile(s): {}",
             referencing_profiles.join(", ")
         )));
     }
-
-    let deleted = state.db().delete_cdr_policy(&normalized)?;
-    if !deleted {
-        return Err(ApiError::NotFound(format!(
-            "CDR policy '{normalized}' not found"
-        )));
-    }
-    let _ = state.db().append_audit_log(
-        &admin.username,
-        "cdr.policy.delete",
-        &normalized,
-        "success",
-        json!({}),
-    );
-    ok(json!({ "success": true }))
+    Ok(())
 }
 
 /// `POST /api/v4/cdr/policy/{name}/reset` (Admin only)
@@ -638,16 +667,27 @@ pub async fn reset_policy(
         ))
     })?;
 
-    let before = state.db().get_cdr_policy(&normalized)?;
-    state.db().put_cdr_policy(&preset)?;
-    let _ = state.db().append_audit_log(
-        &admin.username,
-        "cdr.policy.reset",
-        &preset.name,
-        "success",
-        with_changes(json!({}), before.as_ref(), &preset),
-    );
-    ok(policy_to_json(&preset))
+    let change = Change::new("cdr.policy.reset", &preset.name, json!(preset));
+    let now = {
+        let (db, name) = (state.db().clone(), normalized.clone());
+        move || Ok(json!(db.get_cdr_policy(&name)?))
+    };
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            let before = state.db().get_cdr_policy(&normalized)?;
+            state.db().put_cdr_policy(&preset)?;
+            let _ = state.db().append_audit_log(
+                &admin.username,
+                "cdr.policy.reset",
+                &preset.name,
+                "success",
+                with_changes(json!({}), before.as_ref(), &preset),
+            );
+            ok(policy_to_json(&preset))
+        }
+    };
+    agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
 }
 
 #[derive(Debug, Default, Deserialize)]

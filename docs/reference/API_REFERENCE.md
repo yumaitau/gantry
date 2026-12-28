@@ -121,7 +121,7 @@ Rules (`acl_allows`, `auth.rs:78-87`):
 | `AuthUser` ("User" in the index) | Any authenticated active user, resolved as in 2.2, with the method ACL check for API keys. | see 2.2 and 2.3 |
 | `CallerAuth` ("User" in the index) | Same as `AuthUser`. Also records whether the caller used an API key and whether it came from a session cookie. Handlers use `is_effective_admin()` = `user.is_admin` **and** (not an API key, **or** the key has `E`/`C`). | none of its own; handler-specific checks |
 | `AdminUser` ("Admin" in the index) | `AuthUser`, then `user.is_admin == true`; an API-key caller must also hold `E` or `C`. | 403 `Administrator privileges required`; 403 `API key lacks required 'E' (extended/admin) ACL` |
-| `WorkerAuth` ("Worker" in the index) | No-auth mode; or `X-Service-Key` equal to `GANTRY_SERVICE_API_KEY` (constant-time compare); or `Authorization: Bearer` with the service key; or an `AdminUser` API key (Bearer or `X-User`/`X-Apikey`). **Never** a session cookie. | 401 `Invalid X-Service-Key credential` (also when the service key is unset); 401 `Worker endpoints require explicit X-Service-Key, Authorization: Bearer, or X-User/X-Apikey credentials` |
+| `WorkerAuth` ("Worker" in the index) | No-auth mode; or `X-Service-Key` equal to `GANTRY_SERVICE_API_KEY` (constant-time compare); or `Authorization: Bearer` with the service key; or an `AdminUser` API key (Bearer or `X-User`/`X-Apikey`), but not with `GANTRY_TWO_ADMINISTRATORS`. **Never** a session cookie. | 401 `Invalid X-Service-Key credential` (also when the service key is unset); 401 `Worker endpoints require explicit X-Service-Key, Authorization: Bearer, or X-User/X-Apikey credentials` |
 
 ### 2.5 Roles
 
@@ -782,7 +782,7 @@ Sources: `crates/gantry-server/src/routes/user.rs` (user management) and `routes
 **Errors:** `400` if it took too long, or the device's answer does not fit; `401` if the password or the session changed in the meantime; `409` if the passkey is in use.
 
 #### `POST /api/v4/auth/passkeys/{id}/remove`
-**Body:** as for `start`, without `setup_code`. **Response:** `{ removed: true }`. All other sessions and the API keys of the account end.
+**Body:** as for `start`, without `setup_code`. **Response:** `{ removed: true }`. All other sessions and the API keys of the account end, and changes that it asked for do not wait any more.
 
 #### `POST /api/v4/user/{username}/passkey-code`
 **Auth:** `AdminUser`, for another account.
@@ -964,6 +964,27 @@ curl -fsS -X POST https://gantry.example/api/v4/user/jsmith \
 - 409 `{username} is no administrator, approver, or auditor`
 
 **Behaviour notes:** Appends audit entry `user.confirm_roles` with detail `{is_admin, roles}`.
+
+#### `GET /api/v4/change`
+**Auth:** `AdminUser`.
+**Purpose:** The changes to the rules that wait for a second administrator, if the server has [`GANTRY_TWO_ADMINISTRATORS`](CONFIGURATION.md#--two-administrators--gantry_two_administrators).
+**Response:** `{ is_on, for_me, items }`. `for_me` counts those that somebody else asked for. Each item has `id`, `action` and `target` as in the audit log, `kind` (`create`, `change`, or `delete`), `by`, `at`, `until`, `about` (whose account it is about, or `null`), and `differences`: a list of `{ field, from, to }`. Secrets are `[hidden]`. Entries for the safelist above your clearance are left out.
+
+With that setting, a request for a change that needs two administrators gets status `202` and `{ "waits_for_approval": "<id>", "message": "Another administrator has to approve this change" }` instead of its usual response. Nothing has changed then. The [table for the setting](CONFIGURATION.md#--two-administrators--gantry_two_administrators) says which changes need only one. If there is only one active administrator, every change is made at once, with its usual response.
+
+#### `POST /api/v4/change/{id}`
+**Auth:** `AdminUser`, with a session and not with an API key.
+**Purpose:** Approve a change, which makes it, or refuse it. Whoever asked for it can only refuse it, to take it back.
+**Request body:** `{ "approve": bool }`.
+**Response:** `{ "success": true, "for_you": null }`. After approving a code for a passkey, `for_you` is `{ passkey_code, username }`: only the one who approves gets the code.
+**Errors:**
+- 403 `Sign in to approve or refuse a change. An API key cannot do that`
+- 404 `This change does not wait any more. …`
+- 409 `Another administrator has to approve this, because you asked for it`
+- 409 `This is about your own account, so somebody else has to decide`, if you refuse it
+- 409 `{why}. Nothing was changed, so ask for it again`: it was changed in the meantime, whoever asked for it is no administrator any more, or it is not possible any more
+
+**Behaviour notes:** Appends audit entry `change.approve`, `change.refuse`, or `change.withdraw` with detail `{id, action, target, asked_by, asked_at}`. The entries of the change itself have whoever asked for it as the actor, and `approved_by`.
 
 #### `GET /api/v4/user/settings/{username}`
 **Auth:** `CallerAuth`. Allowed for the user themself or an effective administrator.

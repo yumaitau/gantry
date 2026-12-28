@@ -1,4 +1,6 @@
 use axum::extract::{Path, State};
+use std::sync::{Arc, Mutex};
+
 use chrono::{DateTime, Utc};
 use gantry_models::{
     list_entry_id, BadlistEntry, ListEntryType, ListFileInfo, ListHashes, ListSource,
@@ -13,6 +15,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::request::{Json, Query};
 use crate::response::{ok, ApiJson};
 use crate::state::AppState;
+use crate::two_administrators::{agreed, Change};
 
 const MAX_INCOMING_SOURCES: usize = 32;
 const MAX_TOTAL_SOURCES: usize = 64;
@@ -67,6 +70,7 @@ pub struct EnableToggleRequest {
     pub enabled: bool,
 }
 
+#[derive(Clone)]
 struct ResolvedListEntry {
     id: String,
     entry_type: ListEntryType,
@@ -532,82 +536,171 @@ pub async fn get_safelist(
 /// `POST /api/v4/safelist` (Admin only — `F-6cd41002f3`, atomic elevation `X-fed00efb27`)
 pub async fn add_safelist(
     State(state): State<AppState>,
-    AdminUser(user): AdminUser,
+    AdminUser(admin): AdminUser,
     Json(input): Json<ListEntryInput>,
 ) -> ApiResult<ApiJson<Value>> {
-    let resolved = resolve_entry_fields(&state, &user, input)?;
+    let resolved = resolve_entry_fields(&state, &admin, input)?;
     let id = resolved.id.clone();
-    let now = Utc::now();
-
-    let saved = state.db().upsert_safelist_atomic(&id, |existing_opt| {
-        if let Some(mut existing) = existing_opt {
-            if state
-                .ensure_accessible(&user, &existing.classification)
-                .is_err()
-            {
-                return Err(StoreError::NotFound(format!(
-                    "Safelist entry '{id}' not found"
-                )));
-            }
-            if existing.entry_type != resolved.entry_type {
-                return Err(StoreError::InvalidQuery(
-                    "Cannot merge safelist entry with mismatched entry_type".to_string(),
-                ));
-            }
-            for s in resolved.sources {
-                if !existing.sources.contains(&s) && existing.sources.len() < MAX_TOTAL_SOURCES {
-                    existing.sources.push(s);
-                }
-            }
-            existing.classification = elevate_merged_classification(
-                &state,
-                &user,
-                &existing.classification,
-                &resolved.classification,
-                &existing.sources,
-            )?;
-            existing.enabled = resolved.enabled;
-            existing.updated = now;
-            if resolved.expiry_ts.is_some() {
-                existing.expiry_ts = resolved.expiry_ts;
-            }
-            Ok(existing)
-        } else {
-            Ok(SafelistEntry {
-                id: id.clone(),
-                entry_type: resolved.entry_type,
-                hashes: resolved.hashes,
-                tag: resolved.tag,
-                signature: resolved.signature,
-                file: resolved.file,
-                classification: resolved.classification,
-                enabled: resolved.enabled,
-                added: now,
-                updated: now,
-                expiry_ts: resolved.expiry_ts,
-                sources: resolved.sources,
-            })
+    let seen = SeenEntry::default();
+    let work = {
+        let (state, user, seen) = (state.clone(), admin.clone(), seen.clone());
+        let (resolved, id) = (resolved.clone(), id.clone());
+        async move {
+            let saved = state.db().upsert_safelist_atomic(&id, |existing| {
+                seen.is_still(existing.as_ref())?;
+                merged_safelist(&state, &user, resolved, existing)
+            })?;
+            let _ = state.db().append_audit_log(
+                &user.username,
+                "safelist.upsert",
+                &id,
+                "success",
+                json!({
+                    "classification": saved.classification,
+                    "enabled": saved.enabled,
+                    "entry_type": saved.entry_type,
+                    "tag": saved.tag,
+                    "signature": saved.signature,
+                }),
+            );
+            ok(json!({
+                "hash": id,
+                "id": id,
+                "success": true,
+            }))
         }
-    })?;
+    };
+    let merge = |existing| merged_safelist(&state, &admin, resolved, existing);
+    safelist_agreed(&state, &admin, "safelist.upsert", &id, merge, &seen, work).await
+}
 
-    let _ = state.db().append_audit_log(
-        &user.username,
-        "safelist.upsert",
-        &id,
-        "success",
-        json!({
-            "classification": saved.classification,
-            "enabled": saved.enabled,
-            "entry_type": saved.entry_type,
-            "tag": saved.tag,
-            "signature": saved.signature,
-        }),
-    );
-    ok(json!({
-        "hash": id,
-        "id": id,
-        "success": true,
-    }))
+/// The entry of the safelist that a change was last compared with. One administrator can delete it right
+/// after that. What the second one is shown, and what is stored then, have to follow from this same entry.
+#[derive(Clone, Default)]
+pub(crate) struct SeenEntry(Arc<Mutex<Option<Option<SafelistEntry>>>>);
+
+impl SeenEntry {
+    /// Keep the entry, and return what is compared.
+    fn note(&self, entry: Option<SafelistEntry>) -> Value {
+        let shown = json!(entry.as_ref().map(shown_entry));
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(entry);
+        shown
+    }
+
+    fn last(&self) -> Option<SafelistEntry> {
+        let seen = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        seen.clone().flatten()
+    }
+
+    /// For the transaction that stores it.
+    pub(crate) fn is_still(&self, entry: Option<&SafelistEntry>) -> Result<(), StoreError> {
+        let seen = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match seen.as_ref() {
+            Some(seen) if seen.as_ref().map(shown_entry) != entry.map(shown_entry) => Err(
+                StoreError::Conflict("This was changed in the meantime".to_string()),
+            ),
+            _ => Ok(()),
+        }
+    }
+}
+
+fn shown_entry(entry: &SafelistEntry) -> Value {
+    json!({
+        "enabled": entry.enabled, "type": entry.entry_type, "hashes": entry.hashes,
+        "tag": entry.tag, "signature": entry.signature, "file": entry.file,
+        "expires": entry.expiry_ts, "classification": entry.classification,
+        "sources": entry.sources,
+    })
+}
+
+/// The entry with what somebody adds to it. This says what a second administrator is shown, and what is
+/// stored then.
+fn merged_safelist(
+    state: &AppState,
+    user: &gantry_models::User,
+    resolved: ResolvedListEntry,
+    existing: Option<SafelistEntry>,
+) -> Result<SafelistEntry, StoreError> {
+    let (id, now) = (resolved.id, Utc::now());
+    let Some(mut existing) = existing else {
+        return Ok(SafelistEntry {
+            id,
+            entry_type: resolved.entry_type,
+            hashes: resolved.hashes,
+            tag: resolved.tag,
+            signature: resolved.signature,
+            file: resolved.file,
+            classification: resolved.classification,
+            enabled: resolved.enabled,
+            added: now,
+            updated: now,
+            expiry_ts: resolved.expiry_ts,
+            sources: resolved.sources,
+        });
+    };
+    if state
+        .ensure_accessible(user, &existing.classification)
+        .is_err()
+    {
+        return Err(StoreError::NotFound(format!(
+            "Safelist entry '{id}' not found"
+        )));
+    }
+    if existing.entry_type != resolved.entry_type {
+        return Err(StoreError::InvalidQuery(
+            "Cannot merge safelist entry with mismatched entry_type".to_string(),
+        ));
+    }
+    for s in resolved.sources {
+        if !existing.sources.contains(&s) && existing.sources.len() < MAX_TOTAL_SOURCES {
+            existing.sources.push(s);
+        }
+    }
+    existing.classification = elevate_merged_classification(
+        state,
+        user,
+        &existing.classification,
+        &resolved.classification,
+        &existing.sources,
+    )?;
+    existing.enabled = resolved.enabled;
+    existing.updated = now;
+    if resolved.expiry_ts.is_some() {
+        existing.expiry_ts = resolved.expiry_ts;
+    }
+    Ok(existing)
+}
+
+/// Do `work` on an entry of the safelist, which lets files through, or let a second administrator see
+/// first what `change` makes of it. One is enough if the entry is off afterwards.
+pub(crate) async fn safelist_agreed<T, W>(
+    state: &AppState,
+    admin: &gantry_models::User,
+    action: &'static str,
+    id: &str,
+    change: impl FnOnce(Option<SafelistEntry>) -> Result<SafelistEntry, StoreError>,
+    seen: &SeenEntry,
+    work: W,
+) -> ApiResult<T>
+where
+    W: std::future::Future<Output = ApiResult<T>> + Send + 'static,
+{
+    let now = {
+        let (db, id, seen) = (state.db().clone(), id.to_string(), seen.clone());
+        move || Ok(seen.note(db.get_safelist(&id)?))
+    };
+    let of_entry = |_: &Value| {
+        // Not read again, or it could be another one than the one that is compared.
+        let existing = seen.last();
+        let marking = existing.as_ref().map(|it| it.classification.clone());
+        let after = change(existing)?;
+        let change = Change::new(action, id, shown_entry(&after))
+            .with_everything()
+            .classified(&after.classification)
+            .classified(marking.as_deref().unwrap_or(&after.classification));
+        Ok(after.enabled.then_some(change))
+    };
+    agreed(state, admin, now, of_entry, work).await
 }
 
 /// `PUT /api/v4/safelist/enable/{id}` (Admin only — `F-6cd41002f3`, atomic toggle `X-5488f151a1`)
@@ -617,26 +710,43 @@ pub async fn enable_safelist(
     Path(id): Path<String>,
     Json(req): Json<EnableToggleRequest>,
 ) -> ApiResult<ApiJson<Value>> {
-    match state.db().set_safelist_enabled_with_clearance(
-        &id,
-        req.enabled,
-        &user.classification,
-        state.markings(),
-    )? {
-        Some(true) => {
-            let _ = state.db().append_audit_log(
-                &user.username,
-                "safelist.enable",
+    let work = {
+        let (state, user, id) = (state.clone(), user.clone(), id.clone());
+        async move {
+            match state.db().set_safelist_enabled_with_clearance(
                 &id,
-                "success",
-                json!({ "enabled": req.enabled }),
-            );
-            ok(json!({ "success": true }))
+                req.enabled,
+                &user.classification,
+                state.markings(),
+            )? {
+                Some(true) => {
+                    let _ = state.db().append_audit_log(
+                        &user.username,
+                        "safelist.enable",
+                        &id,
+                        "success",
+                        json!({ "enabled": req.enabled }),
+                    );
+                    ok(json!({ "success": true }))
+                }
+                None | Some(false) => Err(ApiError::NotFound(format!(
+                    "Safelist entry '{id}' not found"
+                ))),
+            }
         }
-        None | Some(false) => Err(ApiError::NotFound(format!(
-            "Safelist entry '{id}' not found"
-        ))),
-    }
+    };
+    let change = |entry: Option<SafelistEntry>| {
+        let is_seen = |it: &SafelistEntry| state.ensure_accessible(&user, &it.classification);
+        let entry = entry.filter(|it| is_seen(it).is_ok());
+        let missing = || StoreError::NotFound(format!("Safelist entry '{id}' not found"));
+        entry.ok_or_else(missing).map(|it| SafelistEntry {
+            enabled: req.enabled,
+            ..it
+        })
+    };
+    // This makes no entry, so it needs no second look.
+    let seen = SeenEntry::default();
+    safelist_agreed(&state, &user, "safelist.enable", &id, change, &seen, work).await
 }
 
 /// `DELETE /api/v4/safelist/{id}` (Admin only — `F-6cd41002f3`)
@@ -659,4 +769,36 @@ pub async fn delete_safelist(
             .db()
             .append_audit_log(&user.username, "safelist.delete", &id, "success", json!({}));
     ok(json!({ "success": true }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_entry_is_stored_only_as_somebody_saw_it() {
+        let entry = |byte: &str| -> SafelistEntry {
+            serde_json::from_value(json!({
+                "id": "payroll", "type": "file", "hashes": { "sha256": byte.repeat(32) },
+                "classification": "TLP:CLEAR", "enabled": false,
+                "added": Utc::now(), "updated": Utc::now(),
+            }))
+            .unwrap()
+        };
+        let seen = SeenEntry::default();
+        // Without a second administrator, nobody looks first.
+        assert!(seen.is_still(None).is_ok());
+        seen.note(Some(entry("aa")));
+        assert_eq!(
+            shown_entry(&seen.last().unwrap()),
+            shown_entry(&entry("aa"))
+        );
+        assert!(seen.is_still(Some(&entry("aa"))).is_ok());
+        assert!(seen.is_still(Some(&entry("bb"))).is_err());
+        assert!(seen.is_still(None).is_err(), "it was deleted");
+        seen.note(None);
+        assert!(seen.last().is_none());
+        assert!(seen.is_still(None).is_ok());
+        assert!(seen.is_still(Some(&entry("aa"))).is_err());
+    }
 }

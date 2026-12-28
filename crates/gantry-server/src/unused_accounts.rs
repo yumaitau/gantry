@@ -50,6 +50,12 @@ pub fn spawn_unused_accounts(
     })
 }
 
+/// How many administrators have to be left. With only one, nobody could turn the others on again. Where two
+/// have to agree, the only one who is left would need nobody.
+fn fewest_administrators(state: &AppState) -> usize {
+    1 + usize::from(state.two_administrators)
+}
+
 /// Turn off every account that was not used for the number of days in the settings. The only
 /// administrator who is left keeps theirs, or nobody could turn the others on again. Returns how many
 /// that were.
@@ -67,8 +73,8 @@ pub async fn turn_off_unused(state: &AppState) -> StoreResult<usize> {
         if last_used >= before {
             continue;
         }
-        if user.is_admin && admins == 1 {
-            info!(username = %user.username, "the only administrator did not sign in for a long time");
+        if user.is_admin && admins <= fewest_administrators(state) {
+            info!(username = %user.username, "an administrator did not sign in for a long time, and has to stay");
             continue;
         }
         let changed = state
@@ -181,8 +187,8 @@ pub async fn take_unconfirmed_roles(state: &AppState) -> StoreResult<usize> {
         if end > Utc::now() {
             continue;
         }
-        if user.is_admin && admins == 1 {
-            info!(username = %user.username, "nobody confirmed the roles of the only administrator");
+        if user.is_admin && admins <= fewest_administrators(state) {
+            info!(username = %user.username, "nobody confirmed the roles of an administrator, who has to stay");
             continue;
         }
         let changed = state

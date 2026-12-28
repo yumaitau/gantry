@@ -92,10 +92,12 @@ test('somebody adds a passkey, signs in with it, and removes it', async ({ page,
 });
 
 test('at another address, the page says where passkeys work', async ({ page, baseURL }) => {
-  await page.goto('/login');
+  const other = new URL(baseURL ?? '');
+  other.hostname = '127.0.0.1';
+  await page.goto(`${other.origin}/login`);
   await signIn(page, ADMIN_USER, ADMIN_PASS);
   await expect(page).not.toHaveURL(/\/login$/);
-  await page.goto('/account');
+  await page.goto(`${other.origin}/account`);
   const section = page.getByRole('region', { name: 'Passkeys and security keys' });
   await expect(section).toContainText(`Passkeys work only at ${local(baseURL)}.`);
   await expect(section.getByRole('button', { name: 'Add' })).toHaveCount(0);

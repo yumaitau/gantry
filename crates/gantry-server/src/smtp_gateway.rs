@@ -31,7 +31,7 @@ use gantry_models::{
 use gantry_services::cdr::{
     collect_mime_leaves, replace_mime_leaves, without_signatures, LeafReplacement,
 };
-use gantry_store::asked_from::asked_from;
+use gantry_store::asked_from::{asked_from, Origin};
 use gantry_store::{BlobStore, Storage};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -215,8 +215,12 @@ where
                 let engine = engine.clone();
                 tokio::spawn(async move {
                     let _permit = permit;
+                    let origin = Origin {
+                        address: Some(peer.ip().to_canonical()),
+                        ..Origin::default()
+                    };
                     let session = handle_smtp_session(stream, engine, metrics, config);
-                    if let Err(err) = asked_from(Some(peer.ip().to_canonical()), session).await {
+                    if let Err(err) = asked_from(origin, session).await {
                         debug!(peer = %peer, error = %err, "SMTP session ended");
                     }
                 });

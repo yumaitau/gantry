@@ -110,7 +110,16 @@ fn shown(path: &str, value: Option<&Value>) -> Value {
         return Value::Null;
     };
     let name = path.rsplit('.').next().unwrap_or(path).to_ascii_lowercase();
-    if SECRET.iter().any(|secret| name.contains(secret)) {
+    // The parameter of a service has its value under its name.
+    let owner = path
+        .strip_suffix(".value")
+        .or_else(|| path.strip_suffix(".default"))
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if SECRET
+        .iter()
+        .any(|secret| name.contains(secret) || owner.contains(secret))
+    {
         return json!(HIDDEN);
     }
     let text = match value {
@@ -125,12 +134,28 @@ fn shown(path: &str, value: Option<&Value>) -> Value {
     json!(format!("{start}…"))
 }
 
+/// A setting without the fields that always change.
+pub(crate) fn without_volatile(setting: &Value) -> Value {
+    let mut setting = setting.clone();
+    if let Some(fields) = setting.as_object_mut() {
+        fields.retain(|name, _| !LEFT_OUT.contains(&name.as_str()));
+    }
+    setting
+}
+
 /// Every value with the path to it, such as `pdf.javascript`.
-fn flat<T: Serialize>(setting: &T) -> BTreeMap<String, Value> {
+pub(crate) fn flat<T: Serialize>(setting: &T) -> BTreeMap<String, Value> {
     fn add(path: String, value: Value, out: &mut BTreeMap<String, Value>) {
-        let join = |name: &str| match path.as_str() {
-            "" => name.to_string(),
-            path => format!("{path}.{name}"),
+        let join = |name: &str| {
+            // Else `a.b` could also be `b` in `a`, and one would hide the other.
+            let name = match name.contains(['.', '"']) {
+                true => format!("{name:?}"),
+                false => name.to_string(),
+            };
+            match path.as_str() {
+                "" => name,
+                path => format!("{path}.{name}"),
+            }
         };
         match value {
             Value::Object(fields) => {
@@ -151,7 +176,7 @@ fn flat<T: Serialize>(setting: &T) -> BTreeMap<String, Value> {
                         .find_map(|key| item.get(key)?.as_str());
                     let mut name = name.map_or_else(|| index.to_string(), str::to_string);
                     // One must not hide another.
-                    if !names.insert(name.clone()) {
+                    while !names.insert(name.clone()) {
                         name = format!("{name} ({index})");
                     }
                     add(join(&name), item, out);
@@ -174,6 +199,29 @@ fn flat<T: Serialize>(setting: &T) -> BTreeMap<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_secret_parameter_of_a_service_is_not_recorded() {
+        let spec = |key: &str, limit: u32| {
+            json!({ "submission_params": [
+                { "name": "api_key", "value": key, "default": key },
+                { "name": "limit", "value": limit, "default": 1 },
+            ] })
+        };
+        let detail = with_changes(json!({}), Some(&spec("CANARY-1", 1)), &spec("CANARY-2", 2));
+        assert!(!detail.to_string().contains("CANARY"), "{detail}");
+        let changes = &detail["changes"];
+        assert_eq!(changes["submission_params.api_key.value"]["to"], HIDDEN);
+        assert_eq!(changes["submission_params.limit.value"]["to"], 2);
+    }
+
+    #[test]
+    fn a_name_with_a_dot_hides_nothing() {
+        let all = flat(&json!({ "a": { "b": 1 }, "a.b": 2, "\"a": { "b\"": 3 } }));
+        assert_eq!(all.len(), 3, "{all:?}");
+        assert_eq!(all["a.b"], 1);
+        assert_eq!(all["\"a.b\""], 2);
+    }
 
     #[test]
     fn names_that_somebody_chose_do_not_hide_a_change() {

@@ -746,6 +746,7 @@ Report the spill through your agency's incident process before you start. It may
 | `--ism-password-policy` | `GANTRY_ISM_PASSWORD_POLICY` | `false` | New passwords need 15 characters |
 | `--disable-unused-days` | `GANTRY_DISABLE_UNUSED_DAYS` | `0` | Turn off accounts that nobody used for this many days (`45` in the ISM) |
 | `--confirm-roles-days` | `GANTRY_CONFIRM_ROLES_DAYS` | `0` | Take the roles of administrators, approvers, and auditors after this many days unless another administrator confirms them (`365` in the ISM) |
+| `--two-administrators` | `GANTRY_TWO_ADMINISTRATORS` | `false` | A second administrator has to [approve each change to the rules](reference/console/changes.md) |
 | `--sign-in-notice` | `GANTRY_SIGN_IN_NOTICE` | *(none)* | What people read before they sign in |
 | `--tls-min-version` | `GANTRY_TLS_MIN_VERSION` | `1.2` | Oldest version of TLS that clients may use (`1.3` in the ISM) |
 | `--max-file-mib` | `GANTRY_MAX_FILE_MIB` | `100` | Largest file that is taken, in MiB (up to 2048). A server needs about twelve times this in memory for each video |

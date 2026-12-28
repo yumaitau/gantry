@@ -70,6 +70,11 @@ pub struct ServerConfig {
     #[arg(long, env = "GANTRY_REQUIRE_MFA", default_value_t = false)]
     pub require_mfa: bool,
 
+    /// Let a second administrator approve every change to policies, accounts, single sign-on, and other
+    /// rules before Gantry makes it (ISM-0616).
+    #[arg(long, env = "GANTRY_TWO_ADMINISTRATORS", default_value_t = false)]
+    pub two_administrators: bool,
+
     /// Address of the console in the browser, for example `https://gantry.agency.gov.au`. Passkeys and
     /// security keys work only there, and need it.
     #[arg(long, env = "GANTRY_PUBLIC_URL")]
@@ -88,7 +93,7 @@ pub struct ServerConfig {
 
     /// Take the codes and all passkeys from an account, for somebody who lost them, and exit. All of its
     /// sessions and API keys end.
-    #[arg(long, value_name = "USERNAME")]
+    #[arg(long, value_name = "USERNAME", conflicts_with = "passkey_code")]
     pub remove_second_factor: Option<String>,
 
     /// Ask for passwords of at least 15 characters, as ISM-0421 does up to PROTECTED.

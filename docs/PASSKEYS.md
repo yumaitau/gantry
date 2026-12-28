@@ -4,6 +4,8 @@ A passkey is a key on a device: the fingerprint reader of a laptop, a phone, or 
 
 A code from an app can be phished: a false page asks for it and signs in with it at once. A passkey answers only the address that it was made for. So the Information Security Manual asks for something like it (ISM-1682).
 
+> **Not yet tried with a real device.** So far, only automated tests have used passkeys: a test program and the virtual device in Chromium. Nobody has tried a physical security key or a phone. Try the devices and browsers that your people have before you set `GANTRY_REQUIRE_PASSKEY`.
+
 ## Turn them on
 
 Tell Gantry its address in the browser, and restart it:
@@ -29,19 +31,25 @@ Then a passkey is needed to review transfers, to change anything that only admin
 Whoever did not sign in with a passkey cannot add one with the password alone then, or somebody who knows the password could add their own. They need a code from an administrator, which counts once, for a day:
 
 1. The first administrator gets it on the server: `gantry --data-dir /data --passkey-code admin`
+   With `GANTRY_TWO_ADMINISTRATORS`, the second one gets it there too: one asks for a code and another one approves it, and both need a passkey for that.
 2. For everybody else, an administrator opens **Users**, the pencil on their row, and clicks **Make a code for a passkey**.
 3. Give the code to the person, not to a mail address, and check that it is really them.
 4. They enter it under **Account**, **Add**.
+
+With [`GANTRY_TWO_ADMINISTRATORS`](reference/CONFIGURATION.md#--two-administrators--gantry_two_administrators), a code needs two administrators as well. The one who approves it gets the code and gives it to the person. The one who asked for it does not see it. Once there are two administrators, nobody gets both the password that they chose for an account and its code:
+
+- Whoever last chose the password of the account cannot approve a code for it. They ask for the code, and the other one approves it.
+- If an administrator sets a new password for the account, its code ends. So set the password first.
 
 Before you turn this on, look under **Users** at who has a passkey already. Those were added with the password alone. If you are not sure that one belongs to its account, reset it.
 
 ## If somebody loses their passkey
 
-- With another passkey, they sign in with that, and remove the lost one under **Account**. That also ends their API keys and other sessions, because somebody who has the lost one can have made some.
+- With another passkey, they sign in with that, and remove the lost one under **Account**. That also ends their API keys and other sessions, and drops the changes that they asked for and that still wait, because somebody who has the lost one can have made some.
 - With a recovery code, they sign in, add a new passkey, and then remove the lost one. Where passkeys are a must, adding one needs a code from an administrator too.
 - If somebody else could know the password as well, they change it.
 - Otherwise, an administrator checks who is asking, opens **Users**, the pencil, and clicks **Reset**. It takes all passkeys and codes from the account, signs it out everywhere, and ends its API keys. If somebody else could know the password, set a new one as well.
-- If no administrator is left: `gantry --data-dir /data --remove-second-factor admin`, on the server.
+- If no administrator is left who can do that: `gantry --data-dir /data --remove-second-factor admin`, on the server. With `GANTRY_REQUIRE_PASSKEY`, then also run `gantry --data-dir /data --passkey-code admin`. With `GANTRY_TWO_ADMINISTRATORS`, a reset needs two others with a passkey, so with two administrators in all, do it on the server. Changes that the account asked for still wait then. Refuse them, or restart Gantry, if somebody else could have asked.
 
 Administrators cannot reset their own second factor. Somebody who sits down at their screen could do that too.
 

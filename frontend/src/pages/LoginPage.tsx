@@ -58,13 +58,22 @@ export function LoginPage() {
   /** Whether the account has a passkey, and what else would do. */
   const [passkey, setPasskey] = useState<{ hasRecoveryCodes: boolean } | null>(null);
   const [isWaiting, setIsWaiting] = useState(false);
+  /** While the server decides, nothing can be typed that this attempt would not know of. */
+  const [isSending, setIsSending] = useState(false);
   const waiting = useRef<AbortController | null>(null);
+  const isGone = useRef(false);
   // Whoever types another name is not signed in as the first one any more.
   const stopWaiting = () => {
     waiting.current?.abort();
     setPasskey(null);
   };
-  useEffect(() => () => waiting.current?.abort(), []);
+  useEffect(() => {
+    isGone.current = false;
+    return () => {
+      isGone.current = true;
+      waiting.current?.abort();
+    };
+  }, []);
   const [mfaCode, setMfaCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -112,13 +121,17 @@ export function LoginPage() {
     try {
       const proof = await proveWithPasskey(question.options, controller.signal);
       if (controller.signal.aborted) return;
+      setIsSending(true);
       await authApi.loginWithPasskey(question.id, proof);
       await refresh();
     } catch (err) {
       if (controller.signal.aborted) return;
       setError(err instanceof Error ? err.message : 'The passkey did not work');
     } finally {
-      if (waiting.current === controller) setIsWaiting(false);
+      if (waiting.current === controller) {
+        setIsWaiting(false);
+        setIsSending(false);
+      }
     }
   };
 
@@ -137,6 +150,7 @@ export function LoginPage() {
       return;
     }
     setSubmitting(true);
+    setIsSending(true);
     setError(null);
     try {
       const mfaPayload = mfaStep
@@ -146,6 +160,8 @@ export function LoginPage() {
         : undefined;
       await login(username.trim(), password, mfaPayload);
     } catch (err) {
+      setIsSending(false);
+      if (isGone.current) return;
       const asked = passkeyQuestionOf(err);
       if (asked) {
         await askPasskey(asked.question, asked.hasRecoveryCodes);
@@ -158,6 +174,7 @@ export function LoginPage() {
       }
     } finally {
       setSubmitting(false);
+      setIsSending(false);
     }
   };
 
@@ -238,6 +255,7 @@ export function LoginPage() {
                   id="login-username"
                   type="text"
                   autoComplete="username"
+                  readOnly={isSending}
                   value={username}
                   onChange={(e) => {
                     setUsername(e.target.value);
@@ -258,6 +276,7 @@ export function LoginPage() {
                   id="login-password"
                   type="password"
                   autoComplete="current-password"
+                  readOnly={isSending}
                   value={password}
                   onChange={(e) => {
                     setPassword(e.target.value);

@@ -18,9 +18,50 @@ CREATE TABLE IF NOT EXISTS roles_confirmed (
     at TEXT NOT NULL,
     reminders INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS passwords_given (
+    username TEXT PRIMARY KEY,
+    by_whom TEXT NOT NULL,
+    is_changed INTEGER NOT NULL DEFAULT 0
+);
 ";
 
 impl Datastore {
+    /// Note that somebody else chose the password of an account, or with `None`, that somebody who was signed
+    /// in to it changed it.
+    pub fn note_password_given(&self, username: &str, by: Option<&str>) -> StoreResult<()> {
+        let conn = self.conn()?;
+        match by {
+            Some(by) => conn.execute(
+                "INSERT OR REPLACE INTO passwords_given (username, by_whom) VALUES (?1, ?2)",
+                [username, by],
+            )?,
+            None => conn.execute(
+                "UPDATE passwords_given SET is_changed = 1 WHERE username = ?1",
+                [username],
+            )?,
+        };
+        Ok(())
+    }
+
+    /// Who else knows the password of an account, because they chose it.
+    pub fn password_given_by(&self, username: &str) -> StoreResult<Option<String>> {
+        let sql = "SELECT by_whom FROM passwords_given WHERE username = ?1 AND is_changed = 0";
+        let conn = self.conn()?;
+        Ok(conn
+            .query_row(sql, [username], |row| row.get(0))
+            .optional()?)
+    }
+
+    /// Who last chose the password of an account for somebody else, also if it was changed since. They can
+    /// have signed in first, and changed it themselves.
+    pub fn password_last_given_by(&self, username: &str) -> StoreResult<Option<String>> {
+        let sql = "SELECT by_whom FROM passwords_given WHERE username = ?1";
+        let conn = self.conn()?;
+        Ok(conn
+            .query_row(sql, [username], |row| row.get(0))
+            .optional()?)
+    }
+
     /// Note that an account got its roles now, or that somebody confirmed that it still needs them.
     pub fn confirm_roles(&self, username: &str) -> StoreResult<()> {
         self.conn()?.execute(

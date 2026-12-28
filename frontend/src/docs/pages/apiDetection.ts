@@ -473,6 +473,8 @@ curl -sS -H "Authorization: Bearer $GANTRY_APIKEY" "$GANTRY/api/v4/alert?rows=10
                 'Admin',
               ],
             },
+            { cells: ['GET', '`/api/v4/change`', 'Changes to the rules that wait for a second administrator.', 'Admin'] },
+            { cells: ['POST', '`/api/v4/change/{id}`', 'Approve such a change, or refuse it.', 'Admin (session cookie only)'] },
             {
               cells: [
                 'POST',
