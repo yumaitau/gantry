@@ -22,7 +22,9 @@ Under **For you to decide** is what others asked for: what it is about, who aske
 | Message | What it means |
 | --- | --- |
 | `This was changed in the meantime. Nothing was changed, so ask for it again` | Somebody else changed the same thing first. Look at it as it is now. |
-| `… is no administrator any more. …` | Whoever asked for the change lost the role. |
+| `… is no administrator any more. …` | Whoever asked for the change, or approved it, lost the role. |
+| `You chose the password of this account, so you cannot approve this. …` | You could sign in as that person. The change still waits: a third administrator can approve it, or you ask for the same thing and the other one approves it. |
+| `Somebody else chose the password of this account in the meantime. …` | They could sign in as that person now. Look at the account, and ask again. |
 | `This change does not wait any more. …` | Somebody else decided, it waited for more than 7 days, or Gantry was restarted. |
 
 If somebody gives an account a password, they can sign in with it until the person has changed it. The page says so. Think of that before you approve a new administrator.

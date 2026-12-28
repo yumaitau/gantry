@@ -29,7 +29,7 @@ use crate::request::Json;
 use crate::response::{ok, ApiJson};
 use crate::routes::user::change_of_account;
 use crate::state::AppState;
-use crate::two_administrators::{agreed, ForTheOther};
+use crate::two_administrators::{agreed, forget_those_of, ForTheOther};
 
 /// How long a code for a new passkey counts.
 const SETUP_CODE_HOURS: i64 = 24;
@@ -267,10 +267,16 @@ pub async fn make_setup_code(
         })
     };
     let knows = json!(state.db().password_given_by(&user.username)?);
-    // Whoever asks can have chosen the password, so the other one gets the code.
+    // Whoever asks can have chosen the password, so the other one gets the code. That one must not have
+    // chosen it, even if it was changed since: somebody without a passkey can change it with the old one.
     let for_the_other = ForTheOther::default();
+    let who_chose = {
+        let (db, name) = (state.db().clone(), user.username.clone());
+        move || Ok(db.password_last_given_by(&name)?)
+    };
     let change = change_of_account("user.passkey_code", username, shown(&user, true, &knows))
         .compares_only(&["is_admin"])
+        .not_by(who_chose)
         .leaves(&for_the_other);
     let now = {
         let (db, name) = (state.db().clone(), user.username.clone());
@@ -476,6 +482,8 @@ pub async fn remove(
     let name = removed.ok_or_else(|| ApiError::NotFound("There is no such passkey".to_string()))?;
     let detail = json!({ "id": id.trim(), "name": name });
     note(&state, client, me, WHAT, "success", detail);
+    // Whoever has the lost one can have asked for changes too.
+    forget_those_of(&state, me);
     ok(json!({ "removed": true }))
 }
 

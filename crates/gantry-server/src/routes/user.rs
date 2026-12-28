@@ -369,16 +369,22 @@ pub async fn save_user(
                     }
                 }
 
+                let is_own = caller.user.username == uname;
+                // Whoever has a code for a passkey must not get to know the password as well.
+                if state.two_administrators && password_changed && !is_own {
+                    state.db().end_passkey_code(uname)?;
+                }
                 let updated_opt = state
                     .db()
                     .update_existing_user_atomic(uname, |u| {
                         // Non-admin self-updates must never succeed if the account was concurrently
                         // deactivated or its password was concurrently reset by an admin.
-                        if !is_admin {
-                            if !u.is_active {
-                                race_abort_reason = Some("inactive");
-                                return Err(StoreError::InvalidKey("account_inactive".to_string()));
-                            }
+                        if !is_admin && !u.is_active {
+                            race_abort_reason = Some("inactive");
+                            return Err(StoreError::InvalidKey("account_inactive".to_string()));
+                        }
+                        // An administrator's own change must not undo a reset either.
+                        if !is_admin || is_own {
                             if let Some(ref prev_hash) = expected_prev_password_hash {
                                 if u.password_hash != *prev_hash {
                                     race_abort_reason = Some("password_conflict");
@@ -435,7 +441,6 @@ pub async fn save_user(
                     state.db().confirm_roles(&updated_user.username)?;
                 }
 
-                let is_own = caller.user.username == updated_user.username;
                 if is_own && password_changed {
                     state
                         .db()
@@ -515,7 +520,14 @@ pub async fn save_user(
             };
             let after = access_of(&proposed, is_due, &knows);
             let needs_another = is_admin && is_administration && !one_is_enough(before, &after);
-            Ok(needs_another.then(|| change_of_account("user.update", uname, after)))
+            let change = change_of_account("user.update", uname, after);
+            // A new password ends what somebody knows, and nobody can use an account that is off.
+            let is_theirs = proposed.is_active && !password_changed;
+            let change = match is_theirs {
+                true => change.not_by(who_knows(&state, uname)),
+                false => change,
+            };
+            Ok(needs_another.then_some(change))
         };
         return agreed(&state, &caller.user, now, of_account, work).await;
     }
@@ -697,6 +709,12 @@ fn access_of(user: &User, must_change_password: bool, knows_the_password: &Value
     })
 }
 
+/// Who else can sign in to an account, because they chose its password.
+fn who_knows(state: &AppState, username: &str) -> impl Fn() -> ApiResult<Option<String>> {
+    let (db, name) = (state.db().clone(), username.to_string());
+    move || Ok(db.password_given_by(&name)?)
+}
+
 fn access_now(db: &gantry_store::Datastore, username: &str) -> ApiResult<Value> {
     let must_change = db.is_password_change_due(username)?;
     let knows = json!(db.password_given_by(username)?);
@@ -773,20 +791,24 @@ pub async fn reset_user_mfa(
         ));
     }
     // It also signs them out, so it is never without effect.
-    let shown = |user: &User, is_on: bool, is_signed_out: bool| {
+    let shown = |user: &User, is_on: bool, is_signed_out: bool, knows: Option<String>| {
         json!({
             "two_factor_authentication": is_on, "is_signed_out": is_signed_out,
-            "is_admin": user.is_admin, "roles": user.roles,
+            "is_admin": user.is_admin, "roles": user.roles, "knows_the_password": knows,
         })
     };
-    let change = change_of_account("user.mfa.reset", &username, shown(&user, false, true))
-        .compares_only(&["two_factor_authentication", "is_admin"]);
+    let knows = state.db().password_given_by(&username)?;
+    let after = shown(&user, false, true, knows);
+    let change = change_of_account("user.mfa.reset", &username, after)
+        .compares_only(&["two_factor_authentication", "is_admin"])
+        .not_by(who_knows(&state, &username));
     let now = {
         let (db, name) = (state.db().clone(), username.clone());
         move || {
             let is_on = db.get_user_mfa(&name)?.is_some() || !db.passkeys(&name)?.is_empty();
+            let knows = db.password_given_by(&name)?;
             let user = db.get_user(&name)?;
-            Ok(user.map_or(Value::Null, |user| shown(&user, is_on, false)))
+            Ok(user.map_or(Value::Null, |user| shown(&user, is_on, false, knows)))
         }
     };
     let work = {

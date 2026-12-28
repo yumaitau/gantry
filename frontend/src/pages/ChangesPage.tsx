@@ -99,7 +99,7 @@ const WHEN_EMPTY: Record<string, string> = {
   allowed_kinds: 'All kinds',
   max_target_classification: 'No limit',
   expires: 'No end',
-  knows_the_password: 'Nobody',
+  knows_the_password: 'Nobody that Gantry knows of',
 };
 
 const isEmpty = (value: unknown) =>

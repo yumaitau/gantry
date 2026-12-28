@@ -20,12 +20,14 @@ CREATE TABLE IF NOT EXISTS roles_confirmed (
 );
 CREATE TABLE IF NOT EXISTS passwords_given (
     username TEXT PRIMARY KEY,
-    by_whom TEXT NOT NULL
+    by_whom TEXT NOT NULL,
+    is_changed INTEGER NOT NULL DEFAULT 0
 );
 ";
 
 impl Datastore {
-    /// Note that somebody else chose the password of an account, or with `None`, that its owner did.
+    /// Note that somebody else chose the password of an account, or with `None`, that somebody who was signed
+    /// in to it changed it.
     pub fn note_password_given(&self, username: &str, by: Option<&str>) -> StoreResult<()> {
         let conn = self.conn()?;
         match by {
@@ -34,7 +36,7 @@ impl Datastore {
                 [username, by],
             )?,
             None => conn.execute(
-                "DELETE FROM passwords_given WHERE username = ?1",
+                "UPDATE passwords_given SET is_changed = 1 WHERE username = ?1",
                 [username],
             )?,
         };
@@ -43,6 +45,16 @@ impl Datastore {
 
     /// Who else knows the password of an account, because they chose it.
     pub fn password_given_by(&self, username: &str) -> StoreResult<Option<String>> {
+        let sql = "SELECT by_whom FROM passwords_given WHERE username = ?1 AND is_changed = 0";
+        let conn = self.conn()?;
+        Ok(conn
+            .query_row(sql, [username], |row| row.get(0))
+            .optional()?)
+    }
+
+    /// Who last chose the password of an account for somebody else, also if it was changed since. They can
+    /// have signed in first, and changed it themselves.
+    pub fn password_last_given_by(&self, username: &str) -> StoreResult<Option<String>> {
         let sql = "SELECT by_whom FROM passwords_given WHERE username = ?1";
         let conn = self.conn()?;
         Ok(conn

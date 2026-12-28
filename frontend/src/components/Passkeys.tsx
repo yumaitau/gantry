@@ -249,7 +249,7 @@ function AddPasskey({
             hint={
               'An administrator makes this code under Users and gives it to you in person. It works for one day.' +
               (user?.is_admin
-                ? ' If there is no other administrator, make it on the server with gantry --passkey-code.'
+                ? ' If no other administrator has a passkey yet, make it on the server with gantry --passkey-code.'
                 : '')
             }
           >

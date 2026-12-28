@@ -39,7 +39,11 @@ pub struct Change {
     about: Option<String>,
     classifications: Vec<String>,
     for_the_other: ForTheOther,
+    who_knows: Option<WhoKnows>,
 }
+
+/// Who knows the password of the account that a change is about, because they chose it.
+type WhoKnows = Box<dyn Fn() -> ApiResult<Option<String>> + Send>;
 
 /// What only the administrator gets who approves a change, once it is made. Whoever asked does not see it.
 pub type ForTheOther = Arc<Mutex<Option<Value>>>;
@@ -58,7 +62,18 @@ impl Change {
             about: None,
             classifications: Vec::new(),
             for_the_other: ForTheOther::default(),
+            who_knows: None,
         }
+    }
+
+    /// Whoever knows the password must not approve this, or they could use the account and approve what
+    /// they ask for themselves.
+    pub fn not_by(
+        mut self,
+        who_knows: impl Fn() -> ApiResult<Option<String>> + Send + 'static,
+    ) -> Self {
+        self.who_knows = Some(Box::new(who_knows));
+        self
     }
 
     /// Where the work leaves something for the administrator who approves it.
@@ -137,6 +152,9 @@ struct Waiting {
     before: Value,
     compares: Option<&'static [&'static str]>,
     for_the_other: ForTheOther,
+    who_knows: Option<WhoKnows>,
+    /// What `who_knows` said when it was asked for.
+    knew: Option<String>,
     now: Now,
     work: Work,
 }
@@ -212,6 +230,10 @@ where
         ));
     }
 
+    let knew = match &change.who_knows {
+        Some(who_knows) => who_knows()?,
+        None => None,
+    };
     forget_old(state);
     let at = Utc::now();
     let shown = WaitingChange {
@@ -249,6 +271,8 @@ where
             before,
             compares: change.compares,
             for_the_other: change.for_the_other,
+            who_knows: change.who_knows,
+            knew,
             now: Box::new(now),
             work: Box::pin(async move { work.await.map(drop) }),
         });
@@ -329,10 +353,20 @@ pub fn waiting(state: &AppState, admin: &User) -> Vec<WaitingChange> {
 
 /// Make a change that somebody else asked for. Returns what it leaves for the one who approves it.
 pub async fn approve(state: &AppState, admin: &User, id: &str) -> ApiResult<Option<Value>> {
-    let it = take(state, admin, id, |shown| {
-        if shown.by == admin.username {
+    let it = take(state, admin, id, |it| {
+        if it.shown.by == admin.username {
             return Err(ApiError::Conflict(
                 "Another administrator has to approve this, because you asked for it".to_string(),
+            ));
+        }
+        let knows = match &it.who_knows {
+            Some(who_knows) => who_knows()?,
+            None => None,
+        };
+        if knows.as_ref() == Some(&admin.username) {
+            return Err(ApiError::Conflict(
+                "You chose the password of this account, so you cannot approve this. Ask for it yourself, and let another administrator approve it"
+                    .to_string(),
             ));
         }
         Ok(())
@@ -364,9 +398,21 @@ async fn make(state: &AppState, approved_by: String, it: Waiting) -> ApiResult<(
         );
         ApiError::Conflict(format!("{why}. Nothing was changed, so ask for it again"))
     };
-    let user = state.db().get_user(asker)?;
-    if !user.is_some_and(|user| user.is_admin && user.is_active) {
-        return Err(fail(format!("{asker} is no administrator any more")));
+    // Another change can have taken the role from either of them while this one waited for its turn.
+    for who in [asker, &approved_by] {
+        let user = state.db().get_user(who)?;
+        if !user.is_some_and(|user| user.is_admin && user.is_active) {
+            return Err(fail(format!("{who} is no administrator any more")));
+        }
+    }
+    if let Some(who_knows) = &it.who_knows {
+        // That the owner has changed it since does no harm.
+        let knows = who_knows()?;
+        if knows.is_some() && knows != it.knew {
+            return Err(fail(
+                "Somebody else chose the password of this account in the meantime".to_string(),
+            ));
+        }
     }
     let of_interest = |value: &Value| match (it.compares, value) {
         (Some(fields), Value::Object(_)) => {
@@ -402,9 +448,9 @@ async fn make(state: &AppState, approved_by: String, it: Waiting) -> ApiResult<(
 
 /// Drop a change that waits. Whoever asked for it can do that too, but not the person it is about.
 pub fn refuse(state: &AppState, admin: &User, id: &str) -> ApiResult<()> {
-    let it = take(state, admin, id, |shown| {
-        let is_about_them = shown.about.as_ref() == Some(&admin.username);
-        if is_about_them && shown.by != admin.username {
+    let it = take(state, admin, id, |it| {
+        let is_about_them = it.shown.about.as_ref() == Some(&admin.username);
+        if is_about_them && it.shown.by != admin.username {
             return Err(ApiError::Conflict(
                 "This is about your own account, so somebody else has to decide".to_string(),
             ));
@@ -422,7 +468,7 @@ fn take(
     state: &AppState,
     admin: &User,
     id: &str,
-    check: impl Fn(&WaitingChange) -> ApiResult<()>,
+    check: impl Fn(&Waiting) -> ApiResult<()>,
 ) -> ApiResult<Waiting> {
     forget_old(state);
     let mut waiting = state.changes.lock();
@@ -435,7 +481,7 @@ fn take(
                     .to_string(),
             )
         })?;
-    check(&waiting[place].shown)?;
+    check(&waiting[place])?;
     Ok(waiting.remove(place))
 }
 
@@ -505,7 +551,8 @@ fn differences(before: &Value, change: &Change) -> Vec<Difference> {
             if is_same && (!change.shows_all || from == HIDDEN) {
                 return None;
             }
-            if !is_same && from == to && to != HIDDEN {
+            // Something new has no value where there is none now either.
+            if !is_same && from == to && to != HIDDEN && !to.is_null() {
                 let text = to.as_str().unwrap_or_default();
                 to = json!(format!("{text} The part that is not shown is different."));
             }

@@ -254,6 +254,13 @@ impl Datastore {
         Ok(())
     }
 
+    /// End the code with which an account could add a passkey.
+    pub fn end_passkey_code(&self, username: &str) -> StoreResult<()> {
+        let sql = "DELETE FROM passkey_codes WHERE username = ?1";
+        self.conn()?.execute(sql, [username])?;
+        Ok(())
+    }
+
     pub fn is_passkey_code(&self, username: &str, code_hash: &str) -> StoreResult<bool> {
         let sql = "SELECT EXISTS (SELECT 1 FROM passkey_codes
                    WHERE username = ?1 AND code_hash = ?2 AND expires_at > ?3)";

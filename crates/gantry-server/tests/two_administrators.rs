@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use gantry_models::ApiKeyRecord;
-use gantry_server::two_administrators::agreed;
+use gantry_server::two_administrators::{agreed, Change};
 use gantry_server::unused_accounts::{take_unconfirmed_roles, turn_off_unused};
-use gantry_store::UserMfaRecord;
+use gantry_store::{hash_password, AddedBy, PasskeyRecord, UserMfaRecord};
 use mail::mail_server;
 use routes::routes;
 use serde_json::{json, Value};
@@ -96,7 +96,11 @@ impl Two {
 
     /// Ada asks for a change, which has to wait. Returns its identifier.
     async fn ask(&self, method: &str, path: &str, body: &Value) -> String {
-        let (status, reply) = self.call(&self.ada, method, path, body).await;
+        self.ask_as(&self.ada, method, path, body).await
+    }
+
+    async fn ask_as(&self, who: &str, method: &str, path: &str, body: &Value) -> String {
+        let (status, reply) = self.call(who, method, path, body).await;
         assert_eq!(status, 202, "{method} {path}: {reply}");
         let id = reply["api_response"]["waits_for_approval"].as_str();
         id.unwrap().to_string()
@@ -550,6 +554,12 @@ async fn what_is_shown_is_what_is_done() {
         json!("ee".repeat(32))
     );
 
+    // Something new without an end says so, and not that something is hidden.
+    let mut forever = entry("aa", true);
+    forever["id"] = json!("forever");
+    two.ask("post", safelist, &forever).await;
+    assert_eq!(difference("expires").await["to"], Value::Null);
+
     // Names that somebody chose do not hide a change, and no setting is taken for a secret.
     let provider = |more: Value| {
         let mut provider = json!({
@@ -952,4 +962,165 @@ async fn only_the_one_who_approves_gets_the_code_for_a_passkey() {
         .call(&two.eve, "post", &path, &json!({ "approve": true }))
         .await;
     assert_eq!(reply["api_response"]["for_you"], Value::Null);
+}
+
+/// Or that administrator could sign in as the other person, and approve what they ask for themselves.
+#[tokio::test]
+async fn nobody_gets_both_the_password_and_the_code_of_an_account() {
+    let two = Two::new();
+    let (ada, eve) = (&two.ada, &two.eve);
+    let codes = || {
+        let conn = rusqlite::Connection::open(two.server.database()).unwrap();
+        let sql = "SELECT COUNT(*) FROM passkey_codes WHERE username = 'sam'";
+        conn.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap()
+    };
+    let nothing = json!({});
+    let (sam, code) = ("/api/v4/user/sam", "/api/v4/user/sam/passkey-code");
+    let first = json!({ "password": "three quiet otters", "classification": "TLP:CLEAR" });
+    let id = two.ask("post", sam, &first).await;
+    assert_eq!(two.decide(eve, &id, true).await.0, 200);
+
+    // Ada chose the password, so she approves neither a code, nor a reset, nor the role.
+    let promote = json!({ "is_admin": true });
+    let mut waiting = Vec::new();
+    for (method, path, body) in [
+        ("post", code, &nothing),
+        ("delete", "/api/v4/user/sam/mfa", &nothing),
+        ("post", sam, &promote),
+    ] {
+        let id = two.ask_as(eve, method, path, body).await;
+        let (status, why) = two.decide(ada, &id, true).await;
+        assert!(
+            status == 409 && why.contains("You chose the password"),
+            "{path}: {status} {why}"
+        );
+        waiting.push(id);
+    }
+    let shown = two.waiting().await;
+    assert_eq!(shown.as_array().unwrap().len(), 3, "all of them still wait");
+    let reset = shown[1]["differences"].as_array().unwrap().iter();
+    let knows = reset.clone().find(|it| it["field"] == "knows_the_password");
+    assert_eq!(knows.unwrap()["to"], "ada");
+
+    // Whoever changed it since can have been Ada, signed in as Sam.
+    let session = two.server.engine.db().create_session("sam", 600).unwrap();
+    let session = format!("gantry_session={}", session.token);
+    let own = json!({ "password": "four louder otters", "current_password": "three quiet otters" });
+    assert_eq!(two.call(&session, "post", sam, &own).await.0, 200);
+    assert_eq!(two.decide(ada, &waiting[0], true).await.0, 409);
+    assert_eq!(two.decide(ada, &waiting[2], true).await.0, 200);
+
+    // The other way round it works, and a new password ends the code.
+    let id = two.ask("post", code, &nothing).await;
+    assert_eq!(two.decide(eve, &id, true).await.0, 200);
+    assert_eq!(codes(), 1);
+    let second = json!({ "password": "five sleepy otters" });
+    let id = two.ask_as(eve, "post", sam, &second).await;
+    assert_eq!(codes(), 1);
+    assert_eq!(two.decide(ada, &id, true).await.0, 200);
+    assert_eq!(codes(), 0);
+}
+
+/// What an approver saw about the password has to be true when the change is made.
+#[tokio::test]
+async fn a_change_is_not_made_after_somebody_else_chose_the_password() {
+    let two = Two::new();
+    let bob = two.server.person("bob", true);
+    two.server.person("sam", false);
+    let sam = "/api/v4/user/sam";
+    let promotion = two.ask("post", sam, &json!({ "is_admin": true })).await;
+    let password = json!({ "password": "three quiet otters" });
+    let id = two.ask_as(&two.eve, "post", sam, &password).await;
+    assert_eq!(two.decide(&bob, &id, true).await.0, 200);
+    let (status, why) = two.decide(&bob, &promotion, true).await;
+    assert!(
+        status == 409 && why.contains("in the meantime"),
+        "{status} {why}"
+    );
+    let sam = two.server.engine.db().get_user("sam").unwrap().unwrap();
+    assert!(!sam.is_admin);
+}
+
+/// Approving takes a while if another change is in front, and that one can take the role away.
+#[tokio::test]
+async fn an_approver_without_the_role_does_not_count() {
+    let two = Two::new();
+    let db = two.server.engine.db().clone();
+    let ada = db.get_user("ada").unwrap().unwrap();
+    let work = {
+        let db = db.clone();
+        async move {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            db.update_existing_user_atomic("eve", |user| {
+                user.is_admin = false;
+                Ok(())
+            })?;
+            Ok(())
+        }
+    };
+    let change = |_: &Value| Ok(Some(Change::new("user.update", "eve", json!({ "x": 1 }))));
+    let asked = agreed(
+        &two.server.state,
+        &ada,
+        || Ok(json!({ "x": 0 })),
+        change,
+        work,
+    )
+    .await;
+    assert!(asked.is_err());
+    let in_front = two.waiting().await[0]["id"].as_str().unwrap().to_string();
+    let policy = json!({ "description": "x" });
+    let id = two.ask("put", "/api/v4/cdr/policy/strict", &policy).await;
+    let (first, second) = tokio::join!(
+        two.decide(&two.eve, &in_front, true),
+        two.decide(&two.eve, &id, true)
+    );
+    assert_eq!(first.0, 200, "{}", first.1);
+    assert!(
+        second.0 == 409 && second.1.contains("eve is no administrator any more"),
+        "{second:?}"
+    );
+}
+
+/// Whoever has a lost passkey can have asked for changes with it.
+#[tokio::test]
+async fn removing_a_passkey_drops_what_was_asked_for() {
+    let two = Two::new();
+    let db = two.server.engine.db().clone();
+    let hash = hash_password("three quiet otters").unwrap();
+    db.update_existing_user_atomic("ada", |user| {
+        user.password_hash = hash.clone();
+        Ok(())
+    })
+    .unwrap();
+    let session = db.create_session("ada", 600).unwrap();
+    let record = PasskeyRecord {
+        id: "pk-1".to_string(),
+        username: "ada".to_string(),
+        name: "Lost phone".to_string(),
+        host: "gantry.example.org".to_string(),
+        credential_id: "x".to_string(),
+        data: "{}".to_string(),
+        created_at: chrono::Utc::now(),
+        last_used_at: None,
+    };
+    let by = AddedBy {
+        token: &session.token,
+        password_hash: &hash,
+        setup_code: None,
+    };
+    db.add_passkey(&record, &by, 600).unwrap();
+    let session = db.create_session("ada", 600).unwrap();
+    let ada = format!("gantry_session={}", session.token);
+    let policy = json!({ "description": "From a thief" });
+    let id = two
+        .ask_as(&ada, "put", "/api/v4/cdr/policy/strict", &policy)
+        .await;
+    let owner = json!({ "current_password": "three quiet otters" });
+    let (status, reply) = two
+        .call(&ada, "post", "/api/v4/auth/passkeys/pk-1/remove", &owner)
+        .await;
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(two.decide(&two.eve, &id, true).await.0, 404);
+    assert_eq!(two.last("change.drop")["detail"]["asked_by"], "ada");
 }

@@ -450,6 +450,7 @@ Nobody changes the rules alone, and somebody who gets into the account of one ad
 
 - **Have three administrators.** With two, nobody can approve what one of them asks for while the other is away, and an administrator whose account somebody has got into cannot be turned off without that account. With three, that person can neither refuse it nor stop it.
 - **Whoever sets the first password of an administrator can sign in as that person** until they change it, and then approve their own changes. The page says so, also if the account gets the role later. Approve such an account only if you know that the person is there to sign in, or use single sign-on for administrators.
+- **Whoever chose the password of an account cannot approve more for it** until the person has changed it: other roles or clearance, a reset of two-factor authentication, or being turned on again. For a code for a passkey, that lasts until somebody else sets a new password. They can ask for it, and the other one approves it. If somebody else sets a password while such a change waits, the change is not made.
 - Gantry takes no roles by itself and turns no accounts off if fewer than two administrators would be left.
 - With only one active administrator, changes are made at once, or there could never be a second one. The audit log then has `change.alone`.
 - Changes wait in memory and not on the disk, because they can have secrets in them. They are lost if Gantry restarts, and dropped after 7 days. Up to 20 of each administrator can wait.
@@ -457,7 +458,7 @@ Nobody changes the rules alone, and somebody who gets into the account of one ad
 - What somebody asked for is dropped when they get a new password or lose access, because it can have been somebody else in their account. The audit log has `change.drop`.
 - External services need `GANTRY_SERVICE_API_KEY`. The key of an administrator is not enough for them, because an engine can clear every file.
 - A person has to approve. API keys can ask for changes, and get `202` with the identifier in `waits_for_approval`. They cannot approve any.
-- If something was changed in the meantime, a change that waits is not made, because it would undo that. The same goes if whoever asked for it is no administrator any more.
+- If something was changed in the meantime, a change that waits is not made, because it would undo that. The same goes if whoever asked for it, or whoever approved it, is no administrator any more.
 - The audit log has `change.ask`, `change.approve`, `change.refuse`, `change.withdraw`, `change.drop`, and `change.expire`. Entries about a change that somebody approved have `approved_by`.
 - Settings of the server, such as this one, are not covered. Whoever can change them, or the files of Gantry, needs nobody else. Keep that away from the people who administer Gantry in the console.
 - Together with `GANTRY_REQUIRE_MFA`, both need a second factor.
