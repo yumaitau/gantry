@@ -222,6 +222,18 @@ fn secrets_that_were_stored_in_the_clear_are_encrypted_at_the_next_start() {
     assert_eq!(service.config["token"], "CANARY");
     assert_eq!(service.config["more"], more);
     assert_eq!(service.config["base_url"], address);
+
+    // Somebody with a copy of the database cannot have a key read under another name.
+    let database = fs::read(data.path().join("gantry.db")).unwrap();
+    let text = String::from_utf8_lossy(&database).into_owned();
+    let start = text.rfind("\"token\":\"enc:v1:").unwrap() + "\"token\":\"".len();
+    let copied = text[start..].split('"').next().unwrap().to_string();
+    let mut service = service;
+    service.config.insert("note".to_string(), json!(copied));
+    storage.db.put_service(&service).unwrap();
+    let service = storage.db.get_service("CapeSandbox").unwrap().unwrap();
+    assert_eq!(service.config["note"], copied);
+    assert_eq!(service.config["token"], "CANARY");
 }
 
 /// Whether a secret can be read in the database file.

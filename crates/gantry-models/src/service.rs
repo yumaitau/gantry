@@ -101,24 +101,39 @@ pub fn is_secret_name(name: &str) -> bool {
 pub fn secrets_in_addresses(text: &str) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     let mut from = 0;
-    while let Some(at) = text[from..].find("://") {
-        let start = from + at + "://".len();
-        let ends =
-            |c: char| matches!(c, '/' | '?' | '#' | '\\' | '"' | '<' | '>') || c.is_whitespace();
-        let end = text[start..].find(ends).map_or(text.len(), |n| start + n);
-        // The last sign counts: a password can have one in it.
-        if let Some(host) = text[start..end].rfind('@').map(|n| start + n) {
-            let name = text[start..host].find(':').map_or(host, |n| start + n);
-            let password = (name + 1).min(host)..host;
-            let secret = if password.is_empty() {
-                start..name
-            } else {
-                password
-            };
-            found.extend(Some(secret).filter(|it| !it.is_empty()));
+    while let Some(colon) = text[from..].find(':').map(|n| from + n) {
+        from = colon + 1;
+        let is_part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.');
+        let before = &text[..colon];
+        let scheme = &before[before.trim_end_matches(is_part).len()..];
+        let rest = &text[from..];
+        let start = text.len() - rest.trim_start_matches(['/', '\\']).len();
+        // Programs open these with any number of slashes, also with none.
+        let is_web = ["http", "https", "ws", "wss", "ftp"];
+        let is_web = is_web.iter().any(|it| scheme.eq_ignore_ascii_case(it));
+        if scheme.is_empty() || !(is_web || rest.starts_with("//")) {
+            continue;
         }
-        // Another one can follow without a space, after a comma.
-        from = start;
+        let place = &text[start..];
+        let place = &place[..place.find(['/', '?', '#', '\\']).unwrap_or(place.len())];
+        // A password can have a space in it, but text can also go on after an address.
+        let word = &place[..place.find(char::is_whitespace).unwrap_or(place.len())];
+        let place = if word.contains(':') { place } else { word };
+        // The last sign counts, because a password can have one in it.
+        let Some(host) = place.rfind('@') else {
+            continue;
+        };
+        let name = place[..host].find(':').unwrap_or(host);
+        let password = (name + 1).min(host)..host;
+        let secret = if password.is_empty() {
+            0..name
+        } else {
+            password
+        };
+        if !secret.is_empty() {
+            found.push(start + secret.start..start + secret.end);
+        }
+        from = start + host;
     }
     found
 }
@@ -245,6 +260,17 @@ mod tests {
             ("https://host see jo@example.org", vec![]),
             ("jo@example.org", vec![]),
             ("://", vec![]),
+            ("https:", vec![]),
+            ("https://jo:pa<s\"s>@host", vec!["pa<s\"s>"]),
+            ("https://jo:pa\u{a0}s s@host", vec!["pa\u{a0}s s"]),
+            ("https:///jo:pass@host", vec!["pass"]),
+            ("HTTPS:/jo:pass@host", vec!["pass"]),
+            ("https:jo:pass@host", vec!["pass"]),
+            ("https:\\\\jo:pass@host", vec!["pass"]),
+            ("https://ftp:x@host", vec!["x"]),
+            ("https://j\u{f6}:p\u{e4}ss@host", vec!["p\u{e4}ss"]),
+            ("smb://dom;jo:pass@host", vec!["pass"]),
+            ("time: 12:30, ratio 1:2@3", vec![]),
         ] {
             let found = secrets_in_addresses(text).into_iter().map(|it| &text[it]);
             assert_eq!(found.collect::<Vec<_>>(), wanted, "{text}");

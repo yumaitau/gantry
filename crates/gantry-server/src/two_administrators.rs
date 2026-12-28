@@ -631,11 +631,13 @@ fn without_password(text: &str) -> String {
         return hide_in_addresses(text);
     };
     if url.username().is_empty() && url.password().is_none() && url.query().is_none() {
-        return text.to_string();
+        return hide_in_addresses(text);
     }
     let _ = url.set_username("");
     let _ = url.set_password(None);
     url.set_query(None);
+    // More addresses can follow after a comma.
+    let url = hide_in_addresses(url.as_str());
     format!("{url} (with a name, password, or settings that are not shown)")
 }
 
@@ -697,6 +699,12 @@ mod tests {
         // The part before the sign is a name, and not the server.
         let trick = without_password("https://splunk.example.gov.au@evil.example.org/");
         assert!(trick.starts_with("https://evil.example.org/"), "{trick}");
+        for list in [
+            "https://a.example.org/x,https://c:CANARY@d",
+            "https://b:x@a/y,https://c:CANARY@d",
+        ] {
+            assert!(!without_password(list).contains("CANARY"), "{list}");
+        }
         assert_eq!(
             without_password("https://a.example.org/x"),
             "https://a.example.org/x"

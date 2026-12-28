@@ -25,6 +25,7 @@ use gantry_store::TipConnectorRow;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::audit_detail::hide_in_addresses;
 use crate::auth::{AdminUser, AuthUser, CallerAuth};
 use crate::error::{ApiError, ApiResult};
 use crate::request::{Json, Query};
@@ -285,7 +286,7 @@ pub async fn upsert_tip_connector(
 
             let detail = json!({
                 "kind": cfg.kind.as_str(),
-                "url": cfg.url,
+                "url": hide_in_addresses(&cfg.url),
                 "enabled": cfg.enabled,
                 "encrypted_at_rest": state.db().is_encrypted(),
             });

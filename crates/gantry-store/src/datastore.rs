@@ -1288,7 +1288,7 @@ impl Datastore {
     ) -> StoreResult<String> {
         let mut document = serde_json::to_value(document)?;
         if let Some(cipher) = &self.cipher {
-            seal_secrets(cipher, table, id, &mut document)?;
+            seal_secrets(cipher, table, id, &mut document, true)?;
         }
         Ok(document.to_string())
     }
@@ -1323,7 +1323,7 @@ impl Datastore {
         };
         let changed = self.in_transaction(|tx| {
             change_documents(tx, |table, id, document| {
-                seal_secrets(cipher, table, id, document)
+                seal_secrets(cipher, table, id, document, false)
             })
         })?;
         if changed > 0 {
@@ -8363,17 +8363,20 @@ impl Datastore {
 // Internal Helpers
 // ============================================================================
 
-/// Encrypt the secrets in `document` that are not encrypted. Returns how many there were.
+/// Encrypt the secrets in `document`, and return how many there were. With `is_new`, also those that look
+/// encrypted: somebody has entered them like that. Otherwise, a copy of an encrypted key could be read under
+/// the name of another setting.
 fn seal_secrets(
     cipher: &AtRestCipher,
     table: &str,
     id: &str,
     document: &mut serde_json::Value,
+    is_new: bool,
 ) -> StoreResult<u64> {
     let mut count = 0;
     for secret in secrets_in(table, document) {
         let text = secret.as_str().unwrap_or_default();
-        if !is_encrypted_string(text) {
+        if is_new || !is_encrypted_string(text) {
             *secret = cipher
                 .encrypt_string(&format!("{table}:{id}"), text)?
                 .into();
