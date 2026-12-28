@@ -239,23 +239,45 @@ async fn a_link_from_before_the_checks_is_checked_when_somebody_uses_it() {
 /// An engine that is down says nothing about the file, so the link has to survive it.
 #[tokio::test]
 async fn an_old_link_does_not_end_because_an_engine_is_down() {
+    // With the second one, an engine that is down says that the file is malicious.
+    for fail_closed in [false, true] {
+        let server = Server::new();
+        let admin = server.person("alice", true);
+        let sha = store(&server, "Figures\n").await;
+        let link = old_link(&server, &admin, &sha, "figures.txt").await;
+        let nowhere = "127.0.0.1:1";
+        let engine = gantry_services::ClamAvService::with_addr_fail_closed(nowhere, fail_closed);
+        let registry = server.engine.registry();
+        registry.register_native(std::sync::Arc::new(engine));
+        let (status, said) = download(&server, &link).await;
+        assert_eq!(status, 503, "{fail_closed}: {said}");
+        let id = link["share"]["id"].as_str().unwrap();
+        let still = server.engine.db().get_external_share_by_id(id);
+        let still = still.unwrap().unwrap();
+        assert!(!still.revoked && still.checked_at.is_none());
+    }
+}
+
+/// The clean-up deletes the record of a file after a time, and keeps the file for the link.
+#[tokio::test]
+async fn an_old_link_outlives_the_record_of_its_file_but_not_the_file() {
     let server = Server::new();
     let admin = server.person("alice", true);
-    let sha = store(&server, "Figures\n").await;
-    let link = old_link(&server, &admin, &sha, "figures.txt").await;
-    let nowhere = gantry_services::ClamAvService::with_addr("127.0.0.1:1");
-    let registry = server.engine.registry();
-    registry.register_native(std::sync::Arc::new(nowhere));
-    let (status, said) = download(&server, &link).await;
-    assert_eq!(status, 503, "{said}");
-    let id = link["share"]["id"].as_str().unwrap();
-    let still = server
-        .engine
-        .db()
-        .get_external_share_by_id(id)
-        .unwrap()
-        .unwrap();
-    assert!(!still.revoked && still.checked_at.is_none());
+    let raw = rusqlite::Connection::open(server.database()).unwrap();
+    for (content, is_there) in [("Figures\n", true), ("Plans\n", false)] {
+        let sha = store(&server, content).await;
+        let link = old_link(&server, &admin, &sha, "a.txt").await;
+        raw.execute("DELETE FROM files WHERE sha256 = ?1", [&sha])
+            .unwrap();
+        if !is_there {
+            server.state.filestore().delete(&sha).await.unwrap();
+        }
+        let (status, said) = download(&server, &link).await;
+        assert_eq!(status, if is_there { 200 } else { 403 }, "{said}");
+        let id = link["share"]["id"].as_str().unwrap();
+        let share = server.engine.db().get_external_share_by_id(id).unwrap();
+        assert_eq!(share.unwrap().revoked, !is_there);
+    }
 }
 
 /// Of a text that says TLP:RED, by somebody other than the sender, to somebody outside.

@@ -25,16 +25,17 @@ use gantry_core::{
 };
 use gantry_models::{
     check_separation_of_duties, ApiEnvelope, ApprovalDecision, CdrOutcome, CdrPolicy,
-    DirectionalEvalResult, DirectionalPolicy, DirectoryConfig, ExternalShare, FileInfo,
-    FileSignature, GatekeeperProfile, LookBackReason, MfaStatusResponse, Passage,
-    ProcessingResultCode, QuarantineReason, QuarantineStatus, ShareMode, ShareUploadedFile,
-    SsoProviderConfig, TransferConnector, TransferDirection, TransferQuarantineItem, User,
+    DirectionalEvalResult, DirectionalPolicy, DirectoryConfig, ExternalShare, FileSignature,
+    GatekeeperProfile, LookBackReason, MfaStatusResponse, Passage, ProcessingResultCode,
+    QuarantineReason, QuarantineStatus, ShareMode, ShareUploadedFile, SsoProviderConfig,
+    TransferConnector, TransferDirection, TransferQuarantineItem, User,
 };
 use gantry_services::dlp::DlpPolicy;
 use gantry_services::picture_text::{on_own_thread, without_hurry};
 use gantry_services::safe_name;
 use gantry_services::signatures::{Trusted, TrustedSigner};
 use gantry_store::asked_from::{asked_from, origin};
+use gantry_store::look_back::KnownAsMalicious;
 use gantry_store::{
     hash_password, verify_password, BlobStore, Datastore, IdempotencyRecord, OidcStateFull,
     SecondFactor, SsoAccount, StoreError, UserMfaRecord,
@@ -2477,14 +2478,9 @@ pub async fn review_quarantine(
 
             // The scan is from when the file came, and the reviewer sees only that.
             let files = [leaves.as_str(), &item.sha256];
-            if !effective_override
-                && state
-                    .db()
-                    .became_malicious(&files, item.created_at)?
-                    .is_some()
-            {
+            if !effective_override && news_since(&state, &item, &files, None)?.is_some() {
                 return Err(ApiError::Forbidden(
-                    "This file has become known as malicious while it waited. Reject it. If it has to go out, an administrator can approve it with an urgent override"
+                    "This file is known as malicious, and its scan did not say so. Reject it. If it has to go out, an administrator can approve it with an urgent override"
                         .to_string(),
                 ));
             }
@@ -2799,9 +2795,38 @@ fn malicious_since_release(
 ) -> ApiResult<Option<LookBackReason>> {
     let approvals = item.approvals.iter().filter(|it| it.action == "approve");
     let released_at = approvals.map(|it| it.decided_at).max();
-    let released_at = released_at.unwrap_or(item.created_at);
-    let files = [blob_sha, &item.sha256];
-    Ok(state.db().became_malicious(&files, released_at)?)
+    news_since(state, item, &[blob_sha, &item.sha256], released_at)
+}
+
+/// Why `files` are known as malicious, if neither the scan of the transfer said so, nor could the reviewer know who
+/// released it at `released_at`.
+fn news_since(
+    state: &AppState,
+    item: &TransferQuarantineItem,
+    files: &[&str],
+    released_at: Option<DateTime<Utc>>,
+) -> ApiResult<Option<LookBackReason>> {
+    let known = state.db().known_as_malicious(files)?;
+    let is_listed = |it: &KnownAsMalicious| it.reason.kind == "badlist";
+    let was_known = |it: &KnownAsMalicious| released_at.is_some_and(|at| it.at <= at);
+    let scan = &item.gatekeeper_summary["malware_evidence"];
+    let knew_malware =
+        scan["known_malware"] == true || known.iter().any(|it| is_listed(it) && was_known(it));
+    // Points of a scan say less than a list, so somebody who knew only those did not know about the list.
+    let score = scan["score"].as_i64().unwrap_or(0);
+    let knew_score = knew_malware
+        || (scan["complete"] == true && score >= i64::from(gantry_store::look_back::MALICIOUS))
+        || known
+            .iter()
+            .any(|it| was_known(it) || (!is_listed(it) && it.at <= item.created_at));
+    let is_news = |it: &KnownAsMalicious| {
+        !if is_listed(it) {
+            knew_malware
+        } else {
+            knew_score
+        }
+    };
+    Ok(known.into_iter().find(is_news).map(|it| it.reason))
 }
 
 /// Decide which stored blob may leave for an approved transfer, re-checking expiry and the live
@@ -3046,24 +3071,25 @@ pub async fn create_share(
                 profile: &profile,
                 sharer: &user.username,
             };
-            let cleared = match clear_for_outsiders(&state, &file_info, asked).await? {
-                Clearance::Given(cleared) => cleared,
-                Clearance::Refused(why) => {
-                    let _ = state.db().append_audit_log(
-                        &user.username,
-                        "share.create",
-                        &sha_lower,
-                        "denied",
-                        json!({
-                            "entity_name": entity_name,
-                            "filename": filename,
-                            "reasons": why.reasons,
-                            "malware_scan": why.scan,
-                        }),
-                    );
-                    return Err(ApiError::Forbidden(why.message));
-                }
-            };
+            let cleared =
+                match clear_for_outsiders(&state, &file_info.classification, asked).await? {
+                    Clearance::Given(cleared) => cleared,
+                    Clearance::Refused(why) => {
+                        let _ = state.db().append_audit_log(
+                            &user.username,
+                            "share.create",
+                            &sha_lower,
+                            "denied",
+                            json!({
+                                "entity_name": entity_name,
+                                "filename": filename,
+                                "reasons": why.reasons,
+                                "malware_scan": why.scan,
+                            }),
+                        );
+                        return Err(ApiError::Forbidden(why.message));
+                    }
+                };
             backing_quarantine_id = cleared.quarantine_id;
             backing_expires_at = cleared.expires_at;
             original_sha256 = cleared.original_sha256;
@@ -3278,7 +3304,7 @@ enum Clearance {
 /// Decides whether outsiders may get a file, for new links and for those from before files were checked.
 async fn clear_for_outsiders(
     state: &AppState,
-    file: &FileInfo,
+    file_classification: &str,
     asked: AskedFor<'_>,
 ) -> ApiResult<Clearance> {
     let now = Utc::now();
@@ -3294,18 +3320,18 @@ async fn clear_for_outsiders(
     // downgrade a share's classification.
     let dominates = state
         .markings()
-        .document_dominates(asked.classification, &file.classification)
+        .document_dominates(asked.classification, file_classification)
         .map_err(|e| ApiError::BadRequest(format!("Classification comparison failed: {e}")))?;
     if !dominates {
         return refused(format!(
             "Share classification '{}' cannot be lower than file classification '{}'",
-            asked.classification, file.classification
+            asked.classification, file_classification
         ));
     }
 
     let transfers = state.db().quarantine_items_for_file(asked.sha256)?;
     let unrestricted = state.markings().unrestricted();
-    let is_unrestricted = file.classification.eq_ignore_ascii_case(unrestricted);
+    let is_unrestricted = file_classification.eq_ignore_ascii_case(unrestricted);
     if is_unrestricted {
         // These need no release, but a rejection or an open hold still stands. Of what people decided about it,
         // the last word counts.
@@ -3327,12 +3353,14 @@ async fn clear_for_outsiders(
     // A reviewer has decided already, about the cleaned copy if there is one.
     let released = transfers
         .iter()
-        .find(|it| is_released_to_outsiders(state, it, asked.sharer, now));
-    if let Some(rel) = released {
+        .filter(|it| is_released_to_outsiders(state, it, asked.sharer, now));
+    let mut became_malicious = None;
+    for rel in released {
         let sha256 = rel.clean_sha256.clone();
         let sha256 = sha256.unwrap_or_else(|| asked.sha256.to_string());
         if let Some(reason) = malicious_since_release(state, rel, &sha256)? {
-            return refused(format!("{BECAME_MALICIOUS} ({})", reason.kind));
+            became_malicious = Some(reason);
+            continue;
         }
         let filename = asked.filename.map(|name| name_of_copy(name, rel));
         return Ok(Clearance::Given(Cleared {
@@ -3343,6 +3371,9 @@ async fn clear_for_outsiders(
             quarantine_id: Some(rel.id.clone()),
             expires_at: rel.expires_at,
         }));
+    }
+    if let Some(reason) = became_malicious {
+        return refused(format!("{BECAME_MALICIOUS} ({})", reason.kind));
     }
     let is_own = transfers
         .iter()
@@ -3392,7 +3423,7 @@ struct CheckedBeforeSharing {
     filename: String,
     /// Why it cannot go out. Empty if it can.
     reasons: Vec<String>,
-    /// The only reason is that the scan could not be completed, because an engine did not answer or was slow.
+    /// The scan could not be completed because an engine did not answer or a service was slow, and it may work later.
     is_passing: bool,
     scan: Value,
 }
@@ -3483,19 +3514,20 @@ async fn check_before_sharing(
     apply_content_reasons(&mut kinds, &mut reasons, not_opened, &content_report);
     note_contents(state, sha256, &scan);
     // Look back would report it as malicious right after, so it does not go out whatever the profile allows.
-    let is_malicious = scan.known_malware || scan.score >= gantry_store::look_back::MALICIOUS;
+    // Engines give points too if they cannot scan.
+    let is_malicious =
+        scan.known_malware || (scan.complete && scan.score >= gantry_store::look_back::MALICIOUS);
     if is_malicious {
         reasons.push("The malware scan takes it for malicious".to_string());
     }
-    let is_unfinished = scan.hold_reason.is_some();
-    let is_bad = !dir_eval.allowed
+    let is_held = !dir_eval.allowed
         || dir_eval.requires_human_approval
         || !gk_eval.decision.allowed
         || is_malicious
+        || scan.hold_reason.is_some()
         || was_locked
         || !content_report.hold_reasons.is_empty()
         || content_report.block_recommended;
-    let is_held = is_bad || is_unfinished;
     if is_held && reasons.is_empty() {
         reasons.push("The profile or the policy does not let it out".to_string());
     }
@@ -3506,7 +3538,7 @@ async fn check_before_sharing(
     let mut checked = CheckedBeforeSharing {
         sha256: sha256.to_string(),
         filename: name_after_cleaning(filename, &gk_eval).unwrap_or_else(|| filename.to_string()),
-        is_passing: !is_bad && is_unfinished && !scan.complete,
+        is_passing: (scan.retryable || scan.slow) && !scan.known_malware,
         reasons,
         scan: json!(scan.audit_summary()),
     };
@@ -3960,7 +3992,7 @@ async fn receive_share_upload(
 }
 
 const UNTIL_ANOTHER_CHECK_ENDS: std::time::Duration = std::time::Duration::from_secs(20);
-/// Counted from when a check begins.
+/// Counted from the end of a check.
 const UNTIL_THE_NEXT_CHECK: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Links from before Gantry checked files for shares are checked when somebody uses them for the first time. If the
@@ -3988,15 +4020,13 @@ async fn check_old_share(state: AppState, share: ExternalShare) -> ApiResult<Ext
     if not_before.contains_key(&share.id) {
         return Err(not_now());
     }
-    // Now already, because this ends in the middle if the partner hangs up.
-    let until = std::time::Instant::now() + UNTIL_THE_NEXT_CHECK;
-    not_before.insert(share.id.clone(), until);
-
+    let started = Utc::now();
     let sha = share.file_sha256.clone().unwrap_or_default();
     let (outcome, detail) = match clear_old_share(&state, &share, &sha).await {
         Ok(Clearance::Given(cleared)) => {
             let detail = json!({ "file_sha256": cleared.sha256 });
             state.db().note_checked_share(&share.id, |share| {
+                share.checked_at = Some(started);
                 share.file_sha256 = Some(cleared.sha256);
                 share.original_sha256 = cleared.original_sha256;
                 share.filename = Some(cleared.filename);
@@ -4028,7 +4058,11 @@ async fn check_old_share(state: AppState, share: ExternalShare) -> ApiResult<Ext
     match outcome {
         "success" => again()?.ok_or_else(gone),
         "revoked" => Err(gone()),
-        _ => Err(not_now()),
+        _ => {
+            let until = std::time::Instant::now() + UNTIL_THE_NEXT_CHECK;
+            not_before.insert(share.id.clone(), until);
+            Err(not_now())
+        }
     }
 }
 
@@ -4037,8 +4071,20 @@ async fn clear_old_share(
     share: &ExternalShare,
     sha256: &str,
 ) -> ApiResult<Clearance> {
+    if !state.filestore().exists(sha256).await? {
+        let message = "The file is not there any more".to_string();
+        return Ok(Clearance::Refused(Refusal {
+            reasons: vec![message.clone()],
+            message,
+            scan: Value::Null,
+            is_passing: false,
+        }));
+    }
+    // The record of a file is deleted before the file if a link still needs that. The marking of the link was at
+    // least as high then.
     let file = state.db().get_file(sha256)?;
-    let file = file.ok_or_else(|| ApiError::NotFound(format!("File '{sha256}' not found")))?;
+    let file_classification =
+        file.map_or_else(|| share.classification.clone(), |it| it.classification);
     let profile = policies::gatekeeper_profile(state.db(), &share.profile_name)?;
     let asked = AskedFor {
         sha256,
@@ -4047,7 +4093,7 @@ async fn clear_old_share(
         profile: &profile,
         sharer: &share.created_by,
     };
-    clear_for_outsiders(state, &file, asked).await
+    clear_for_outsiders(state, &file_classification, asked).await
 }
 
 /// `GET /api/v4/public/share/{token}/download` — Public tokenized download with hardened headers.
@@ -4092,8 +4138,13 @@ pub async fn public_share_download(
         None => {
             let original = share.original_sha256.as_deref();
             let files: Vec<&str> = original.into_iter().chain([sha.as_str()]).collect();
-            let since = share.checked_at.unwrap_or(share.created_at);
-            state.db().became_malicious(&files, since)?
+            // Nothing on the badlist passes the check. The check has its own opinion about older results.
+            let checked_at = share.checked_at.unwrap_or(share.created_at);
+            let known = state.db().known_as_malicious(&files)?;
+            let news = known
+                .into_iter()
+                .find(|it| it.reason.kind == "badlist" || it.at > checked_at);
+            news.map(|it| it.reason)
         }
     };
     if let Some(reason) = reason {

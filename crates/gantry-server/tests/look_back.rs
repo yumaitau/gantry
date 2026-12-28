@@ -256,6 +256,41 @@ async fn a_held_transfer_counts_once_it_is_approved() {
     assert_eq!(went_out["passages"][0]["transfer_id"], id, "{answer}");
 }
 
+/// A scan with many points says less than a list, and a signature says as much.
+#[tokio::test]
+async fn what_the_scan_of_a_transfer_said_is_no_news() {
+    let server = Server::new();
+    let admin = server.person("ada", true);
+    let db = server.engine.db();
+    let policy = "one-way-low-to-high";
+    let (id, _) = transfer(&server, &admin, "list.csv", LIST.as_bytes(), policy).await;
+    let file = format!("/api/v4/transfer/quarantine/{id}/download");
+    let get = async || server.call(&admin, "get", &file, &Value::Null).await.0;
+    let says = |complete: bool, score: i32, known_malware: bool| {
+        let mut item = db.get_quarantine_item(&id).unwrap().unwrap();
+        item.gatekeeper_summary["malware_evidence"] =
+            json!({ "complete": complete, "score": score, "known_malware": known_malware });
+        db.put_quarantine_item(&item).unwrap();
+    };
+    let hash = sha256(LIST.as_bytes());
+    let result = json!({
+        "key": "later", "sha256": hash, "service_name": "NewEngine", "service_version": "1",
+        "classification": "TLP:CLEAR", "created": Utc::now(), "score": 1000, "sections": [],
+    });
+    db.put_result(&serde_json::from_value(result).unwrap())
+        .unwrap();
+    says(true, 600, false);
+    assert_eq!(get().await, 200);
+    // An engine that is down gives points too.
+    says(false, 1000, false);
+    assert_eq!(get().await, 403);
+    put_bad(&server, json!({ "sha256": hash }), "Emotet");
+    says(true, 600, false);
+    assert_eq!(get().await, 403);
+    says(true, 1000, true);
+    assert_eq!(get().await, 200);
+}
+
 /// The reviewer sees the scan from when the file came, and has to know what became known since.
 #[tokio::test]
 async fn a_file_that_became_known_as_malicious_while_it_waited_needs_an_override() {
@@ -287,7 +322,7 @@ async fn a_file_that_became_known_as_malicious_while_it_waited_needs_an_override
         let (status, reply) = server.call(who, "post", &path, &review(urgent)).await;
         assert_eq!(status, 403, "{reply}");
         if !urgent {
-            assert!(reply.contains("while it waited"), "{reply}");
+            assert!(reply.contains("its scan did not say so"), "{reply}");
         }
     }
     let (status, reply) = server.call(&boss, "post", &path, &review(true)).await;
@@ -326,6 +361,9 @@ async fn a_later_scan_that_finds_malware_counts_too() {
     server.engine.db().put_result(&result).unwrap();
     assert_eq!(get().await, 403);
     assert_eq!(look_back(&server.state).unwrap(), 1);
+    let raw = rusqlite::Connection::open(server.database()).unwrap();
+    raw.execute("DELETE FROM results", []).unwrap();
+    assert_eq!(get().await, 403, "results are only kept for a time");
     let (_, found) = call(&server, &admin, "get", "", &Value::Null).await;
     assert_eq!(
         found["items"][0]["why"],

@@ -82,6 +82,7 @@ pub(crate) struct ScanCoverage {
     pub incomplete_reasons: Vec<String>,
     /// Something was missing for a reason that has nothing to do with the file.
     pub outage: bool,
+    pub slow: bool,
 }
 
 /// Which services take part in a release scan.
@@ -123,6 +124,9 @@ pub struct ReleaseScan {
     /// The scan failed for reasons unrelated to the file, so trying again later may succeed.
     #[serde(skip)]
     pub retryable: bool,
+    /// The scan is incomplete because a service took too long.
+    #[serde(skip)]
+    pub slow: bool,
     /// The hashes of the file and of all that was unpacked from it.
     #[serde(skip)]
     pub contents: Vec<ContainedFile>,
@@ -138,6 +142,7 @@ impl ReleaseScan {
             engines: Vec::new(),
             hold_reason: Some(reason.into()),
             retryable: false,
+            slow: false,
             contents: Vec::new(),
         }
     }
@@ -164,6 +169,7 @@ impl ReleaseScan {
                 .any(|h| KNOWN_MALWARE_HEURISTICS.contains(&h.as_str())),
             engines: scan.engines.clone(),
             retryable: !scan.complete && scan.outage,
+            slow: !scan.complete && scan.slow,
             hold_reason,
             contents: event.contents.clone(),
         }
@@ -406,6 +412,7 @@ impl GantryEngine {
         if !antivirus_completed && !safelisted && !empty_file && reasons.is_empty() {
             reasons.insert("no malware engine is enabled".to_string());
         }
+        let mut slow = false;
         let mut outage = engines.iter().any(|e| e.status == EngineRunStatus::Failed);
         for err in errors {
             let is_engine = engines.iter().any(|e| e.name == err.service_name);
@@ -413,6 +420,7 @@ impl GantryEngine {
                 continue;
             }
             outage |= err.error_type == ErrorType::ServiceDown;
+            slow |= err.error_type == ErrorType::ServiceBusy;
             reasons.insert(match err.error_type {
                 ErrorType::MaxDepthReached => "archive nesting exceeds the depth limit".to_string(),
                 // The extractor says what it could not unpack or pass on; nothing scanned that.
@@ -424,6 +432,7 @@ impl GantryEngine {
             engines,
             incomplete_reasons: reasons.into_iter().take(MAX_REPORTED_REASONS).collect(),
             outage,
+            slow,
         })
     }
 }

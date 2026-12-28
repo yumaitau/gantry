@@ -5989,7 +5989,7 @@ impl Datastore {
         Ok(())
     }
 
-    /// Remember that the file of a share was checked, with what `change` sets for that.
+    /// Remember that the file of a share was checked. `change` says when, and what goes out.
     pub fn note_checked_share(
         &self,
         share_id: &str,
@@ -6007,7 +6007,6 @@ impl Datastore {
         if let Some(raw) = raw {
             let mut share: ExternalShare = serde_json::from_str(&raw)?;
             change(&mut share);
-            share.checked_at = Some(Utc::now());
             tx.execute(
                 "UPDATE external_shares SET data = ?1, expires_at = ?2 WHERE id = ?3",
                 params![

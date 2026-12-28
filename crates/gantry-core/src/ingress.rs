@@ -112,6 +112,9 @@ pub struct StrelkaScanSummary {
     /// later may succeed.
     #[serde(skip)]
     pub outage: bool,
+    /// A service took too long. The same can happen again, so nothing waits for it to get better.
+    #[serde(skip)]
+    pub slow: bool,
     /// The file scored as malicious on findings the caller is not cleared to see.
     #[serde(skip)]
     pub withheld_detection: bool,
@@ -504,6 +507,7 @@ impl GantryEngine {
                 engines: coverage.engines,
                 incomplete_reasons: coverage.incomplete_reasons,
                 outage: coverage.outage,
+                slow: coverage.slow,
                 withheld_detection,
                 failed_services: failed_set.into_iter().collect(),
             },
