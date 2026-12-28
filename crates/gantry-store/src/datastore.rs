@@ -27,6 +27,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::accounts::note_password_from;
 use crate::crypto::{encrypted_string_key_id, is_encrypted_string, AtRestCipher};
 use crate::error::{StoreError, StoreResult};
 use crate::query::{
@@ -3798,6 +3799,16 @@ impl Datastore {
         self.write_user(user, false)
     }
 
+    /// Create an account with a password that `by` chose for it.
+    pub fn create_user_with_password_from(&self, user: &User, by: &str) -> StoreResult<()> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        Self::write_user_in_tx(&tx, user, false)?;
+        note_password_from(&tx, &user.username, Some(by))?;
+        tx.commit()?;
+        Ok(())
+    }
+
     fn write_user(&self, user: &User, upsert: bool) -> StoreResult<()> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -4279,6 +4290,20 @@ impl Datastore {
     where
         F: FnOnce(&mut User) -> StoreResult<()>,
     {
+        self.update_account_atomic(username, None, mutate)
+    }
+
+    /// The same, and note who chose the password if it is a new one: somebody else, or with `Some(None)`,
+    /// whoever was signed in to the account.
+    pub fn update_account_atomic<F>(
+        &self,
+        username: &str,
+        password_from: Option<Option<&str>>,
+        mutate: F,
+    ) -> StoreResult<Option<User>>
+    where
+        F: FnOnce(&mut User) -> StoreResult<()>,
+    {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let row: Option<(String, String, String)> = tx
@@ -4354,6 +4379,9 @@ impl Datastore {
                     ],
                 )?;
             }
+        }
+        if let Some(by) = password_from {
+            note_password_from(&tx, username, by)?;
         }
 
         tx.commit()?;

@@ -3,7 +3,7 @@
 
 use chrono::{DateTime, Utc};
 use gantry_models::User;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::datastore::{fmt_dt, parse_dt, Datastore};
 use crate::error::StoreResult;
@@ -25,24 +25,27 @@ CREATE TABLE IF NOT EXISTS passwords_given (
 );
 ";
 
-impl Datastore {
-    /// Note that somebody else chose the password of an account, or with `None`, that somebody who was signed
-    /// in to it changed it.
-    pub fn note_password_given(&self, username: &str, by: Option<&str>) -> StoreResult<()> {
-        let conn = self.conn()?;
-        match by {
-            Some(by) => conn.execute(
-                "INSERT OR REPLACE INTO passwords_given (username, by_whom) VALUES (?1, ?2)",
-                [username, by],
-            )?,
-            None => conn.execute(
-                "UPDATE passwords_given SET is_changed = 1 WHERE username = ?1",
-                [username],
-            )?,
-        };
-        Ok(())
-    }
+/// Note that somebody else chose the password of an account, or with `None`, that somebody who was signed in
+/// to it changed it. In the transaction that stores the password, or a crash could leave the wrong name.
+pub(crate) fn note_password_from(
+    tx: &Connection,
+    username: &str,
+    by: Option<&str>,
+) -> StoreResult<()> {
+    match by {
+        Some(by) => tx.execute(
+            "INSERT OR REPLACE INTO passwords_given (username, by_whom) VALUES (?1, ?2)",
+            [username, by],
+        )?,
+        None => tx.execute(
+            "UPDATE passwords_given SET is_changed = 1 WHERE username = ?1",
+            [username],
+        )?,
+    };
+    Ok(())
+}
 
+impl Datastore {
     /// Who else knows the password of an account, because they chose it.
     pub fn password_given_by(&self, username: &str) -> StoreResult<Option<String>> {
         let sql = "SELECT by_whom FROM passwords_given WHERE username = ?1 AND is_changed = 0";

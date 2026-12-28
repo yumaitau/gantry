@@ -629,6 +629,16 @@ async fn without_its_address_nobody_gets_in_with_less() {
         why.to_string().contains("only at old.example.gov.au"),
         "{why}"
     );
+    // With recovery codes, the page can offer them.
+    moved.with_codes("ada");
+    let Reply(status, why, session) = moved.login("ada", json!({})).await;
+    assert_eq!((status, session), (401, None));
+    assert_eq!(why["api_response"]["passkey_required"], Value::Null);
+    assert_eq!(why["api_response"]["has_recovery_codes"], true);
+    let code = json!({ "totp_code": code_now() });
+    assert_eq!(moved.login("ada", code).await.2, None);
+    let code = json!({ "recovery_code": "AAAA-BBBB-CCCC" });
+    assert_eq!(moved.login("ada", code).await.0, 200);
     let host = "gantry.example.gov.au";
     assert_eq!(moved.engine.db().passkeys_for_other_hosts(host).unwrap(), 1);
 }

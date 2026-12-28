@@ -131,3 +131,24 @@ test('where passkeys are a must, an administrator gives out codes for the first'
   await expect(dialog).toContainText('Change your password on the Account page.');
   await expect(dialog.getByRole('button', { name: 'Make a code for a passkey' })).toHaveCount(0);
 });
+
+test('after the address changed, the sign-in page offers a recovery code', async ({ page }) => {
+  const sent: Array<Record<string, unknown>> = [];
+  const why = 'The passkey of this account works only at old.example.gov.au. An administrator can reset it';
+  await page.route('**/api/v4/auth/login/', async (route) => {
+    sent.push(route.request().postDataJSON());
+    const asked = { passkey_required: null, has_recovery_codes: true };
+    await route.fulfill({
+      status: 401,
+      json: { api_response: asked, api_error_message: why, api_server_version: '0.1.0', api_status_code: 401 },
+    });
+  });
+  await page.goto('/login');
+  await signIn(page, 'kay', PASSWORD);
+  await expect(page.getByRole('alert')).toContainText('works only at old.example.gov.au');
+  await page.getByRole('button', { name: 'Use recovery code' }).click();
+  await page.locator('#login-mfa-code').fill('AAAA-BBBB-CCCC');
+  await page.getByRole('button', { name: 'Verify and sign in' }).click();
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1].recovery_code).toBe('AAAA-BBBB-CCCC');
+});

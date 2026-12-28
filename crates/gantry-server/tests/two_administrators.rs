@@ -1233,3 +1233,24 @@ async fn removing_a_passkey_drops_what_was_asked_for() {
     assert_eq!(two.decide(&two.eve, &id, true).await.0, 404);
     assert_eq!(two.last("change.drop")["detail"]["asked_by"], "ada");
 }
+
+/// Or an administrator could know a password, and nobody would know that they do.
+#[tokio::test]
+async fn a_password_is_not_stored_without_who_chose_it() {
+    let two = Two::new();
+    let db = two.server.engine.db();
+    two.server.person("sam", false);
+    let conn = rusqlite::Connection::open(two.server.database()).unwrap();
+    conn.execute_batch("DROP TABLE passwords_given").unwrap();
+    let before = db.get_user("sam").unwrap().unwrap().password_hash;
+    let changed = db.update_account_atomic("sam", Some(Some("ada")), |user| {
+        user.password_hash = "new".to_string();
+        Ok(())
+    });
+    assert!(changed.is_err());
+    let mut sam = db.get_user("sam").unwrap().unwrap();
+    assert_eq!(sam.password_hash, before);
+    sam.username = "kim".to_string();
+    assert!(db.create_user_with_password_from(&sam, "ada").is_err());
+    assert!(db.get_user("kim").unwrap().is_none());
+}

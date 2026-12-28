@@ -226,12 +226,21 @@ pub async fn login(
             let question = question.inspect_err(|why| {
                 let reason = json!({ "reason": why.to_string() });
                 audit(&user.username, "passkey_unavailable", reason);
-            })?;
-            audit(&user.username, "passkey_challenge", json!({}));
+            });
+            let (question, message) = match question {
+                Ok(question) => {
+                    audit(&user.username, "passkey_challenge", json!({}));
+                    let message = "Use your passkey or security key to sign in";
+                    (question, message.to_string())
+                }
+                // It is for another address. A recovery code still works.
+                Err(ApiError::Conflict(why)) if has_recovery_codes => (Value::Null, why),
+                Err(why) => return Err(why),
+            };
             let envelope = gantry_models::ApiEnvelope::with_status(
                 StatusCode::UNAUTHORIZED.as_u16(),
                 json!({ "passkey_required": question, "has_recovery_codes": has_recovery_codes }),
-                "Use your passkey or security key to sign in",
+                message,
             );
             let mut resp = (StatusCode::UNAUTHORIZED, axum::Json(envelope)).into_response();
             attach_no_store_headers(&mut resp);

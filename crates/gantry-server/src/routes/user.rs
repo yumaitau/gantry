@@ -374,9 +374,10 @@ pub async fn save_user(
                 if state.two_administrators && password_changed && !is_own {
                     state.db().end_passkey_code(uname)?;
                 }
+                let by = (!is_own).then_some(caller.user.username.as_str());
                 let updated_opt = state
                     .db()
-                    .update_existing_user_atomic(uname, |u| {
+                    .update_account_atomic(uname, password_changed.then_some(by), |u| {
                         // Non-admin self-updates must never succeed if the account was concurrently
                         // deactivated or its password was concurrently reset by an admin.
                         if !is_admin && !u.is_active {
@@ -450,11 +451,6 @@ pub async fn save_user(
                     state
                         .db()
                         .set_password_change_due(&updated_user.username, must_change)?;
-                }
-
-                if password_changed {
-                    let by = (!is_own).then_some(caller.user.username.as_str());
-                    state.db().note_password_given(uname, by)?;
                 }
 
                 if password_changed && updated_user.username == "admin" {
@@ -636,16 +632,14 @@ pub async fn save_user(
         let (state, caller) = (state.clone(), caller.clone());
         async move {
             // Insert-only so a concurrent create of the same username cannot overwrite the account.
-            state.db().create_user(&user)?;
+            let by = &caller.user.username;
+            state.db().create_user_with_password_from(&user, by)?;
             if has_roles(&user) {
                 state.db().confirm_roles(&user.username)?;
             }
             state
                 .db()
                 .set_password_change_due(&user.username, must_change)?;
-            state
-                .db()
-                .note_password_given(&user.username, Some(&caller.user.username))?;
             let _ = state.db().append_audit_log(
                 &caller.user.username,
                 "user.create",

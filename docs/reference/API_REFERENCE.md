@@ -764,7 +764,7 @@ Sources: `crates/gantry-server/src/routes/user.rs` (user management) and `routes
 [Passkeys and security keys](../PASSKEYS.md) explains them. The questions and answers have the format of [Web Authentication](https://www.w3.org/TR/webauthn-3/), with bytes in Base64 for addresses and without padding. A question can be answered once, within 5 minutes. An account can have 5 open questions from each address, and 20 passkeys.
 
 #### `POST /api/v4/auth/login/passkey`
-**Purpose:** The second step of signing in. If the account has a passkey, `POST /api/v4/auth/login` with the right password gives 401 with `api_response` = `{ passkey_required: { id, options }, has_recovery_codes }`. `options` are for `navigator.credentials.get`.
+**Purpose:** The second step of signing in. If the account has a passkey, `POST /api/v4/auth/login` with the right password gives 401 with `api_response` = `{ passkey_required: { id, options }, has_recovery_codes }`. `options` are for `navigator.credentials.get`. If its passkeys are for another address, `passkey_required` is `null` as long as a recovery code would help, and otherwise the status is `409`.
 **Body:** `{ "id": string, "credential": PublicKeyCredential }`
 **Response:** as for `POST /api/v4/auth/login`, with the cookie. **Errors:** `401 "Signing in did not work. Start again"`. The audit log says why (`auth.login`, `passkey_invalid`).
 

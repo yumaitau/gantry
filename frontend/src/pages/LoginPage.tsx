@@ -24,12 +24,18 @@ interface PasskeyQuestion {
   options: PasskeyOptions;
 }
 
-/** What the server asks a passkey, if the account has one. The password was right then. */
-function passkeyQuestionOf(err: unknown): { question: PasskeyQuestion; hasRecoveryCodes: boolean } | null {
+/**
+ * What the server asks a passkey, if the account has one. The password was right then. There is no question if
+ * the passkey is for another address, and only a recovery code helps.
+ */
+function passkeyQuestionOf(err: unknown): { question: PasskeyQuestion | null; hasRecoveryCodes: boolean } | null {
   if (!(err instanceof ApiError) || err.statusCode !== 401) return null;
-  const raw = err.raw as { api_response?: { passkey_required?: PasskeyQuestion; has_recovery_codes?: boolean } } | null;
+  const raw = err.raw as {
+    api_response?: { passkey_required?: PasskeyQuestion | null; has_recovery_codes?: boolean };
+  } | null;
   const question = raw?.api_response?.passkey_required;
-  return question ? { question, hasRecoveryCodes: raw?.api_response?.has_recovery_codes === true } : null;
+  const hasRecoveryCodes = raw?.api_response?.has_recovery_codes === true;
+  return question || (question === null && hasRecoveryCodes) ? { question, hasRecoveryCodes } : null;
 }
 
 const SSO_FAILED =
@@ -163,8 +169,12 @@ export function LoginPage() {
       setIsSending(false);
       if (isGone.current) return;
       const asked = passkeyQuestionOf(err);
-      if (asked) {
+      if (asked?.question) {
         await askPasskey(asked.question, asked.hasRecoveryCodes);
+      } else if (asked) {
+        setPasskey({ hasRecoveryCodes: asked.hasRecoveryCodes });
+        setMfaStep(false);
+        setError(err instanceof Error ? err.message : 'The passkey does not work here');
       } else if (isMfaRequiredError(err)) {
         setMfaStep(true);
         setMfaCode('');
