@@ -1197,6 +1197,7 @@ export const PAGES: DocPage[] = [
         },
         bullets: [
           'With `GANTRY_CONFIRM_ROLES_DAYS`, administrators, approvers, and auditors lose their roles on the date below them. Click **Confirm** if somebody still needs them. You cannot confirm your own.',
+          'If this server needs passkeys, **Make a code for a passkey** gives a code with which they can add one within a day. Give it to them in person.',
           '**Reset**, next to **Two-factor authentication**, is for somebody who lost their device. Check first that it is really them who is asking. They are signed out, their API keys are deleted, and they can sign in with only their password until they set it up again.',
           'Untick **Account is active** to keep somebody out. Their files and history stay. When they try to sign in, Gantry says that the username or password is wrong.',
           'Your own account only has the name and email here, so that nobody locks themselves out. Change your password on Account.',
@@ -1393,8 +1394,24 @@ export const PAGES: DocPage[] = [
         ],
       },
       {
+        id: 'passkeys',
+        heading: 'Passkeys and security keys',
+        paragraphs: [
+          'After your password, sign in with your fingerprint, your face, or a security key. False pages cannot ask for it, unlike for a code. An account with a passkey takes no codes from an app any more, only recovery codes.',
+          'With the first one, you are signed out everywhere else, and your API keys end. Add a second one on another device: if you lose the only one, an administrator has to help you.',
+          'If there is no **Add**, the page says why: passkeys work only at the address that the server is set up for (`GANTRY_PUBLIC_URL`).',
+        ],
+        steps: [
+          {
+            title: 'Click Add, give it a Name, and enter Your password',
+            body: 'If you use codes from an app, enter one. If this server needs passkeys (`GANTRY_REQUIRE_PASSKEY`) and you did not sign in with one, it also needs a **Code from an administrator**, who makes it under Users.',
+          },
+          { title: 'Click Continue, and use your device when the browser asks', body: '' },
+        ],
+      },
+      {
         id: 'two-factor-authentication',
-        heading: 'Two-factor authentication',
+        heading: 'Codes from an app',
         paragraphs: [
           'After your password, Gantry asks for a code from an app on your phone.',
           'Turning it on signs you out on your other devices and deletes your API keys.',

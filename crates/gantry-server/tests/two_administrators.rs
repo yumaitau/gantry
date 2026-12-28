@@ -226,6 +226,7 @@ async fn changes(two: &Two) -> Vec<(&'static str, String, Value)> {
             "/api/v4/user/kim".into(),
             json!({ "roles": ["approver"] }),
         ),
+        ("post", "/api/v4/user/kim/passkey-code".into(), json!({})),
         ("delete", "/api/v4/user/kim".into(), json!({})),
     ]
 }
@@ -915,4 +916,40 @@ async fn gantry_leaves_two_administrators_by_itself() {
     assert_eq!(turn_off_unused(&state).await.unwrap(), 0);
     let alone = state.with_two_administrators(false);
     assert_eq!(take_unconfirmed_roles(&alone).await.unwrap(), 1);
+}
+
+/// The code for a passkey goes to whoever approves it. Whoever asked can know the password already.
+#[tokio::test]
+async fn only_the_one_who_approves_gets_the_code_for_a_passkey() {
+    let two = Two::new();
+    let db = two.server.engine.db().clone();
+    two.server.person("jo", false);
+    let id = two
+        .ask("post", "/api/v4/user/jo/passkey-code", &json!({}))
+        .await;
+    let path = format!("/api/v4/change/{id}");
+    let (status, reply) = two
+        .call(&two.eve, "post", &path, &json!({ "approve": true }))
+        .await;
+    assert_eq!(status, 200, "{reply}");
+    let left = &reply["api_response"]["for_you"];
+    assert_eq!(left["username"], "jo");
+    let code = left["passkey_code"].as_str().unwrap();
+    assert_eq!(code.len(), 19, "{code}");
+    let (log, _) = db.list_audit_logs(20, 0, None).unwrap();
+    assert!(!format!("{log:?}").contains(code));
+
+    // Other changes leave nothing.
+    let id = two
+        .ask(
+            "put",
+            "/api/v4/cdr/policy/strict",
+            &json!({ "description": "x" }),
+        )
+        .await;
+    let path = format!("/api/v4/change/{id}");
+    let (_, reply) = two
+        .call(&two.eve, "post", &path, &json!({ "approve": true }))
+        .await;
+    assert_eq!(reply["api_response"]["for_you"], Value::Null);
 }

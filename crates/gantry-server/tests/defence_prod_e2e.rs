@@ -539,7 +539,7 @@ async fn persistent_siem_dlq_replay_crash_recovery_and_ism_password_policy_e2e()
         "gantry_session={}",
         engine
             .db()
-            .create_session_with("admin", 3600, true)
+            .create_session_with("admin", 3600, gantry_store::SecondFactor::Code)
             .unwrap()
             .token
     );

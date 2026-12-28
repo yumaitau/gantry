@@ -3,6 +3,8 @@ import { Loader2 } from 'lucide-react';
 import { changesApi } from '../api/client';
 import type { TrustedSigner, WaitingChange, WaitingChanges } from '../api/types';
 import { readSigners } from '../components/TrustedSigners';
+import { CopyButton } from '../components/CopyButton';
+import { Modal } from '../components/Modal';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { CHANGES_DECIDED_EVENT } from '../hooks/useWaitingChanges';
@@ -31,6 +33,7 @@ const THINGS: Array<[string, string]> = [
 
 function titleOf({ action, kind }: WaitingChange): string {
   if (action === 'user.mfa.reset') return 'Reset the two-factor authentication of';
+  if (action === 'user.passkey_code') return 'Make a code for a passkey for';
   if (action === 'safelist.enable') return 'Turn on safelist entry';
   const thing = THINGS.find(([start]) => action.startsWith(start))?.[1] ?? action;
   if (action.endsWith('.reset')) return `Bring back the shipped ${thing}`;
@@ -73,6 +76,7 @@ const LABELS: Record<string, Record<string, string>> = {
     knows_the_password: 'Who else knows the password',
     roles: 'Roles',
     two_factor_authentication: 'Two-factor authentication',
+    can_add_a_passkey_with_a_code: 'Can add a passkey with a code, for a day',
     is_signed_out: 'Signed out everywhere',
   },
   'siem.sink': {
@@ -199,6 +203,8 @@ function ofAccount(change: WaitingChange): string[] {
     );
   if (gets('approver')) said.push(`${who} could approve or reject transfers that somebody else submitted.`);
   if (gets('auditor')) said.push(`${who} could see all transfers.`);
+  if (change.action === 'user.passkey_code')
+    said.push(`Whoever approves this gets the code, and gives it to ${who} in person. ${change.by} does not see it.`);
   const knows = value('knows_the_password')?.to;
   if (knows) said.push(`${String(knows)} knows the password, and can sign in as ${who} until ${who} has changed it.`);
   return said;
@@ -311,6 +317,7 @@ export function ChangesPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const [code, setCode] = useState<{ passkey_code: string; username: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -329,7 +336,8 @@ export function ChangesPage() {
   const decide = async (change: WaitingChange, approve: boolean) => {
     setBusy(change.id);
     try {
-      await changesApi.decide(change.id, approve);
+      const { for_you: left } = await changesApi.decide(change.id, approve);
+      if (left) setCode(left);
       const done = approve ? 'Approved' : change.by === user?.username ? 'Taken back' : 'Refused';
       toast.success(`${done}: ${titleOf(change)} ${change.target}.`);
     } catch (err) {
@@ -385,6 +393,31 @@ export function ChangesPage() {
             ? 'No change waits.'
             : 'One administrator is enough for changes on this server. Set GANTRY_TWO_ADMINISTRATORS to change that.'}
         </p>
+      )}
+
+      {code && (
+        <Modal
+          open
+          onClose={() => setCode(null)}
+          title={`Code for ${code.username} to add a passkey`}
+          maxWidth="max-w-md"
+          footer={
+            <button type="button" onClick={() => setCode(null)} className="g-btn-primary">
+              Done
+            </button>
+          }
+        >
+          <div className="space-y-2 text-xs text-[var(--color-ink-2)]">
+            <p className="flex items-center gap-2">
+              <span className="font-mono text-[13px] text-[var(--color-ink)]">{code.passkey_code}</span>
+              <CopyButton value={code.passkey_code} label="Copy" />
+            </p>
+            <p>
+              Give it to {code.username} in person, and check that it is really them. They enter it under Account within
+              a day. It is shown only now, and nobody else sees it.
+            </p>
+          </div>
+        </Modal>
       )}
 
       {groups.map((group) => (

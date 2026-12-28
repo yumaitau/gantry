@@ -38,7 +38,11 @@ pub struct Change {
     shows_all: bool,
     about: Option<String>,
     classifications: Vec<String>,
+    for_the_other: ForTheOther,
 }
+
+/// What only the administrator gets who approves a change, once it is made. Whoever asked does not see it.
+pub type ForTheOther = Arc<Mutex<Option<Value>>>;
 
 impl Change {
     /// `action` is as in the audit log, such as `cdr.policy.save`. `after` is how it will be, or `null` if
@@ -53,7 +57,14 @@ impl Change {
             shows_all: false,
             about: None,
             classifications: Vec::new(),
+            for_the_other: ForTheOther::default(),
         }
+    }
+
+    /// Where the work leaves something for the administrator who approves it.
+    pub fn leaves(mut self, there: &ForTheOther) -> Self {
+        self.for_the_other = there.clone();
+        self
     }
 
     /// Which fields are not shown. Whoever approves only sees that they differ.
@@ -125,6 +136,7 @@ struct Waiting {
     origin: Origin,
     before: Value,
     compares: Option<&'static [&'static str]>,
+    for_the_other: ForTheOther,
     now: Now,
     work: Work,
 }
@@ -236,6 +248,7 @@ where
             origin: origin(),
             before,
             compares: change.compares,
+            for_the_other: change.for_the_other,
             now: Box::new(now),
             work: Box::pin(async move { work.await.map(drop) }),
         });
@@ -314,8 +327,8 @@ pub fn waiting(state: &AppState, admin: &User) -> Vec<WaitingChange> {
         .collect()
 }
 
-/// Make a change that somebody else asked for.
-pub async fn approve(state: &AppState, admin: &User, id: &str) -> ApiResult<()> {
+/// Make a change that somebody else asked for. Returns what it leaves for the one who approves it.
+pub async fn approve(state: &AppState, admin: &User, id: &str) -> ApiResult<Option<Value>> {
     let it = take(state, admin, id, |shown| {
         if shown.by == admin.username {
             return Err(ApiError::Conflict(
@@ -325,10 +338,13 @@ pub async fn approve(state: &AppState, admin: &User, id: &str) -> ApiResult<()> 
         Ok(())
     })?;
     let (state, approved_by) = (state.clone(), admin.username.clone());
+    let for_the_other = it.for_the_other.clone();
     // In a task of its own, so that it is not cut short if the connection drops.
     let done = tokio::spawn(asked_from(origin(), async move {
         let _turn = state.changes.turn.clone().lock_owned().await;
-        make(&state, approved_by, it).await
+        make(&state, approved_by, it).await?;
+        let mut left = for_the_other.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(left.take())
     }));
     done.await
         .map_err(|err| ApiError::Internal(format!("a change failed: {err}")))?

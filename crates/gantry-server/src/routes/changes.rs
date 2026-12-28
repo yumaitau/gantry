@@ -40,10 +40,11 @@ pub async fn decide(
             "Sign in to approve or refuse a change. An API key cannot do that".to_string(),
         ));
     }
+    let mut for_you = None;
     if decision.approve {
-        approve(&state, &admin, &id).await?;
+        for_you = approve(&state, &admin, &id).await?;
     } else {
         refuse(&state, &admin, &id)?;
     }
-    ok(json!({ "success": true }))
+    ok(json!({ "success": true, "for_you": for_you }))
 }

@@ -138,7 +138,8 @@ Role matching in `caller_has_explicit_role` is case-insensitive but does not tri
 ### 2.6 MFA and password policy
 
 - **TOTP MFA** is per user. When enabled, `POST /api/v4/auth/login` requires `totp_code` or `recovery_code` (see [5.2](#post-apiv4authlogin)). Enrolment endpoints are in [section 6](#6-users-and-mfa).
-- **`GANTRY_REQUIRE_MFA=true`** applies to reviewing transfers, every change that only administrators may make, sharing files for download, and creating API keys for administrators and approvers. Whoever did not use a second factor to sign in gets 403 `… needs multi-factor authentication (GANTRY_REQUIRE_MFA). …`, and `GET /api/v4/user/whoami` has `second_factor_missing: true` for them. With single sign-on, a second factor counts if the provider's ID token has `mfa` in `amr`, or if its `enforces_mfa` setting is on. For an API key, its owner must have TOTP enabled. No TOTP code is asked for at the time of the change.
+- **`GANTRY_REQUIRE_MFA=true`** applies to reviewing transfers, every change that only administrators may make, sharing files for download, and creating API keys for administrators and approvers. Whoever did not use a second factor to sign in gets 403 `… needs multi-factor authentication (GANTRY_REQUIRE_MFA). …`, and `GET /api/v4/user/whoami` has `second_factor_missing: true` for them. With single sign-on, a second factor counts if the provider's ID token has `mfa` in `amr`, or if its `enforces_mfa` setting is on. For an API key, it counts what its owner had signed in with when they made it (`second_factor` of the key); for keys from before this was noted, whether they have TOTP enabled. No TOTP code is asked for at the time of the change.
+- **Passkeys** take the place of the code (see [Passkeys](#passkeys)). An account with one takes no TOTP codes any more, only recovery codes. With **`GANTRY_REQUIRE_PASSKEY=true`**, the rules of `GANTRY_REQUIRE_MFA` apply, and only a passkey or single sign-on with a second factor counts.
 - **Passwords** need at least `GANTRY_PASSWORD_MIN_CHARS` characters (8), or 15 with `GANTRY_ISM_PASSWORD_POLICY=true`, and may not be common ones. This counts when a password is set through `POST /api/v4/user/{username}`. See [Passwords](CONFIGURATION.md#passwords).
 
 ### 2.7 Bootstrap administrator
@@ -233,6 +234,7 @@ Routes are registered without trailing slashes. The router is wrapped in `Normal
 | Default request body | 1 MiB (`DEFAULT_API_BODY_LIMIT_BYTES`) | every route not listed below |
 | Upload routes | 100 MiB, or what [`--max-file-mib`](CONFIGURATION.md) says, and 1 MiB for what is around the file | `POST /api/v4/submit`, `POST /api/v4/ingest`, `POST /api/v4/cdr/protect`, `POST /api/v4/gatekeeper/evaluate`, `POST /api/v4/dlp/scan`, `POST /api/v4/sbom/assess`, `POST /api/v4/feeds/import`, `POST /api/v4/transfer/submit`, `POST /api/v4/diode/ingest`, `POST /api/v4/gatekeeper/structured/validate`, `POST /api/v4/gatekeeper/structured/sanitize`, `POST /api/v4/public/share/{token}/upload`, `GET`/`PUT /api/v1/service/file/{sha256}` |
 | Login | 8 KiB | `POST /api/v4/auth/login` |
+| Answer of a passkey | 16 KiB | `POST /api/v4/auth/login/passkey`, `POST /api/v4/auth/passkeys/finish` |
 | Request time | 15 s | paths starting `/api/v4/auth/` or `/api/v4/user/` |
 | Request time | 420 s | `/api/v4/ingest`, where the caller may give the scan up to 300 s |
 | Request time | 275 s, and more if `--max-file-mib` is larger: 5 s for every 4 MiB | all other `/api/` paths |
@@ -561,6 +563,12 @@ All of them but `/submit` take one file at a time, and refuse a request that has
 | 211 | POST | `/api/v4/log-check/{id}/finish` | Auditor or admin | Log checks |
 | 212 | GET | `/api/v4/log-check/{id}/report` | Auditor or admin | Log checks |
 | 213 | POST | `/api/v4/transfer/signers/read` | Admin | Transfers and quarantine |
+| 214 | POST | `/api/v4/auth/login/passkey` | Public, after the password | Passkeys |
+| 215 | GET | `/api/v4/auth/passkeys` | User | Passkeys |
+| 216 | POST | `/api/v4/auth/passkeys/start` | User, in a browser session | Passkeys |
+| 217 | POST | `/api/v4/auth/passkeys/finish` | User, in a browser session | Passkeys |
+| 218 | POST | `/api/v4/auth/passkeys/{id}/remove` | User, in a browser session | Passkeys |
+| 219 | POST | `/api/v4/user/{username}/passkey-code` | Admin | Passkeys |
 
 ---
 
@@ -751,6 +759,38 @@ curl -sS -X DELETE -H "Authorization: Bearer $GANTRY_APIKEY" "$GANTRY/api/v4/aut
 
 Sources: `crates/gantry-server/src/routes/user.rs` (user management) and `routes/transfers.rs:4340-4710` (TOTP MFA lifecycle). All routes here have the 15-second `/api/v4/auth/` or `/api/v4/user/` timeout. The MFA routes reject API keys (unless the server runs in no-auth mode), so in practice they need a browser session cookie.
 
+### Passkeys
+
+[Passkeys and security keys](../PASSKEYS.md) explains them. The questions and answers have the format of [Web Authentication](https://www.w3.org/TR/webauthn-3/), with bytes in Base64 for addresses and without padding. A question can be answered once, within 5 minutes. An account can have 5 open questions from each address, and 20 passkeys.
+
+#### `POST /api/v4/auth/login/passkey`
+**Purpose:** The second step of signing in. If the account has a passkey, `POST /api/v4/auth/login` with the right password gives 401 with `api_response` = `{ passkey_required: { id, options }, has_recovery_codes }`. `options` are for `navigator.credentials.get`.
+**Body:** `{ "id": string, "credential": PublicKeyCredential }`
+**Response:** as for `POST /api/v4/auth/login`, with the cookie. **Errors:** `401 "Signing in did not work. Start again"`. The audit log says why (`auth.login`, `passkey_invalid`).
+
+#### `GET /api/v4/auth/passkeys`
+**Response:** `{ passkeys: { id, name, created_at, last_used_at }[], address, is_required, needs, needs_setup_code }`. `address` is where passkeys work, or `null`. `needs` says what has to be shown besides the password to add or remove one: `nothing`, `code` (TOTP or recovery code), `recovery_code`, or `passkey` (sign in with it first).
+
+#### `POST /api/v4/auth/passkeys/start`
+**Body:** `{ "current_password": string, "code"?: string, "setup_code"?: string }`
+**Response:** `{ id, options }`, for `navigator.credentials.create`.
+**Errors:** `401` for a wrong password or code; `403` for API keys; `409` without `GANTRY_PUBLIC_URL`, or with 20 passkeys; `429` after 10 attempts in 5 minutes.
+
+#### `POST /api/v4/auth/passkeys/finish`
+**Body:** `{ "id": string, "name": string, "credential": PublicKeyCredential }`. The name has at most 60 characters.
+**Response:** the passkey, and a cookie with a new session. With the first passkey, all other sessions and the API keys of the account end.
+**Errors:** `400` if it took too long, or the device's answer does not fit; `401` if the password or the session changed in the meantime; `409` if the passkey is in use.
+
+#### `POST /api/v4/auth/passkeys/{id}/remove`
+**Body:** as for `start`, without `setup_code`. **Response:** `{ removed: true }`. All other sessions and the API keys of the account end.
+
+#### `POST /api/v4/user/{username}/passkey-code`
+**Auth:** `AdminUser`, for another account.
+**Response:** `{ code, hours }`: the code with which the account can add a passkey, once, within so many hours. An earlier one ends.
+**Errors:** `409` for the own account.
+
+**Audit actions:** `auth.passkey.add`, `auth.passkey.remove`, `user.passkey_code`, and `auth.login` with `second_factor`: `none`, `code`, `recovery_code`, `passkey`, or `single_sign_on`.
+
 ### Users
 
 **`User` object:**
@@ -764,7 +804,7 @@ Sources: `crates/gantry-server/src/routes/user.rs` (user management) and `routes
 | `roles` | string[] | Free-form; for example `administration`, `submission_create`, `submission_view`, `approver`, `auditor` |
 | `is_admin` | bool | |
 | `is_active` | bool | Default `true` |
-| `api_keys` | object | Map of key name to `{ name, acl: string[], created, last_used, expiry_ts }`. The key hash is never serialised. |
+| `api_keys` | object | Map of key name to `{ name, acl: string[], created, last_used, expiry_ts, second_factor }`. The key hash is never serialised. |
 | `settings` | `UserSettings` | |
 | `groups` | string[] | |
 | `created` | datetime | |
@@ -936,7 +976,7 @@ With that setting, every request that changes a rule gets status `202` and `{ "w
 **Auth:** `AdminUser`, with a session and not with an API key.
 **Purpose:** Approve a change, which makes it, or refuse it. Whoever asked for it can only refuse it, to take it back.
 **Request body:** `{ "approve": bool }`.
-**Response:** `{ "success": true }`.
+**Response:** `{ "success": true, "for_you": null }`. After approving a code for a passkey, `for_you` is `{ passkey_code, username }`: only the one who approves gets the code.
 **Errors:**
 - 403 `Sign in to approve or refuse a change. An API key cannot do that`
 - 404 `This change does not wait any more. …`

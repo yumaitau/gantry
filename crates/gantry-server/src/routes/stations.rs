@@ -24,6 +24,7 @@ use crate::response::{ok, ApiJson};
 use crate::routes::auth::{attach_no_store_headers, request_is_https, MaybeClientIp};
 use crate::routes::drives::{new_import_id, text, ImportInShort};
 use crate::state::AppState;
+use gantry_store::SecondFactor;
 
 /// A role that no account can have.
 const ROLE_STATION: &str = "station";
@@ -421,7 +422,9 @@ pub async fn open(
         .append_audit_log(&username, "station.open", &station.id, "success", address)?;
     state.db().delete_user_sessions(&username)?;
     let seconds = OPEN_DAYS * 24 * 60 * 60;
-    let session = state.db().create_session_with(&username, seconds, false)?;
+    let session = state
+        .db()
+        .create_session_with(&username, seconds, SecondFactor::None)?;
     let mut reply = ApiJson::ok(json!({ "name": station.name })).into_response();
     attach_no_store_headers(&mut reply);
     let secure = match request_is_https(&headers, &state) {

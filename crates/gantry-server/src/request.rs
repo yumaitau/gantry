@@ -33,7 +33,7 @@ const NOT_IN_THE_ADDRESS: [&str; 4] = ["password", "file_password", "content", "
 
 /// What Gantry fills in itself, or takes from the address. Programs read something, change it, and
 /// send all of it back.
-const SET_BY_GANTRY: [&str; 31] = [
+const SET_BY_GANTRY: [&str; 32] = [
     "added",
     "api_keys",
     "builtin",
@@ -57,6 +57,7 @@ const SET_BY_GANTRY: [&str; 31] = [
     "last_sync_at",
     "last_sync_error",
     "mfa_enabled",
+    "passkeys",
     "name",
     "roles_end_at",
     "single_sign_on",
@@ -77,7 +78,7 @@ impl StillAllowed {
         Self(Arc::new(ask))
     }
 
-    fn ensure(allowed: Option<Self>) -> ApiResult<()> {
+    pub(crate) fn ensure(allowed: Option<Self>) -> ApiResult<()> {
         let is_allowed = allowed.map_or(Ok(true), |allowed| (allowed.0)())?;
         is_allowed.then_some(()).ok_or_else(|| {
             ApiError::Unauthorized("You were signed out in the meantime. Sign in again".to_string())

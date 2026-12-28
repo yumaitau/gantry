@@ -14,6 +14,7 @@ pub mod look_back;
 pub mod look_inside;
 pub mod mcp;
 pub mod openapi;
+pub mod passkeys;
 pub mod safe_text;
 pub mod search;
 pub mod service;
@@ -36,6 +37,9 @@ use axum::routing::{delete, get, post, put};
 use axum::Router;
 
 use crate::state::AppState;
+
+/// The largest answer of a device. Gantry keeps what is in it.
+const ANSWER_OF_A_PASSKEY: usize = 16 * 1024;
 
 /// Mount all Gantry REST v4, external worker v1, MCP, health, and WebSocket routes.
 ///
@@ -306,6 +310,17 @@ pub fn api_router() -> Router<AppState> {
             get(transfers::public_share_download),
         )
         // Enterprise Identity: TOTP MFA, OIDC/SSO & AD/LDAP Directory
+        .route(
+            "/api/v4/auth/login/passkey",
+            post(passkeys::sign_in).layer(DefaultBodyLimit::max(ANSWER_OF_A_PASSKEY)),
+        )
+        .route("/api/v4/auth/passkeys", get(passkeys::list))
+        .route("/api/v4/auth/passkeys/start", post(passkeys::start))
+        .route(
+            "/api/v4/auth/passkeys/finish",
+            post(passkeys::finish).layer(DefaultBodyLimit::max(ANSWER_OF_A_PASSKEY)),
+        )
+        .route("/api/v4/auth/passkeys/{id}/remove", post(passkeys::remove))
         .route("/api/v4/auth/mfa/status", get(transfers::mfa_status))
         .route("/api/v4/auth/mfa/enroll", post(transfers::mfa_enroll))
         .route("/api/v4/auth/mfa/verify", post(transfers::mfa_verify))
@@ -478,6 +493,10 @@ pub fn api_router() -> Router<AppState> {
         .route(
             "/api/v4/user/{username}/confirm-roles",
             post(user::confirm_roles),
+        )
+        .route(
+            "/api/v4/user/{username}/passkey-code",
+            post(passkeys::make_setup_code),
         )
         .route(
             "/api/v4/user/{username}",

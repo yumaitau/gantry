@@ -160,6 +160,7 @@ async fn setup_transfer_env() -> TransferTestEnv {
             acl: vec!["R".to_string()],
             created: Utc::now(),
             expiry_ts: None,
+            second_factor: None,
             last_used: None,
         },
     );
@@ -171,6 +172,7 @@ async fn setup_transfer_env() -> TransferTestEnv {
             acl: vec!["R".to_string(), "W".to_string()],
             created: Utc::now(),
             expiry_ts: None,
+            second_factor: None,
             last_used: None,
         },
     );
