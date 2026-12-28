@@ -51,14 +51,27 @@ fn look_once(body: &[u8], charset: Option<&str>) -> Option<Cleaned> {
     let labelled = known.filter(is_wide);
     // Two bytes for each letter. Without a mark, and without the zeros of spaces and line ends, the label is
     // wrong. With a mark and another label, two programs read two texts, so it is written as one.
-    if let Some((_, encoding)) = mark.filter(|_| labelled.is_some() || body.contains(&0)) {
-        let (text, counts) = stripped(&encoding.decode_without_bom_handling(&body[2..]).0);
-        let is_found = counts != (0, 0, 0) || labelled.is_none();
+    let start = if mark.is_some() { 2 } else { 0 };
+    let wide = mark.map(|it| it.1).or(labelled);
+    let is_sure = body.contains(&0) || (mark.is_some() && labelled.is_some());
+    if let Some(encoding) = wide.filter(|_| is_sure) {
+        let (text, counts) = stripped(&encoding.decode_without_bom_handling(&body[start..]).0);
+        // Programs that follow the label read the bytes the other way around.
+        let is_turned = match encoding == UTF_16LE {
+            true => label.ends_with("be"),
+            false => label.ends_with("le"),
+        };
+        let is_found = counts != (0, 0, 0) || labelled.is_none() || (is_turned && mark.is_some());
         return is_found.then_some(Cleaned {
             body: text.into_bytes(),
             counts,
             is_utf8: true,
         });
+    }
+    // Without a mark and zeros, it can be so or be a wrong label, and nobody can tell. Looking at single bytes
+    // would take letters away.
+    if labelled.is_some() && std::str::from_utf8(body).is_err() {
+        return None;
     }
     let known = known.filter(|it| !is_wide(it));
 
@@ -69,7 +82,9 @@ fn look_once(body: &[u8], charset: Option<&str>) -> Option<Cleaned> {
     let can_shift = known != Some(UTF_8) || body.is_ascii();
     let is_shifted = can_shift && (label.contains("2022") || places.any(|at| is_shift(body, at)));
     let (rest, codes) = without_codes(body, is_shifted);
-    let other = known.filter(|it| *it != UTF_8 && !is_shifted);
+    // Only a label for such an alphabet makes the rest of them mean nothing.
+    let is_known_shift = label.contains("2022");
+    let other = known.filter(|it| *it != UTF_8 && !is_known_shift);
 
     if let (None, false, Ok(text)) = (other, is_shifted, std::str::from_utf8(&rest)) {
         return finish(stripped(text), codes, false);
@@ -87,7 +102,7 @@ fn look_once(body: &[u8], charset: Option<&str>) -> Option<Cleaned> {
     };
     let text = encoding.decode_without_bom_handling(&rest).0;
     // Some programs take this sign of Windows for the start of a code, because the label is not the one of
-    // Windows. In UTF-8 it is only a sign.
+    // Windows.
     let is_misread = encoding == WINDOWS_1252 && !label.contains("1252") && has_sequence(&rest);
     if !is_misread && !has_unseen(&text) {
         return finish_bytes(rest, counts);
@@ -100,6 +115,12 @@ fn look_once(body: &[u8], charset: Option<&str>) -> Option<Cleaned> {
             counts: added(counts, more),
             is_utf8: true,
         });
+    }
+    // One byte for each letter, so the start of a code can go alone. The rest stays as it is, because this can
+    // be good text of Windows under another label.
+    if encoding.is_single_byte() && !text.contains(is_unseen) {
+        let (rest, starts) = without_starts(rest);
+        return finish_bytes(rest, added(counts, (0, 0, starts)));
     }
     // The bytes that mean nothing in this alphabet would be taken for codes in UTF-8.
     let is_control = |c: char| matches!(c, '\u{80}'..='\u{9F}');
@@ -187,6 +208,27 @@ fn sequence(after: &[u8]) -> Option<usize> {
         .get(inside)
         .is_some_and(|it| (b'@'..=b'~').contains(it));
     (has_number && has_end).then_some(inside + 1)
+}
+
+/// From the end, because one that goes can bring another one together.
+fn without_starts(mut body: Vec<u8>) -> (Vec<u8>, u32) {
+    let mut count = 0;
+    let mut after: Vec<u8> = Vec::new();
+    while let Some(byte) = body.pop() {
+        // `after` is turned around, and only as much of it is looked at as a code has.
+        let is_start = byte == 0x9B && {
+            let ahead = after.iter().rev().copied();
+            let inside: Vec<u8> = ahead.clone().take_while(|it| is_inside(*it)).collect();
+            let end = ahead.skip(inside.len()).take(1);
+            sequence(&inside.iter().copied().chain(end).collect::<Vec<u8>>()).is_some()
+        };
+        match is_start {
+            true => count += 1,
+            false => after.push(byte),
+        }
+    }
+    after.reverse();
+    (after, count)
 }
 
 fn has_sequence(body: &[u8]) -> bool {
@@ -507,6 +549,18 @@ mod tests {
             ),
             (None, b"abcde\xc2\x9b\n2\tJ\xff".to_vec()),
             (Some("latin2"), b"abcde\x9b\r\n2J".to_vec()),
+            // A change of alphabet does not make the label mean nothing.
+            (
+                Some("gb18030"),
+                [
+                    b"\x1b$B\x1b(B".as_slice(),
+                    &in_alphabet(gb, "ab\u{202e}cde"),
+                ]
+                .concat(),
+            ),
+            (Some("iso-8859-2"), b"\x1b$B\x1b(Babcde\x9b2J".to_vec()),
+            // Without a mark, and without zeros
+            (Some("utf-16le"), utf16("abcde\u{202e}")[2..].to_vec()),
             // The mark at the start is there to deceive.
             (
                 Some("utf-8"),
@@ -519,7 +573,7 @@ mod tests {
             let text = cleaned(&body, label);
             let shifts = ["\x1b$B", "\x1b(B"];
             let text = shifts.iter().fold(text, |text, it| text.replace(it, ""));
-            let is_left = |c: char| is_unseen(c) || c.is_control();
+            let is_left = |c: char| is_unseen(c) || (c.is_control() && !matches!(c, '\r' | '\n'));
             assert!(!text.contains(is_left), "{label:?} {body:?}: {text:?}");
             if body.starts_with(&[0xFF, 0xFE]) && label == Some("utf-8") && body.contains(&0) {
                 continue;
@@ -538,8 +592,37 @@ mod tests {
             assert_eq!(clean.body, "wś2Jród".as_bytes(), "{label}");
             assert!(clean.is_utf8 && clean.counts == (0, 0, 0), "{label}");
         }
-        let clean = without_unseen(b"caf\xe9 \x9b2J", Some("iso-8859-1")).unwrap();
-        assert_eq!(String::from_utf8(clean.body).unwrap(), "café ›2J");
+        // Only the start of a code goes from text of Windows under another label.
+        for (label, body, wanted) in [
+            (
+                "iso-8859-1",
+                &b"caf\xe9 \x9b2J \x93x\x94"[..],
+                &b"caf\xe9 2J \x93x\x94"[..],
+            ),
+            (
+                "iso-8859-15",
+                b"\x8bFaust\x9b?\r\nNein \x96 \x84gar",
+                b"\x8bFaust?\r\nNein \x96 \x84gar",
+            ),
+            (
+                "iso-8859-2",
+                b"\x8bsem\x9b:\r\nTak \x9eije",
+                b"\x8bsem:\r\nTak \x9eije",
+            ),
+            ("iso-8859-2", b"\x9b\x9b2J", b"2J"),
+        ] {
+            let clean = without_unseen(body, Some(label)).unwrap();
+            assert!(
+                clean.body == wanted && !clean.is_utf8,
+                "{label}: {:?}",
+                clean.body
+            );
+        }
+        // The mark says one order of the bytes, and the label the other.
+        let turned = [b"\xfe\xff".as_slice(), &utf16("x\u{202e}\x1b[2J")[2..]].concat();
+        assert!(without_unseen(&turned, Some("utf-16le")).unwrap().is_utf8);
+        assert!(without_unseen(&utf16("您好。"), Some("utf-16")).is_none());
+        assert!(without_unseen(&utf16("您好。")[2..], Some("utf-16le")).is_none());
         // Text in UTF-16 whose label says something else
         let clean = without_unseen(&utf16("Привет, it’s ok"), None).unwrap();
         assert_eq!(String::from_utf8(clean.body).unwrap(), "Привет, it’s ok");

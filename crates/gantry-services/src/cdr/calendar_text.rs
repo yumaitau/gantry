@@ -66,6 +66,30 @@ fn is_invisible_stego_char(c: char) -> bool {
         && !matches!(c, '\0' | '\u{AD}' | '\u{180B}'..='\u{180F}')
 }
 
+/// The signs that take the vowel from a letter in the languages of India and Sri Lanka, and the Arabic letter
+/// that stands alone in abbreviations. A joiner after one of them changes how the letter looks.
+fn takes_joiner(c: char) -> bool {
+    matches!(
+        c,
+        '\u{94D}'
+            | '\u{9CD}'
+            | '\u{A4D}'
+            | '\u{ACD}'
+            | '\u{B4D}'
+            | '\u{BCD}'
+            | '\u{C4D}'
+            | '\u{CCD}'
+            | '\u{D4D}'
+            | '\u{DCA}'
+            | '\u{647}'
+    )
+}
+
+/// Thai, Lao, Burmese, and Khmer, which have no spaces between words.
+fn is_unspaced(c: char) -> bool {
+    matches!(c, '\u{E00}'..='\u{EFF}' | '\u{1000}'..='\u{109F}' | '\u{1780}'..='\u{17FF}')
+}
+
 fn is_variation_selector(c: char) -> bool {
     matches!(c, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
 }
@@ -152,7 +176,19 @@ pub(super) fn strip_ansi_and_invisible(input: &str) -> (String, u32, u32, u32) {
                             && !is_bidi_control(c)
                     })
                 });
-        if joins_text {
+        // In some languages they are part of the spelling at the end of a word too, and in others the only
+        // sign of where a word ends.
+        let before = out.chars().next_back();
+        let shapes_letter =
+            matches!(ch, '\u{200C}' | '\u{200D}') && before.is_some_and(takes_joiner);
+        let splits_words = ch == '\u{200B}'
+            && [before, chars.get(i + 1).copied()]
+                .into_iter()
+                .flatten()
+                .filter(|c| is_unspaced(*c))
+                .count()
+                == 2;
+        if joins_text || shapes_letter || splits_words {
             out.push(ch);
             i += 1;
             continue;
@@ -1044,7 +1080,15 @@ mod tests {
             }
         }
         // Emoji and Persian words keep the characters that join them.
-        for kept in ["👨\u{200D}👩\u{200D}👧", "می\u{200C}خواهم", "❤\u{FE0F}"] {
+        for kept in [
+            "👨\u{200D}👩\u{200D}👧",
+            "می\u{200C}خواهم",
+            "❤\u{FE0F}",
+            "അവന\u{D4D}\u{200D} വന്നു.",
+            "ه\u{200D}.ش",
+            "ត្រូវ\u{200B}ការ",
+            "ภาษา\u{200B}ไทย",
+        ] {
             assert_eq!(strip_ansi_and_invisible(kept).0, kept);
         }
     }

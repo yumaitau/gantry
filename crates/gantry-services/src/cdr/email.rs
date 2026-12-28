@@ -728,6 +728,7 @@ fn walk_mime(
         find_header(&headers, "content-type").unwrap_or("text/plain"),
         true,
     )?;
+    let (ct_params, _) = with_one_charset(ct_params);
     if ct.is_empty() {
         ct = "text/plain".to_string();
     }
@@ -1023,6 +1024,20 @@ fn get_param<'a>(params: &'a [(String, String)], key_lower: &str) -> Option<&'a 
         .iter()
         .find(|(k, _)| k == key_lower)
         .map(|(_, v)| v.as_str())
+}
+
+/// The parameters of a type with one name for the alphabet. Some programs read `charset*=` (RFC 2231) and
+/// others only `charset=`, so with both, or only the first, two of them can read two texts. Returns whether
+/// anything was changed.
+fn with_one_charset(mut params: Vec<(String, String)>) -> (Vec<(String, String)>, bool) {
+    let is_encoded = |key: &str| key.starts_with("charset*");
+    if !params.iter().any(|(key, _)| is_encoded(key)) {
+        return (params, false);
+    }
+    let name = param_name_candidates(&params, "charset").into_iter().next();
+    params.retain(|(key, _)| key != "charset" && !is_encoded(key));
+    params.extend(name.map(|name| ("charset".to_string(), name.trim().to_string())));
+    (params, true)
 }
 
 fn decode_transfer_encoding(body: &[u8], encoding: &str) -> Result<Vec<u8>, &'static str> {
@@ -1800,6 +1815,7 @@ impl MimeWalker {
                 Some(raw_ct) => parse_mime_header_params_strict(raw_ct, true)?,
                 None => ("text/plain".to_string(), Vec::new()),
             };
+        let (ct_params, _) = with_one_charset(ct_params);
 
         if content_type.starts_with("multipart/") {
             let boundary = get_param(&ct_params, "boundary")
@@ -2054,6 +2070,38 @@ fn process_mime_entity(
     } else {
         content_type
     };
+    if ct_params
+        .iter()
+        .any(|(key, _)| key.starts_with("boundary*"))
+    {
+        ctx.collector.record_issue(
+            6004,
+            "EML-MALFORMED",
+            "email.structure",
+            location_prefix,
+            "The boundary of the parts is encoded, so that programs can disagree on where they are",
+            "high",
+            ProcessingResultCode::Rejected,
+        );
+        return Err(());
+    }
+    let (ct_params, is_relabelled) = with_one_charset(ct_params);
+    if is_relabelled {
+        let charset = get_param(&ct_params, "charset")
+            .unwrap_or_default()
+            .to_string();
+        let value = format_content_type_with_param(&content_type, &ct_params, "charset", &charset);
+        set_or_replace_header(&mut kept_headers, "Content-Type", value);
+        ctx.collector.record_remedy(
+            6037,
+            "EML-ENCODING",
+            "email.structure",
+            location_prefix,
+            "The alphabet of a part is named in one way, so that every program reads the same",
+            "low",
+        );
+        entity_modified = true;
+    }
 
     let cd_raw = find_header(&kept_headers, "content-disposition").unwrap_or("");
     let (disposition, cd_params) = if cd_raw.is_empty() {
@@ -3474,6 +3522,51 @@ mod tests {
             bytes_contains_subslice(&out, b"Hi there") && bytes_contains_subslice(&out, b"Text")
         );
         assert_eq!(cleaned(&out).0, out);
+    }
+
+    #[test]
+    fn the_alphabet_and_the_boundary_have_one_name() {
+        let mail = |kind: &str, body: &[u8]| {
+            let head =
+                "From: a@example.org\r\nTo: b@example.org\r\nSubject: Hi\r\nMIME-Version: 1.0\r\n";
+            [
+                format!("{head}Content-Type: {kind}\r\n\r\n").as_bytes(),
+                body,
+            ]
+            .concat()
+        };
+        let gb = encoding_rs::Encoding::for_label(b"gb18030").unwrap();
+        let turned = gb.encode("ab\u{202e}cd").0.into_owned();
+        for kind in [
+            "text/plain; charset*=''gb18030",
+            "text/plain; charset=us-ascii; charset*=''gb18030",
+            "text/plain; charset*0=gb1; charset*1=8030",
+        ] {
+            let (out, codes) = cleaned(&mail(kind, &turned));
+            assert!(out.ends_with(b"\r\n\r\nabcd"), "{kind}: {out:?}");
+            assert!(!bytes_contains_subslice(&out, b"charset*"), "{kind}");
+            assert_eq!(codes, ["TXT-BIDI-TROJAN"], "{kind}");
+            assert_eq!(cleaned(&out).0, out, "{kind}");
+        }
+        let two = mail(
+            "multipart/mixed; boundary=A; boundary*=''B",
+            b"--A\r\n\r\nx\r\n--A--\r\n",
+        );
+        let mut nested = 0;
+        let policy = CdrPolicy::preset_default();
+        let sha = sha256_hex(&two);
+        let (_, out) = protect_eml(
+            &two,
+            "document/email",
+            "a.eml",
+            "a.eml",
+            &sha,
+            &policy,
+            0,
+            &mut nested,
+            Instant::now(),
+        );
+        assert!(out.is_none());
     }
 
     #[test]
