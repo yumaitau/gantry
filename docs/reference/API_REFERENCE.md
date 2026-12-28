@@ -7839,7 +7839,7 @@ curl -fsS -X POST https://gantry.example/api/v4/system/sinks \
 
 ### External service worker API (`/api/v1/service/*`)
 
-All worker endpoints use `WorkerAuth`. Task grants ("leases") are held in server process memory with a 900 s lifetime. They are not persisted and are pruned on access.
+All worker endpoints use `WorkerAuth`. Task grants ("leases") are held in server process memory. They end with the task: when its result is accepted, or when nobody waits for it any more.
 
 **Worker task object (`ExternalTask`):**
 
@@ -7927,7 +7927,7 @@ curl -fsS -X PUT https://gantry.example/api/v1/service/register \
 - `WorkerAuth` errors
 
 **Behaviour notes:**
-- A returned task is removed from the queue and a 900 s lease is recorded for its `task_id`. The lease allows download of `sha256` and upload of artefacts.
+- A returned task is removed from the queue and a lease is recorded for its `task_id`. The lease allows download of `sha256` and upload of artefacts.
 - The dispatcher waits `timeout` seconds (from the service spec, 5–300) for completion. After that it cancels the task and records a `SERVICE_BUSY` error. A late completion then returns `accepted: false`.
 - Tasks are not re-queued if a worker dies.
 
@@ -7942,7 +7942,7 @@ curl -fsS -G https://gantry.example/api/v1/service/task \
 **Purpose:** Download a file blob for an active task.
 **Path parameters:** `sha256`: 64 hexadecimal characters, case-insensitive, trimmed.
 **Headers:** `X-Task-Id` (optional but recommended).
-- With `X-Task-Id`: the digest must be that lease's input `sha256` or an artefact uploaded under it.
+- With `X-Task-Id`: the digest must be that lease's input `sha256` or an artefact uploaded under it. The lease ends with the task, also if that timed out.
 - Without `X-Task-Id`: any active lease covering the digest is enough. In `--no-auth` mode, a digest uploaded without a lease is also allowed.
 
 **Response:** Raw bytes, status 200, `Content-Type: application/octet-stream`. Not enveloped.
@@ -7967,12 +7967,13 @@ curl -fsS -o sample.bin -H "X-Service-Key: $GANTRY_SERVICE_API_KEY" -H "X-Task-I
 **Auth:** `WorkerAuth`.
 **Purpose:** Upload an extracted or supplementary artefact for an active task.
 **Path parameters:** `sha256`: 64 hexadecimal characters. It must equal the SHA-256 of the body.
-**Headers:** `X-Task-Id` (recommended).
+**Headers:** `X-Task-Id`, required. Only in `--no-auth` mode with no active task does it work without.
 **Request body:** Raw bytes, up to 100 MiB. Any content type is accepted.
 **Response:** `{ "sha256": "<lower-case hex>", "size": <bytes>, "success": true }`.
 **Errors:**
 - 400 `Invalid SHA-256 digest: '{sha256}'`
 - 400 `Uploaded content SHA-256 ({actual}) does not match path ({sha})`
+- 400 `Send the header X-Task-Id with the number of the task, …`
 - 403 `Task '{tid}' is not an active external worker task`
 - 403 `Uploading worker artifacts requires an active in-flight external task`
 - 429 `External task exceeded maximum uploaded file count (64)`
@@ -7981,9 +7982,8 @@ curl -fsS -o sample.bin -H "X-Service-Key: $GANTRY_SERVICE_API_KEY" -H "X-Task-I
 
 **Behaviour notes:**
 - Each task may upload at most 64 distinct digests and 128 MiB in total. Re-uploading the same digest does not count again.
-- Without `X-Task-Id`, the upload is charged to an arbitrary active lease.
 - In `--no-auth` mode with no lease, up to 512 digests are tracked for 900 s.
-- The blob is stored and identified. Its `FileInfo` row is saved with the unrestricted classification and `expiry_ts` set to now plus `default_submission_ttl_days`, clamped to 1–30 days.
+- The blob is stored and identified. Its `FileInfo` row gets the classification that the file of the task has in its submission, and `expiry_ts` set to now plus `default_submission_ttl_days`, clamped to 1–30 days. Once the result names the file, it is marked at least like the result, and kept for as long as the submission.
 - No audit entry is written.
 
 ```bash
@@ -8043,7 +8043,7 @@ curl -fsS -X PUT --data-binary @out.bin -H "X-Service-Key: $GANTRY_SERVICE_API_K
 - `external task result exceeds maximum section count of 256`
 - `invalid section classification '{c}': {e}`
 
-**Behaviour notes:** The lease is released only when `accepted` is `true`. Otherwise it expires after 900 s.
+**Behaviour notes:** `accepted` is `false` if nobody waits for the task any more. Files that the result names have to be uploaded for this task, also if the worker uploaded the same content for an earlier one.
 
 ```bash
 curl -fsS -X POST https://gantry.example/api/v1/service/task \

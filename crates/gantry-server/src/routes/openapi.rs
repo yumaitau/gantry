@@ -1492,7 +1492,7 @@ fn catalog_sink_worker_mcp_paths() -> Value {
         "/api/v1/service/file/{sha256}": {
             "parameters": [{ "name": "sha256", "in": "path", "required": true, "schema": { "type": "string" } }],
             "get": { "tags": ["External Workers"], "summary": "Download file blob for external analysis", "responses": { "200": { "description": "Raw bytes" } } },
-            "put": { "tags": ["External Workers"], "summary": "Upload extracted/supplementary artifact blob", "responses": { "200": { "description": "Stored" } } }
+            "put": { "tags": ["External Workers"], "summary": "Upload extracted/supplementary artifact blob", "parameters": [{ "name": "X-Task-Id", "in": "header", "required": true, "schema": { "type": "string" } }], "responses": { "200": { "description": "Stored" } } }
         },
         "/api/v4/mcp": {
             "post": {

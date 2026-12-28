@@ -10,7 +10,7 @@ use axum::response::Response;
 use axum::Json;
 use bytes::Bytes;
 use chrono::{Duration as ChronoDuration, Utc};
-use gantry_core::{ExternalTask, ExternalTaskResult};
+use gantry_core::{ExternalTask, ExternalTaskQueue, ExternalTaskResult};
 use gantry_models::{FileInfo, ServiceSpec};
 use gantry_store::BlobStore;
 use serde::Deserialize;
@@ -22,7 +22,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::response::{ok, ApiJson};
 use crate::state::AppState;
 
-const WORKER_LEASE_TTL: Duration = Duration::from_secs(900);
+const NO_AUTH_UPLOAD_TTL: Duration = Duration::from_secs(900);
 const MAX_WORKER_UPLOADS_PER_TASK: usize = 64;
 const MAX_WORKER_UPLOAD_BYTES_PER_TASK: u64 = 128 * 1024 * 1024;
 const MAX_NO_AUTH_UPLOADS_TRACKED: usize = 512;
@@ -30,9 +30,8 @@ const MAX_NO_AUTH_UPLOADS_TRACKED: usize = 512;
 #[derive(Debug, Clone)]
 struct ActiveWorkerLease {
     sha256: String,
-    #[allow(dead_code)]
-    service_name: String,
-    granted_at: Instant,
+    /// Of that file, in the submission that the task is for.
+    classification: String,
     uploaded_shas: HashSet<String>,
     uploaded_bytes: u64,
 }
@@ -44,11 +43,11 @@ struct WorkerLeaseRegistry {
 }
 
 impl WorkerLeaseRegistry {
-    fn prune(&mut self, now: Instant) {
-        self.leases
-            .retain(|_, lease| now.duration_since(lease.granted_at) < WORKER_LEASE_TTL);
+    /// Forgets the tasks for which nobody waits any more.
+    fn prune(&mut self, now: Instant, queue: &ExternalTaskQueue) {
+        self.leases.retain(|id, _| queue.is_active(id));
         self.no_auth_uploads
-            .retain(|_, ts| now.duration_since(*ts) < WORKER_LEASE_TTL);
+            .retain(|_, ts| now.duration_since(*ts) < NO_AUTH_UPLOAD_TTL);
     }
 }
 
@@ -70,16 +69,15 @@ fn extract_task_id_header(headers: &HeaderMap) -> Option<String> {
         .map(str::to_string)
 }
 
-fn record_worker_lease(task: &ExternalTask) {
+fn record_worker_lease(task: &ExternalTask, queue: &ExternalTaskQueue) {
     let mut reg = worker_leases().lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
-    reg.prune(now);
+    reg.prune(now, queue);
     reg.leases.insert(
         task.task_id.clone(),
         ActiveWorkerLease {
             sha256: task.sha256.trim().to_ascii_lowercase(),
-            service_name: task.service_name.clone(),
-            granted_at: now,
+            classification: task.classification.clone(),
             uploaded_shas: HashSet::new(),
             uploaded_bytes: 0,
         },
@@ -91,9 +89,14 @@ fn remove_worker_lease(task_id: &str) {
     reg.leases.remove(task_id);
 }
 
-fn is_sha_authorized_for_download(task_id: Option<&str>, sha_lower: &str, no_auth: bool) -> bool {
+fn is_sha_authorized_for_download(
+    task_id: Option<&str>,
+    sha_lower: &str,
+    no_auth: bool,
+    queue: &ExternalTaskQueue,
+) -> bool {
     let mut reg = worker_leases().lock().unwrap_or_else(|e| e.into_inner());
-    reg.prune(Instant::now());
+    reg.prune(Instant::now(), queue);
     if let Some(tid) = task_id {
         if let Some(lease) = reg.leases.get(tid) {
             return lease.sha256 == sha_lower || lease.uploaded_shas.contains(sha_lower);
@@ -110,40 +113,34 @@ fn is_sha_authorized_for_download(task_id: Option<&str>, sha_lower: &str, no_aut
     no_auth && reg.no_auth_uploads.contains_key(sha_lower)
 }
 
+/// Notes an upload, and returns how it has to be marked: like the file that the worker is working on.
 fn authorize_and_record_upload(
     task_id: Option<&str>,
     sha_lower: &str,
     size: u64,
     no_auth: bool,
-) -> ApiResult<()> {
+    queue: &ExternalTaskQueue,
+) -> ApiResult<Option<String>> {
     let mut reg = worker_leases().lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
-    reg.prune(now);
+    reg.prune(now, queue);
 
-    if let Some(tid) = task_id {
-        let Some(lease) = reg.leases.get_mut(tid) else {
-            return Err(ApiError::Forbidden(format!(
-                "Task '{tid}' is not an active external worker task"
-            )));
-        };
-        if !lease.uploaded_shas.contains(sha_lower) {
-            if lease.uploaded_shas.len() >= MAX_WORKER_UPLOADS_PER_TASK {
-                return Err(ApiError::TooManyRequests(format!(
-                    "External task exceeded maximum uploaded file count ({MAX_WORKER_UPLOADS_PER_TASK})"
-                )));
-            }
-            if lease.uploaded_bytes.saturating_add(size) > MAX_WORKER_UPLOAD_BYTES_PER_TASK {
-                return Err(ApiError::PayloadTooLarge(
-                    "External task exceeded maximum uploaded artifact byte budget".to_string(),
-                ));
-            }
-            lease.uploaded_bytes = lease.uploaded_bytes.saturating_add(size);
-            lease.uploaded_shas.insert(sha_lower.to_string());
-        }
-        return Ok(());
+    // The only task that is left need not be the one that it was found in: that one may have timed out.
+    if task_id.is_none() && !(no_auth && reg.leases.is_empty()) {
+        return Err(ApiError::BadRequest(
+            "Send the header X-Task-Id with the number of the task, so that the file is marked like the one that it comes from"
+                .to_string(),
+        ));
     }
-
-    if let Some(lease) = reg.leases.values_mut().next() {
+    let lease = match task_id {
+        Some(tid) => Some(reg.leases.get_mut(tid).ok_or_else(|| {
+            ApiError::Forbidden(format!(
+                "Task '{tid}' is not an active external worker task"
+            ))
+        })?),
+        None => None,
+    };
+    if let Some(lease) = lease {
         if !lease.uploaded_shas.contains(sha_lower) {
             if lease.uploaded_shas.len() >= MAX_WORKER_UPLOADS_PER_TASK {
                 return Err(ApiError::TooManyRequests(format!(
@@ -158,7 +155,7 @@ fn authorize_and_record_upload(
             lease.uploaded_bytes = lease.uploaded_bytes.saturating_add(size);
             lease.uploaded_shas.insert(sha_lower.to_string());
         }
-        return Ok(());
+        return Ok(Some(lease.classification.clone()));
     }
 
     if no_auth {
@@ -173,7 +170,7 @@ fn authorize_and_record_upload(
             }
         }
         reg.no_auth_uploads.insert(sha_lower.to_string(), now);
-        return Ok(());
+        return Ok(None);
     }
 
     Err(ApiError::Forbidden(
@@ -181,12 +178,14 @@ fn authorize_and_record_upload(
     ))
 }
 
-fn task_lease_uploaded_or_input(task_id: &str, sha_lower: &str) -> bool {
+/// The file that a task is about, and those that were uploaded for it.
+fn files_of_task(task_id: &str, queue: &ExternalTaskQueue) -> (Option<String>, HashSet<String>) {
     let mut reg = worker_leases().lock().unwrap_or_else(|e| e.into_inner());
-    reg.prune(Instant::now());
-    reg.leases
-        .get(task_id)
-        .is_some_and(|l| l.sha256 == sha_lower || l.uploaded_shas.contains(sha_lower))
+    reg.prune(Instant::now(), queue);
+    let lease = reg.leases.get(task_id);
+    lease.map_or_else(Default::default, |it| {
+        (Some(it.sha256.clone()), it.uploaded_shas.clone())
+    })
 }
 
 /// `PUT /api/v1/service/register` (WorkerAuth: `GANTRY_SERVICE_API_KEY` or Administrator)
@@ -260,7 +259,7 @@ pub async fn poll_task(
         .poll_task(svc, Duration::from_secs(secs))
         .await;
     if let Some(ref dispatched) = task {
-        record_worker_lease(dispatched);
+        record_worker_lease(dispatched, &state.engine.external_queue());
     }
     ok(task)
 }
@@ -278,6 +277,11 @@ pub async fn complete_task(
         ));
     }
     result.task_id = task_id.clone();
+
+    if !state.engine.external_queue().is_active(&task_id) {
+        return ok(json!({ "accepted": false }));
+    }
+    let (input, uploaded) = files_of_task(&task_id, &state.engine.external_queue());
 
     // Validate all extracted and supplementary file SHA-256 digests and prevent
     // cross-classification reference disclosure (`X-ebc03fc231`).
@@ -306,7 +310,12 @@ pub async fn complete_task(
             )));
         }
 
-        let uploaded_for_task = task_lease_uploaded_or_input(&task_id, &sha_lower);
+        // The worker found it in the file that it got, whatever somebody else marked the same content with.
+        if uploaded.contains(&sha_lower) {
+            result.uploaded.insert(sha_lower);
+            continue;
+        }
+        let is_input = input.as_deref() == Some(sha_lower.as_str());
         if let Some(fi) = state.db().get_file(&sha_lower)? {
             if state.is_restricted_classification(&fi.classification) {
                 return Err(ApiError::Forbidden(
@@ -314,7 +323,7 @@ pub async fn complete_task(
                         .to_string(),
                 ));
             }
-            if !uploaded_for_task && state.markings().enforce() {
+            if !is_input && state.markings().enforce() {
                 let is_unrestricted = state
                     .markings()
                     .is_accessible(state.markings().unrestricted(), &fi.classification)
@@ -369,7 +378,12 @@ pub async fn get_worker_file(
 
     // Require an active in-flight external task grant authorizing this digest (`F-f5c7b4e31e`).
     let task_id = extract_task_id_header(&headers);
-    if !is_sha_authorized_for_download(task_id.as_deref(), &sha_lower, state.no_auth) {
+    if !is_sha_authorized_for_download(
+        task_id.as_deref(),
+        &sha_lower,
+        state.no_auth,
+        &state.engine.external_queue(),
+    ) {
         let _ = state.db().append_audit_log(
             "external_worker",
             "worker.file.download.denied",
@@ -425,12 +439,15 @@ pub async fn put_worker_file(
 
     // Scope uploads to an active in-flight task with per-task count & byte caps (`X-d9ff9cb38c`).
     let task_id = extract_task_id_header(&headers);
-    authorize_and_record_upload(
+    let marking = authorize_and_record_upload(
         task_id.as_deref(),
         &sha_lower,
         body.len() as u64,
         state.no_auth,
+        &state.engine.external_queue(),
     )?;
+    // The result can say more later.
+    let classification = marking.unwrap_or_else(|| state.markings().unrestricted().to_string());
 
     state.filestore().put(&sha_lower, &body).await?;
 
@@ -463,7 +480,7 @@ pub async fn put_worker_file(
         seen_first: now,
         seen_last: now,
         seen_count: 1,
-        classification: state.markings().unrestricted().to_string(),
+        classification,
         expiry_ts: Some(now + ChronoDuration::days(ttl_days)),
         is_section_image: false,
         is_supplementary: false,

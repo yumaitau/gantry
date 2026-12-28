@@ -186,7 +186,7 @@ When you need a language-specific toolchain (Python, Go, C++, Wine, sandbox VM, 
 1. **Register once on startup:** `PUT /api/v1/service/register/` with your service manifest JSON (`name`, `version`, `stage`, `category`, `accepts`, `rejects`, `timeout`, `is_external: true`, `heuristics`).
 2. **Poll for work:** `GET /api/v1/service/task/?service=<ServiceName>` to claim the next queued task (returns `sid`, `sha256`, `file_info`, `params`, `depth`, `max_extracted`).
 3. **Download target blob:** `GET /api/v1/service/file/{sha256}/` to fetch raw bytes (verify SHA-256 locally).
-4. **Upload extracted/supplementary artifacts (optional):** `PUT /api/v1/service/file/{child_sha256}/` with raw bytes before posting your final result.
+4. **Upload extracted/supplementary artifacts (optional):** `PUT /api/v1/service/file/{child_sha256}/` with raw bytes before posting your final result. Send the header `X-Task-Id` with the `task_id` of the task: the file is marked like the one that it comes from. Upload it for each task that finds it.
 5. **Submit result or error:** `POST /api/v1/service/task/` with the `AnalysisResult` payload (sections, heuristics, tags, extracted/supplementary descriptors, `drop_file`) or an `AnalysisError` payload.
 
 ### Minimal Python Worker Sketch

@@ -117,6 +117,8 @@ struct ExecutedServiceData {
     native_extracted: Vec<ExtractedArtifact>,
     external_extracted: Vec<ExtractedFile>,
     external_supplementary: Vec<ExtractedFile>,
+    /// Which of these two the worker uploaded, instead of only naming them.
+    uploaded: BTreeSet<String>,
     drop_file: bool,
     temp_data_updates: BTreeMap<String, serde_json::Value>,
 }
@@ -831,6 +833,7 @@ impl Dispatcher {
                                 &submitter_c12n,
                                 &final_c12n,
                                 &exec.spec.name,
+                                &exec.uploaded,
                             );
                             let mut supplementary_files = self.validate_external_artifacts(
                                 exec.external_supplementary,
@@ -838,7 +841,24 @@ impl Dispatcher {
                                 &submitter_c12n,
                                 &final_c12n,
                                 &exec.spec.name,
+                                &exec.uploaded,
                             );
+
+                            // They were stored while the worker was still at it. Now it is known how they have to be
+                            // marked, and for how long the submission needs them.
+                            for ext in extracted_files.iter().chain(&supplementary_files) {
+                                if exec.uploaded.contains(&ext.sha256) {
+                                    own_files
+                                        .entry(ext.sha256.clone())
+                                        .and_modify(|c| {
+                                            *c = self.max_c12n_fail_closed(c, &ext.classification)
+                                        })
+                                        .or_insert_with(|| ext.classification.clone());
+                                }
+                                if matches!(backend, DispatchBackend::Persistent { .. }) {
+                                    self.mark_file_of_worker(ext, submission.expiry_ts);
+                                }
+                            }
 
                             // 4. Enforce depth/count/byte caps BEFORE identifying, hashing, writing
                             //    to filestore/DB, or buffering native extracted artifacts.
@@ -1571,6 +1591,7 @@ impl Dispatcher {
                         native_extracted: output.extracted,
                         external_extracted: Vec::new(),
                         external_supplementary: Vec::new(),
+                        uploaded: BTreeSet::new(),
                         drop_file: output.drop_file,
                         temp_data_updates: output.temp_data_updates,
                     })
@@ -1614,6 +1635,8 @@ impl Dispatcher {
                 service_params: effective_params,
                 temp_data,
                 created: Utc::now(),
+                classification: self
+                    .max_c12n_fail_closed(submission_c12n, &file_info.classification),
             };
             let ext_queue = self.registry.external_queue();
             let (task_id, rx) = ext_queue.enqueue(ext_task);
@@ -1661,6 +1684,7 @@ impl Dispatcher {
                         native_extracted: Vec::new(),
                         external_extracted: ext_res.extracted,
                         external_supplementary: ext_res.supplementary,
+                        uploaded: ext_res.uploaded,
                         drop_file: ext_res.drop_file,
                         temp_data_updates: ext_res.temp_submission_data,
                     })
@@ -1730,8 +1754,14 @@ impl Dispatcher {
         for child in cached.extracted.iter().chain(cached.supplementary.iter()) {
             let sha = child.sha256.to_ascii_lowercase();
             if let Ok(Some(mut info)) = self.storage.db.get_file(&sha) {
-                if !outlives(info.expiry_ts) {
-                    info.expiry_ts = wanted;
+                // Older versions left files of external workers with the lowest marking.
+                let marking =
+                    self.max_c12n_fail_closed(&info.classification, &child.classification);
+                if !outlives(info.expiry_ts) || marking != info.classification {
+                    if !outlives(info.expiry_ts) {
+                        info.expiry_ts = wanted;
+                    }
+                    info.classification = marking;
                     let _ = self
                         .storage
                         .db
@@ -1861,10 +1891,28 @@ impl Dispatcher {
         true
     }
 
+    fn mark_file_of_worker(&self, ext: &ExtractedFile, expiry_ts: Option<chrono::DateTime<Utc>>) {
+        let db = &self.storage.db;
+        let marked = db.get_file(&ext.sha256).and_then(|info| {
+            let Some(mut info) = info else {
+                return Ok(());
+            };
+            info.classification = ext.classification.clone();
+            info.expiry_ts = expiry_ts;
+            db.save_or_freshen_file(&info, Some(&self.storage.markings))
+                .map(|_| ())
+        });
+        if let Err(err) = marked {
+            warn!(error = %err, sha256 = %ext.sha256, "could not mark a file of an external worker");
+        }
+    }
+
     /// Validate externally reported `extracted` / `supplementary` file references:
     /// each SHA-256 must be valid 64-hex, exist in datastore, and satisfy both
     /// `document_dominates(submission_c12n, file_info.classification)` and
-    /// `is_accessible(submitter_c12n, file_info.classification)`.
+    /// `is_accessible(submitter_c12n, file_info.classification)`. That does not apply to files that the worker
+    /// uploaded: it found them in this submission, whatever somebody else marked the same content with.
+    #[allow(clippy::too_many_arguments)]
     fn validate_external_artifacts(
         &self,
         artifacts: Vec<ExtractedFile>,
@@ -1872,6 +1920,7 @@ impl Dispatcher {
         submitter_c12n: &str,
         final_c12n: &str,
         service_name: &str,
+        uploaded: &BTreeSet<String>,
     ) -> Vec<ExtractedFile> {
         let mut accepted = Vec::with_capacity(artifacts.len());
         for mut ext in artifacts {
@@ -1892,11 +1941,14 @@ impl Dispatcher {
                 );
                 continue;
             };
-            if !self.is_item_allowed_for_submission(
-                submission_c12n,
-                submitter_c12n,
-                &existing_info.classification,
-            ) {
+            let is_own = uploaded.contains(&sha);
+            if !is_own
+                && !self.is_item_allowed_for_submission(
+                    submission_c12n,
+                    submitter_c12n,
+                    &existing_info.classification,
+                )
+            {
                 warn!(
                     service = service_name,
                     sha256 = %sha,
@@ -1907,7 +1959,11 @@ impl Dispatcher {
                 continue;
             }
             ext.sha256 = sha;
-            let mut ext_c12n = self.max_c12n_fail_closed(final_c12n, &existing_info.classification);
+            let mut ext_c12n = if is_own {
+                final_c12n.to_string()
+            } else {
+                self.max_c12n_fail_closed(final_c12n, &existing_info.classification)
+            };
             if !ext.classification.trim().is_empty() {
                 let norm = self
                     .storage

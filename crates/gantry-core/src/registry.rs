@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -78,6 +78,9 @@ pub struct ExternalTask {
     #[serde(default)]
     pub temp_data: BTreeMap<String, serde_json::Value>,
     pub created: DateTime<Utc>,
+    /// How the file is marked in this submission. Workers do not learn that.
+    #[serde(skip)]
+    pub classification: String,
 }
 
 /// Error payload returned by an external service worker.
@@ -113,6 +116,9 @@ pub struct ExternalTaskResult {
     pub temp_submission_data: BTreeMap<String, serde_json::Value>,
     #[serde(default)]
     pub error: Option<ExternalTaskError>,
+    /// The SHA-256 of the files that the worker uploaded for this task. Only the server can say that.
+    #[serde(skip)]
+    pub uploaded: BTreeSet<String>,
 }
 
 struct InFlightExternal {
@@ -362,7 +368,13 @@ impl ExternalTaskQueue {
                 message: message.into(),
                 recoverable,
             }),
+            uploaded: BTreeSet::new(),
         })
+    }
+
+    /// Whether somebody still waits for the result of a task.
+    pub fn is_active(&self, task_id: &str) -> bool {
+        self.in_flight.contains_key(task_id)
     }
 
     /// Cancel an active or queued task (e.g. on dispatcher timeout).

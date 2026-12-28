@@ -805,6 +805,7 @@ async fn e2e_bootstrap_preserves_overrides_external_worker_and_housekeeping() {
                     drop_file: false,
                     temp_submission_data: BTreeMap::new(),
                     error: None,
+                    uploaded: Default::default(),
                 })
                 .unwrap();
             handled += 1;
