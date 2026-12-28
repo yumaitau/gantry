@@ -215,6 +215,33 @@ test('a file that may not go in any more does not keep the others, and its drive
   await context.close();
 });
 
+test('an unfinished check can go on after a copy that failed', async ({ page, browser }) => {
+  await signIn(page);
+  const link = await setUp(page, `Gate ${Date.now()}`);
+  const context = await browser.newContext();
+  const gate = await context.newPage();
+  await gate.goto(link);
+  await gate.getByRole('button', { name: 'Open the station' }).click();
+  let isHeld = true;
+  await gate.route('**/api/v4/transfer/submit', async (route) => {
+    while (isHeld) await new Promise((resolve) => setTimeout(resolve, 100));
+    await route.continue();
+  });
+  const names = ['a', 'b', 'c', 'd', 'e'];
+  await comeWith(gate, 'Kim', Object.fromEntries(names.map((name) => [`${name}.txt`, `${name} of ${Date.now()}`])));
+  // Three are sent at once, and the other two are left.
+  await gate.getByRole('button', { name: 'Stop' }).click();
+  isHeld = false;
+  await expect(gate.getByRole('heading', { name: 'The check is not finished' })).toBeVisible({ timeout: 30_000 });
+  await gate.getByRole('button', { name: 'Copy 3 files that can go in' }).click();
+  await gate.route('**/api/v4/transfer/quarantine/*/download', (route) => route.fulfill({ status: 500, body: '{}' }));
+  await gate.getByRole('button', { name: 'Choose the clean drive' }).click();
+  await expect(gate.getByRole('heading', { name: 'Not all files were copied' })).toBeVisible();
+  await gate.getByRole('button', { name: 'Check the other 2 files' }).click();
+  await expect(gate.getByRole('heading', { name: 'All 5 files can go in' })).toBeVisible({ timeout: 30_000 });
+  await context.close();
+});
+
 test('a station clears itself when somebody walks away', async ({ page, browser }) => {
   await signIn(page);
   const link = await setUp(page, `Gate ${Date.now()}`);

@@ -178,7 +178,8 @@ test('files are not noted as copied if the other drive is taken out', async ({ p
   expect(lists).toBe(0);
   expect(await otherDrive(page)).toEqual({});
   await copy.click();
-  await expect(page.getByRole('alert')).toContainText('2 files copied to CLEAN and compared');
+  // Not `1 of 2 files`, as it said before.
+  await expect(page.getByRole('alert')).toContainText(/^2 files copied to CLEAN and compared/);
   expect(lists).toBe(1);
 });
 

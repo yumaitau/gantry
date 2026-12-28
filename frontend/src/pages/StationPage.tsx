@@ -438,7 +438,8 @@ function Result({
   onGoOn: () => void;
   onCopy: (wanted: DriveFile[]) => void;
 }) {
-  const [step, setStep] = useState<'result' | 'swap' | 'over'>('result');
+  // This is not shown during the work, and begins anew after it. A copy that did not end well is what counts then.
+  const [step, setStep] = useState<'result' | 'swap' | 'over'>(copied ? 'swap' : 'result');
   const { counts, visitor } = drive;
   const released = drive.files.filter((file) => file.state === 'released');
   const all = counts.files - counts.left_out;
@@ -482,6 +483,11 @@ function Result({
             <Usb className="w-5 h-5" strokeWidth={1.75} aria-hidden />
             Choose the clean drive
           </button>
+          {copied && isUnfinished && (
+            <button type="button" onClick={onGoOn} className="g-btn-secondary">
+              Check the other {files(left)}
+            </button>
+          )}
           <button type="button" onClick={() => setStep('over')} className="g-btn-secondary">
             Finish without a copy
           </button>
