@@ -1264,6 +1264,9 @@ pub struct ExternalShare {
     /// The file that `file_sha256` is a cleaned copy of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original_sha256: Option<String>,
+    /// When the file was checked for outsiders. Links from before 29 December 2026 have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub filename: Option<String>,
     #[serde(default)]
@@ -1609,6 +1612,7 @@ mod tests {
             profile_name: "zero-trust".to_string(),
             file_sha256: None,
             original_sha256: None,
+            checked_at: None,
             filename: None,
             max_uses: Some(5),
             use_count: 1,

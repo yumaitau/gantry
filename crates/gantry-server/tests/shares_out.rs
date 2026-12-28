@@ -184,3 +184,74 @@ async fn a_file_that_became_known_as_malicious_cannot_be_downloaded_any_more() {
         assert!(!found.is_empty(), "{name}");
     }
 }
+
+/// A link as an older version made it: to the file as it was, and nobody had checked it.
+async fn old_link(server: &Server, who: &str, sha: &str, name: &str) -> Value {
+    let harmless = store(server, "Nothing\n").await;
+    let link = share(server, who, &harmless, "nothing.txt").await.unwrap();
+    let id = link["share"]["id"].as_str().unwrap();
+    let db = server.engine.db();
+    let mut old = db.get_external_share_by_id(id).unwrap().unwrap();
+    (old.checked_at, old.original_sha256) = (None, None);
+    (old.file_sha256, old.filename) = (Some(sha.to_string()), Some(name.to_string()));
+    db.put_external_share(&old).unwrap();
+    link
+}
+
+#[tokio::test]
+async fn a_link_from_before_the_checks_is_checked_when_somebody_uses_it() {
+    let server = Server::new();
+    let admin = server.person("alice", true);
+    let db = server.engine.db();
+    let find = |link: &Value| {
+        let id = link["share"]["id"].as_str().unwrap();
+        db.get_external_share_by_id(id).unwrap().unwrap()
+    };
+
+    let page = "<html><body><p>Figures</p><script>alert(1)</script></body></html>";
+    let sha = store(&server, page).await;
+    let link = old_link(&server, &admin, &sha, "figures.html").await;
+    // Both at once, and it is checked only once.
+    let (one, two) = tokio::join!(download(&server, &link), download(&server, &link));
+    for (status, got) in [one, two] {
+        assert_eq!(status, 200, "{got}");
+        assert!(got.contains("Figures") && !got.contains("alert"), "{got}");
+    }
+    let now = find(&link);
+    assert!(now.checked_at.is_some());
+    assert_eq!(now.original_sha256.as_deref(), Some(sha.as_str()));
+    assert_eq!(now.use_count, 2);
+
+    let secret = store(&server, "TLP:RED\n\nThe names of the sources\n").await;
+    let bad = old_link(&server, &admin, &secret, "notes.txt").await;
+    let (status, said) = download(&server, &bad).await;
+    assert_eq!(status, 403, "{said}");
+    assert!(!said.contains("RED"), "outsiders do not learn why: {said}");
+    assert!(find(&bad).revoked);
+    let (log, _) = db.list_audit_logs(10, 0, Some("share.check")).unwrap();
+    let outcomes: Vec<_> = log.iter().map(|it| it.outcome.as_str()).collect();
+    assert_eq!(outcomes, ["revoked", "success"]);
+    assert!(log[0].detail["reasons"].to_string().contains("TLP:RED"));
+}
+
+/// An engine that is down says nothing about the file, so the link has to survive it.
+#[tokio::test]
+async fn an_old_link_does_not_end_because_an_engine_is_down() {
+    let server = Server::new();
+    let admin = server.person("alice", true);
+    let sha = store(&server, "Figures\n").await;
+    let link = old_link(&server, &admin, &sha, "figures.txt").await;
+    let nowhere = gantry_services::ClamAvService::with_addr("127.0.0.1:1");
+    let registry = server.engine.registry();
+    registry.register_native(std::sync::Arc::new(nowhere));
+    let (status, said) = download(&server, &link).await;
+    assert_eq!(status, 503, "{said}");
+    let id = link["share"]["id"].as_str().unwrap();
+    let still = server
+        .engine
+        .db()
+        .get_external_share_by_id(id)
+        .unwrap()
+        .unwrap();
+    assert!(!still.revoked && still.checked_at.is_none());
+}

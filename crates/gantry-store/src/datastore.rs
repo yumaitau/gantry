@@ -5992,6 +5992,39 @@ impl Datastore {
     /// Atomically append an uploaded file record to an external share without overwriting
     /// concurrent revocation or `use_count` changes. Retains at most the 200 most recent
     /// upload entries so the share JSON never grows unbounded.
+    /// Remember that the file of a share was checked, and what goes out instead of it.
+    pub fn note_checked_share(
+        &self,
+        share_id: &str,
+        file_sha256: &str,
+        filename: &str,
+    ) -> StoreResult<()> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let raw: Option<String> = tx
+            .query_row(
+                "SELECT data FROM external_shares WHERE id = ?1",
+                params![share_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(raw) = raw {
+            let mut share: ExternalShare = serde_json::from_str(&raw)?;
+            let before = share.file_sha256.replace(file_sha256.to_string());
+            if before.as_deref() != Some(file_sha256) {
+                share.original_sha256 = share.original_sha256.or(before);
+            }
+            share.filename = Some(filename.to_string());
+            share.checked_at = Some(Utc::now());
+            tx.execute(
+                "UPDATE external_shares SET data = ?1 WHERE id = ?2",
+                params![serde_json::to_string(&share)?, share_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn append_external_share_upload(
         &self,
         share_id: &str,

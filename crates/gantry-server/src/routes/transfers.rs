@@ -3194,6 +3194,7 @@ pub async fn create_share(
         profile_name,
         file_sha256,
         original_sha256,
+        checked_at: Some(now),
         filename,
         max_uses: req.max_uses.filter(|&m| m > 0),
         use_count: 0,
@@ -3314,6 +3315,8 @@ struct CheckedBeforeSharing {
     filename: String,
     /// Why it cannot go out. Empty if it can.
     reasons: Vec<String>,
+    /// Something else than the file was the reason, such as an antivirus engine that did not answer.
+    retryable: bool,
     scan: Value,
 }
 
@@ -3425,6 +3428,7 @@ async fn check_before_sharing(
     let mut checked = CheckedBeforeSharing {
         sha256: sha256.to_string(),
         filename: name_after_cleaning(filename, &gk_eval).unwrap_or_else(|| filename.to_string()),
+        retryable: is_held && scan.retryable,
         reasons,
         scan: json!(scan.audit_summary()),
     };
@@ -3877,6 +3881,55 @@ async fn receive_share_upload(
     }))
 }
 
+/// Links from before Gantry checked files for shares are checked when somebody uses them for the first time. If the
+/// file must not go out, the link ends.
+async fn check_old_share(state: AppState, share: ExternalShare) -> ApiResult<ExternalShare> {
+    // Partners can start this, and it is a lot of work.
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _turn = ONE_AT_A_TIME.lock().await;
+    let again = || state.db().get_external_share_by_id(&share.id);
+    let gone = || ApiError::Forbidden("This file is not available any more".to_string());
+    let share = again()?.ok_or_else(gone)?;
+    if share.checked_at.is_some() {
+        return Ok(share);
+    }
+    let Some(sha) = share.file_sha256.as_deref() else {
+        return Ok(share);
+    };
+    let name = share.filename.clone();
+    let name = name.unwrap_or_else(|| format!("{sha}.bin"));
+    let profile = policies::gatekeeper_profile(state.db(), &share.profile_name)?;
+    let checked = check_before_sharing(&state, sha, &name, &profile).await?;
+    if checked.retryable {
+        return Err(ApiError::ServiceUnavailable(
+            "The file cannot be checked at the moment. Try again later".to_string(),
+        ));
+    }
+    let is_fine = checked.reasons.is_empty();
+    state.db().append_audit_log(
+        "server",
+        "share.check",
+        &share.id,
+        if is_fine { "success" } else { "revoked" },
+        json!({
+            "entity_name": share.entity_name,
+            "created_by": share.created_by,
+            "sha256": sha,
+            "file_sha256": checked.sha256,
+            "reasons": checked.reasons,
+            "malware_scan": checked.scan,
+        }),
+    )?;
+    if !is_fine {
+        state.db().revoke_external_share(&share.id)?;
+        return Err(gone());
+    }
+    state
+        .db()
+        .note_checked_share(&share.id, &checked.sha256, &checked.filename)?;
+    again()?.ok_or_else(gone)
+}
+
 /// `GET /api/v4/public/share/{token}/download` — Public tokenized download with hardened headers.
 pub async fn public_share_download(
     State(state): State<AppState>,
@@ -3896,6 +3949,15 @@ pub async fn public_share_download(
         ));
     }
     verify_share_passphrase(&state, &share, &headers).await?;
+    // One with a release has been through a transfer that a reviewer approved.
+    let share = if share.checked_at.is_none() && share.quarantine_id.is_none() {
+        // In a task of its own, so that it is done for the next try if somebody does not wait.
+        let checking = tokio::spawn(asked_from(origin(), check_old_share(state.clone(), share)));
+        let checked = checking.await;
+        checked.map_err(|e| ApiError::Internal(format!("Share check failed: {e}")))??
+    } else {
+        share
+    };
 
     let sha = share.file_sha256.clone().ok_or_else(|| {
         ApiError::NotFound("Share link has no file attached for download".to_string())
