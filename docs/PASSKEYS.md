@@ -4,6 +4,8 @@ A passkey is a key on a device: the fingerprint reader of a laptop, a phone, or 
 
 A code from an app can be phished: a false page asks for it and signs in with it at once. A passkey answers only the address that it was made for. So the Information Security Manual asks for something like it (ISM-1682).
 
+> **Not yet tried with a real device.** So far, only automated tests have used passkeys: a test program and the virtual device in Chromium. Nobody has tried a physical security key or a phone. Try the devices and browsers that your people have before you set `GANTRY_REQUIRE_PASSKEY`.
+
 ## Turn them on
 
 Tell Gantry its address in the browser, and restart it:

@@ -28,7 +28,7 @@ Gantry can be evaluated and piloted now, on a single server. These four things s
 | Gap | Detail |
 | :--- | :--- |
 | SAML and LDAP | Not available. An identity provider that speaks OpenID Connect can stand in front of either. |
-| Phishing-resistant MFA | Local accounts use TOTP codes. There are no passkeys or smart cards. Single sign-on can require them at the identity provider. |
+| Phishing-resistant MFA | Local accounts can use [passkeys](PASSKEYS.md) since 28 December 2026, but nobody has tried them with a physical security key or a phone yet. There are no smart cards. Single sign-on can require them at the identity provider. |
 | MFA and single sign-on | `GANTRY_REQUIRE_MFA` relies on the identity provider for people who use single sign-on. If the provider's tokens do not say that a second factor was used, an administrator has to vouch for it. |
 | Bootstrap password | A generated one has to be changed at the first sign-in. One given as `GANTRY_ADMIN_PASSWORD` does not, because scripts may sign in with it. |
 | Sandbox | File parsers run with system call filtering (seccomp) and resource limits, but without Landlock or a separate network namespace. Text recognition and the marking and DLP checks run in the main process. |
