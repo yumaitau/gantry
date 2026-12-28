@@ -201,6 +201,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Profiles and connectors can no longer name a policy that does not exist,** and a profile or policy that a connector uses cannot be deleted. A DLP policy that is turned off is reported as skipped, not as passed.
 
 ### Fixed
+- **An SFTP or SMB connector says at once if this server cannot run it.** They need the programs `sftp` and `smbclient`, which the container image does not have. Before, such a connector could be saved, and each run failed with a technical message.
 - The audit log lists a changed mapping, label, or other entry also if somebody gave it a name like `stats` or `updated`. It left these out, because fields of Gantry itself have such names.
 - **The kinds of files that a policy allows also count in forwarded mails.** Attachments of a mail in a mail were not looked at.
 - **Files that a connector or a share brought in, and that were held, are in the audit log under their own number.** Before, a held file of a connector had no entry until somebody decided about it.

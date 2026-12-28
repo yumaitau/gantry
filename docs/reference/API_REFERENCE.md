@@ -6131,6 +6131,7 @@ All fields default (`#[serde(default)]`).
 | 400 | `"Gatekeeper profile '<name>' not found"`, `"Directional policy '<name>' not found"` |
 | 400 | `"Connector kind '<kind>' requires 'mft_config'"` (kinds `sftp`, `smb`, `s3`, `sharepoint`) |
 | 400 | `mft_config` validation message (see above) |
+| 400 | ``"This server has no program `sftp`, which this connector needs. …"`` (or `smbclient`), if `enabled` is `true` |
 | 400 | `"Invalid watch_subdir: <reason>"`, `"Invalid output_subdir: <reason>"`, `"Invalid quarantine_subdir: <reason>"` |
 | 400 | `"<a> and <b> must be distinct and non-nested directories"` (for example `watch_subdir and output_subdir`) |
 

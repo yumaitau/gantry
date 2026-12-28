@@ -65,11 +65,12 @@ pub use marking_detector::{
 };
 pub use mft_connectors::{
     claimed_file, is_allowed_mft_secret_env, is_claimed, is_connector_due, is_partial_upload_name,
-    is_too_large, local_name_for_remote, remote_file_problem, resolve_mft_secret,
-    sftp_delete_files, sftp_fetch_files, sftp_list_files, sftp_push_file, sharepoint_acquire_token,
-    sharepoint_download_item, sharepoint_list_files, sharepoint_list_page, sharepoint_upload_item,
-    smb_delete_files, smb_fetch_files, smb_list_files, smb_push_file, validate_mft_config,
-    RemoteMftObject, MAX_MFT_SWEEP_ITEMS, TOO_LARGE_PROBLEM,
+    is_too_large, local_name_for_remote, missing_program, program_is_missing, remote_file_problem,
+    resolve_mft_secret, sftp_delete_files, sftp_fetch_files, sftp_list_files, sftp_push_file,
+    sharepoint_acquire_token, sharepoint_download_item, sharepoint_list_files,
+    sharepoint_list_page, sharepoint_upload_item, smb_delete_files, smb_fetch_files,
+    smb_list_files, smb_push_file, validate_mft_config, RemoteMftObject, MAX_MFT_SWEEP_ITEMS,
+    TOO_LARGE_PROBLEM,
 };
 pub use notifications::{
     remediation_steps_for_reasons, send_smtp_notification, spawn_notices,

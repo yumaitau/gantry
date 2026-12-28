@@ -606,6 +606,30 @@ const REMOTE_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 /// The least time for one SFTP or SMB session that downloads a batch of files.
 const REMOTE_FETCH_TIMEOUT: Duration = Duration::from_secs(300);
 
+/// The program that a connector of this kind needs and this server does not have.
+pub fn missing_program(kind: ConnectorKind) -> Option<&'static str> {
+    let program = match kind {
+        ConnectorKind::Sftp => "sftp",
+        ConnectorKind::Smb => "smbclient",
+        _ => return None,
+    };
+    let folders = std::env::var_os("PATH")?;
+    let is_there = std::env::split_paths(&folders).any(|folder| folder.join(program).is_file());
+    (!is_there).then_some(program)
+}
+
+pub fn program_is_missing(program: &str) -> String {
+    format!("This server has no program `{program}`, which this connector needs. The container image comes without it")
+}
+
+/// Why `program` did not start, in words for whoever set the connector up.
+fn not_started(program: &str, why: std::io::Error) -> anyhow::Error {
+    match why.kind() {
+        std::io::ErrorKind::NotFound => anyhow::anyhow!(program_is_missing(program)),
+        _ => anyhow::Error::new(why).context(format!("`{program}` did not start")),
+    }
+}
+
 async fn run_sftp_batch(
     cfg: &MftEndpointConfig,
     batch_commands: &str,
@@ -663,9 +687,7 @@ async fn run_sftp_batch(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
 
-    let mut child = cmd
-        .spawn()
-        .context("failed spawning OpenSSH 'sftp' binary")?;
+    let mut child = cmd.spawn().map_err(|why| not_started("sftp", why))?;
     if let Some(mut stdin) = child.stdin.take() {
         use tokio::io::AsyncWriteExt;
         stdin.write_all(batch_commands.as_bytes()).await?;
@@ -953,7 +975,7 @@ async fn run_smbclient(
     let output = tokio::time::timeout(timeout, cmd.arg("-c").arg(commands).output())
         .await
         .context("SMB operation timed out")?
-        .context("failed spawning 'smbclient' binary")?;
+        .map_err(|why| not_started("smbclient", why))?;
     if !output.status.success() {
         // smbclient reports most failures on stdout.
         let detail = [&output.stderr, &output.stdout]

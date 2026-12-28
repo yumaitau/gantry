@@ -206,4 +206,32 @@ async fn pull_from_both(dir: &Path) {
             None
         );
     }
+
+    // Whoever sets one up on a server without the programs learns it at once, and not from a run that fails.
+    std::env::set_var("PATH", dir.join("nothing"));
+    for (kind, program) in [("sftp", "`sftp`"), ("smb", "`smbclient`")] {
+        for is_on in [true, false] {
+            let body = json!({
+                "id": "later", "name": "later", "kind": kind, "enabled": is_on,
+                "watch_subdir": "later_in", "output_subdir": "later_out", "quarantine_subdir": "later_quar",
+                "mft_config": {
+                    "endpoint": "files.example.test", "username_or_client_id": "gantry",
+                    "secret_env": "GANTRY_MFT_TEST_SMB", "bucket_or_drive": "share",
+                },
+            });
+            let request = Request::builder()
+                .method(Method::PUT)
+                .uri("/api/v4/transfer/connectors/later")
+                .header(header::COOKIE, format!("gantry_session={}", session.token))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let reply = app.clone().oneshot(request).await.unwrap();
+            let status = reply.status();
+            let reply = to_bytes(reply.into_body(), 1 << 20).await.unwrap();
+            let reply = String::from_utf8_lossy(&reply);
+            assert_eq!(status == StatusCode::OK, !is_on, "{kind}: {reply}");
+            assert_eq!(reply.contains(program), is_on, "{kind}: {reply}");
+        }
+    }
 }
