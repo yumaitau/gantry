@@ -179,6 +179,12 @@ function EngineTable({
   );
 }
 
+const CERTIFICATE_FOR = {
+  web: 'the web page and the API',
+  mail: 'the mail gateway',
+  icap: 'the web gateway (ICAP)',
+};
+
 export function StatusPage() {
   const [tab, setTab] = useUrlValue('tab', 'health');
   const { user } = useAuth();
@@ -552,6 +558,30 @@ export function StatusPage() {
             ? `The disk is full, so Gantry takes no more files. Mail that has to be held waits with its sender. ${bytesToSize(status.disk.free_bytes)} are left. `
             : `Only ${bytesToSize(status.disk.free_bytes)} are left on the disk. When it is full, Gantry takes no more files. `}
           Make the disk larger, or delete old submissions and backups.
+        </p>
+      )}
+
+      {status?.certificates
+        ?.filter((it) => it.is_ending)
+        .map((it) => (
+          <p
+            key={it.used_for}
+            role="alert"
+            className="g-surface px-4 py-2.5 text-xs text-[var(--verdict-critical)] border-[var(--verdict-critical)]"
+          >
+            The TLS certificate for {CERTIFICATE_FOR[it.used_for]}{' '}
+            {it.days_left < 0 ? 'ran out on' : 'runs out on'} {formatTimestamp(it.not_after)}. Put the new certificate and its key
+            in the place of the old files: Gantry uses them within a minute.
+          </p>
+        ))}
+
+      {status?.definitions?.is_old && (
+        <p
+          role="alert"
+          className="g-surface px-4 py-2.5 text-xs text-[var(--verdict-critical)] border-[var(--verdict-critical)]"
+        >
+          The malware definitions of ClamAV are from {formatTimestamp(status.definitions.made_at)}. Newer malware is not
+          recognised. Check that freshclam still gets its updates.
         </p>
       )}
 

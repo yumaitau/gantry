@@ -614,6 +614,10 @@ export interface SystemStatusResponse {
   audit_log_works?: boolean;
   /** The disk with the data. Administrators only. */
   disk?: { free_bytes: number; total_bytes: number; is_low: boolean; is_full: boolean } | null;
+  /** Until when the TLS certificates are valid. Administrators only. */
+  certificates?: Array<{ used_for: 'web' | 'mail' | 'icap'; not_after: string; days_left: number; is_ending: boolean }>;
+  /** Of ClamAV, if it is used and says so. Administrators only. */
+  definitions?: { made_at: string; is_old: boolean } | null;
   /** Backups that Gantry makes by itself, if it does. Administrators only. */
   backups?: {
     every_hours: number;

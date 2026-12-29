@@ -218,7 +218,7 @@ Source: `crates/gantry-server/src/tls.rs`, `crates/gantry-server/src/main.rs` (l
 
 | Flag | Environment variable | Type | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| `--tls-cert` | `GANTRY_TLS_CERT` | Path to PEM file | Unset | Server certificate chain. Enables HTTPS on `--bind`. |
+| `--tls-cert` | `GANTRY_TLS_CERT` | Path to PEM file | Unset | Server certificate chain. Enables HTTPS on `--bind`. A [new file](#renewing-certificates) is used without a restart. |
 | `--tls-key` | `GANTRY_TLS_KEY` | Path to PEM file | Unset | Private key for `--tls-cert`. |
 | `--tls-client-ca` | `GANTRY_TLS_CLIENT_CA` | Path to PEM file | Unset | CA bundle. When set (with cert and key), every client must present a certificate signed by one of these CAs. |
 
@@ -283,11 +283,22 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 | `--password-min-chars` | `GANTRY_PASSWORD_MIN_CHARS` | 8 to 64 | `8` | Fewest characters of a new password. |
 | `--password-blocklist` | `GANTRY_PASSWORD_BLOCKLIST` | File | Unset | More passwords that nobody may choose. The 10,000 most common ones are refused anyway. |
 | `--ism-password-policy` | `GANTRY_ISM_PASSWORD_POLICY` | Flag / `true`, `false` | `false` | Ask for at least 15 characters, as ISM-0421 does up to PROTECTED. |
+| `--definitions-days` | `GANTRY_DEFINITIONS_DAYS` | Days | `7` | Tell the administrators when the malware definitions of ClamAV are this old. `0` never does. |
 | `--disable-unused-days` | `GANTRY_DISABLE_UNUSED_DAYS` | Days | `0` (never) | Turn off accounts that nobody used for this long. The ISM asks for `45`. |
 | `--confirm-roles-days` | `GANTRY_CONFIRM_ROLES_DAYS` | Days | `0` (never) | Take the roles of administrators, approvers, and auditors after this long, unless another administrator confirms them. The ISM asks for `365`. |
 | `--two-administrators` | `GANTRY_TWO_ADMINISTRATORS` | Flag / `true`, `false` | `false` | A second administrator has to approve each change to policies, accounts, single sign-on, and other rules. |
 | `--sign-in-notice` | `GANTRY_SIGN_IN_NOTICE` | Text, up to 2,000 characters | Unset | What people read before they sign in. |
 | `--tls-min-version` | `GANTRY_TLS_MIN_VERSION` | `1.2`, `1.3` | `1.2` | Oldest version of TLS that clients may use. ISM-1139 asks for `1.3`. |
+
+### Renewing certificates
+
+Put the new certificate and its key in the place of the old files, for the web page, the mail gateway, and ICAP alike. Gantry looks at the files once a minute, and uses the new ones for new connections. No restart is needed, and connections that are open stay.
+
+- Both files have to fit together. As long as only one of them is new, Gantry keeps the old certificate, says so in the log, and tries again after a minute.
+- If the files cannot be read, the old certificate stays as well. Look for `the new TLS certificate cannot be used` in the log.
+- In a container, mount the folder with the certificates and not the single files. Docker keeps the old content of a file that was mounted by itself and then replaced.
+- `GANTRY_TLS_CLIENT_CA`, `GANTRY_EXTRA_CA_FILE`, and certificates that Gantry only trusts still need a restart.
+- **Status** and the administrators' mail say when a certificate runs out in less than 30 days. The metric is `gantry_certificate_not_after_seconds`.
 
 ### `--cors-origins` / `GANTRY_CORS_ORIGINS`
 
@@ -411,6 +422,13 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 - `GANTRY_ADMIN_PASSWORD` is checked when Gantry makes the account and other computers can connect to it.
 - ISM-1595 asks for passwords to be changed on first use. The console asks for that when you create a user, and API requests can with `must_change_password: true`. Change the one in `GANTRY_ADMIN_PASSWORD` yourself after the first sign-in; Gantry does not force that.
 - Example: `GANTRY_ISM_PASSWORD_POLICY=true`
+
+### `--definitions-days` / `GANTRY_DEFINITIONS_DAYS`
+
+- Once an hour, Gantry asks ClamAV how old its definitions are. If they are this many days old, **Status** says so, the log has a warning, and the administrators get one mail, if [notifications](#gantry_notify_smtp_addr-and-gantry_notify_smtp_from) are set up.
+- Files are still scanned and released. If that must not be, stop ClamAV: with `GANTRY_CLAMAV_FAIL_CLOSED=true`, everything is held then.
+- For a network without internet, use the number of days between two deliveries of definitions, and one more.
+- It is about ClamAV only. **Status → Engines** shows what other engines say about their definitions.
 
 ### `--disable-unused-days` / `GANTRY_DISABLE_UNUSED_DAYS`
 
@@ -769,6 +787,8 @@ Source: `crates/gantry-core/src/directional.rs` (`validate_callback_url`, `deliv
 ### `GANTRY_NOTIFY_SMTP_ADDR` and `GANTRY_NOTIFY_SMTP_FROM`
 
 - Email is sent only if `GANTRY_NOTIFY_SMTP_ADDR` is set and the recipient has an email address. On submission the recipient is the submitting user; on review it is the original submitter.
+- Whoever made a link for a partner gets one when a file came through it, and when it ended after 10 wrong passphrases.
+- Administrators get one when the disk fills up, a backup fails, a certificate runs out in 30, 14, 7, or 1 days or has run out, the malware definitions are old, a record of a transfer was changed without Gantry, or approved mails wait after a restore. These mails do not go through the mail gateway of Gantry. If they go to the same mail server that is away, nobody gets them: watch the [metrics](../ADMIN_GUIDE.md) too.
 - Administrators with an email address are told if a [backup](../BACKUP_AND_DR.md#let-gantry-make-them) failed, and when they work again, and whose [roles](#--confirm-roles-days--gantry_confirm_roles_days) end within 30 and within 7 days. With [`GANTRY_TWO_ADMINISTRATORS`](#--two-administrators--gantry_two_administrators), they are also told that a change waits for them, at most every ten minutes for each person who asks. `GANTRY_NOTIFY_WEBHOOK_URL` gets these as `backup.failed`, `backup.works`, `roles.end_soon`, and `change.waits`.
 - The email names the file and its marking. Set `GANTRY_NOTIFY_SMTP_TLS=true` unless the network to the mail server is protected; then nothing is sent if encryption with a trusted certificate is not possible. There is no SMTP AUTH.
 - With the Australian markings, each message has an `X-Protective-Marking` header and a subject marking, written as the Email Protective Marking Standard has them (for example `SEC=OFFICIAL:Sensitive`). `ORIGIN` is the address in `GANTRY_NOTIFY_SMTP_FROM`, so use one that belongs to your agency. With TLP markings, the subject has the marking and there is no header.
@@ -1382,6 +1402,7 @@ Counts: 35 server flags (30 with environment variables; 4 hidden internal flags)
 | `--ism-password-policy` / `GANTRY_ISM_PASSWORD_POLICY` | 5 |
 | `--password-min-chars` / `GANTRY_PASSWORD_MIN_CHARS` | 5 |
 | `--password-blocklist` / `GANTRY_PASSWORD_BLOCKLIST` | 5 |
+| `--definitions-days` / `GANTRY_DEFINITIONS_DAYS` | 5 |
 | `--disable-unused-days` / `GANTRY_DISABLE_UNUSED_DAYS` | 5 |
 | `--backup-dir` / `GANTRY_BACKUP_DIR` | 5 |
 | `--backup-every-hours` / `GANTRY_BACKUP_EVERY_HOURS` | 5 |

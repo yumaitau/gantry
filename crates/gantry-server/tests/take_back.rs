@@ -1,0 +1,272 @@
+//! What happens after a release: it can be taken back, and a record that somebody changed lets nothing out.
+
+#[path = "support/server.rs"]
+mod server;
+
+use axum::body::Body;
+use axum::http::Request;
+use futures::StreamExt;
+use gantry_models::TransferQuarantineItem;
+use gantry_store::BlobStore;
+use serde_json::{json, Value};
+use server::Server;
+use sha2::{Digest, Sha256};
+use tower::ServiceExt;
+
+async fn store(server: &Server, content: &[u8]) -> String {
+    let sha = hex::encode(Sha256::digest(content));
+    let files = &server.engine.storage().filestore;
+    files.put(&sha, content).await.unwrap();
+    sha
+}
+
+fn released(sha: &str) -> TransferQuarantineItem {
+    serde_json::from_value(json!({
+        "id": "tx-1", "filename": "plan.txt", "sha256": sha, "clean_sha256": sha, "submitter": "sam",
+        "status": "approved_released", "direction": "high_to_low", "policy_name": "external-exchange",
+        "classification": "TLP:AMBER", "target_classification": "TLP:CLEAR", "reasons": ["high_to_low_release"],
+        "gatekeeper_summary": { "stages": [
+            { "stage": "deep_cdr", "status": "pass" }, { "stage": "proactive_dlp", "status": "pass" },
+        ] },
+        "approvals": [{ "reviewer": "kim", "action": "approve" }],
+    }))
+    .unwrap()
+}
+
+async fn call(server: &Server, who: &str, method: &str, path: &str, body: Value) -> (u16, Value) {
+    let (status, reply) = server.call(who, method, path, &body).await;
+    (status, serde_json::from_str(&reply).unwrap_or(json!(reply)))
+}
+
+const REVIEW: &str = "/api/v4/transfer/quarantine/tx-1/review";
+const DOWNLOAD: &str = "/api/v4/transfer/quarantine/tx-1/download";
+
+#[tokio::test]
+async fn a_release_can_be_taken_back_and_says_who_had_the_file() {
+    let server = Server::new();
+    let admin = server.person("alice", true);
+    let sha = store(&server, b"Plan\n").await;
+    server.put_transfer(&released(&sha));
+    let share = json!({ "entity_name": "Harbour Supplies", "mode": "read_only", "file_sha256": sha,
+        "classification": "TLP:AMBER", "max_uses": 5 });
+    let (status, link) = call(&server, &admin, "post", "/api/v4/shares", share).await;
+    assert_eq!(status, 200, "{link}");
+    let link = format!(
+        "{}/download",
+        link["api_response"]["api_url"].as_str().unwrap()
+    );
+    let partner = async || {
+        let request = Request::get(&link).body(Body::empty()).unwrap();
+        let answer = server.app.clone().oneshot(request).await.unwrap();
+        let status = answer.status().as_u16();
+        axum::body::to_bytes(answer.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        status
+    };
+    assert_eq!(partner().await, 200);
+    assert_eq!(
+        call(&server, &admin, "get", DOWNLOAD, Value::Null).await.0,
+        200
+    );
+
+    let back = |why: &str| json!({ "action": "withdraw", "justification": why });
+    let stranger = server.person("lee", false);
+    assert_eq!(
+        call(&server, &stranger, "post", REVIEW, back("x")).await.0,
+        403
+    );
+    // Whoever sent it may, although nobody may approve their own file.
+    let mut sam = server.engine.db().get_user("lee").unwrap().unwrap();
+    (sam.username, sam.classification) = ("sam".into(), "TLP:RED".into());
+    server.engine.db().put_user(&sam).unwrap();
+    let session = server.engine.db().create_session("sam", 3600).unwrap();
+    let sam = format!("gantry_session={}", session.token);
+    assert_eq!(call(&server, &sam, "post", REVIEW, back("  ")).await.0, 400);
+    let (status, reply) = call(&server, &sam, "post", REVIEW, back("The wrong file")).await;
+    assert_eq!(status, 200, "{reply}");
+    let reply = &reply["api_response"];
+    assert_eq!(reply["status"], "rejected");
+    assert_eq!(reply["links_ended"], 1);
+    let who: Vec<_> = reply["had_left_to"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|it| &it["who"])
+        .collect();
+    assert_eq!(who, ["alice", "Harbour Supplies"], "{reply}");
+
+    assert_eq!(partner().await, 403);
+    assert_ne!(
+        call(&server, &admin, "get", DOWNLOAD, Value::Null).await.0,
+        200
+    );
+    let (status, reply) = call(&server, &sam, "post", REVIEW, back("Again")).await;
+    assert_eq!(status, 409, "{reply}");
+    let approve = json!({ "action": "approve", "justification": "x" });
+    let (status, reply) = call(&server, &admin, "post", REVIEW, approve).await;
+    assert_eq!(status, 409);
+    let said = reply["api_error_message"].as_str().unwrap();
+    assert!(
+        said.contains("sam has rejected this transfer already"),
+        "{said}"
+    );
+    let (log, _) = server
+        .engine
+        .db()
+        .list_audit_logs(1, 0, Some("transfer.review"))
+        .unwrap();
+    assert_eq!(
+        (log[0].actor.as_str(), &log[0].detail["action"]),
+        ("sam", &json!("withdraw"))
+    );
+}
+
+#[tokio::test]
+async fn a_record_that_was_changed_in_the_database_lets_nothing_out() {
+    let server = Server::new();
+    let admin = server.person("alice", true);
+    let (sha, held) = (
+        store(&server, b"Plan\n").await,
+        store(&server, b"Not for you\n").await,
+    );
+    let db = server.engine.db();
+    let good = released(&sha);
+    server.put_transfer(&good);
+    let get = async || call(&server, &admin, "get", DOWNLOAD, Value::Null).await;
+    assert_eq!(get().await.0, 200);
+
+    let mut forged = good.clone();
+    forged.approvals[0].reviewer = "lee".to_string();
+    let mut unapproved = good.clone();
+    unapproved.approvals.clear();
+    let mut unknown = good.clone();
+    (unknown.id, unknown.sha256, unknown.clean_sha256) = ("tx-2".into(), held.clone(), Some(held));
+    unknown.approvals.clear();
+    unknown.reasons.clear();
+    for (item, what) in [
+        (&forged, "does not have the decision of lee"),
+        (&unapproved, "left with 0 of 1 approvals"),
+        (&unknown, "does not have this transfer"),
+    ] {
+        db.put_quarantine_item(item).unwrap();
+        let path = format!("/api/v4/transfer/quarantine/{}/download", item.id);
+        let (status, reply) = call(&server, &admin, "get", &path, Value::Null).await;
+        assert_eq!(status, 403, "{what}: {reply}");
+        let said = reply["api_error_message"].as_str().unwrap();
+        assert!(said.contains("does not fit the audit log"), "{said}");
+    }
+    let (log, _) = db
+        .list_audit_logs(9, 0, Some("transfer.record_changed"))
+        .unwrap();
+    // Once for each transfer.
+    assert_eq!(log.len(), 2);
+    assert_eq!(
+        log[1].detail["differences"],
+        json!(["The audit log does not have the decision of lee"])
+    );
+    db.put_quarantine_item(&good).unwrap();
+    assert_eq!(get().await.0, 200);
+}
+
+/// A crash or a full disk between the two must not leave a release that nobody can trace.
+#[tokio::test]
+async fn a_decision_that_cannot_be_recorded_does_not_count() {
+    let server = Server::new();
+    let admin = server.person("alice", true);
+    let sha = store(&server, b"Plan\n").await;
+    let mut item = released(&sha);
+    (item.status, item.approvals) = (gantry_models::QuarantineStatus::PendingReview, Vec::new());
+    server.put_transfer(&item);
+    let disk = rusqlite::Connection::open(server.database()).unwrap();
+    let full =
+        "CREATE TRIGGER full BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT, 'full'); END;";
+    disk.execute_batch(full).unwrap();
+    let approve = json!({ "action": "approve", "justification": "Agreed" });
+    let (status, _) = call(&server, &admin, "post", REVIEW, approve.clone()).await;
+    assert!(status >= 500, "{status}");
+    let now = server
+        .engine
+        .db()
+        .get_quarantine_item("tx-1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(now.status, gantry_models::QuarantineStatus::PendingReview);
+    disk.execute_batch("DROP TRIGGER full").unwrap();
+    assert_eq!(call(&server, &admin, "post", REVIEW, approve).await.0, 200);
+    assert_eq!(
+        call(&server, &admin, "get", DOWNLOAD, Value::Null).await.0,
+        200
+    );
+}
+
+#[tokio::test]
+async fn a_download_that_breaks_off_does_not_use_the_link_up_three_times() {
+    let server = Server::new();
+    let admin = server.person("alice", true);
+    let content = b"One line of a long report\n".repeat(20_000);
+    let sha = store(&server, &content).await;
+    server.put_transfer(&released(&sha));
+    let share = json!({ "entity_name": "Partner", "mode": "read_only", "file_sha256": sha,
+        "classification": "TLP:AMBER", "max_uses": 1 });
+    let (_, link) = call(&server, &admin, "post", "/api/v4/shares", share).await;
+    let link = format!(
+        "{}/download",
+        link["api_response"]["api_url"].as_str().unwrap()
+    );
+    let get = async |pieces: usize| {
+        let request = Request::get(&link).body(Body::empty()).unwrap();
+        let answer = server.app.clone().oneshot(request).await.unwrap();
+        let (status, length) = (
+            answer.status(),
+            answer.headers().get("content-length").cloned(),
+        );
+        let got = answer.into_body().into_data_stream().take(pieces);
+        let got: Vec<_> = got.map(Result::unwrap).collect().await;
+        (status.as_u16(), length, got.concat())
+    };
+    for _ in 0..3 {
+        assert_eq!(get(1).await.0, 200);
+    }
+    let (status, length, got) = get(usize::MAX).await;
+    assert_eq!((status, got), (200, content));
+    assert_eq!(length.unwrap(), "520000");
+    assert_eq!(get(1).await.0, 403, "it was used");
+    let (log, _) = server
+        .engine
+        .db()
+        .list_audit_logs(9, 0, Some("share.external_download"))
+        .unwrap();
+    assert_eq!(
+        log.iter().filter(|it| it.outcome == "broken_off").count(),
+        3
+    );
+}
+
+#[tokio::test]
+async fn a_policy_stays_as_long_as_files_wait_under_it() {
+    let server = Server::new();
+    let admin = server.person("alice", true);
+    let mut policy = gantry_models::DirectionalPolicy::preset_external_exchange();
+    (policy.name, policy.is_builtin) = ("harbour".to_string(), false);
+    server.engine.db().put_directional_policy(&policy).unwrap();
+    let mut item = released(&store(&server, b"Plan\n").await);
+    (item.status, item.policy_name) = (
+        gantry_models::QuarantineStatus::PendingReview,
+        "harbour".into(),
+    );
+    server.engine.db().put_quarantine_item(&item).unwrap();
+    let path = "/api/v4/transfer/policy/harbour";
+    let (status, reply) = call(&server, &admin, "delete", path, Value::Null).await;
+    assert_eq!(status, 409, "{reply}");
+    assert!(reply["api_error_message"]
+        .as_str()
+        .unwrap()
+        .starts_with("1 transfers wait"));
+    item.status = gantry_models::QuarantineStatus::Rejected;
+    server.engine.db().put_quarantine_item(&item).unwrap();
+    assert_eq!(
+        call(&server, &admin, "delete", path, Value::Null).await.0,
+        200
+    );
+}

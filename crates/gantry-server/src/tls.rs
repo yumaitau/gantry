@@ -1,22 +1,27 @@
 //! TLS for everything that Gantry listens on, and the HTTPS listener for Axum.
 
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use anyhow::Context;
 use axum::serve::Listener;
+use chrono::{DateTime, Utc};
 use rustls_pki_types::pem::{Error as PemError, PemObject};
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
+use sha2::{Digest, Sha256};
 use tokio::net::{TcpListener, TcpStream};
-use tokio_rustls::rustls::server::WebPkiClientVerifier;
+use tokio_rustls::rustls::crypto::CryptoProvider;
+use tokio_rustls::rustls::server::{ClientHello, ResolvesServerCert, WebPkiClientVerifier};
+use tokio_rustls::rustls::sign::CertifiedKey;
 use tokio_rustls::rustls::version::{TLS12, TLS13};
 use tokio_rustls::rustls::{RootCertStore, ServerConfig, SupportedProtocolVersion};
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
-use tracing::warn;
+use tracing::{info, warn};
+use x509_cert::der::Decode as _;
 
 /// Whether clients that only know TLS 1.2 are turned away.
 static ONLY_LATEST: AtomicBool = AtomicBool::new(false);
@@ -44,29 +49,98 @@ pub fn load_http_tls_acceptor(
     key_path: &Path,
     client_ca_path: Option<&Path>,
 ) -> anyhow::Result<TlsAcceptor> {
-    load_tls_acceptor(cert_path, key_path, client_ca_path, &[b"http/1.1"])
+    load_tls_acceptor("web", cert_path, key_path, client_ca_path, &[b"http/1.1"])
 }
 
 /// TLS for the mail gateway (STARTTLS).
 pub fn load_smtp_tls_acceptor(cert_path: &Path, key_path: &Path) -> anyhow::Result<TlsAcceptor> {
-    load_tls_acceptor(cert_path, key_path, None, &[])
+    load_tls_acceptor("mail", cert_path, key_path, None, &[])
 }
 
-/// TLS with the PEM certificate chain and private key at these paths. `protocols` are offered with
-/// ALPN.
-pub(crate) fn load_tls_acceptor(
-    cert_path: &Path,
-    key_path: &Path,
-    client_ca_path: Option<&Path>,
-    protocols: &[&[u8]],
-) -> anyhow::Result<TlsAcceptor> {
+/// A certificate that Gantry shows to others, and that is read again when its files change.
+#[derive(Debug)]
+struct Certificate {
+    /// `web`, `mail`, or `icap`
+    what: &'static str,
+    cert_path: PathBuf,
+    key_path: PathBuf,
+    provider: Arc<CryptoProvider>,
+    now: RwLock<Loaded>,
+}
+
+#[derive(Debug)]
+struct Loaded {
+    key: Arc<CertifiedKey>,
+    /// Of both files.
+    digest: [u8; 32],
+    not_after: DateTime<Utc>,
+}
+
+/// Those of all listeners.
+static IN_USE: Mutex<Vec<Arc<Certificate>>> = Mutex::new(Vec::new());
+
+impl Certificate {
+    fn load(
+        what: &'static str,
+        cert_path: &Path,
+        key_path: &Path,
+        provider: &Arc<CryptoProvider>,
+    ) -> anyhow::Result<Self> {
+        Ok(Self {
+            what,
+            cert_path: cert_path.to_path_buf(),
+            key_path: key_path.to_path_buf(),
+            provider: Arc::clone(provider),
+            now: RwLock::new(read(cert_path, key_path, provider)?),
+        })
+    }
+
+    /// Use the files as they are now. Returns whether they are others than before.
+    fn renew(&self) -> anyhow::Result<bool> {
+        let digest = digest_of(&self.cert_path, &self.key_path)?;
+        if self.now.read().unwrap_or_else(|e| e.into_inner()).digest == digest {
+            return Ok(false);
+        }
+        let loaded = read(&self.cert_path, &self.key_path, &self.provider)?;
+        *self.now.write().unwrap_or_else(|e| e.into_inner()) = loaded;
+        Ok(true)
+    }
+}
+
+impl ResolvesServerCert for Certificate {
+    fn resolve(&self, _: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        let now = self.now.read().unwrap_or_else(|e| e.into_inner());
+        Some(Arc::clone(&now.key))
+    }
+}
+
+fn digest_of(cert_path: &Path, key_path: &Path) -> anyhow::Result<[u8; 32]> {
+    let mut digest = Sha256::new();
+    for path in [cert_path, key_path] {
+        let content = std::fs::read(path)
+            .with_context(|| format!("Failed reading TLS file '{}'", path.display()))?;
+        digest.update((content.len() as u64).to_be_bytes());
+        digest.update(content);
+    }
+    Ok(digest.finalize().into())
+}
+
+fn read(cert_path: &Path, key_path: &Path, provider: &CryptoProvider) -> anyhow::Result<Loaded> {
+    let digest = digest_of(cert_path, key_path)?;
     let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(cert_path)
         .with_context(|| format!("Failed opening TLS cert '{}'", cert_path.display()))?
         .collect::<Result<Vec<_>, _>>()
         .with_context(|| format!("Invalid PEM certificate in '{}'", cert_path.display()))?;
-    if certs.is_empty() {
+    let Some(first) = certs.first() else {
         anyhow::bail!("No PEM certificates found in '{}'", cert_path.display());
-    }
+    };
+    let parsed = x509_cert::Certificate::from_der(first)
+        .map_err(|e| anyhow::anyhow!("Invalid certificate in '{}': {e}", cert_path.display()))?;
+    let not_after = parsed
+        .tbs_certificate()
+        .validity()
+        .not_after
+        .to_system_time();
 
     let key = PrivateKeyDer::from_pem_file(key_path).map_err(|e| match e {
         PemError::NoItemsFound => {
@@ -77,11 +151,58 @@ pub(crate) fn load_tls_acceptor(
         }
         e => anyhow::anyhow!("Invalid PEM private key in '{}': {e}", key_path.display()),
     })?;
+    let key = CertifiedKey::from_der(certs, key, provider)
+        .map_err(|e| anyhow::anyhow!("Failed building TLS configuration: {e}"))?;
+    Ok(Loaded {
+        key: Arc::new(key),
+        digest,
+        not_after: not_after.into(),
+    })
+}
 
+/// Read certificates again whose files have changed, as after a renewal. If the new files cannot be used, such as when
+/// only one of them has been written, the old certificate stays, and this tries again the next time.
+pub(crate) fn renew_certificates() {
+    let all = IN_USE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for certificate in all {
+        match certificate.renew() {
+            Ok(false) => {}
+            Ok(true) => info!(what = certificate.what, "the new TLS certificate is in use"),
+            Err(err) => warn!(
+                what = certificate.what,
+                error = format!("{err:#}"),
+                "the new TLS certificate cannot be used, so the one from before stays"
+            ),
+        }
+    }
+}
+
+/// What each listener shows its certificate for, and until when that is valid.
+pub(crate) fn certificates() -> Vec<(&'static str, DateTime<Utc>)> {
+    let all = IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+    let end = |it: &Arc<Certificate>| it.now.read().unwrap_or_else(|e| e.into_inner()).not_after;
+    all.iter().map(|it| (it.what, end(it))).collect()
+}
+
+/// TLS with the PEM certificate chain and private key at these paths. `protocols` are offered with
+/// ALPN.
+pub(crate) fn load_tls_acceptor(
+    what: &'static str,
+    cert_path: &Path,
+    key_path: &Path,
+    client_ca_path: Option<&Path>,
+    protocols: &[&[u8]],
+) -> anyhow::Result<TlsAcceptor> {
     let provider = Arc::new(gantry_core::tls_crypto());
     let builder = ServerConfig::builder_with_provider(Arc::clone(&provider))
         .with_protocol_versions(versions(ONLY_LATEST.load(Ordering::Relaxed)))
         .map_err(|e| anyhow::anyhow!("Failed configuring TLS protocol versions: {e}"))?;
+
+    let certificate = Arc::new(Certificate::load(what, cert_path, key_path, &provider)?);
+    IN_USE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(Arc::clone(&certificate));
 
     let mut server_cfg = if let Some(ca_path) = client_ca_path {
         let ca_certs: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(ca_path)
@@ -102,13 +223,11 @@ pub(crate) fn load_tls_acceptor(
             .map_err(|e| anyhow::anyhow!("Failed building mTLS client verifier: {e}"))?;
         builder
             .with_client_cert_verifier(verifier)
-            .with_single_cert(certs, key)
-            .map_err(|e| anyhow::anyhow!("Failed building mTLS configuration: {e}"))?
+            .with_cert_resolver(certificate)
     } else {
         builder
             .with_no_client_auth()
-            .with_single_cert(certs, key)
-            .map_err(|e| anyhow::anyhow!("Failed building TLS configuration: {e}"))?
+            .with_cert_resolver(certificate)
     };
 
     server_cfg.alpn_protocols = protocols.iter().map(|p| p.to_vec()).collect();
@@ -220,6 +339,51 @@ mod tests {
         assert_eq!(super::versions(false).len(), 2);
         let only = super::versions(true);
         assert_eq!(only, [&super::TLS13]);
+    }
+
+    fn make_certificate(dir: &Path, name: &str, days: &str) -> (PathBuf, PathBuf) {
+        let (cert, key) = (
+            dir.join(format!("{name}.pem")),
+            dir.join(format!("{name}.key")),
+        );
+        let made = std::process::Command::new("openssl")
+            .args([
+                "req",
+                "-x509",
+                "-newkey",
+                "ec",
+                "-pkeyopt",
+                "ec_paramgen_curve:prime256v1",
+            ])
+            .args(["-nodes", "-subj", "/CN=localhost", "-days", days, "-keyout"])
+            .arg(&key)
+            .arg("-out")
+            .arg(&cert)
+            .output()
+            .unwrap();
+        assert!(made.status.success());
+        (cert, key)
+    }
+
+    #[test]
+    fn a_new_certificate_is_used_as_soon_as_both_files_fit() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cert, key) = make_certificate(dir.path(), "now", "2");
+        let (new_cert, new_key) = make_certificate(dir.path(), "new", "300");
+        let provider = Arc::new(gantry_core::tls_crypto());
+        let used = Certificate::load("web", &cert, &key, &provider).unwrap();
+        let days = || (used.now.read().unwrap().not_after - Utc::now()).num_days();
+        assert_eq!((days(), used.renew().unwrap()), (1, false));
+
+        std::fs::copy(&new_cert, &cert).unwrap();
+        used.renew().unwrap_err();
+        assert_eq!(days(), 1, "the old one stays");
+        std::fs::copy(&new_key, &key).unwrap();
+        assert!(used.renew().unwrap());
+        assert_eq!((days(), used.renew().unwrap()), (299, false));
+        std::fs::remove_file(&cert).unwrap();
+        used.renew().unwrap_err();
+        assert_eq!(days(), 299);
     }
 
     #[tokio::test]

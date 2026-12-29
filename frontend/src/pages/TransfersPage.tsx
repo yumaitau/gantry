@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HeldMailNote, type HeldMail } from '../components/HeldMail';
+import { HadLeftTo, TakeBack } from '../components/TakeBack';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -19,7 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { Tabs } from '../components/Tabs';
-import { apiRequest } from '../api/client';
+import { ApiError, apiRequest } from '../api/client';
 import type { FileSignature, LogChecks as LogChecksOverview } from '../api/types';
 import { FileSignatures } from '../components/FileSignatures';
 import { useAuth } from '../context/AuthContext';
@@ -171,6 +172,7 @@ interface ExternalShare {
   entity_name: string;
   folder_label: string;
   mode: ShareMode;
+  classification: string;
   profile_name: string;
   file_sha256: string | null;
   /** What people see as the name of the file that they can download. */
@@ -178,6 +180,8 @@ interface ExternalShare {
   use_count: number;
   max_uses: number | null;
   has_passphrase: boolean;
+  /** Gantry ends a link after ten. */
+  failed_passphrase_attempts: number;
   revoked: boolean;
   expires_at: string | null;
   created_at: string | null;
@@ -414,12 +418,14 @@ function normalizeExternalShare(raw: unknown): ExternalShare {
     entity_name: asString(o.entity_name, 'External Entity'),
     folder_label: asString(o.folder_label, 'Dropbox'),
     mode,
+    classification: asString(o.classification, ''),
     profile_name: asString(o.profile_name, asString(o.gatekeeper_profile, 'default')),
     file_sha256: asNullableString(o.file_sha256),
     filename: asNullableString(o.filename),
     use_count: asNumber(o.use_count, 0),
     max_uses: maxUses,
     has_passphrase: asBoolean(o.has_passphrase, false),
+    failed_passphrase_attempts: asNumber(o.failed_passphrase_attempts, 0),
     revoked: asBoolean(o.revoked, false),
     expires_at: asNullableString(o.expires_at),
     created_at: asNullableString(o.created_at),
@@ -560,6 +566,26 @@ function isTimestampExpired(iso: string | null): boolean {
 // Tab 1: Quarantine & Human Approval Queue (Separation of Duties)
 // ============================================================================
 
+/** A released file that somebody can share, with what the form for shares needs to know. */
+interface FileToShare {
+  sha256: string;
+  name: string;
+  classification: string;
+}
+
+/** Whether a release lets a file go to a partner. The server has the last word, with more to look at. */
+function isReleasedToPartners(item: TransferQuarantineItem): boolean {
+  if (item.status !== 'approved_released' || item.mail || item.approvals.length === 0) return false;
+  const isOutward = item.direction === 'high_to_low' || item.direction === 'external_egress';
+  return isOutward || (item.direction === 'lateral' && item.policy_name === 'external-exchange');
+}
+
+/** A mail that has gone to the mail server cannot be taken back. */
+function canBeTakenBack(item: TransferQuarantineItem): boolean {
+  const sent = item.mail?.delivery?.state;
+  return item.status === 'approved_released' && sent !== 'delivered' && sent !== 'held_again';
+}
+
 function QuarantineQueueTab({
   items,
   policies,
@@ -567,6 +593,7 @@ function QuarantineQueueTab({
   selectedId,
   onSelectId,
   onRefresh,
+  onShare,
   onLoadOlder,
 }: {
   items: TransferQuarantineItem[];
@@ -576,6 +603,7 @@ function QuarantineQueueTab({
   onSelectId: (id: string | null) => void;
   /** `reviewed` is a transfer whose new state must be shown even if it is an old one. */
   onRefresh: (reviewed?: unknown) => Promise<void>;
+  onShare: (file: FileToShare) => void;
   /** Missing when there is nothing older. Resolves to how many were added. */
   onLoadOlder?: () => Promise<number>;
 }) {
@@ -588,6 +616,10 @@ function QuarantineQueueTab({
   const [justification, setJustification] = useState('');
   const [urgentOverride, setUrgentOverride] = useState(false);
   const [submittingAction, setSubmittingAction] = useState<QuarantineReviewAction | null>(null);
+  /** Why a decision was refused. It says what to do, so it stays until the next try. */
+  const [refusal, setRefusal] = useState<string | null>(null);
+  /** What became of a release that was taken back here. */
+  const [takenBack, setTakenBack] = useState<{ id: string; answer: unknown } | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
@@ -656,6 +688,7 @@ function QuarantineQueueTab({
   useEffect(() => {
     setJustification('');
     setUrgentOverride(false);
+    setRefusal(null);
   }, [selectedItem?.id]);
 
   const currentUsername = user?.username ?? '';
@@ -728,7 +761,7 @@ function QuarantineQueueTab({
               {file} goes from {item.source_domain} ({item.classification}) to {item.target_domain} (
               {item.target_classification}).{' '}
               {releases
-                ? 'Once it is released, it cannot be called back.'
+                ? 'You can take the release back later, but not the copies that somebody has got by then.'
                 : `This is approval ${number} of ${item.required_approvals}, so it is not released yet.`}
             </p>
             {seen.get(item.id)?.hasHiddenText && (
@@ -766,6 +799,7 @@ function QuarantineQueueTab({
     if (!(await confirm(questions[action]))) return;
 
     setSubmittingAction(action);
+    setRefusal(null);
     try {
       const reviewed = await apiRequest<unknown>(
         `/api/v4/transfer/quarantine/${encodeURIComponent(item.id)}/review`,
@@ -794,7 +828,9 @@ function QuarantineQueueTab({
       // By then, the mail has mostly arrived.
       if (item.mail && action === 'approve') window.setTimeout(() => void onRefresh(), 4000);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to submit quarantine review');
+      setRefusal(err instanceof Error ? err.message : 'The server did not answer. Look whether the decision counts.');
+      // A colleague may have been faster.
+      if (err instanceof ApiError && err.statusCode === 409) await onRefresh();
     } finally {
       setSubmittingAction(null);
     }
@@ -1229,6 +1265,12 @@ function QuarantineQueueTab({
                     />
                   )}
 
+                  {refusal && (
+                    <p role="alert" className="text-xs text-[var(--verdict-critical)]">
+                      {refusal}
+                    </p>
+                  )}
+
                   {/* Review Decision Buttons */}
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <button
@@ -1293,7 +1335,9 @@ function QuarantineQueueTab({
                       {selectedItem.approvals.map((decision, at) => (
                         <li key={at}>
                           <span className="text-[var(--color-ink)]">{decision.reviewer}</span>{' '}
-                          {decision.looked_at
+                          {decision.action === 'withdraw'
+                            ? `took the release back, ${formatTimestamp(decision.decided_at)}: ${decision.justification}`
+                            : decision.looked_at
                             ? `read the content to the end, ${formatTimestamp(decision.looked_at)}`
                             : 'decided without a record of reading the content'}
                         </li>
@@ -1309,6 +1353,40 @@ function QuarantineQueueTab({
                         {selectedItem.review_justification}
                       </p>
                     )}
+                    {refusal && (
+                      <p role="alert" className="text-[var(--verdict-critical)]">
+                        {refusal}
+                      </p>
+                    )}
+                    {takenBack?.id === selectedItem.id && <HadLeftTo answer={takenBack.answer} />}
+                    <div className="flex flex-wrap gap-2 pt-1">
+                    {hasApproverRole && !isSelfSubmitter && isReleasedToPartners(selectedItem) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onShare({
+                            sha256: selectedItem.sha256,
+                            name: selectedItem.released_name,
+                            classification: selectedItem.classification,
+                          })
+                        }
+                        className="g-btn-secondary"
+                      >
+                        <Link2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        Share with a partner
+                      </button>
+                    )}
+                    {(hasApproverRole || isSelfSubmitter) && canBeTakenBack(selectedItem) && (
+                      <TakeBack
+                        key={selectedItem.id}
+                        id={selectedItem.id}
+                        onDone={async (transfer) => {
+                          setTakenBack({ id: selectedItem.id, answer: transfer });
+                          await onRefresh(transfer);
+                        }}
+                      />
+                    )}
+                    </div>
                   </div>
                 </div>
               )}
@@ -2093,12 +2171,19 @@ function DirectionalTransferTab({
 // ============================================================================
 
 function ExternalSharesTab({
+  fileToShare,
+  classificationOptions,
+  defaultClassification,
   shares,
   loadingShares,
   gatekeeperProfiles,
   onRefreshShares,
   onLoadMoreShares,
 }: {
+  /** Chosen under Quarantine. */
+  fileToShare: FileToShare | null;
+  classificationOptions: string[];
+  defaultClassification: string;
   shares: ExternalShare[];
   loadingShares: boolean;
   gatekeeperProfiles: GatekeeperProfileOption[];
@@ -2111,10 +2196,11 @@ function ExternalSharesTab({
 
   const [entityName, setEntityName] = useState('');
   const [folderLabel, setFolderLabel] = useState('');
-  const [mode, setMode] = useState<ShareMode>('write_only');
+  const [mode, setMode] = useState<ShareMode>(fileToShare ? 'read_only' : 'write_only');
+  const [classification, setClassification] = useState(fileToShare?.classification ?? defaultClassification);
   const [gatekeeperProfile, setGatekeeperProfile] = useState('default');
-  const [fileSha256, setFileSha256] = useState('');
-  const [fileName, setFileName] = useState('');
+  const [fileSha256, setFileSha256] = useState(fileToShare?.sha256 ?? '');
+  const [fileName, setFileName] = useState(fileToShare?.name ?? '');
   const [expiresInHours, setExpiresInHours] = useState('24');
   const [maxUses, setMaxUses] = useState('1');
   const [passphrase, setPassphrase] = useState('');
@@ -2122,6 +2208,8 @@ function ExternalSharesTab({
   const [retentionPurpose, setRetentionPurpose] = useState('');
 
   const [creating, setCreating] = useState(false);
+  /** Why there is no share. It says what to do, so it stays until the next try. */
+  const [refusal, setRefusal] = useState<string | null>(null);
   const [createdBanner, setCreatedBanner] = useState<CreatedShareBanner | null>(null);
   const [copiedField, setCopiedField] = useState<'token' | 'url' | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
@@ -2152,11 +2240,13 @@ function ExternalSharesTab({
     const parsedRetention = Math.max(1, Number.parseInt(retentionDays, 10) || 30);
 
     setCreating(true);
+    setRefusal(null);
     try {
       const payload: Record<string, unknown> = {
         entity_name: entityName.trim(),
         folder_label: folderLabel.trim() || `${entityName.trim()} Dropbox`,
         mode,
+        classification,
         profile_name: gatekeeperProfile,
         expires_in_hours: parsedHours,
         max_uses: parsedMaxUses,
@@ -2205,10 +2295,11 @@ function ExternalSharesTab({
       setFolderLabel('');
       setFileSha256('');
       setFileName('');
+      setClassification(defaultClassification);
       setPassphrase('');
       await onRefreshShares();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to create external share');
+      setRefusal(err instanceof Error ? err.message : 'The share was not made: the server did not answer.');
     } finally {
       setCreating(false);
     }
@@ -2396,6 +2487,26 @@ function ExternalSharesTab({
               </Field>
             </div>
 
+            <Field label={mode === 'write_only' ? 'Marking of what they send' : 'Marking of the file'}>
+              <select
+                value={classification}
+                onChange={(e) => setClassification(e.target.value)}
+                className="g-input font-mono text-xs"
+              >
+                {Array.from(new Set([...classificationOptions, classification])).map((it) => (
+                  <option key={it} value={it}>
+                    {it}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {!fileToShare && mode !== 'write_only' && classification !== defaultClassification && (
+              <p className="text-xs text-[var(--color-muted)]">
+                With this marking, a file can be shared after somebody else released it for partners in a transfer. Open the
+                transfer under Quarantine, and click Share with a partner.
+              </p>
+            )}
+
             {(mode === 'read_only' || mode === 'read_write') && (
               <Field
                 label={mode === 'read_only' ? 'SHA-256 of the file' : 'SHA-256 of the file (optional)'}
@@ -2474,6 +2585,14 @@ function ExternalSharesTab({
               </Field>
             </div>
 
+            {refusal && (
+              <p
+                role="alert"
+                className="rounded-[var(--radius-sm)] border border-[var(--verdict-critical-rule)] bg-[var(--verdict-critical-bg)] px-3 py-2 text-xs text-[var(--verdict-critical)]"
+              >
+                {refusal}
+              </p>
+            )}
             <button type="submit" disabled={creating} className="g-btn-primary mt-1">
               {creating ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
@@ -2544,7 +2663,7 @@ function ExternalSharesTab({
                   share.max_uses !== null && share.max_uses > 0 && share.use_count >= share.max_uses;
                 const statusProps = share.revoked
                   ? {
-                      label: 'Revoked',
+                      label: share.failed_passphrase_attempts >= 10 ? 'Ended after 10 wrong passphrases' : 'Revoked',
                       dotClass: 'bg-[var(--verdict-critical)]',
                       textClass: 'text-[var(--verdict-critical)]',
                     }
@@ -2578,6 +2697,7 @@ function ExternalSharesTab({
 
                         <div className="flex flex-wrap items-center gap-x-5 gap-y-0.5 text-xs text-[var(--color-muted)]">
                           <span className="text-[var(--color-ink-2)]">{modeLabel}</span>
+                          {share.classification && <span className="font-mono">{share.classification}</span>}
                           {share.filename && <span className="break-all">{share.filename}</span>}
                           <span className="tabular-nums">
                             Used {share.use_count}
@@ -2708,6 +2828,7 @@ export function TransfersPage() {
 
   const [shares, setShares] = useState<ExternalShare[]>([]);
   const [loadingShares, setLoadingShares] = useState(false);
+  const [fileToShare, setFileToShare] = useState<FileToShare | null>(null);
   const [shareTotal, setShareTotal] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -2910,6 +3031,10 @@ export function TransfersPage() {
               onSelectId={setSelectedQuarantineId}
               onRefresh={loadQuarantine}
               onLoadOlder={olderFrom === null ? undefined : loadOlderQuarantine}
+              onShare={(file) => {
+                setFileToShare(file);
+                setActiveTab('shares');
+              }}
             />
           </div>
         )}
@@ -2929,6 +3054,11 @@ export function TransfersPage() {
         )}
         {activeTab === 'shares' && (
           <ExternalSharesTab
+            // Another file starts the form again.
+            key={fileToShare?.sha256}
+            fileToShare={fileToShare}
+            classificationOptions={classificationOptions}
+            defaultClassification={defaultClassification}
             shares={shares}
             loadingShares={loadingShares}
             gatekeeperProfiles={gatekeeperProfiles}

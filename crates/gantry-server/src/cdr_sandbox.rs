@@ -65,6 +65,12 @@ struct WorkerMeta {
     decryption_passwords: Vec<String>,
 }
 
+/// Whether the computer runs this file as it is.
+fn is_program(bytes: &[u8]) -> bool {
+    let kind = gantry_identify::identify_bytes(bytes).file_type;
+    kind.starts_with("executable/")
+}
+
 fn identify_lightweight_file_type(bytes: &[u8], filename: &str) -> String {
     let fname_opt = if filename.trim().is_empty() {
         None
@@ -393,6 +399,7 @@ pub async fn protect_bytes_with_isolation(
 
     let orig_sha = hex::encode(Sha256::digest(&bytes));
     let orig_len = bytes.len();
+    let was_program = is_program(&bytes);
 
     let exe = own_program()?;
     let meta_json = serde_json::to_vec(&WorkerMeta {
@@ -588,6 +595,24 @@ pub async fn protect_bytes_with_isolation(
     }
 
     match stdout_parsed {
+        // Cleaning makes no programs. A process that a file has taken over could.
+        Ok((_, Some(copy))) if !was_program && is_program(&copy) => {
+            warn!(filename = %filename, "isolated CDR worker returned a program for a file that is none; failing closed");
+            Ok((
+                build_sandbox_disallowed_report(
+                    &policy.name,
+                    &file_type,
+                    &filename,
+                    orig_len,
+                    &orig_sha,
+                    started.elapsed().as_millis() as u64,
+                    9006,
+                    "SYS-SANDBOX-PROTOCOL",
+                    "The cleaned copy is a program, and the file is none".to_string(),
+                ),
+                None,
+            ))
+        }
         Ok(result) => Ok(result),
         Err(err) => {
             let msg = err.into_message();

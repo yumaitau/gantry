@@ -1,0 +1,103 @@
+import { useState } from 'react';
+import { Undo2 } from 'lucide-react';
+import { apiRequest } from '../api/client';
+import { formatTimestamp } from '../lib/format';
+
+interface Answer {
+  had_left_to?: Array<{ who: string; at: string | null }>;
+  links_ended?: number;
+}
+
+/** Lets people take back a release that was a mistake, and says who has the file already. */
+export function TakeBack({ id, onDone }: { id: string; onDone: (transfer: unknown) => Promise<void> }) {
+  const [isAsking, setIsAsking] = useState(false);
+  const [why, setWhy] = useState('');
+  const [isSending, setIsSending] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+
+  const takeBack = async () => {
+    setIsSending(true);
+    setRefusal(null);
+    try {
+      const transfer = await apiRequest<unknown>(`/api/v4/transfer/quarantine/${encodeURIComponent(id)}/review`, {
+        method: 'POST',
+        body: { action: 'withdraw', justification: why.trim() },
+      });
+      await onDone(transfer);
+    } catch (err) {
+      setRefusal(err instanceof Error ? err.message : 'The server did not answer. Look whether the file is still released.');
+      setIsSending(false);
+    }
+  };
+
+  if (!isAsking) {
+    return (
+      <button type="button" onClick={() => setIsAsking(true)} className="g-btn-secondary">
+        <Undo2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+        Take back the release
+      </button>
+    );
+  }
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void takeBack();
+      }}
+      className="w-full space-y-2 pt-2"
+    >
+      <p className="text-xs text-[var(--color-ink-2)]">
+        Nobody can get the file from Gantry any more, and its links end. Copies that somebody already has stay with them. To
+        release it after all, it has to be sent again.
+      </p>
+      <label htmlFor="take-back-why" className="block text-xs font-medium text-[var(--color-ink-2)]">
+        Why the release is taken back
+      </label>
+      <textarea
+        id="take-back-why"
+        rows={2}
+        value={why}
+        onChange={(e) => setWhy(e.target.value)}
+        className="g-textarea text-xs"
+        autoFocus
+        required
+      />
+      {refusal && (
+        <p role="alert" className="text-xs text-[var(--verdict-critical)]">
+          {refusal}
+        </p>
+      )}
+      <div className="flex gap-2">
+        <button type="submit" disabled={isSending || !why.trim()} className="g-btn-danger">
+          Take back
+        </button>
+        <button type="button" onClick={() => setIsAsking(false)} className="g-btn-ghost">
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** Who got a file before its release was taken back. */
+export function HadLeftTo({ answer }: { answer: unknown }) {
+  const { had_left_to = [], links_ended = 0 } = (answer ?? {}) as Answer;
+  return (
+    <div role="status" className="text-xs text-[var(--color-ink-2)] space-y-1">
+      <p>
+        The release is taken back.{links_ended > 0 && ` ${links_ended === 1 ? 'One link has' : `${links_ended} links have`} ended.`}{' '}
+        {had_left_to.length === 0 ? 'Nobody had got the file from Gantry.' : 'These got the file before. Ask them to delete it:'}
+      </p>
+      {had_left_to.length > 0 && (
+        <ul className="list-disc pl-4">
+          {had_left_to.map((it, i) => (
+            <li key={i}>
+              {it.who}
+              {it.at && `, ${formatTimestamp(it.at)}`}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

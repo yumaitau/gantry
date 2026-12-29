@@ -37,6 +37,8 @@ It sees a problem at night, and also if Gantry itself does not run any more. `/r
 | :--- | :--- | :--- |
 | `/readyz` does not answer with `200` for 2 minutes | Gantry, its database, or its folder is away | The log, then [restart or restore](#10-back-up-and-restore) |
 | `gantry_disk_free_bytes / gantry_disk_size_bytes < 0.15` | Gantry stops taking files when the disk is full | [Make room](#6-the-disk-is-full) |
+| `gantry_certificate_not_after_seconds - time() < 14 * 86400` | Browsers and mail servers refuse Gantry after that | [Renew the certificate](../reference/CONFIGURATION.md#renewing-certificates) |
+| `gantry_malware_definitions_age_seconds > 7 * 86400` | Newer malware is not recognised | Look why `freshclam` gets no updates. Without internet, copy the definitions |
 | `increase(gantry_audit_write_failures_total[10m]) > 0` | Entries are missing from the audit log, and files are not released | The disk, and the log of Gantry |
 | `time() - gantry_backup_last_success_timestamp_seconds > 172800` | No good backup for two days | **Status** says why |
 | `increase(gantry_smtp_messages_total{result="error"}[15m]) > 5` | The antivirus or the mail server does not answer | [The antivirus](#5-antivirus-does-not-answer), and the mail server |
@@ -145,7 +147,7 @@ Gantry makes and checks a backup every day if you give it a folder. Copy it to a
 
 | What | How | What else |
 | :--- | :--- | :--- |
-| Certificate of the console, mail, or ICAP | Replace the file and restart | Before it runs out. Let your monitoring tell you |
+| Certificate of the console, mail, or ICAP | Replace the two files. Gantry [uses them](../reference/CONFIGURATION.md#renewing-certificates) within a minute | Before it runs out. **Status**, a mail, and `gantry_certificate_not_after_seconds` tell you 30 days before |
 | Master key | [Changing the master key](../reference/CONFIGURATION.md#changing-the-master-key). Gantry is stopped meanwhile | Keep the old one as long as you keep backups from its time |
 | Signing key | Replace the file and restart | Keep the old public key to check old receipts. On a diode, carry the new one over first |
 | API keys | Make a new one, change the program, then delete the old one | Give them an end |

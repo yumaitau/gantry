@@ -112,10 +112,11 @@ export const PAGES: DocPage[] = [
             actionTo: '/transfers?tab=shares',
           },
           { title: 'Choose the Gatekeeper profile that checks what they send', body: '' },
-          { title: 'Set how long the link works, and how often', body: 'At first, that is 24 hours, and once.' },
+          { title: 'Choose the Marking of what they send', body: 'They see it on their page. Leave the lowest one unless you agreed on more.' },
+          { title: 'Set how long the link works, and how often', body: 'At first, that is 24 hours, and once. A connection that breaks off does not count.' },
           {
             title: 'Add a passphrase',
-            body: 'Send it another way than the link, such as by phone. After 10 wrong ones, the link is revoked.',
+            body: 'Send it another way than the link, such as by phone. After 10 wrong ones, the link ends, and you get a mail.',
           },
           {
             title: 'Click Create share, and then Copy link',
@@ -370,7 +371,8 @@ export const PAGES: DocPage[] = [
         id: 'decide-about-a-transfer',
         heading: 'Decide about a transfer',
         paragraphs: [
-          'Gantry asks before it records a decision. A decided transfer shows who decided, when, why, and whether they had read the content to the end.',
+          '**Take back the release** is on a released transfer, for reviewers, administrators, and whoever sent it. It asks why. Nobody can get the file from Gantry after that, its links end, and the page lists who got it before. It is not there for a mail that the mail server has taken already.',
+          'Gantry asks before it records a decision. If it refuses one, the reason stays above the buttons. A decided transfer shows who decided, when, why, and whether they had read the content to the end.',
           '**Look at the content** shows the text of the file as it would leave, with its pictures. Markings, sensitive data, and words that the policy names are highlighted, and a click on one in the list goes to the next place. It also lists security labels, hidden text, text that tells an AI what to do, and what could not be shown. Each look is in the audit log.',
         ],
         callout: {
@@ -469,7 +471,14 @@ export const PAGES: DocPage[] = [
               actionLabel: 'Account',
               actionTo: '/docs/console-account',
             },
-            { cells: ['`Transfer \'<id>\' has expired and cannot be reviewed`', 'Send the file again'] },
+            { cells: ['`This transfer has expired. …`', 'Send the file again'] },
+            { cells: ['`<name> has released this transfer already. …`', 'A colleague was faster. Only their decision counts.'] },
+            {
+              cells: [
+                '`The record of this transfer does not fit the audit log, …`',
+                'Somebody changed the database without Gantry. Tell an administrator at once.',
+              ],
+            },
           ],
         },
       },
@@ -657,7 +666,7 @@ export const PAGES: DocPage[] = [
         id: 'let-somebody-send-or-download-files',
         heading: 'Let somebody send or download files',
         paragraphs: [
-          'A file that is marked higher than the lowest marking can only be shared once it was released through a transfer to a lower marking or to outside, which somebody else approved. The share then ends with that release at the latest.',
+          'A file that is marked higher than the lowest marking can only be shared after a transfer to a lower marking or to outside, which somebody else than its sender approved. Then a reviewer who did not send it opens the transfer under **Quarantine**, and clicks **Share with a partner**: the form has the file and its marking already. The share ends with that release at the latest, and at once if the release is taken back. If Gantry refuses to make a share, the reason stays in the form, and says what is missing.',
           'External share recipient page describes what the other side sees.',
         ],
         callout: {
@@ -671,6 +680,10 @@ export const PAGES: DocPage[] = [
             title: 'Under They can, choose send files, download a file, or do both',
             body: 'For a download, enter the **SHA-256 of the file**, which has to be in Gantry. They see the name that a reviewer released, or else the one that it was submitted under. If Gantry knows no name that they may see, it is a number with the ending `.bin`. Fill in **Name that they see (optional)** for another one.',
           },
+          {
+            title: 'Choose the Marking of the file, or of what they send',
+            body: 'People see it behind the link.',
+          },
           { title: 'Choose the Gatekeeper profile that checks what they send', body: '' },
           {
             title: 'Set Hours until it expires (24 at first, at most 8,760) and How often it can be used (1 at first)',
@@ -678,7 +691,7 @@ export const PAGES: DocPage[] = [
           },
           {
             title: 'A Passphrase (optional) is a good idea',
-            body: 'Send it another way than the link. After 10 wrong ones, the link is revoked.',
+            body: 'Send it another way than the link. After 10 wrong ones, the link ends, and you get a mail.',
           },
           { title: 'Set Days to keep files and Why they are kept', body: '' },
           {

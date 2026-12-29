@@ -12,6 +12,7 @@ mod client_ip;
 pub mod config;
 pub(crate) mod connector_pull;
 pub mod connector_scheduler;
+pub mod dates_watch;
 pub mod disk_watch;
 pub mod enterprise_auth;
 pub mod error;

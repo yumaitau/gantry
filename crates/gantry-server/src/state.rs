@@ -110,6 +110,8 @@ pub struct AppState {
     pub password_rules: Arc<PasswordRules>,
     /// Days after which an account that nobody uses is turned off. 0 never does.
     pub unused_days: u32,
+    /// How old the malware definitions of ClamAV can get before the administrators hear about it. 0 is any age.
+    pub definitions_days: u32,
     /// Days after which roles end unless somebody confirms them. 0 never does that.
     pub confirm_roles_days: u32,
     /// What people read before they sign in.
@@ -186,6 +188,7 @@ impl AppState {
             ism_password_policy: false,
             password_rules: Arc::new(PasswordRules::default()),
             unused_days: 0,
+            definitions_days: 0,
             confirm_roles_days: 0,
             sign_in_notice: None,
             oidc_allow_loopback: false,
@@ -246,6 +249,11 @@ impl AppState {
 
     pub fn with_confirmed_roles(mut self, days: u32) -> Self {
         self.confirm_roles_days = days;
+        self
+    }
+
+    pub fn with_definitions_days(mut self, days: u32) -> Self {
+        self.definitions_days = days;
         self
     }
 

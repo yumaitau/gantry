@@ -11,7 +11,7 @@ People with the role **Approver**, and administrators. Others can see their own 
 - Sign in with your second factor. Your server may refuse decisions without it.
 - Your clearance must cover the marking of the file and of the place where it goes.
 - Know the rules of your organisation for files that go to a lower marking.
-- Take the time to read. **Once a file is released, it cannot be called back.**
+- Take the time to read. You can [take a release back](#take-back-a-release), but not the copies that somebody has got by then.
 
 ## Who decides what
 
@@ -85,6 +85,20 @@ Use it only in an emergency, and only if your organisation's rules allow it. It 
 
 The record then says **Released with an urgent override**. The audit log is flagged for a security officer, and the [monthly check](12-monthly-log-check-and-audit.md) always shows such a file. The policy must allow exceptions. If it needs several approvals, it still needs them.
 
+### Take back a release
+
+For reviewers, administrators, and whoever sent the file, when a release was a mistake.
+
+1. Open the transfer under **Quarantine**. **Released** in the row of filters helps to find it.
+2. Click **Take back the release**, write why, and click **Take back**.
+3. Read who got the file before. Ask them to delete it: Gantry cannot do that.
+
+From then on, nobody can get the file from Gantry, and links to it end at once. The transfer counts as rejected, and the audit log has who took it back, and who had it. To release the file after all, it has to be sent again.
+
+A mail that has gone to the mail server cannot be taken back. One that still waits for the mail server can.
+
+A rejection cannot be undone, because the held copy is deleted. Ask the sender to send the file again.
+
 ## What good looks like
 
 - The file is no longer under **Pending review**, or it shows your approval and waits for others.
@@ -103,6 +117,8 @@ The record then says **Released with an urgent override**. The audit log is flag
 | `The policy does not allow this to go. …` | The same. Somebody may have changed the policy since the file was sent. |
 | `Policy '<name>' prohibits high-to-low release; …` | This policy never lets files go down. Reject the file. |
 | `This file is known as malicious, and its scan did not say so. …` | Reject it. Tell your SOC. |
+| `<name> has released this transfer already. …` or `… rejected …` | A colleague was faster. Only their decision counts. |
+| `The record of this transfer does not fit the audit log, …` | Somebody changed the database without Gantry. Tell an administrator at once, and release nothing. |
 | `Reviewer '<name>' has already approved transfer …` | You approved it before. Another person has to approve now. |
 | `Some of the file could not be shown.` | Read **Not shown here**. If you cannot judge the file, do not approve it. |
 | Your approval needs a second factor | Set it up under **Account**, then sign out and sign in again. |

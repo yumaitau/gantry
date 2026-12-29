@@ -273,8 +273,21 @@ pub fn restore(backup: &Path, data_dir: &Path) -> Result<BackupManifest> {
             copy(&backup.join(&file), &to).with_context(|| format!("could not restore {file}"))?;
         ensure!(sum == expected, "{file} changed while it was restored");
     }
+    fs::write(data_dir.join(RESTORED), manifest.created_at.to_rfc3339())?;
     sync_directory(data_dir)?;
     Ok(manifest)
+}
+
+/// This file says that the data comes from a backup, until Gantry has started with it.
+const RESTORED: &str = "restored";
+
+/// When the backup was made that the data was restored from, at the first start after that.
+pub(crate) fn restored_from(data_dir: &Path) -> Option<String> {
+    fs::read_to_string(data_dir.join(RESTORED)).ok()
+}
+
+pub(crate) fn forget_restore(data_dir: &Path) -> std::io::Result<()> {
+    fs::remove_file(data_dir.join(RESTORED))
 }
 
 /// Whether `path` is a directory with nothing but such directories in it.

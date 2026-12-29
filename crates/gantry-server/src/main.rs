@@ -879,6 +879,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     .with_password_rules(password_rules)
     .with_defence_auth_policy(cfg.require_mfa, cfg.ism_password_policy)
     .with_passkeys(passkeys, cfg.require_passkey)
+    .with_definitions_days(cfg.definitions_days)
     .with_unused_days(cfg.disable_unused_days)
     .with_confirmed_roles(cfg.confirm_roles_days)
     .with_session_hours(cfg.session_hours)
@@ -968,6 +969,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     let backup_handle = backup_schedule::spawn_backups(state.clone(), shutdown_tx.subscribe());
     let storage_handle = storage_scan::spawn_storage_scans(state.clone(), shutdown_tx.subscribe());
     gantry_server::disk_watch::spawn_disk_watch(state.clone(), shutdown_tx.subscribe());
+    gantry_server::dates_watch::spawn_dates_watch(state.clone(), shutdown_tx.subscribe());
     gantry_server::held_mail::spawn_deliveries(state.clone(), shutdown_tx.subscribe());
     let scheduler_handle = spawn_connector_scheduler(
         state,

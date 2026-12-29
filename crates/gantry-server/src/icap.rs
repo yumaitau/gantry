@@ -183,7 +183,7 @@ pub struct IcapTlsConfig {
 
 /// TLS for ICAPS with the PEM certificate chain and private key at these paths.
 pub fn load_icap_tls_acceptor(cert_path: &Path, key_path: &Path) -> anyhow::Result<TlsAcceptor> {
-    crate::tls::load_tls_acceptor(cert_path, key_path, None, &[])
+    crate::tls::load_tls_acceptor("icap", cert_path, key_path, None, &[])
 }
 
 /// Which rules outbound files must satisfy, and where they are going.

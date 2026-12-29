@@ -110,6 +110,10 @@ pub struct ServerConfig {
     #[arg(long, env = "GANTRY_PASSWORD_BLOCKLIST", value_name = "FILE")]
     pub password_blocklist: Option<PathBuf>,
 
+    /// Tell the administrators when the malware definitions of ClamAV are this many days old. `0` never does.
+    #[arg(long, env = "GANTRY_DEFINITIONS_DAYS", default_value_t = 7)]
+    pub definitions_days: u32,
+
     /// Turn off accounts that nobody used for this many days (ISM-1404 and ISM-1648 ask for 45). `0`
     /// never does.
     #[arg(long, env = "GANTRY_DISABLE_UNUSED_DAYS", default_value_t = 0)]

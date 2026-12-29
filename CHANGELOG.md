@@ -9,6 +9,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Nothing to do for most.** Settings, data, and links stay as they are, and you can go back to 0.1.0.
+- **Approve and withdraw through the API:** some messages have other words, `verdict` for a held file from a partner is always `quarantine`, and a policy under which files wait cannot be deleted. See the [API reference](docs/reference/API_REFERENCE.md).
+
+### Added
+
+- **Marked files can be shared from the console.** A released transfer has **Share with a partner**, which fills in the form with the file and its marking. Partners see the marking. The rules are those of the API: somebody else has to release the file first. [Guide](docs/guides/06-partners-and-shares.md#share-a-marked-file).
+- **A release can be taken back.** Until now, a file that was approved by mistake stayed available, and nobody could stop that. Reviewers, administrators, and the sender can now end it, with all its links, and see who got the file before. [Guide](docs/guides/05-review-held-files.md#take-back-a-release).
+- **Gantry says when a certificate runs out and when malware definitions are old,** on **Status**, by mail, in the log, and in the metrics `gantry_certificate_not_after_seconds` and `gantry_malware_definitions_age_seconds`. `GANTRY_DEFINITIONS_DAYS` is new.
+- **Whoever made a link gets a mail** when a file came through it, and when it ended after wrong passphrases.
+
+### Changed
+
+- **A new TLS certificate is used within a minute,** without a restart.
+- **A download of a partner that breaks off does not use up the link,** up to three times.
+- **Reasons for a refusal stay on the page,** next to the button, and say what to do. Before, they disappeared after a few seconds.
+
+### Security
+
+- **A record that was changed in the database gets no file out.** At each hand-out, Gantry compares the transfer with the audit log: the file, the markings, and who approved it. [More](docs/LOG_CHECKS.md#the-same-comparison-at-each-hand-out).
+- **A decision and its entry in the audit log are written together.** After a crash at the wrong moment, a release could be there without its entry.
+- **Partners do not learn why a file is held.** The answer of the API told malware from other reasons.
+- **A cleaned copy that is a program, when the file was none, is refused.** Only a process that a file has taken over could make one.
+
+### Fixed
+
+- **After a restore, Gantry sent approved mails again** that still waited in the backup, also in a test restore on another machine. They now wait for a new decision.
+- **A file that was only sent as a transfer could not be shared,** although Gantry asked for just that. It said that the file was not found.
+- **A policy under which files wait cannot be deleted any more.** Nobody could approve these files after that.
+
 ## [0.1.0] - 2026-12-30
 
 The first full release. `0.1.0-rc.1` and `0.1.0-rc.2` came before it, and have serious faults that are fixed here: use neither of them any more.

@@ -54,6 +54,33 @@ impl Server {
         format!("gantry_session={}", session.token)
     }
 
+    /// Stores a transfer with its entries in the audit log, as Gantry does. Without them, nothing of it leaves.
+    #[allow(dead_code)]
+    pub fn put_transfer(&self, item: &gantry_models::TransferQuarantineItem) {
+        let db = self.engine.db();
+        db.put_quarantine_item(item).unwrap();
+        let sent = json!({ "sha256": item.sha256 });
+        db.append_audit_log(
+            &item.submitter,
+            "transfer.submit",
+            &item.id,
+            "success",
+            sent,
+        )
+        .unwrap();
+        for decision in &item.approvals {
+            let what = json!({ "action": decision.action });
+            db.append_audit_log(
+                &decision.reviewer,
+                "transfer.review",
+                &item.id,
+                "success",
+                what,
+            )
+            .unwrap();
+        }
+    }
+
     #[allow(dead_code)]
     pub fn database(&self) -> std::path::PathBuf {
         self._dir.path().join("gantry.db")

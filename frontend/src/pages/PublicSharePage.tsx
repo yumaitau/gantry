@@ -19,6 +19,8 @@ interface PublicShareMeta {
   folder_label: string;
   mode: 'write_only' | 'read_only' | 'read_write';
   filename: string | null;
+  /** Missing before the passphrase was checked. */
+  classification?: string;
   expires_at: string;
   has_passphrase: boolean;
   remaining_uses: number | null;
@@ -265,6 +267,12 @@ export function PublicSharePage() {
                 {meta.folder_label && (
                   <p className="text-xs text-[var(--color-ink-2)]">
                     Folder: <span className="font-mono">{meta.folder_label}</span>
+                  </p>
+                )}
+                {meta.classification && (
+                  <p className="text-xs text-[var(--color-ink-2)]">
+                    {meta.mode === 'write_only' ? 'For files up to ' : 'Marking: '}
+                    <span className="font-mono font-medium">{meta.classification}</span>
                   </p>
                 )}
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--color-muted)] tabular-nums pt-0.5">

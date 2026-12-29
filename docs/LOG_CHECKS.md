@@ -31,6 +31,15 @@ An exception by an administrator (**Urgent override**) is allowed, but always ha
 
 The check keeps what Gantry knew about a transfer when it started. If the record is changed later, the check still says what people judged.
 
+## The same comparison at each hand-out
+
+Gantry does not wait for the monthly check with this. Each time that a file is about to leave, by a download, a link for a partner, a connector, a drive, or an approved mail, it compares the record of that transfer with the audit log: the file, the cleaned copy, the markings, and who approved it. If the record says something that the log does not:
+
+- Nothing leaves. People read `The record of this transfer does not fit the audit log, so Gantry does not hand the file out.` Partners only read that the file is not available any more.
+- The administrators get a mail, once for each transfer until the next restart. The audit log has `transfer.record_changed` with what is different, and the log of the server an error.
+
+This cannot come from working with Gantry. Somebody has written to the database in another way. Stop Gantry, keep a copy of the data folder, find out who can write to it, and look at all transfers with a check of **All of them**. If the file was fine, have it sent again.
+
 ## The report
 
 Under **Earlier checks**, open one and click **Signed report**. That gives two files: the check as JSON, with every transfer that was looked at, by whom, and what they said, and its Ed25519 signature with the public key. Keep both for an assessment. Somebody who is not cleared for every transfer in the report cannot have it. To check the signature later:
@@ -45,7 +54,7 @@ Compare the public key with one that you got from your Gantry in another way, fo
 
 ## What it does not do
 
-- It finds changes to the record by comparing it with the audit log. Somebody who can write to both, and who works out the hashes of all later entries again, is not found. Send the audit log to another system (**System → Status → Connections**), which that person cannot change.
+- It finds changes to the record by comparing it with the audit log, also at each hand-out. Somebody who can write to both, and who works out the hashes of all later entries again, is not found. Nor is somebody who makes an administrator of themselves in the database, and then releases a file in the usual way: that is in the log as any other release. Send the audit log to another system (**System → Status → Connections**), which that person cannot change.
 - A record that somebody deletes after its check is not found by the next one. The audit log still has the transfer, and so has the report if somebody looked at it.
 - Up to version 0.1.0-rc.2, files that a connector or a share brought in and that were held had no entry of their own in the audit log. If the record of one from that time was deleted, no check finds that.
 - It does not know whether a transfer made sense. That is what people look for: does this person send such files, to there, at that time?

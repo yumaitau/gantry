@@ -1340,6 +1340,9 @@ pub struct ExternalShare {
     pub max_uses: Option<u32>,
     #[serde(default)]
     pub use_count: u32,
+    /// Downloads that broke off and did not count. Only a few do not.
+    #[serde(default)]
+    pub broken_off: u32,
     pub expires_at: DateTime<Utc>,
     #[serde(default)]
     pub retention_days: Option<u32>,
@@ -1683,6 +1686,7 @@ mod tests {
             filename: None,
             max_uses: Some(5),
             use_count: 1,
+            broken_off: 0,
             expires_at: Utc::now(),
             retention_days: Some(30),
             retention_purpose: Some("contract_review".to_string()),

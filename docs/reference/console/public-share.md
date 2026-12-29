@@ -24,6 +24,7 @@ Access rules enforced by the server (`crates/gantry-server/src/routes/transfers.
    - the share details:
      - heading: the entity name, and next to it what the link is for (`You can send files`, `You can download a file`, or `You can send and download files`);
      - `Folder: <label>` if a folder label is set;
+     - `Marking: <marking>` of the file, or `For files up to <marking>` if they can only send;
      - `Expires <timestamp>` and `Uses remaining: <n>` (or `Unlimited`);
      - **Passphrase** field (only if the share has one);
      - error box (after a failed action);

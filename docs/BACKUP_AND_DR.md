@@ -196,7 +196,11 @@ docker compose run --rm -v gantry_restored:/data gantry --data-dir /data --resto
 
 Then put the keys into the new volume, use it for `/data` in `docker-compose.yml`, and start Gantry.
 
-**Test a restore every quarter** on another machine or into another directory. A backup that was never restored is a hope, not a backup.
+**Test a restore every quarter** on another machine or into another directory. A backup that was never restored is a hope, not a backup. Give the test a network without your mail server and your connectors, so that nothing real happens.
+
+**Approved mails are not sent again by themselves.** A backup can have mails in it that were approved and still waited for the mail server. By now, they have mostly arrived. So at the first start after `--restore`, they go back under **Transfers → Quarantine**, with a note, and the administrators get a mail. Ask the recipients, approve those that are missing, and reject the others. If you restored without the command, by copying the files, Gantry cannot know that, and sends them.
+
+**What was decided after the backup is open again:** held files and mails that somebody approved or rejected since wait once more. Compare with your SIEM or the mailboxes before you approve one a second time.
 
 ### Post-Restore Verification Checklist
 1. `gantry --data-dir "$DATA_DIR" --verify-audit-log` exits `0` (the hash chain of the audit log is unbroken).
@@ -204,6 +208,7 @@ Then put the keys into the new volume, use it for `/data` in `docker-compose.yml
 3. `gantry --sandbox-selftest` exits `0` (the worker sandbox works, on Linux).
 4. Log in as an administrator, open **Clean & transfer → Policies** and **System → Status**, and run a test file through **Clean file**.
 5. Compare the last entry of the audit log with your SIEM. What happened after the backup is only there.
+6. Open **Transfers → Quarantine**, and decide about the mails with the note `This mail was approved before, …`.
 
 ---
 

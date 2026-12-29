@@ -5611,32 +5611,36 @@ impl Datastore {
     /// Compare-and-swap conditional update on a quarantined transfer checking both `status` and
     /// `updated_at` inside an IMMEDIATE transaction so concurrent multi-approver quorum votes
     /// never overwrite each other.
-    pub fn transition_quarantine_item_cas(
+    ///
+    /// The decision and its entry in the audit log are written together, so that there is never one without the other.
+    pub fn decide_about_quarantine_item(
         &self,
         id: &str,
         expected_status: gantry_models::QuarantineStatus,
         expected_updated_at: DateTime<Utc>,
         updated: &TransferQuarantineItem,
+        (actor, action, detail): (&str, &str, serde_json::Value),
     ) -> StoreResult<bool> {
-        let mut conn = self.conn()?;
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let data = serde_json::to_string(updated)?;
-        let changed = tx.execute(
-            "UPDATE transfer_quarantine
+        let outcome = updated.status.as_str();
+        let written = self.write_with_entry(actor, action, id, outcome, detail, |tx| {
+            let changed = tx.execute(
+                "UPDATE transfer_quarantine
              SET status = ?1, expires_at = ?2, updated_at = ?3, data = ?4
              WHERE id = ?5 AND status = ?6 AND updated_at = ?7",
-            params![
-                updated.status.as_str(),
-                updated.expires_at.map(fmt_dt),
-                fmt_dt(updated.updated_at),
-                data,
-                id,
-                expected_status.as_str(),
-                fmt_dt(expected_updated_at),
-            ],
-        )?;
-        tx.commit()?;
-        Ok(changed == 1)
+                params![
+                    updated.status.as_str(),
+                    updated.expires_at.map(fmt_dt),
+                    fmt_dt(updated.updated_at),
+                    data,
+                    id,
+                    expected_status.as_str(),
+                    fmt_dt(expected_updated_at),
+                ],
+            )?;
+            Ok(changed == 1)
+        })?;
+        Ok(written.is_some())
     }
 
     /// Expired and rejected items whose files and share links have not been removed yet, longest ago
@@ -5879,6 +5883,27 @@ impl Datastore {
         Ok(revoked)
     }
 
+    /// How many transfers wait for a reviewer under this policy.
+    pub fn transfers_waiting_under(&self, policy: &str) -> StoreResult<u64> {
+        let count: i64 = self.conn()?.query_row(
+            "SELECT COUNT(*) FROM transfer_quarantine
+             WHERE status = 'pending_review' AND data ->> '$.policy_name' = ?1",
+            [policy],
+            |r| r.get(0),
+        )?;
+        Ok(count as u64)
+    }
+
+    /// The links that rest on the release of a transfer.
+    pub fn shares_for_quarantine(&self, quarantine_id: &str) -> StoreResult<Vec<ExternalShare>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT data FROM external_shares WHERE json_extract(data, '$.quarantine_id') = ?1",
+        )?;
+        let rows = stmt.query_map([quarantine_id], |r| r.get::<_, String>(0))?;
+        rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
+    }
+
     /// Atomically revoke all active external shares bound to a quarantined transfer item
     /// (matching either the quarantine item's `sha256`/`clean_sha256` or an uploaded file's `quarantine_id`).
     pub fn revoke_shares_for_quarantine(&self, quarantine_id: &str) -> StoreResult<usize> {
@@ -6040,6 +6065,19 @@ impl Datastore {
         )?;
         tx.commit()?;
         Ok(Some(share))
+    }
+
+    /// Undo one [`Self::reserve_external_share_use`], because a download broke off. That happens `most` times for a link,
+    /// so that nobody gets a file as often as they like by never taking the end of it.
+    pub fn give_back_broken_download(&self, share_id: &str, most: u32) -> StoreResult<bool> {
+        let changed = self.conn()?.execute(
+            "UPDATE external_shares
+             SET data = json_set(data, '$.use_count', max(0, (data ->> '$.use_count') - 1),
+                 '$.broken_off', COALESCE(data ->> '$.broken_off', 0) + 1)
+             WHERE id = ?1 AND revoked = 0 AND COALESCE(data ->> '$.broken_off', 0) < ?2",
+            params![share_id, most],
+        )?;
+        Ok(changed == 1)
     }
 
     /// Undo one [`Self::reserve_external_share_use`].
@@ -7122,8 +7160,24 @@ impl Datastore {
         action: &str,
         target: &str,
         outcome: &str,
-        mut detail: serde_json::Value,
+        detail: serde_json::Value,
     ) -> StoreResult<AuditLogEntry> {
+        let written =
+            self.write_with_entry(actor, action, target, outcome, detail, |_| Ok(true))?;
+        written.ok_or_else(|| StoreError::InvalidKey("audit entry".to_string()))
+    }
+
+    /// Write an entry together with the change that it is about: both, or neither. No entry is written if `change`
+    /// returns `false`.
+    fn write_with_entry(
+        &self,
+        actor: &str,
+        action: &str,
+        target: &str,
+        outcome: &str,
+        mut detail: serde_json::Value,
+        change: impl FnOnce(&rusqlite::Transaction<'_>) -> StoreResult<bool>,
+    ) -> StoreResult<Option<AuditLogEntry>> {
         if let Some(detail) = detail.as_object_mut() {
             let origin = crate::asked_from::origin();
             let address = origin.address.map(|address| address.to_string());
@@ -7135,6 +7189,9 @@ impl Datastore {
         }
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if !change(&tx)? {
+            return Ok(None);
+        }
         let raw_now = Utc::now();
         let ts = DateTime::from_timestamp_micros(raw_now.timestamp_micros()).unwrap_or(raw_now);
         let ts_str = fmt_dt(ts);
@@ -7195,7 +7252,28 @@ impl Datastore {
         if let Some(listener) = listener.unwrap_or_else(|e| e.into_inner()).as_ref() {
             listener(&entry);
         }
-        Ok(entry)
+        Ok(Some(entry))
+    }
+
+    /// What the audit log says about a transfer, the oldest first.
+    pub fn audit_logs_about(&self, target: &str) -> StoreResult<Vec<AuditLogEntry>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, ts, actor, action, target, outcome, detail_json, prev_hash, entry_hash
+             FROM audit_log WHERE target = ?1 ORDER BY id LIMIT 10000",
+        )?;
+        let rows = stmt.query_map([target], row_to_audit_entry)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Whether any entry names this file.
+    pub fn is_file_in_audit_log(&self, sha256: &str) -> StoreResult<bool> {
+        let found = self.conn()?.query_row(
+            "SELECT EXISTS (SELECT 1 FROM audit_log WHERE target = ?1 OR instr(detail_json, ?1) > 0)",
+            [sha256.trim().to_ascii_lowercase()],
+            |r| r.get(0),
+        )?;
+        Ok(found)
     }
 
     /// Call `listener` with every audit log entry from now on, instead of any earlier listener.
@@ -9835,6 +9913,7 @@ CREATE TABLE IF NOT EXISTS diode_channels (
 CREATE INDEX IF NOT EXISTS idx_audit_log_ts ON audit_log(ts DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_log_action ON audit_log(action);
 CREATE INDEX IF NOT EXISTS idx_audit_log_actor ON audit_log(actor);
+CREATE INDEX IF NOT EXISTS idx_audit_log_target ON audit_log(target);
 
 CREATE TABLE IF NOT EXISTS siem_sinks (
     id TEXT PRIMARY KEY,

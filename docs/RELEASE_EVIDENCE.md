@@ -2,7 +2,7 @@
 
 On 29 and 30 December 2026, by the makers of Gantry, with commit `aa7dd9c`. What came after it are documents: `git diff aa7dd9c v0.1.0` shows that. Rows that say so were tested with `9dcc95f`, earlier on 29 December. Nobody outside has tested it.
 
-The proofs and the tests of the console ran on a Mac, and everything else in a virtual machine with Docker (Ubuntu 24.04, ARM) that was made for this and deleted afterwards. GitHub repeats the rows with a star on Intel/AMD for every push to `main`, also for the commit of the release.
+The proofs and the tests of the console ran on a Mac, and everything else in a virtual machine with Docker (Ubuntu 24.04, ARM) that was made for this. It is still used for later tests, and will be deleted after them. GitHub repeats the rows with a star on Intel/AMD for every push to `main`, also for the commit of the release.
 
 | What | How | Result |
 | :--- | :--- | :--- |

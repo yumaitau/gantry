@@ -98,19 +98,24 @@ CREATE INDEX IF NOT EXISTS idx_look_back_open ON look_back_findings(is_open, fou
 CREATE INDEX IF NOT EXISTS idx_storage_objects_sha256
     ON storage_objects(json_extract(data, '$.sha256'));
 
-CREATE TRIGGER IF NOT EXISTS released_transfer_added AFTER INSERT ON transfer_quarantine
+-- One can be released again after a restore. OR IGNORE does not count if the statement outside has a rule of its own.
+DROP TRIGGER IF EXISTS released_transfer_added;
+CREATE TRIGGER released_transfer_added AFTER INSERT ON transfer_quarantine
 WHEN NEW.status = 'approved_released' BEGIN
     INSERT OR IGNORE INTO passages
         (transfer_id, at, channel, sha256, clean_sha256, name, sender, receiver, classification)
     SELECT transfer_id, at, channel, sha256, clean_sha256, name, sender, receiver, classification
-    FROM released_transfers WHERE transfer_id = NEW.id;
+    FROM released_transfers WHERE transfer_id = NEW.id
+        AND NOT EXISTS (SELECT 1 FROM passages WHERE transfer_id = NEW.id);
 END;
-CREATE TRIGGER IF NOT EXISTS released_transfer_changed AFTER UPDATE OF status ON transfer_quarantine
+DROP TRIGGER IF EXISTS released_transfer_changed;
+CREATE TRIGGER released_transfer_changed AFTER UPDATE OF status ON transfer_quarantine
 WHEN NEW.status = 'approved_released' AND OLD.status <> NEW.status BEGIN
     INSERT OR IGNORE INTO passages
         (transfer_id, at, channel, sha256, clean_sha256, name, sender, receiver, classification)
     SELECT transfer_id, at, channel, sha256, clean_sha256, name, sender, receiver, classification
-    FROM released_transfers WHERE transfer_id = NEW.id;
+    FROM released_transfers WHERE transfer_id = NEW.id
+        AND NOT EXISTS (SELECT 1 FROM passages WHERE transfer_id = NEW.id);
 END;
 
 CREATE TRIGGER IF NOT EXISTS bad_file_added AFTER INSERT ON badlist

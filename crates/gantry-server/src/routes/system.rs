@@ -236,6 +236,27 @@ pub async fn prometheus_metrics(
         out.push_str(&format!("gantry_disk_size_bytes {}\n", disk.total_bytes));
     }
 
+    let certificates = crate::dates_watch::certificates(chrono::Utc::now());
+    if !certificates.is_empty() {
+        out.push_str("# HELP gantry_certificate_not_after_seconds When a TLS certificate runs out, in Unix time.\n");
+        out.push_str("# TYPE gantry_certificate_not_after_seconds gauge\n");
+        for it in certificates {
+            let end = it.not_after.timestamp();
+            out.push_str(&format!(
+                "gantry_certificate_not_after_seconds{{used_for=\"{}\"}} {end}\n",
+                it.used_for
+            ));
+        }
+    }
+    if let Some(definitions) = crate::dates_watch::definitions() {
+        let age = (chrono::Utc::now() - definitions.made_at).num_seconds();
+        out.push_str(
+            "# HELP gantry_malware_definitions_age_seconds Age of the definitions of ClamAV.\n",
+        );
+        out.push_str("# TYPE gantry_malware_definitions_age_seconds gauge\n");
+        out.push_str(&format!("gantry_malware_definitions_age_seconds {age}\n"));
+    }
+
     out.push_str("# HELP gantry_queue_depth Current analysis pipeline queue depth.\n");
     out.push_str("# TYPE gantry_queue_depth gauge\n");
     out.push_str(&format!("gantry_queue_depth {queue_depth}\n"));
@@ -823,6 +844,8 @@ pub async fn system_status(
             "queue_depth": queue_depth,
             "storage_bytes": storage_bytes,
             "disk": DiskSpace::at(&state.data_dir()),
+            "certificates": crate::dates_watch::certificates(chrono::Utc::now()),
+            "definitions": crate::dates_watch::definitions(),
             "counts": counts,
         }))
     } else {

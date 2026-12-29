@@ -255,7 +255,7 @@ async fn a_released_file_that_became_known_as_malicious_is_not_handed_over_any_m
     let approval = json!({ "reviewer": "rae", "action": "approve", "urgent_override": true });
     item.approvals
         .push(serde_json::from_value(approval).unwrap());
-    db.put_quarantine_item(&item).unwrap();
+    server.put_transfer(&item);
     assert_eq!(ways().await, [200; 4]);
 }
 
@@ -425,8 +425,7 @@ async fn what_was_known_about_a_released_file_is_no_news() {
             "target_classification": "TLP:CLEAR", "created_at": ago(2), "approvals": approvals,
             "gatekeeper_summary": { "malware_evidence": evidence },
         });
-        db.put_quarantine_item(&serde_json::from_value(item).unwrap())
-            .unwrap();
+        server.put_transfer(&serde_json::from_value(item).unwrap());
         let (sha, kind, score) = news;
         if kind == "badlist" {
             put_bad(&server, json!({ "sha256": sha }), "Emotet");

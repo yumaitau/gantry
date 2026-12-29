@@ -1685,6 +1685,7 @@ dependencies = [
  "url",
  "uuid",
  "webauthn-rs",
+ "x509-cert",
  "zeroize",
  "zip",
  "zstd",

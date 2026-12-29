@@ -5423,11 +5423,11 @@ Preset values that differ from the serde defaults:
 
 **Response:** `{ "deleted": true, "name": "<name>" }`, or 404 if there is none. A built-in one is not deleted but goes back to how it was shipped: `{ "deleted": false, "reset": true, "name": "<name>" }`.
 
-**Errors:** 409 `"Cannot delete directional policy '<name>': still used by connector(s): <list>"`.
+**Errors:** 409 `"Cannot delete directional policy '<name>': still used by connector(s): <list>"`, and `"<n> transfers wait for a reviewer under this policy, …"`.
 
 **Behaviour notes:**
 - Audit action `directional_policy.delete` or `directional_policy.reset`.
-- Pending transfers that reference a deleted policy can no longer be approved (403) or downloaded (403).
+- Released transfers of a deleted policy cannot be downloaded any more (403).
 
 ---
 
@@ -5699,7 +5699,7 @@ When the end was sent, the reviewer counts as having looked at this file. If the
 
 | Name | Type | Required | Default | Notes |
 |---|---|---|---|---|
-| `action` | string | yes | — | `approve`, `reject` or `remediate`. Trimmed and case-insensitive. |
+| `action` | string | yes | — | `approve`, `reject`, `remediate`, or [`withdraw`](#take-back-a-release). Trimmed and case-insensitive. |
 | `justification` | string | effectively yes | `""` | Must be non-empty after trimming. |
 | `urgent_override` | bool | no | `false` | Effective admin only, and the live policy must have `allow_urgent_override`. |
 
@@ -5717,6 +5717,19 @@ When the end was sent, the reviewer counts as having looked at this file. If the
 9. The required count is the larger of the item's and the live policy's `required_approvals`. The status becomes `approved_released` only when the distinct approvals including this one reach that count; otherwise it stays `pending_review`.
 
 `reject` sets the status to `rejected`. `remediate` sets it to `remediated`.
+
+The decision and its entry in the audit log are written together, or not at all.
+
+##### Take back a release
+
+With `"action": "withdraw"`, a transfer that is `approved_released` becomes `rejected`. Its links are revoked, a mail that still waits is not sent, and nobody can download the file any more. Approvers, effective admins, the `submitter`, and the `sponsor` may do this. Steps 1, 2, and 5 of the authorization do not count for it. `justification` is required. The answer also has:
+
+| Field | Type | Notes |
+|---|---|---|
+| `had_left_to` | array | Who got the file from Gantry before: `{ who, at }` |
+| `links_ended` | number | How many links were revoked |
+
+It is a 409 if the transfer is not released, or if the mail server has taken the mail already.
 
 **Response:** `api_response` = the updated TransferQuarantineItem, with the new `ApprovalDecision` appended to `approvals`.
 
@@ -5738,8 +5751,10 @@ When the end was sent, the reviewer counts as having looked at this file. If the
   - `"Separation of duties violation: this mail was sent from your own address"`
 - 404: `"Transfer '<id>' not found"`
 - 409:
-  - `"Transfer '<id>' is in status '<status>' and cannot be reviewed"`
-  - `"Transfer '<id>' has expired and cannot be reviewed"`
+  - `"<name> has released this transfer already. If that was a mistake, take the release back"`, or the same with `rejected`
+  - `"This transfer has expired. It has to be sent again"`
+  - `"This transfer is not released, so there is nothing to take back"`
+  - `"The mail has gone to the mail server already, and cannot be taken back. …"`
   - `"Reviewer '<u>' has already approved transfer '<id>'; a distinct approver is required to satisfy quorum"`
   - `"Transfer '<id>' was already reviewed, updated, or expired concurrently"` (compare-and-swap on `status` + `updated_at` failed)
 - 400:
@@ -5856,7 +5871,7 @@ The blob served is `clean_sha256` if present, otherwise the original `sha256`. T
 | `passphrase` | string | no | — | Trimmed. Hashed with Argon2 (default parameters) and never returned. |
 
 **`file_sha256` rules for read-capable modes:**
-- The file must exist in the file registry.
+- The file must have been submitted for analysis, or sent as a transfer. For one that was only sent as a transfer, the highest marking of its transfers counts as its classification.
 - The caller must be cleared for the file's classification.
 - The share `classification` must dominate the file's classification (document lattice).
 
@@ -5894,8 +5909,8 @@ For `write_only`, a supplied `file_sha256` is stored without any of these checks
   - `"This file cannot be shared as it is: <reasons>. Send it as a transfer with the policy external-exchange, …"`
   - `"A reviewer has released it, but whoever sent the transfer or sponsored it cannot share the file. …"`
   - `"Insufficient classification clearance"`
-  - `"Share classification '<s>' cannot be lower than file classification '<f>'"`
-  - `"Classified files must complete an unexpired, human-approved cross-domain/external transfer release satisfying Separation of Duties before being shared externally"`
+  - `"The file is marked '<f>', and the share only '<s>'. Choose the marking of the file for the share"`
+  - `"A file marked '<f>' can only be shared after a transfer to a lower marking or to outside was approved by somebody else than its sender. …"`, and what is missing
 - 404:
   - `"Gatekeeper profile '<p>' not found"`
   - `"File '<sha>' not found"`
@@ -5969,10 +5984,10 @@ On the 10th failure the share is revoked and audit action `share.passphrase_lock
 
 **Headers:** `X-Share-Passphrase` (optional).
 
-**Response:** 200 with no-store headers. `api_response` = `{ "entity_name", "folder_label", "mode", "filename", "expires_at", "has_passphrase", "remaining_uses", "max_file_size" }`.
+**Response:** 200 with no-store headers. `api_response` = `{ "entity_name", "folder_label", "mode", "filename", "classification", "expires_at", "has_passphrase", "remaining_uses", "max_file_size" }`.
 - `max_file_size` is the largest file that can be sent, in bytes.
 - `remaining_uses` is `max_uses - use_count`, or `null` when the share is unlimited.
-- On a passphrase-protected share requested without the header, `entity_name` and `folder_label` are `""` and `filename` is `null`.
+- On a passphrase-protected share requested without the header, `entity_name` and `folder_label` are `""`, `filename` is `null`, and `classification` is missing.
 
 **Errors:** the common 404 and 403 errors. The passphrase 401, 403 and 429 errors apply only when the header is sent.
 
@@ -6017,7 +6032,7 @@ The `X-Filename` / `X-File-Name` header takes precedence over body-supplied name
 | `sha256` | string | SHA-256 of the original upload. |
 | `size` | number | Bytes. |
 | `status` | string | `"quarantined"` or `"accepted"`. |
-| `verdict` | string | `"allow"` when accepted. When quarantined: `"quarantine"` if the Gatekeeper allowed the file (the hold came from directional, content or scan rules), otherwise the Gatekeeper `final_action` (`sanitize`, `quarantine` or `block`). |
+| `verdict` | string | `"allow"` when accepted, and `"quarantine"` when held, whatever the reason is. |
 | `quarantine_id` | string \| null | Set when the upload was held. |
 | `remaining_uses` | number \| null | After this use. `null` when unlimited. |
 
@@ -7342,6 +7357,8 @@ curl -fsS -o /dev/null -w '%{http_code}\n' https://gantry.example/readyz
 | `gantry_uptime_seconds` | gauge | none | Engine uptime |
 | `gantry_storage_bytes` | gauge | none | Filestore total bytes (cached 30 s) |
 | `gantry_disk_free_bytes`, `gantry_disk_size_bytes` | gauge | none | Room left on the disk with the data, and its size |
+| `gantry_certificate_not_after_seconds` | gauge | `used_for`: `web`, `mail`, `icap` | When the TLS certificate runs out, in Unix time |
+| `gantry_malware_definitions_age_seconds` | gauge | none | Age of the definitions of ClamAV. Missing if ClamAV is not used, or did not say |
 | `gantry_queue_depth` | gauge | none | Analysis pipeline queue depth |
 | `gantry_active_submissions` | gauge | none | Currently executing submissions |
 | `gantry_external_queue_depth` | gauge | none | External worker tasks queued or awaiting completion (`ExternalTaskQueue::queue_depth` = in-flight map size) |
@@ -7395,6 +7412,8 @@ curl -fsS https://gantry.example/metrics
 | `seccomp_supported` | bool | |
 | `audit_write_failures` | integer | Audit log entries that could not be written since start-up |
 | `audit_log_works` | bool | Whether the newest entry could be written |
+| `certificates` | array | `{ used_for, not_after, days_left, is_ending }` for each TLS certificate that Gantry shows. `used_for` is `web`, `mail`, or `icap`. `is_ending` is true with less than 30 days left. |
+| `definitions` | object or null | `{ made_at, is_old }` for the definitions of ClamAV, as of the last hour. Null if it is not used, or did not say. |
 | `backups` | object or null | `null` without `GANTRY_BACKUP_DIR`. `{ every_hours, keep, is_running, last, checked_at, problem, failed_at }`, where `last` is `null` or `{ name, made_at, files, bytes }`, and `problem` says why the last try failed |
 | `metrics` | object | `{ active_submissions, external_queue_depth, live_subscribers, active_submission_channels }` |
 | `services_summary` | array | `{ name, stage, category, enabled, version, is_external, runs, errors, avg_ms }` |

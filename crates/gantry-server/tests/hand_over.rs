@@ -32,7 +32,7 @@ async fn store_content(server: &Server) -> [String; 3] {
         "gatekeeper_summary": { "cdr": { "outcome": "clean" } },
     }))
     .unwrap();
-    storage.db.put_quarantine_item(&transfer).unwrap();
+    server.put_transfer(&transfer);
     [
         format!("/api/v4/file/download/{sha256}"),
         format!("/api/v4/file/hex/{sha256}"),

@@ -11,7 +11,7 @@ At the end of this guide, somebody outside your organisation can send you a file
 
 - Know the name of the partner, and why they need the link.
 - Have a second way to reach them, such as the phone. You need it for the passphrase.
-- To share a file out, know its marking. In the console, this works only for files that were submitted with the lowest marking, `TLP:CLEAR` or `OFFICIAL`. See step 9.
+- To share a file out, know its marking. A file with the lowest marking, `TLP:CLEAR` or `OFFICIAL`, can be shared at once. One with a higher marking needs a release first. See [Share a marked file](#share-a-marked-file).
 
 ## Steps
 
@@ -21,25 +21,36 @@ At the end of this guide, somebody outside your organisation can send you a file
 2. **Name the partner.** Fill in **Who it is for**. In **Title (optional)**, enter something that the partner recognises, such as `Drawings for March`. The partner can see both.
 3. **Set They can to** `send files`.
 4. **Choose the Gatekeeper profile** that checks the files. `zero-trust` is stricter than `default`: it blocks files with macros and scripts, and blacks out sensitive data.
-5. **Set the limits:**
+5. **Choose Marking of what they send.** Your partner sees it as `For files up to`. Leave the lowest one unless you agreed on more.
+6. **Set the limits:**
    - **Hours until it expires** starts at 24. The most is 8,760, which is one year.
-   - **How often it can be used** starts at 1. Each file counts as one use, so enter 5 for five files.
+   - **How often it can be used** starts at 1. Each file counts as one use, so enter 5 for five files, or 2 if two people share the link. If a connection breaks off, that does not count.
    - **Days to keep files** starts at 30.
    - **Why they are kept** is for the record.
-6. **Set a passphrase.** Fill in **Passphrase (optional)**. It protects you if somebody else gets the link.
-7. **Click Create share, and then Copy link.** Copy it now. Gantry does not keep the link, and cannot show it again.
-8. **Send the link** by email, and tell the partner the passphrase by phone. Do not send both the same way.
+7. **Set a passphrase.** Fill in **Passphrase (optional)**. It protects you if somebody else gets the link.
+8. **Click Create share, and then Copy link.** Copy it now. Gantry does not keep the link, and cannot show it again.
+9. **Send the link** by email, and tell the partner the passphrase by phone. Do not send both the same way.
 
 ### Share a file with a partner
 
-9. **Put the file into Gantry.** Open **Triage → Submit**, and submit it with the lowest marking, if that is its right marking. When the result is there, click the copy button next to **SHA-256**. [Guide 09](09-investigate-a-file.md) shows this page.
-10. **Make the link.** Go to **Transfers → External shares**. Set **They can** to `download a file`, and paste the number into **SHA-256 of the file**. In **Name that they see (optional)**, you can give the file another name for the partner. Without one, they see the name that a reviewer released, or else the one that it was submitted under. Fill in the other fields as above.
-11. **Click Create share.** Gantry checks the file first. If the check finds nothing that has to be held, you get the link. The partner gets the cleaned copy.
-12. **If Gantry refuses,** read the message. It normally asks you to send the file as a transfer:
+10. **Put the file into Gantry.** Open **Triage → Submit**, and submit it with the lowest marking, if that is its right marking. When the result is there, click the copy button next to **SHA-256**. [Guide 09](09-investigate-a-file.md) shows this page.
+11. **Make the link.** Go to **Transfers → External shares**. Set **They can** to `download a file`, and paste the number into **SHA-256 of the file**. In **Name that they see (optional)**, you can give the file another name for the partner. Without one, they see the name that a reviewer released, or else the one that it was submitted under. Fill in the other fields as above.
+12. **Click Create share.** Gantry checks the file first. If the check finds nothing that has to be held, you get the link. The partner gets the cleaned copy.
+13. **If Gantry refuses,** read the message. It normally asks you to send the file as a transfer:
     - Send it under **Send a file** with the policy `external-exchange`.
     - A reviewer decides about it.
     - After the release, **another person** makes the share. Whoever sent the file cannot do it.
-13. **Check the name of the file in the list.** This is what the partner sees. If it says too much, revoke the share and make a new one with another name.
+14. **Check the name of the file in the list.** This is what the partner sees. If it says too much, revoke the share and make a new one with another name.
+
+### Share a marked file
+
+For a file above the lowest marking. Somebody else than the sender has to release it, and somebody else than the sender shares it.
+
+- **The sender** sends it under **Send a file**: policy `external-exchange`, **Marking of the file** as it is, **Marking where it goes** as agreed with the partner.
+- **A reviewer** reads and approves it ([Guide 05](05-review-held-files.md)).
+- **The reviewer, or another approver,** clicks **Share with a partner** on the released transfer. The form has the file and its marking already. Fill in **Who it is for**, a passphrase, and the limits, and click **Create share**.
+
+The partner sees the marking above the file. Tell them how they have to treat it. If the release was a mistake, [take it back](05-review-held-files.md#take-back-a-release): the link ends at once.
 
 ### What your partner does
 
@@ -60,13 +71,13 @@ After an upload, they read one of these:
 
 ### Find what they sent
 
-14. **Open Transfers → External shares.** Each share lists **Files they sent**.
-15. **Get the file.** The files are transfers too. An approver, an auditor, or an administrator finds them under **Quarantine** and can download those that are released. If you have none of these roles, ask one of them.
-16. **Do not try to approve it yourself.** You made the link, so somebody else has to decide.
+15. **Open Transfers → External shares.** Each share lists **Files they sent**.
+16. **Get the file.** The files are transfers too. An approver, an auditor, or an administrator finds them under **Quarantine** and can download those that are released. If you have none of these roles, ask one of them.
+17. **Do not try to approve it yourself.** You made the link, so somebody else has to decide.
 
 ### End a share
 
-17. **Click Revoke** next to the share, and confirm. The link stops at once, and for good. Do this when the work is done, also if the link has not expired.
+18. **Click Revoke** next to the share, and confirm. The link stops at once, and for good. Do this when the work is done, also if the link has not expired.
 
 ## What good looks like
 
@@ -80,11 +91,13 @@ After an upload, they read one of these:
 | What you see | What to do |
 | --- | --- |
 | The partner sees **Share link unavailable** | The link was revoked, has expired, or was used up. The page says which. Make a new one. |
-| `Invalid share passphrase` | Tell them the passphrase again. After 10 wrong ones, Gantry revokes the link. |
+| `Invalid share passphrase` | Tell them the passphrase again. After 10 wrong ones, Gantry ends the link, and you get a mail. The list then says **Ended after 10 wrong passphrases**. Make a new link. |
+| The download broke off | The partner clicks **Download** again. This works three times for a link without counting as a use. |
 | `Share link is no longer active` | The account of the person who made it was turned off. Somebody else has to make a new one. |
 | `Approver or administrator role required to create read-capable external shares` | You cannot share files out. Ask an approver. |
-| `File '<number>' not found` | Gantry has no submission with this file. Submit it first (step 9). |
-| `Share classification … cannot be lower than file classification …` | The file has a higher marking. The console has no field for the marking of a share, so it cannot share this file. Ask an administrator about the [API](../reference/API_REFERENCE.md). |
+| `File '<number>' not found` | Gantry has no submission with this file. Submit it first (step 10), or send it as a transfer. |
+| `The file is marked '…', and the share only '…'. …` | Choose the marking of the file under **Marking of the file**. |
+| `A file marked '…' can only be shared after a transfer …` | The end of the message says what is missing. See [Share a marked file](#share-a-marked-file). |
 | `This file is held or was rejected in transfer review and cannot be shared` | A reviewer has to release it first, or said no. |
 | `The name cannot go out` | The name that you gave the file has a marking, a word that the policy blocks, or sensitive data. Leave the field empty, or choose another name. |
 | You lost the link | Revoke the share, and make a new one. |

@@ -81,7 +81,9 @@ Only administrators see which word of the policy a file matched.
    - **Mark remediated**, if it was solved in another way. The file is not released, and the copy that is held is deleted.
    - **Reject**. The file is not released, and the copy that is held is deleted.
 
-Gantry asks before it records a decision. A decided transfer shows who decided, when, why, and whether they had read the content to the end.
+**Take back the release** is on a released transfer, for reviewers, administrators, and whoever sent it. It asks why. Nobody can get the file from Gantry after that, its links end, and the page lists who got it before. The transfer is **Rejected** then. It is not there for a mail that the mail server has taken already.
+
+Gantry asks before it records a decision. If it refuses one, the reason stays above the buttons. A decided transfer shows who decided, when, why, and whether they had read the content to the end.
 
 **Look at the content** shows the text of the file as it would leave, with its pictures. Markings, sensitive data, and words that the policy names are highlighted, and a click on one in the list goes to the next place. It also lists security labels, hidden text, text that tells an AI what to do, and what could not be shown. Each look is in the audit log.
 
@@ -99,9 +101,12 @@ Gantry asks before it records a decision. A decided transfer shows who decided, 
 | `The policy does not allow this to go. …`, `Something was found that cleaning does not take away. …` | Only an administrator can release it, with **Urgent override** |
 | `Reviewer '<name>' has already approved transfer '<id>'; …` | Somebody else has to approve too |
 | `Reviewing transfers needs multi-factor authentication (GANTRY_REQUIRE_MFA)…` | Sign in with a second factor. See [Account](account.md#two-factor-authentication). |
-| `Transfer '<id>' has expired and cannot be reviewed` | Send the file again |
+| `This transfer has expired. …` | Send the file again |
+| `<name> has released this transfer already. …` | A colleague was faster |
 
-A download can be refused later for similar reasons: the transfer expired, or its policy was deleted or no longer allows it.
+A download can be refused later for similar reasons: the transfer expired, its release was taken back, or its policy was deleted or no longer allows it.
+
+**The record is compared with the audit log each time that a file is handed out,** by a download, a link, a connector, a drive, or a mail. If the record says something that the audit log does not, such as another file or another approval, nothing leaves, and the administrators get a mail. See [Log checks](../../LOG_CHECKS.md).
 
 ## Held mail
 
@@ -224,18 +229,35 @@ Directions, the highest classification, and more approvals also count for transf
 ### Let somebody send or download files
 
 1. Say **Who it is for**, and give the share a **Title (optional)** that they see.
-2. Under **They can**, choose `send files`, `download a file`, or `do both`. For a download, enter the **SHA-256 of the file**, which has to be in Gantry. **Name that they see (optional)** is the name of the file for them. It cannot change what kind of file it is, and Gantry checks it for markings, words that the policy blocks, and sensitive data.
+2. Under **They can**, choose `send files`, `download a file`, or `do both`. Under **Marking of the file**, choose how the file is marked, or how highly marked the files may be that they send. People see the marking behind the link. For a download, enter the **SHA-256 of the file**, which has to be in Gantry. **Name that they see (optional)** is the name of the file for them. It cannot change what kind of file it is, and Gantry checks it for markings, words that the policy blocks, and sensitive data.
 3. Choose the **Gatekeeper profile** that checks what they send.
-4. Set **Hours until it expires** (24 at first, at most 8,760) and **How often it can be used** (1 at first).
-5. A **Passphrase (optional)** is a good idea. Send it another way than the link. After 10 wrong ones, the link is revoked.
+4. Set **Hours until it expires** (24 at first, at most 8,760) and **How often it can be used** (1 at first). A download that breaks off does not count, up to three times for each link.
+5. A **Passphrase (optional)** is a good idea. Send it another way than the link. After 10 wrong ones, the link ends, and whoever made it gets a mail.
 6. Set **Days to keep files** and **Why they are kept**.
 7. Click **Create share**, and then **Copy link**. Gantry does not keep the link, and cannot show it again.
 
-What people send is a transfer under the `external-exchange` policy, with whoever created the share as its sponsor. So they cannot approve it themselves.
+What people send is a transfer under the `external-exchange` policy, with whoever created the share as its sponsor. So they cannot approve it themselves. They get a mail when a file has come, if [notifications](../CONFIGURATION.md#gantry_notify_smtp_addr-and-gantry_notify_smtp_from) are set up.
 
 **A file goes through the same checks as a transfer before it can be shared:** malware, cleaning, sensitive data, and markings in its text. People get the cleaned copy if there is one. If something is found, Gantry refuses to share the file and says why. Then send it as a transfer with the policy `external-exchange`. Once a reviewer has released it, somebody other than the sender and the sponsor can share it. Approvals of moves inside of the organisation do not count. Links from before 29 December 2026 follow the same rules when somebody uses them for the first time, and end if the file must not go out; the audit log has `share.check` then. If that check cannot be completed, partners are asked to try again in a few minutes, and the audit log says what the problem is. If the file, the original of a cleaned copy, or a file inside of it becomes known as malicious later, by the badlist or by a scan, nobody can download it any more, and [Look back](look-back.md) says who got it.
 
-A file that is marked higher than the lowest marking can only be shared once it was released through a transfer to a lower marking or to outside, which somebody else approved. The share then ends with that release at the latest. The form in the console sends no marking yet, so share such files through the [API](../API_REFERENCE.md).
+**A file with a higher marking** than the lowest one can only be shared after a transfer to a lower marking or to outside, which somebody else than its sender approved:
+
+1. Send it under **Send a file**, with its marking, and the marking of the partner as the target.
+2. A reviewer approves it.
+3. A reviewer or an administrator who did not send it opens the transfer under **Quarantine**, and clicks **Share with a partner**. The form is filled in with the file, its name, and its marking.
+4. Say who it is for, and click **Create share**.
+
+The share ends with the release at the latest, and at once if the release is taken back. Each download looks at the policy and at the release again. If Gantry refuses to make the share, the reason stays in the form and says what is missing:
+
+| Message | What to do |
+| --- | --- |
+| `The file is marked '…', and the share only '…'. …` | Choose the marking of the file, or a higher one |
+| `… Send it under Send a file, …` | There is no transfer yet. Do the steps above. |
+| `… The transfer still waits for a reviewer. …` | Wait for the decision |
+| `… The release has ended. …` | Send the file again |
+| `… It was released by the policy, and no person has approved it. …` | Use a policy that asks for an approval, such as `external-exchange` |
+| `… It was released to a marking that must not leave the organisation` | Such a file cannot be shared |
+| `A reviewer has released it, but whoever sent the transfer or sponsored it cannot share the file. …` | Ask another approver |
 
 **The name of the file.** If you give none, people see the name that a reviewer released. Without a release, it is the name from the newest transfer or submission of this file that has the lowest marking. If there is none, it is the SHA-256 with the ending `.bin`. The list shows the name.
 

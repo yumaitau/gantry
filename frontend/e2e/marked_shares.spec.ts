@@ -1,0 +1,70 @@
+import { readFileSync } from 'node:fs';
+import { test, expect, type Page } from '@playwright/test';
+
+const ADMIN_USER = process.env.GANTRY_E2E_USER || 'admin';
+const ADMIN_PASS = process.env.GANTRY_E2E_PASS || 'e2e-test-password-123';
+
+test('a marked file goes to a partner after somebody else released it', async ({ page, browser }) => {
+  const signIn = async (p: Page, user: string, password: string) => {
+    await p.goto('/login');
+    await p.locator('#login-username').fill(user);
+    await p.locator('#login-password').fill(password);
+    await p.getByRole('button', { name: 'Sign in' }).click();
+    await expect(p).not.toHaveURL(/\/login$/);
+    const token = (await p.context().cookies()).find((c) => /xsrf/i.test(c.name))?.value ?? '';
+    return { 'X-XSRF-TOKEN': token };
+  };
+  const headers = await signIn(page, ADMIN_USER, ADMIN_PASS);
+  const stamp = Date.now();
+  const [reviewer, password, name] = [`rae${stamp}`, 'share-with-care-1', `harbour-plan-${stamp}.txt`];
+  const made = await page.request.post(`/api/v4/user/${reviewer}`, {
+    headers,
+    data: { name: 'Rae', password, roles: ['user', 'approver'], classification: 'TLP:RED', must_change_password: false },
+  });
+  expect(made.ok(), await made.text()).toBe(true);
+  const query = new URLSearchParams({
+    filename: name,
+    policy: 'external-exchange',
+    classification: 'TLP:AMBER',
+    target_classification: 'TLP:CLEAR',
+  });
+  const sent = await page.request.post(`/api/v4/transfer/submit?${query}`, {
+    headers: { ...headers, 'Content-Type': 'application/octet-stream' },
+    data: Buffer.from(`Plan of the harbour ${stamp}\n`),
+  });
+  const { transfer } = (await sent.json()).api_response;
+  expect(transfer.status).toBe('pending_review');
+
+  const theirs = await browser.newPage();
+  await signIn(theirs, reviewer, password);
+  await theirs.goto(`/transfers?id=${transfer.id}`);
+  await expect(theirs.getByRole('button', { name: 'Share with a partner' })).toHaveCount(0);
+  await theirs.getByLabel('Reason for your decision').fill('Agreed with the harbour master');
+  await theirs.getByRole('button', { name: 'Approve and release' }).click();
+  await theirs.getByRole('dialog').getByRole('button', { name: /release/i }).click();
+  await theirs.getByRole('button', { name: 'Share with a partner' }).click();
+
+  // The form knows the file, and what it is marked.
+  await expect(theirs.getByLabel('They can')).toHaveValue('read_only');
+  await expect(theirs.getByLabel('SHA-256 of the file')).toHaveValue(transfer.sha256);
+  await expect(theirs.getByLabel('Marking of the file')).toHaveValue('TLP:AMBER');
+  await theirs.getByLabel('Who it is for').fill('Harbour Supplies');
+  await theirs.getByLabel('Marking of the file').selectOption('TLP:GREEN');
+  await theirs.getByRole('button', { name: 'Create share' }).click();
+  await expect(theirs.getByText("The file is marked 'TLP:AMBER', and the share only 'TLP:GREEN'.")).toBeVisible();
+  await theirs.getByLabel('Marking of the file').selectOption('TLP:AMBER');
+  await theirs.getByRole('button', { name: 'Create share' }).click();
+  const link = await theirs.getByText(/^http.*\/share\//).innerText();
+
+  const partner = await (await browser.newContext()).newPage();
+  await partner.goto(link);
+  await expect(partner.getByText('Marking: TLP:AMBER')).toBeVisible();
+  const [file] = await Promise.all([partner.waitForEvent('download'), partner.getByRole('button', { name: /Download/ }).click()]);
+  expect(file.suggestedFilename()).toBe(name);
+  expect(readFileSync(await file.path(), 'utf8')).toBe(`Plan of the harbour ${stamp}\n`);
+
+  // Whoever sent it gets no button, and the server says who can.
+  await page.goto(`/transfers?id=${transfer.id}`);
+  await expect(page.getByText('Agreed with the harbour master')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Share with a partner' })).toHaveCount(0);
+});

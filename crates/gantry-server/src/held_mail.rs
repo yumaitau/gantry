@@ -17,7 +17,7 @@ use gantry_models::{
 use gantry_store::BlobStore as _;
 use serde_json::json;
 use tokio::sync::watch;
-use tracing::warn;
+use tracing::{error, warn};
 
 use crate::error::ApiError;
 use crate::smtp_gateway::{
@@ -33,10 +33,10 @@ const LONGEST: chrono::Duration = chrono::Duration::days(5);
 /// Those that are being sent, so that nobody gets a mail twice.
 static UNDER_WAY: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
 
-struct Claim(String);
+pub(crate) struct Claim(String);
 
 impl Claim {
-    fn on(id: &str) -> Option<Self> {
+    pub(crate) fn on(id: &str) -> Option<Self> {
         let mut under_way = UNDER_WAY.lock().unwrap_or_else(|e| e.into_inner());
         under_way
             .insert(id.to_string())
@@ -67,8 +67,73 @@ pub fn deliver_soon(state: &AppState, item: &TransferQuarantineItem) {
     }
 }
 
+/// A backup can have mails in it that were approved and waited for the mail server. By now, they may have arrived, and
+/// the restore may only be a test. So a person decides about them again, and nothing is sent by itself.
+pub(crate) fn hold_after_restore(state: &AppState) -> Result<usize> {
+    let data_dir = state.data_dir();
+    let Some(made_at) = crate::backup::restored_from(&data_dir) else {
+        return Ok(0);
+    };
+    let mut held = 0;
+    loop {
+        let waiting = state.db().approved_mail_to_deliver(200)?;
+        if waiting.is_empty() {
+            break;
+        }
+        for mut item in waiting {
+            let before = item.updated_at;
+            item.status = QuarantineStatus::PendingReview;
+            item.updated_at = Utc::now().max(before + chrono::Duration::microseconds(1));
+            item.approvals.clear();
+            item.reason_details.insert(0, AFTER_RESTORE.to_string());
+            if let Some(mail) = &mut item.mail {
+                mail.delivery = None;
+            }
+            let detail = json!({ "backup": made_at });
+            let entry = ("system", "smtp.gateway.hold_after_restore", detail);
+            let released = QuarantineStatus::ApprovedReleased;
+            let changed = (state.db())
+                .decide_about_quarantine_item(&item.id, released, before, &item, entry)?;
+            anyhow::ensure!(changed, "the mail {} changed meanwhile", item.id);
+            held += 1;
+        }
+    }
+    state.db().append_audit_log(
+        "system",
+        "system.restored",
+        "backup",
+        "success",
+        json!({ "backup": made_at, "mails_held": held }),
+    )?;
+    crate::backup::forget_restore(&data_dir)?;
+    if held > 0 {
+        warn!(
+            held,
+            "approved mails from the backup wait for a new decision"
+        );
+        let text = format!(
+            "Gantry was restored from a backup, in which {held} approved mails still waited to be sent. They may have \
+             arrived since, so Gantry does not send them by itself. Look at them under Transfers, ask the recipients, \
+             and approve those that are missing."
+        );
+        let subject = "Approved mails wait after a restore";
+        crate::notices::tell_administrators(state, "mail.after_restore", subject, text)?;
+    }
+    Ok(held)
+}
+
+const AFTER_RESTORE: &str = "This mail was approved before, and waited to be sent when the backup was made. It may have arrived since. Ask the recipients before you approve it again";
+
 /// Send approved mails that could not be sent at once, also those from before a restart.
 pub fn spawn_deliveries(state: AppState, mut shutdown: watch::Receiver<bool>) {
+    if let Err(err) = hold_after_restore(&state) {
+        // Better none than twice. The next start tries again.
+        error!(
+            error = format!("{err:#}"),
+            "approved mails from the backup could not be held, so no approved mail is sent"
+        );
+        return;
+    }
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(TICK);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -312,6 +377,9 @@ mod tests {
             looked_at: None,
         });
         state.db().put_quarantine_item(&item).unwrap();
+        let what = json!({ "action": "approve" });
+        let log = (state.db()).append_audit_log("kim", "transfer.review", id, "success", what);
+        log.unwrap();
     }
 
     fn outcome(state: &AppState, id: &str) -> Option<MailDelivery> {
@@ -320,6 +388,34 @@ mod tests {
 
     const HEAD: &str =
         "From: a@x.test\r\nTo: b@y.test\r\nSubject: New starter\r\nMIME-Version: 1.0\r\n";
+
+    /// The restore can be a test, or the mail can have arrived since the backup.
+    #[tokio::test]
+    async fn a_mail_that_waited_in_a_backup_is_not_sent_again_by_itself() {
+        let (upstream, delivered) = start_mock_upstream_exchange().await;
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path(), &upstream);
+        let held = hold(
+            &state,
+            &format!("{HEAD}Content-Type: text/plain\r\n\r\nTFN 123 456 782\r\n"),
+        )
+        .await;
+        decide(&state, &held.id, QuarantineStatus::ApprovedReleased);
+        assert_eq!(hold_after_restore(&state).unwrap(), 0, "a usual start");
+
+        std::fs::write(state.data_dir().join("restored"), "2026-12-29T18:00:00Z").unwrap();
+        assert_eq!(hold_after_restore(&state).unwrap(), 1);
+        deliver_due(&state, Utc::now()).await;
+        assert!(delivered.lock().await.is_empty());
+        let item = get(&state, &held.id);
+        assert_eq!(item.status, QuarantineStatus::PendingReview);
+        assert!(item.approvals.is_empty() && item.reason_details[0].contains("may have arrived"));
+        assert_eq!(hold_after_restore(&state).unwrap(), 0, "only once");
+
+        decide(&state, &held.id, QuarantineStatus::ApprovedReleased);
+        deliver_due(&state, Utc::now()).await;
+        assert_eq!(delivered.lock().await.len(), 1);
+    }
 
     #[tokio::test]
     async fn an_approved_mail_arrives_once_with_everything_else_cleaned() {

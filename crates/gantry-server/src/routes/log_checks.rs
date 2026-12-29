@@ -7,8 +7,8 @@ use std::collections::{HashMap, HashSet};
 use axum::extract::{Path, State};
 use chrono::{DateTime, Duration, Utc};
 use gantry_models::{
-    CheckedTransfer, LogCheck, LogCheckScope, LoggedTransfer, QuarantineStatus, RuleChange,
-    TransferFacts, TransferQuarantineItem,
+    ApprovalDecision, CheckedTransfer, LogCheck, LogCheckScope, LoggedTransfer, QuarantineStatus,
+    RuleChange, TransferFacts, TransferQuarantineItem,
 };
 use gantry_store::log_checks::ARRIVALS;
 use gantry_store::AuditLogEntry;
@@ -250,10 +250,41 @@ fn compare(
     item: &TransferQuarantineItem,
     log: &Log,
 ) -> (Vec<String>, Vec<String>) {
-    let (mut problems, mut remarks) = (Vec::new(), Vec::new());
-    let is_released = item.status == QuarantineStatus::ApprovedReleased;
     let own: Vec<&AuditLogEntry> = log.about(&item.id).collect();
     let is_known = !own.is_empty() || log.about(&item.sha256).next().is_some();
+    let mut problems = differences(item, &own, is_known);
+    let exceptions = item.approvals.iter().filter(|it| it.urgent_override);
+    let exception = |it: &ApprovalDecision| {
+        format!("{} released it as an exception to the policy", it.reviewer)
+    };
+    let mut remarks: Vec<String> = exceptions.map(exception).collect();
+    let is_released = item.status == QuarantineStatus::ApprovedReleased;
+    if let Some(marking) = item
+        .highest_detected_marking
+        .as_ref()
+        .filter(|_| is_released)
+    {
+        let target = &item.target_classification;
+        let fits = state.markings().document_dominates(target, marking);
+        if !fits.unwrap_or(false) {
+            let text = format!("It is marked {marking}, and went to {target}");
+            match remarks.is_empty() {
+                true => problems.push(text),
+                false => remarks.push(text),
+            }
+        }
+    }
+    (problems, remarks)
+}
+
+/// What the record of a transfer says, and the audit log does not. Nothing of that can come from Gantry itself.
+fn differences(
+    item: &TransferQuarantineItem,
+    own: &[&AuditLogEntry],
+    is_known: bool,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    let is_released = item.status == QuarantineStatus::ApprovedReleased;
     if is_released && !is_known {
         problems.push("The audit log does not have this transfer".to_string());
     }
@@ -294,9 +325,6 @@ fn compare(
         if !is_logged {
             problems.push(format!("The audit log does not have the decision of {who}"));
         }
-        if decision.urgent_override {
-            remarks.push(format!("{who} released it as an exception to the policy"));
-        }
     }
     let sponsor = item.sponsor.as_deref().unwrap_or(&item.submitter);
     for who in &approvers {
@@ -304,28 +332,26 @@ fn compare(
             problems.push(format!("{who} approved a transfer of their own"));
         }
     }
-    if !is_released {
-        return (problems, remarks);
-    }
     let needed = item.effective_required_approvals() as usize;
-    if !item.reasons.is_empty() && approvers.len() < needed {
+    if is_released && !item.reasons.is_empty() && approvers.len() < needed {
         problems.push(format!(
             "It was held, and left with {} of {needed} approvals",
             approvers.len()
         ));
     }
-    if let Some(marking) = &item.highest_detected_marking {
-        let target = &item.target_classification;
-        let fits = state.markings().document_dominates(target, marking);
-        if !fits.unwrap_or(false) {
-            let text = format!("It is marked {marking}, and went to {target}");
-            match remarks.is_empty() {
-                true => problems.push(text),
-                false => remarks.push(text),
-            }
-        }
-    }
-    (problems, remarks)
+    problems
+}
+
+/// The same for a transfer that is about to be handed out. Somebody who can write to the database, and to nothing
+/// else, gets no file out with that.
+pub(crate) fn what_was_changed(
+    state: &AppState,
+    item: &TransferQuarantineItem,
+) -> ApiResult<Vec<String>> {
+    let entries = state.db().audit_logs_about(&item.id)?;
+    let own: Vec<&AuditLogEntry> = entries.iter().collect();
+    let is_known = !own.is_empty() || state.db().is_file_in_audit_log(&item.sha256)?;
+    Ok(differences(item, &own, is_known))
 }
 
 /// What the page needs to know about a check in a list.

@@ -144,6 +144,8 @@ helm install gantry packaging/helm/gantry -n gantry --set existingSecret=gantry 
         heading: 'A full disk, and settings that do nothing',
         paragraphs: [
           'Gantry warns the administrators when less than a tenth of the disk is free, or less than 10 GiB on a large one: on **Status**, in the log, in `/readyz` and `/metrics`, and by mail. With less than 50 MiB it takes no more files, and mail that has to be held waits with its sender. People can still sign in. Make the disk larger, or delete old submissions and backups; Gantry goes on by itself. Never delete anything in the data folder by hand.',
+          '**Certificates and malware definitions:** **Status**, a mail, and `/metrics` say when a TLS certificate has less than 30 days left, and when the definitions of ClamAV are 7 days old (`GANTRY_DEFINITIONS_DAYS`). Put a new certificate and its key in the place of the old files: Gantry uses them within a minute, without a restart.',
+          '**After a restore,** mails that were approved and still waited in the backup go back under **Quarantine**, because they may have arrived since. Ask the recipients before you approve them again.',
           'If a setting does nothing, look at the first lines of the log. Gantry names variables that are one or two letters from a real one, such as `GANTRY_SMTP_ALLOWED_DOMAIN`.',
         ],
       },

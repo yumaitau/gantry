@@ -96,15 +96,15 @@ async fn a_partner_gets_the_cleaned_copy_and_nothing_that_has_to_be_held() {
     // About a move inside of the organisation.
     let mut inside = approved.clone();
     inside.policy_name = "bidirectional-controlled".to_string();
-    db.put_quarantine_item(&inside).unwrap();
+    server.put_transfer(&inside);
     assert!(share(&server, &admin, &sha, "notes.txt").await.is_err());
     // Whoever sent it cannot be the one who shares it.
     let mut own = approved.clone();
     own.submitter = "alice".to_string();
-    db.put_quarantine_item(&own).unwrap();
+    server.put_transfer(&own);
     let why = share(&server, &admin, &sha, "notes.txt").await.unwrap_err();
     assert!(why.contains("Ask another approver"), "{why}");
-    db.put_quarantine_item(&approved).unwrap();
+    server.put_transfer(&approved);
     let link = share(&server, &admin, &sha, "notes.txt").await.unwrap();
     assert_eq!(link["share"]["filename"], "notes.md");
     assert_eq!(
@@ -149,7 +149,7 @@ async fn a_partner_gets_the_cleaned_copy_and_nothing_that_has_to_be_held() {
     rejected.status = gantry_models::QuarantineStatus::Rejected;
     rejected.approvals[0].action = "reject".to_string();
     rejected.approvals[0].decided_at = chrono::Utc::now();
-    db.put_quarantine_item(&rejected).unwrap();
+    server.put_transfer(&rejected);
     let why = share(&server, &admin, &sha, "notes.txt").await.unwrap_err();
     assert!(why.contains("rejected in transfer review"), "{why}");
 }
@@ -250,6 +250,113 @@ async fn without_a_name_partners_see_the_one_it_was_submitted_under() {
     assert_eq!(download(&server, &link).await.0, 200);
     let link = share(&server, &admin, &sha, "list.txt").await.unwrap();
     assert_eq!(link["share"]["filename"], "list.txt");
+}
+
+#[tokio::test]
+async fn a_marked_file_is_shared_with_its_marking_and_a_refusal_says_what_is_missing() {
+    let server = Server::new();
+    let admin = server.person("alice", true);
+    let db = server.engine.db();
+    let sha = store(&server, "Plan\n").await;
+    let mut file = db.get_file(&sha).unwrap().unwrap();
+    file.classification = "TLP:AMBER".to_string();
+    db.put_file(&file).unwrap();
+    let share = async |marking: &str| {
+        let body = json!({
+            "entity_name": "Partner", "mode": "read_only", "file_sha256": sha, "max_uses": 5,
+            "classification": marking,
+        });
+        let (status, reply) = server.call(&admin, "post", "/api/v4/shares", &body).await;
+        (status, serde_json::from_str::<Value>(&reply).unwrap())
+    };
+    let why = async |marking: &str| {
+        let (status, reply) = share(marking).await;
+        assert_eq!(status, 403, "{reply}");
+        reply["api_error_message"].as_str().unwrap().to_string()
+    };
+    assert!(why("TLP:CLEAR")
+        .await
+        .contains("Choose the marking of the file"));
+    assert!(why("TLP:AMBER").await.contains("Send it under Send a file"));
+
+    let put = |change: Value| {
+        let mut item = json!({
+            "id": "tx-1", "filename": "plan.txt", "sha256": sha, "submitter": "bob",
+            "status": "approved_released", "direction": "high_to_low", "policy_name": "external-exchange",
+            "classification": "TLP:AMBER", "target_classification": "TLP:CLEAR", "clean_sha256": sha,
+            "gatekeeper_summary": { "stages": [
+                { "stage": "deep_cdr", "status": "pass" }, { "stage": "proactive_dlp", "status": "pass" },
+            ] },
+            "approvals": [{ "reviewer": "carol", "action": "approve" }],
+        });
+        for (key, value) in change.as_object().unwrap() {
+            item[key] = value.clone();
+        }
+        server.put_transfer(&serde_json::from_value(item).unwrap());
+    };
+    for (change, reason) in [
+        (
+            json!({ "status": "pending_review", "approvals": [] }),
+            "still waits for a reviewer",
+        ),
+        (json!({ "status": "rejected" }), "was not approved"),
+        (
+            json!({ "expires_at": "2026-01-01T00:00:00Z" }),
+            "The release has ended",
+        ),
+        (json!({ "approvals": [] }), "no person has approved it"),
+        (
+            json!({ "target_classification": "TLP:RED" }),
+            "must not leave the organisation",
+        ),
+        (json!({ "submitter": "alice" }), "Ask another approver"),
+        // Whoever approves their own file is nobody else.
+        (
+            json!({ "approvals": [{ "reviewer": "bob", "action": "approve" }] }),
+            "does not let this release leave",
+        ),
+    ] {
+        put(change.clone());
+        let why = why("TLP:AMBER").await;
+        assert!(why.contains(reason), "{change}: {why}");
+    }
+    put(json!({}));
+    assert!(why("TLP:GREEN")
+        .await
+        .contains("Choose the marking of the file"));
+    let (status, reply) = share("TLP:AMBER").await;
+    assert_eq!(status, 200, "{reply}");
+    let link = &reply["api_response"];
+    assert_eq!(link["share"]["filename"], "plan.txt");
+    assert_eq!(download(&server, link).await.0, 200);
+    // Partners read how to treat it.
+    let request = Request::get(link["api_url"].as_str().unwrap());
+    let request = request.body(Body::empty()).unwrap();
+    let answer = server.app.clone().oneshot(request).await.unwrap();
+    let answer = to_bytes(answer.into_body(), 1 << 20).await.unwrap();
+    let answer: Value = serde_json::from_slice(&answer).unwrap();
+    assert_eq!(answer["api_response"]["classification"], "TLP:AMBER");
+    let (log, _) = db.list_audit_logs(1, 0, Some("share.create")).unwrap();
+    assert_eq!(log[0].detail["classification"], "TLP:AMBER");
+
+    // A file that was only sent as a transfer has the marking of that, or the one that was found in it.
+    let sha = store(&server, "Never submitted\n").await;
+    let sent = rusqlite::Connection::open(server.database()).unwrap();
+    sent.execute("DELETE FROM files WHERE sha256 = ?1", [&sha])
+        .unwrap();
+    let share = async |marking: &str| {
+        let body = json!({
+            "entity_name": "Partner", "mode": "read_only", "file_sha256": sha, "classification": marking,
+        });
+        server.call(&admin, "post", "/api/v4/shares", &body).await
+    };
+    assert_eq!(share("TLP:AMBER").await.0, 404);
+    put(
+        json!({ "id": "tx-2", "sha256": sha, "clean_sha256": sha, "classification": "TLP:GREEN",
+        "highest_detected_marking": "TLP:AMBER" }),
+    );
+    assert_eq!(share("TLP:GREEN").await.0, 403);
+    assert_eq!(share("TLP:AMBER").await.0, 200);
 }
 
 /// A link as an older version made it: to the file as it was, and nobody had checked it.
@@ -366,7 +473,7 @@ async fn a_released_copy_ends_with_its_original() {
         let db = server.engine.db();
         let sha = store(&server, "TLP:RED\n\nThe names of the sources\n").await;
         let clean = store(&server, "TLP:RED\n\nCleaned\n").await;
-        db.put_quarantine_item(&approval(&sha, &clean)).unwrap();
+        server.put_transfer(&approval(&sha, &clean));
         let link = share(&server, &admin, &sha, "notes.txt").await.unwrap();
         // This one was made with the hash of the copy.
         let mut other = db.get_external_share_by_id(link["share"]["id"].as_str().unwrap());
@@ -410,7 +517,7 @@ async fn an_old_link_follows_what_reviewers_decided() {
     let mut item = approval(&sha, &clean);
     let end = chrono::Utc::now() + chrono::Duration::hours(1);
     item.expires_at = Some(end);
-    db.put_quarantine_item(&item).unwrap();
+    server.put_transfer(&item);
     let link = old_link(&server, &admin, &sha, "notes.txt").await;
     let (status, got) = download(&server, &link).await;
     assert_eq!((status, got.as_str()), (200, "TLP:RED\n\nCleaned\n"));
@@ -426,7 +533,7 @@ async fn an_old_link_follows_what_reviewers_decided() {
     item.id = "tx-2".to_string();
     item.status = gantry_models::QuarantineStatus::Rejected;
     item.approvals[0].action = "reject".to_string();
-    db.put_quarantine_item(&item).unwrap();
+    server.put_transfer(&item);
     assert_eq!(download(&server, &link).await.0, 403);
     assert!(find(&link).revoked);
 
