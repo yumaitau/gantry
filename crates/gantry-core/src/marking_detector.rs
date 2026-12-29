@@ -135,9 +135,18 @@ pub struct ContentInspectionReport {
     pub mip_exceeds_target_classification: bool,
     pub hold_reasons: Vec<String>,
     pub block_recommended: bool,
+    /// Whether nobody could look into the file, or into its copy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_unread: bool,
 }
 
 impl ContentInspectionReport {
+    /// This, and what was found in another reading.
+    pub(crate) fn and(mut self, other: Self) -> Self {
+        self.add(other);
+        self
+    }
+
     /// Add what was found in another reading of the same file.
     fn add(&mut self, other: Self) {
         fn join<T: PartialEq>(all: &mut Vec<T>, more: Vec<T>) {
@@ -169,6 +178,7 @@ impl ContentInspectionReport {
         self.exceeds_target_classification |= other.exceeds_target_classification;
         self.mip_exceeds_target_classification |= other.mip_exceeds_target_classification;
         self.block_recommended |= other.block_recommended;
+        self.is_unread |= other.is_unread;
     }
 }
 

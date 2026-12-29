@@ -7,7 +7,9 @@ use axum::extract::{Path, Query, State};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use gantry_core::marking_detector::{inspect_file_markings_and_keywords, places_of_markings};
-use gantry_services::dlp::places_in_text;
+use gantry_markings::{ClassificationDefinition, ClassificationEngine};
+use gantry_models::DirectionalPolicy;
+use gantry_services::dlp::{places_in_text, DlpPolicy};
 use gantry_services::picture_text::passing_over_pictures;
 use gantry_services::pictures_to_show::PicturesToShow;
 use gantry_services::{
@@ -19,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::auth::CallerAuth;
+use crate::check_worker::{cannot_be_read, done, Done, Job};
 use crate::error::{ApiError, ApiResult};
 use crate::policies::{directional_policy, dlp_policy};
 use crate::response::{ok, ApiJson};
@@ -54,7 +57,7 @@ pub struct Part {
 }
 
 /// Some of the text, and why it needs a second look, if it does.
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Piece {
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -64,7 +67,7 @@ pub struct Piece {
     pub what: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Marking,
@@ -75,7 +78,7 @@ pub enum Kind {
     File,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Content {
     pub sha256: String,
     pub size: usize,
@@ -104,7 +107,7 @@ pub struct Content {
     pub pictures: Vec<Picture>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Picture {
     /// The file it is in, and the part of it.
     pub place: String,
@@ -112,7 +115,7 @@ pub struct Picture {
     pub address: String,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Found {
     pub kind: Kind,
     pub what: String,
@@ -155,22 +158,118 @@ pub async fn look_inside(
     let policy = policy.unwrap_or_default();
     let words_withheld = words.is_empty() && !policy.dirty_words.is_empty();
     let dlp = dlp_policy(state.db(), DLP_POLICY)?;
-    let engine = state.engine.clone();
-    let (name, declared, target) = (
-        match is_cleaned {
-            true => item.released_filename().to_string(),
-            false => item.filename.clone(),
-        },
-        item.classification.clone(),
-        item.target_classification.clone(),
-    );
-    let hash = sha256.clone();
-    let work = move || {
-        let markings = engine.markings();
-        let shown = Shown::of(&bytes, &name);
-        let hidden_before = before.map(|before| Shown::of(&before, &name).hidden);
+    let name = match is_cleaned {
+        true => item.released_filename().to_string(),
+        false => item.filename.clone(),
+    };
+    // Nothing is opened with them here.
+    let policy = DirectionalPolicy {
+        decryption_passwords: Vec::new(),
+        ..policy
+    };
+    let asked = Asked {
+        name,
+        sha256: sha256.clone(),
+        declared: item.classification.clone(),
+        target: item.target_classification.clone(),
+        policy,
+        markings: state.markings().definition().clone(),
+        words,
+        words_withheld,
+        dlp,
+        offset: part.offset,
+        is_cleaned,
+    };
+    let files = [bytes].into_iter().chain(before).collect();
+    let Done::Look(content) = done(Job::Look(Box::new(asked)), files).await? else {
+        return Err(cannot_be_read("the answer made no sense"));
+    };
+
+    // Nobody sees the content without a trace of it.
+    state.audit_before_handing_over(
+        &caller.user.username,
+        "transfer.look",
+        &item.id,
+        json!({ "sha256": sha256, "offset": part.offset, "characters": content.characters }),
+    )?;
+    if content.next_offset.is_none() {
+        state
+            .db()
+            .note_look(&item.id, &caller.user.username, &sha256)?;
+    }
+    ok(*content)
+}
+
+impl Content {
+    /// Take the pictures out, and leave how long each is.
+    pub(crate) fn take_pictures(&mut self) -> Vec<u8> {
+        let mut all = Vec::new();
+        for picture in &mut self.pictures {
+            let address = std::mem::take(&mut picture.address);
+            picture.address = address.len().to_string();
+            all.extend(address.into_bytes());
+        }
+        all
+    }
+
+    /// Put them back. Returns whether they are pictures, and nothing else that a browser would open.
+    pub(crate) fn put_back(&mut self, all: &[u8]) -> bool {
+        let mut rest = all;
+        for picture in &mut self.pictures {
+            let part = picture.address.parse().ok();
+            let Some((address, others)) = part.and_then(|length| rest.split_at_checked(length))
+            else {
+                return false;
+            };
+            let kinds = ["data:image/png;base64,", "data:image/jpeg;base64,"];
+            let address = std::str::from_utf8(address).unwrap_or_default();
+            let content = kinds.iter().find_map(|kind| address.strip_prefix(kind));
+            let is_plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=');
+            if !content.is_some_and(|content| content.bytes().all(is_plain)) {
+                return false;
+            }
+            picture.address = address.to_string();
+            rest = others;
+        }
+        rest.is_empty()
+    }
+}
+
+/// What it takes to show a file, for the process that does it.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Asked {
+    name: String,
+    sha256: String,
+    declared: String,
+    target: String,
+    policy: DirectionalPolicy,
+    markings: ClassificationDefinition,
+    /// The words that the policy names, if the reviewer may know them.
+    words: Vec<String>,
+    words_withheld: bool,
+    dlp: DlpPolicy,
+    offset: usize,
+    is_cleaned: bool,
+}
+
+impl Asked {
+    /// Show the file, and say what the one before it was cleaned held.
+    pub(crate) fn answer(self, bytes: &[u8], before: Option<&[u8]>) -> Result<Content, String> {
+        let Self {
+            name,
+            sha256,
+            declared,
+            target,
+            policy,
+            words,
+            ..
+        } = self;
+        let markings = ClassificationEngine::new(self.markings);
+        let markings = &markings.map_err(|err| format!("the markings are not valid: {err}"))?;
+        let shown = Shown::of(bytes, &name);
+        let hidden_before = before.map(|before| Shown::of(before, &name).hidden);
         let mut labels: Vec<String> = Vec::new();
-        let whole = (name.clone(), bytes);
+        let whole = (name.clone(), bytes.to_vec());
         for (name, file) in shown.files.iter().chain([&whole]) {
             let report = passing_over_pictures(|| {
                 inspect_file_markings_and_keywords(
@@ -213,12 +312,12 @@ pub async fn look_inside(
             }
         }
         places.extend(
-            places_in_text(text, &dlp)
+            places_in_text(text, &self.dlp)
                 .into_iter()
                 .map(|(place, what)| (place, Kind::Sensitive, what)),
         );
-        let (pieces, found, characters) = in_pieces(text, places, part.offset, PAGE);
-        let end = part.offset.saturating_add(PAGE);
+        let (pieces, found, characters) = in_pieces(text, places, self.offset, PAGE);
+        let end = self.offset.saturating_add(PAGE);
         let next_offset = (end < characters).then_some(end);
         let (pictures, not_read) = shown.pictures(next_offset.is_none());
         let all_text = [text.as_str()]
@@ -230,13 +329,13 @@ pub async fn look_inside(
         if orders.len() > MOST_ORDERS {
             orders[MOST_ORDERS] = "… and more".to_string();
         }
-        Content {
-            sha256: hash,
+        Ok(Content {
+            sha256,
             size: whole.1.len(),
-            is_cleaned,
+            is_cleaned: self.is_cleaned,
             pieces,
             characters,
-            offset: part.offset,
+            offset: self.offset,
             next_offset,
             found,
             labels,
@@ -244,27 +343,10 @@ pub async fn look_inside(
             hidden: shown.hidden,
             hidden_before: hidden_before.unwrap_or_default(),
             not_read,
-            words_withheld,
+            words_withheld: self.words_withheld,
             pictures,
-        }
-    };
-    let content = tokio::task::spawn_blocking(work)
-        .await
-        .map_err(|err| ApiError::Internal(format!("The file could not be read: {err}")))?;
-
-    // Nobody sees the content without a trace of it.
-    state.audit_before_handing_over(
-        &caller.user.username,
-        "transfer.look",
-        &item.id,
-        json!({ "sha256": sha256, "offset": part.offset, "characters": content.characters }),
-    )?;
-    if content.next_offset.is_none() {
-        state
-            .db()
-            .note_look(&item.id, &caller.user.username, &sha256)?;
+        })
     }
-    ok(content)
 }
 
 /// What a person can be shown of a file, or of each file in an archive.

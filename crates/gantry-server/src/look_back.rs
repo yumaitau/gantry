@@ -1,24 +1,19 @@
 //! Tells people if a file that went out through Gantry turns out to be malicious later.
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use gantry_core::checks;
 use gantry_core::{spawn_notices, Notice, ReleaseScan, SinkEvent};
-use gantry_identify::open_zip_validated;
 use gantry_models::{
     user_can_approve, user_can_audit, AnalysisResult, ContainedFile, LookBackFinding,
     LookBackReason, LookBackReview, Passage, Received, Receiver, ResultSection,
 };
-use gantry_services::cdr::extract_mime_parts;
 use gantry_store::{Datastore, LookBackMatch, StoreResult};
-use md5::Md5;
 use serde::Serialize;
 use serde_json::json;
-use sha1::Sha1;
-use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tracing::warn;
@@ -60,53 +55,14 @@ pub(crate) async fn note_copy(
     let Some(copy) = copy.filter(|copy| !copy.eq_ignore_ascii_case(original)) else {
         return;
     };
+    let found = match checks::files_in(bytes.to_vec(), name).await {
+        Ok(found) => found,
+        Err(why) => return warn!("cannot remember what is in a cleaned copy: {why}"),
+    };
     let (db, copy) = (Arc::clone(db), copy.to_string());
-    let (name, bytes) = (name.to_string(), bytes.to_vec());
-    let noted = tokio::task::spawn_blocking(move || {
-        let mut found = Vec::new();
-        unpack(&name, &bytes, 0, &mut found);
-        keep_contents(&db, &copy, &found);
-    });
-    if let Err(err) = noted.await {
+    let note = move || keep_contents(&db, &copy, &found);
+    if let Err(err) = tokio::task::spawn_blocking(note).await {
         warn!("cannot remember what is in a cleaned copy: {err}");
-    }
-}
-
-/// Add a file and all that is in it to `found`: ZIP files, which archives are rebuilt as, and mail.
-fn unpack(name: &str, bytes: &[u8], depth: usize, found: &mut Vec<ContainedFile>) {
-    const DEEPEST: usize = 5;
-    const MOST: usize = 2000;
-    const MOST_BYTES: u64 = 256 * 1024 * 1024;
-    if found.len() >= MOST {
-        return;
-    }
-    found.push(ContainedFile {
-        sha256: hex::encode(Sha256::digest(bytes)),
-        sha1: hex::encode(Sha1::digest(bytes)),
-        md5: hex::encode(Md5::digest(bytes)),
-        name: name.to_string(),
-    });
-    if depth >= DEEPEST {
-        return;
-    }
-    if bytes.starts_with(b"PK\x03\x04") {
-        let Ok(mut archive) = open_zip_validated(bytes) else {
-            return;
-        };
-        for index in 0..archive.len().min(MOST) {
-            let Ok(entry) = archive.by_index(index) else {
-                continue;
-            };
-            let name = entry.name().map(|name| name.into_owned());
-            let mut content = Vec::new();
-            if entry.take(MOST_BYTES).read_to_end(&mut content).is_ok() {
-                unpack(&name.unwrap_or_default(), &content, depth + 1, found);
-            }
-        }
-    } else if name.to_ascii_lowercase().ends_with(".eml") {
-        for part in extract_mime_parts(bytes).unwrap_or_default() {
-            unpack(&part.name, &part.bytes, depth + 1, found);
-        }
     }
 }
 

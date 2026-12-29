@@ -9,7 +9,7 @@ use std::io::Read;
 use gantry_identify::{identify_bytes_with_name, open_zip_validated};
 use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::cdr::{decode_encoded_words, extract_mime_parts, MimePart, MimePartKind};
 use crate::hidden_text::{as_text, rtf_pieces, zip_styles, MAX_UNPACKED};
@@ -37,7 +37,7 @@ pub struct SafeText {
     pub not_read: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeftOut {
     pub what: String,
     pub words: usize,

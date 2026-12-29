@@ -7,6 +7,7 @@ pub mod backup_schedule;
 pub mod cdr_sandbox;
 pub mod check_drive;
 pub mod check_model;
+pub mod check_worker;
 mod client_ip;
 pub mod config;
 pub(crate) mod connector_pull;

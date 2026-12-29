@@ -231,6 +231,9 @@ pub async fn ingest(
                 },
             )
             .await;
+            if eval.was_busy() {
+                return Err(gantry_core::checks::Busy.into());
+            }
             scan.enforce(&mut eval.decision);
 
             let sanitized_b64 = if eval.decision.allowed {

@@ -308,6 +308,11 @@ pub struct ServerConfig {
     #[arg(long, env = "GANTRY_CALLBACK_SECRET")]
     pub callback_secret: Option<String>,
 
+    /// How many seconds Gantry may look for markings, sensitive data and packages in a file. A larger file gets one
+    /// more for each MiB, and pictures what `--ocr-seconds` says. A file that takes longer is held.
+    #[arg(long, env = "GANTRY_CHECK_SECONDS", default_value_t = 120)]
+    pub check_seconds: u64,
+
     /// Internal mode: execute a single sandboxed CDR task over stdin/stdout and exit.
     #[arg(long, hide = true, default_value_t = false)]
     pub cdr_worker: bool,
@@ -315,6 +320,10 @@ pub struct ServerConfig {
     /// Internal mode: execute a single sandboxed untrusted-file parser task over stdin/stdout and exit.
     #[arg(long, hide = true, default_value_t = false)]
     pub parser_worker: bool,
+
+    /// Internal mode: look into one file over stdin/stdout and exit.
+    #[arg(long, hide = true, default_value_t = false)]
+    pub check_worker: bool,
 
     /// Internal mode: verify kernel seccomp-bpf + rlimit worker lockdown and exit.
     #[arg(long, hide = true, default_value_t = false)]

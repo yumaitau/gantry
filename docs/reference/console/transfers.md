@@ -64,6 +64,7 @@ A click shows the transfer on the right, or below on a narrow screen: the submit
 | The signature does not match the file | `signature_broken` |
 | No signature that the policy trusts | `signature_missing` |
 | Does not match its checksum | `checksum_mismatch` |
+| Could not be looked into, because that took too much time or memory | `not_checked` |
 | Data does not fit its schema | `structured_data_invalid` |
 
 Only administrators see which word of the policy a file matched.

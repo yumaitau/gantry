@@ -113,6 +113,9 @@ pub fn remediation_steps_for_reasons(reasons: &[QuarantineReason]) -> Vec<String
             QuarantineReason::SignatureBroken => {
                 "The signature does not fit this file: it was changed after it was signed, or the signature is not real. Ask the signer for the file, and send it as you got it."
             }
+            QuarantineReason::NotChecked => {
+                "Gantry could not look into the file: it needs too much time or memory. Save it again with the program that made it, or send it in parts."
+            }
             QuarantineReason::ChecksumMismatch => {
                 "A list of checksums came with the files, and one of them does not match it. Ask the sender for the files, and send them as you got them."
             }

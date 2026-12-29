@@ -361,6 +361,7 @@ export const PAGES: DocPage[] = [
             { cells: ['The signature does not match the file', '`signature_broken`'] },
             { cells: ['No signature that the policy trusts', '`signature_missing`'] },
             { cells: ['Does not match its checksum', '`checksum_mismatch`'] },
+            { cells: ['Could not be looked into', '`not_checked`'] },
             { cells: ['Data does not fit its schema', '`structured_data_invalid`'] },
           ],
         },

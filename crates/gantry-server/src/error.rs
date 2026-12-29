@@ -180,3 +180,10 @@ impl From<serde_json::Error> for ApiError {
 }
 
 pub type ApiResult<T> = Result<T, ApiError>;
+
+/// It can be sent again.
+impl From<gantry_core::checks::Busy> for ApiError {
+    fn from(busy: gantry_core::checks::Busy) -> Self {
+        Self::ServiceUnavailable(busy.to_string())
+    }
+}

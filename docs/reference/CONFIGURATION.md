@@ -278,6 +278,7 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 | `--backup-keep` | `GANTRY_BACKUP_KEEP` | Number | `30` | How many backups to keep. `0` keeps all. |
 | `--ocr-models` | `GANTRY_OCR_MODELS` | Folder | Unset (`/usr/share/gantry/ocr` in the container) | Read the text in pictures and scanned pages, using the models in this folder. |
 | `--ocr-seconds` | `GANTRY_OCR_SECONDS` | Seconds | `30` | Time allowed for the pictures in one file while somebody waits for it. |
+| `--check-seconds` | `GANTRY_CHECK_SECONDS` | Seconds | `120` | Time that a process may look for markings, sensitive data, and packages in one file, or show it to a reviewer. There is one second more for each MiB, and `--ocr-seconds` for pictures. A file that takes longer is held. |
 | `--session-hours` | `GANTRY_SESSION_HOURS` | Hours, 1 to 24 | `12` | People sign in again after this long, whatever they did meanwhile. |
 | `--password-min-chars` | `GANTRY_PASSWORD_MIN_CHARS` | 8 to 64 | `8` | Fewest characters of a new password. |
 | `--password-blocklist` | `GANTRY_PASSWORD_BLOCKLIST` | File | Unset | More passwords that nobody may choose. The 10,000 most common ones are refused anyway. |

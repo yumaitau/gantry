@@ -57,7 +57,12 @@ Verify these five items before exposing Gantry to users or network traffic:
     --icap-host gantry.example.org --icap-port 1344 \
     --corpus-dir ~/path/to/test-files
   ```
-- If a malformed file triggers a crash, OOM, disallowed syscall, or timeout, the worker fails closed (`Disallowed`, Item ID `9006` for CDR) while the main Gantry server goes on. Not everything runs in a worker: what looks for markings, words, sensitive data, signatures, and text in pictures runs in the server itself, with limits on size and work. It is written in Rust, apart from the unpacking of Zstandard.
+- If a malformed file triggers a crash, OOM, disallowed syscall, or timeout, the worker fails closed (`Disallowed`, Item ID `9006` for CDR) while the main Gantry server goes on.
+- **What decides whether a file may go is looked for in such a process too** (`gantry --check-worker`): how to open a file with a password, markings, words, signatures, checksums, sensitive data, packages, and text in pictures. The same goes for what a reviewer sees of a file. The process only says what it found, and the server decides what that means. A file that takes over its process can hide what is in it, or give back a bad copy where a copy is made: when it is opened, cleaned, blacked out, or gets a watermark. It cannot reach other files, passwords of the server, or the network.
+  - On Linux, each process has at least 512 MiB of memory, 1,280 MiB if it reads pictures, and all together five eighths of what the server may use. Files that nobody waits for leave room for one of the others. On a server with 4 GiB that is two files at a time if text in pictures is read. Whoever has to wait for more than 30 seconds is told to try again. Files that nobody waits for take their turn, however long that is, up to two hours. Give Gantry more memory if that happens often.
+  - A file whose process is stopped is held, and the reviewer is told so. The same question about the same file is not tried again for ten minutes. A scan with very many pages may take longer than somebody waits: send it so that nobody waits for the answer, for example with a connector, and it gets 40 times as long.
+- **Some reading still happens in the server itself,** with limits on size and work: what kind of file it is, its hashes, YARA rules, the services `Characterize`, `FrankenStrings`, and `SafelistBadlist`, the parts of a mail and putting them together again, archives in a [hunt](reference/console/README.md), XML, JSON, and CSV that somebody checks against a schema, and the frames of ICAP, SMTP, and diode bundles. That is written in Rust.
+- **If you turn the sandbox off, or use another system than Linux,** all of this is read in the server, or without these limits. Do not do that for files that you do not trust.
 
 ### 3. Terminate HTTPS & Enforce Secure Cookies
 - By default Gantry serves plain HTTP on `--bind` (default `127.0.0.1:8080`). Terminate TLS in front of Gantry using Nginx, Caddy, Envoy, HAProxy, or **Tailscale Serve**, or enable native HTTPS with `--tls-cert` / `--tls-key` (rustls, TLS 1.2 and 1.3; optional mutual TLS with `--tls-client-ca`). See the [Configuration Reference](reference/CONFIGURATION.md).
@@ -773,6 +778,7 @@ Report the spill through your agency's incident process before you start. It may
 | `--backup-keep` | `GANTRY_BACKUP_KEEP` | `30` | How many backups to keep (`0` keeps all) |
 | `--ocr-models` | `GANTRY_OCR_MODELS` | *(off; on in the container)* | Folder with the text recognition models, which turns on reading of pictures and scanned pages |
 | `--ocr-seconds` | `GANTRY_OCR_SECONDS` | `30` | Seconds allowed for reading the pictures in one file; a file that needs longer is held |
+| `--check-seconds` | `GANTRY_CHECK_SECONDS` | `120` | Seconds that a process may look into one file; a file that takes longer is held |
 | `--require-mfa` | `GANTRY_REQUIRE_MFA` | `false` | Require a second factor for reviewing transfers and for changes by administrators |
 | `--public-url` | `GANTRY_PUBLIC_URL` | *(none)* | Address of the console in the browser, which passkeys need |
 | `--require-passkey` | `GANTRY_REQUIRE_PASSKEY` | `false` | Like `--require-mfa`, but only passkeys count (ISM-1682) |

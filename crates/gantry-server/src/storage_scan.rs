@@ -7,14 +7,16 @@ use std::time::Duration;
 use anyhow::{bail, ensure, Context, Result};
 use chrono::Utc;
 use futures::{stream, StreamExt};
+use gantry_core::checks::{self, About};
 use gantry_core::{
-    inspect_file_markings_and_keywords, ContentInspectionReport, ObjectStore, ReleaseScan,
-    ReleaseScanRequest, RemoteMftObject, ScanScope, SinkEvent, StoredObject, MAX_TAGS,
+    ContentInspectionReport, ObjectStore, ReleaseScan, ReleaseScanRequest, RemoteMftObject,
+    ScanScope, SinkEvent, StoredObject, MAX_TAGS,
 };
 use gantry_models::{
     DirectionalPolicy, StorageObject, StorageRun, StorageScan, StoreAction, SubmissionParams,
     Verdict,
 };
+use gantry_services::picture_text::without_hurry;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tokio::sync::{watch, Semaphore};
@@ -350,19 +352,11 @@ async fn judge(
     read: &StoredObject,
     object: &mut StorageObject,
 ) -> Result<bool> {
-    let (bytes, filename) = (read.bytes.clone(), name.to_string());
-    let (marking, policy) = (scan.classification.clone(), policy.clone());
-    let engine = state.engine.clone();
-    let inspection = tokio::task::spawn_blocking(move || {
-        inspect_file_markings_and_keywords(
-            &bytes,
-            &filename,
-            &marking,
-            &marking,
-            &policy,
-            engine.markings(),
-        )
-    });
+    let marking = &scan.classification;
+    let about = About::new(name, marking, marking, policy, state.engine.markings());
+    // As a task, so that both go on at the same time.
+    // Nobody waits for it, so it leaves room for others.
+    let inspection = tokio::spawn(without_hurry(checks::content(read.bytes.clone(), about)));
     let request = ReleaseScanRequest {
         bytes: read.bytes.clone(),
         filename: name.to_string(),
@@ -374,7 +368,7 @@ async fn judge(
         timeout_secs: SCAN_SECS,
     };
     let scanned = state.engine.scan_without_a_trace(request).await;
-    let inspection: ContentInspectionReport = inspection.await?;
+    let inspection = inspection.await?;
 
     let mut notes = Vec::new();
     let mut is_complete = false;
@@ -406,6 +400,19 @@ async fn judge(
             notes.push(format!("Not scanned: {err}"));
             object.version.clear();
         }
+    }
+    let inspection = match inspection {
+        Ok(inspection) => inspection,
+        Err(busy) => ContentInspectionReport {
+            is_unread: true,
+            hold_reasons: vec![busy.to_string()],
+            ..Default::default()
+        },
+    };
+    // What the scan found still counts. The next run looks for markings again.
+    if inspection.is_unread {
+        is_complete = false;
+        object.version.clear();
     }
     object.is_spill = inspection.exceeds_target_classification;
     object.marking = inspection.highest_detected_marking;

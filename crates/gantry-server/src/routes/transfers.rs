@@ -13,10 +13,10 @@ use axum::response::{IntoResponse, Response};
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
 use chrono::{DateTime, Duration, Utc};
+use gantry_core::checks::{self, About};
 use gantry_core::{
-    attempt_controlled_decryption, azure_put_to, deliver_status_callback, evaluate_gatekeeper,
-    evaluate_gatekeeper_with_cdr, evaluate_stated_and_found, inspect_file_markings_and_keywords,
-    inspect_rebuilt_file, pack_diode_bundle, remediation_steps_for_reasons,
+    azure_put_to, deliver_status_callback, evaluate_gatekeeper, evaluate_gatekeeper_with_cdr,
+    evaluate_stated_and_found, pack_diode_bundle, remediation_steps_for_reasons,
     resolve_confined_transfer_dir, sign_release_receipt, spawn_transfer_notification,
     validate_callback_url, verify_and_unpack_diode_bundle, verify_signed_release_receipt,
     ContentInspectionReport, DecryptOutcome, GatekeeperEvalOutput, ObjectStore,
@@ -31,7 +31,7 @@ use gantry_models::{
     TransferConnector, TransferDirection, TransferQuarantineItem, User,
 };
 use gantry_services::dlp::DlpPolicy;
-use gantry_services::picture_text::{on_own_thread, without_hurry};
+use gantry_services::picture_text::without_hurry;
 use gantry_services::safe_name;
 use gantry_services::signatures::{Trusted, TrustedSigner};
 use gantry_store::asked_from::{asked_from, origin};
@@ -195,7 +195,7 @@ async fn evaluate_gatekeeper_isolated(
         .map_err(|e| ApiError::Internal(format!("Gatekeeper evaluation task failed: {e}")));
     }
 
-    Ok(evaluate_gatekeeper_with_cdr(
+    let evaluated = evaluate_gatekeeper_with_cdr(
         &bytes,
         &filename,
         threat_score,
@@ -207,7 +207,12 @@ async fn evaluate_gatekeeper_isolated(
             protect_bytes_with_isolation(cdr_bytes, file_type, fname, policy, true).await
         },
     )
-    .await)
+    .await;
+    // Nobody has to decide about a file for which there was only no time.
+    if evaluated.was_busy() {
+        return Err(checks::Busy.into());
+    }
+    Ok(evaluated)
 }
 
 struct IdempotencyClaimGuard {
@@ -530,6 +535,7 @@ fn quarantine_item_has_active_hazard(item: &TransferQuarantineItem) -> bool {
                 | QuarantineReason::SignatureBroken
                 | QuarantineReason::SignatureMissing
                 | QuarantineReason::ChecksumMismatch
+                | QuarantineReason::NotChecked
         )
     })
 }
@@ -550,6 +556,7 @@ fn quarantine_item_has_content_policy_hazard(item: &TransferQuarantineItem) -> b
                 | QuarantineReason::SignatureBroken
                 | QuarantineReason::SignatureMissing
                 | QuarantineReason::ChecksumMismatch
+                | QuarantineReason::NotChecked
         )
     })
 }
@@ -570,8 +577,8 @@ fn effective_source_classification(
         .unwrap_or_else(|_| det.to_string())
 }
 
-/// Run untrusted archive/PDF decryption and protective-marking/MIP/keyword inspection on a
-/// blocking thread pool so CPU/IO work never stalls Tokio async workers.
+/// Open a file if it has a password, and look for markings and words in it. Whoever sent it decides what is read
+/// there, so this does not happen in the server itself.
 async fn inspect_and_decrypt_off_thread(
     state: &AppState,
     bytes: Vec<u8>,
@@ -586,38 +593,26 @@ async fn inspect_and_decrypt_off_thread(
     Option<String>,
     ContentInspectionReport,
 )> {
-    let markings = state.markings().clone();
-    on_own_thread(move || {
-        let decrypt_outcome = attempt_controlled_decryption(
-            &bytes,
-            &filename,
-            file_password.as_deref(),
-            &dir_policy.decryption_passwords,
-        );
-        let (effective_bytes, decrypt_failed_reason) = match &decrypt_outcome {
-            DecryptOutcome::NotEncrypted => (bytes, None),
-            DecryptOutcome::Decrypted {
-                plaintext_bytes, ..
-            } => (plaintext_bytes.clone(), None),
-            DecryptOutcome::FailedClosed { reason, .. } => (bytes, Some(reason.clone())),
-        };
-        let content_report = inspect_file_markings_and_keywords(
-            &effective_bytes,
-            &filename,
-            &declared_classification,
-            &target_classification,
-            &dir_policy,
-            &markings,
-        );
-        (
-            decrypt_outcome,
-            effective_bytes,
-            decrypt_failed_reason,
-            content_report,
-        )
-    })
-    .await
-    .map_err(|e| ApiError::Internal(format!("Content inspection worker failed: {e}")))
+    let about = About::new(
+        &filename,
+        &declared_classification,
+        &target_classification,
+        &dir_policy,
+        state.markings(),
+    );
+    let known = &dir_policy.decryption_passwords;
+    let opened = checks::open(bytes.clone(), about, file_password, known).await?;
+    let decrypt_failed_reason = match &opened.outcome {
+        DecryptOutcome::FailedClosed { reason, .. } => Some(reason.clone()),
+        _ => None,
+    };
+    let effective_bytes = opened.file.unwrap_or(bytes);
+    Ok((
+        opened.outcome,
+        effective_bytes,
+        decrypt_failed_reason,
+        opened.report,
+    ))
 }
 
 /// Inspect what the rebuild step produced, if it changed anything, and return the report about both
@@ -625,7 +620,7 @@ async fn inspect_and_decrypt_off_thread(
 #[allow(clippy::too_many_arguments)]
 async fn inspect_rebuilt(
     state: &AppState,
-    mut report: ContentInspectionReport,
+    report: ContentInspectionReport,
     evaluated: &GatekeeperEvalOutput,
     original: &[u8],
     filename: &str,
@@ -639,24 +634,14 @@ async fn inspect_rebuilt(
     if rebuilt == original {
         return Ok(report);
     }
-    let (filename, policy) = (filename.to_string(), dir_policy.clone());
-    let declared = declared_classification.to_string();
-    let target = target_classification.to_string();
-    let markings = state.markings().clone();
-    on_own_thread(move || {
-        inspect_rebuilt_file(
-            &mut report,
-            &rebuilt,
-            &filename,
-            &declared,
-            &target,
-            &policy,
-            &markings,
-        );
-        report
-    })
-    .await
-    .map_err(|e| ApiError::Internal(format!("Content inspection worker failed: {e}")))
+    let about = About::new(
+        filename,
+        declared_classification,
+        target_classification,
+        dir_policy,
+        state.markings(),
+    );
+    Ok(checks::rebuilt(rebuilt, about, report).await?)
 }
 
 pub(crate) fn apply_content_reasons(
@@ -697,6 +682,9 @@ pub(crate) fn apply_content_reasons(
     }
     if content_report.has_wrong_checksum {
         push_unique_reason(reasons, QuarantineReason::ChecksumMismatch);
+    }
+    if content_report.is_unread {
+        push_unique_reason(reasons, QuarantineReason::NotChecked);
     }
     for msg in &content_report.hold_reasons {
         reason_details.push(msg.clone());
@@ -7677,6 +7665,16 @@ pub async fn ingest_diode_bundle(
         .put(&received_sha, &verified.payload_bytes)
         .await?;
 
+    // If there is too much to do now, the bundle comes again, and is not a replay then.
+    let or_later = |err: ApiError| -> ApiError {
+        if matches!(err, ApiError::ServiceUnavailable(_)) {
+            let number = verified.sequence_number;
+            if let Err(why) = state.db().defer_diode_receive_sequence(&channel_id, number) {
+                return why.into();
+            }
+        }
+        err
+    };
     let (dec_outcome, effective_bytes, decrypt_err, content_report) =
         inspect_and_decrypt_off_thread(
             &state,
@@ -7687,7 +7685,8 @@ pub async fn ingest_diode_bundle(
             target_classification.clone(),
             dir_policy.clone(),
         )
-        .await?;
+        .await
+        .map_err(or_later)?;
     let mut scan = state
         .engine
         .scan_for_release(ReleaseScanRequest {
@@ -7739,7 +7738,8 @@ pub async fn ingest_diode_bundle(
         cdr_policy,
         dlp_policy,
     )
-    .await?;
+    .await
+    .map_err(or_later)?;
     scan.enforce(&mut gk_eval.decision);
     let content_report = inspect_rebuilt(
         &state,
@@ -7751,7 +7751,8 @@ pub async fn ingest_diode_bundle(
         &target_classification,
         &dir_policy,
     )
-    .await?;
+    .await
+    .map_err(or_later)?;
 
     // The receiving side enforces its own transfer policy; the sender's may differ or be wrong.
     let effective_src_cls = effective_source_classification(

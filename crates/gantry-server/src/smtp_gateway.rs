@@ -19,11 +19,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use chrono::Utc;
+use gantry_core::checks::{self, About};
 use gantry_core::{
-    attempt_controlled_decryption, evaluate_gatekeeper_with_cdr, inspect_email_text_markings,
-    inspect_file_markings_and_keywords, inspect_integrity, inspect_rebuilt_file,
-    ContentInspectionReport, DecryptOutcome, GantryEngine, MailServer, MailStream, ReleaseScan,
-    ReleaseScanRequest, ScanScope, SmtpClient, SmtpRefusal,
+    evaluate_gatekeeper_with_cdr, ContentInspectionReport, DecryptOutcome, GantryEngine,
+    MailServer, MailStream, ReleaseScan, ReleaseScanRequest, ScanScope, SmtpClient, SmtpRefusal,
 };
 use gantry_models::{
     DirectionalPolicy, GatekeeperAction, GatekeeperProfile, Passage, QuarantineReason,
@@ -32,7 +31,6 @@ use gantry_models::{
 use gantry_services::cdr::{
     collect_mime_leaves, replace_mime_leaves, without_signatures, LeafReplacement,
 };
-use gantry_services::picture_text::on_own_thread;
 use gantry_store::asked_from::{asked_from, Origin};
 use gantry_store::{BlobStore, Storage};
 use serde::{Deserialize, Serialize};
@@ -698,6 +696,22 @@ async fn handle_smtp_session(
     }
 }
 
+/// Why a message was held, for whoever sent it. The words that were found, and what a process said that read the file,
+/// are for the people who can see the transfer.
+fn for_the_sender(reasons: &[QuarantineReason]) -> String {
+    let mut all: Vec<String> = Vec::new();
+    for reason in reasons {
+        let reason = reason.as_str().replace('_', " ");
+        if !all.contains(&reason) {
+            all.push(reason);
+        }
+    }
+    match all.is_empty() {
+        true => "not allowed by the policy".to_string(),
+        false => all.join(", "),
+    }
+}
+
 enum MessageOutcome {
     Forwarded {
         sanitised: bool,
@@ -812,16 +826,11 @@ async fn process_and_relay_message(
 
     // 1. Inspect the headers and message text for protective markings, dirty words, and caveats.
     //    Attachments are inspected in step 2, once any that are encrypted have been opened.
-    let eml_report = {
-        let (message, policy) = (raw_msg.to_vec(), dir_policy.clone());
-        let (declared, target) = (any_cls.clone(), target_cls.clone());
-        let markings = storage.markings.clone();
-        on_own_thread(move || {
-            inspect_email_text_markings(&message, &declared, &target, &policy, &markings)
-        })
-        .await
-        .context("SMTP message inspection task failed")?
+    let about = |name: &str, policy: &DirectionalPolicy| {
+        About::new(name, &any_cls, &target_cls, policy, &storage.markings)
     };
+    let eml_report =
+        checks::message_text(raw_msg.to_vec(), about("message.eml", &dir_policy)).await?;
     let message_cls = eml_report
         .highest_detected_marking
         .as_deref()
@@ -834,10 +843,7 @@ async fn process_and_relay_message(
         if reasons.is_empty() {
             reasons.push(QuarantineReason::ManualHold);
         }
-        let summary = details
-            .first()
-            .cloned()
-            .unwrap_or_else(|| "Email marking/policy violation".to_string());
+        let summary = for_the_sender(&reasons);
         let qid = quarantine_smtp_message(
             storage,
             sender,
@@ -863,16 +869,11 @@ async fn process_and_relay_message(
 
     // 2. Compare the message with its signature, and then take that out: it does not fit a cleaned
     //    message. After this, the parts need no signatures of their own.
-    let signatures = {
-        let (message, policy) = (raw_msg.to_vec(), dir_policy.clone());
-        let look = move || inspect_integrity(&message, "message.eml", &policy);
-        let look = tokio::task::spawn_blocking(look);
-        look.await.context("SMTP signature check task failed")?
-    };
+    let signatures = checks::integrity(raw_msg.to_vec(), about("message.eml", &dir_policy)).await?;
     if !signatures.hold_reasons.is_empty() {
         let (mut reasons, mut details) = (Vec::new(), Vec::new());
         apply_content_reasons(&mut reasons, &mut details, None, &signatures);
-        let summary = details.join("; ");
+        let summary = for_the_sender(&reasons);
         let qid = quarantine_smtp_message(
             storage,
             sender,
@@ -965,32 +966,18 @@ async fn process_and_relay_message(
         }
 
         // Decrypt + inspect markings/MIP/dirty words + Deep CDR/DLP on attachment
-        let dec = {
-            let (bytes, name) = (att_bytes.clone(), att_name.clone());
-            let passwords = dir_policy.decryption_passwords.clone();
-            on_own_thread(move || attempt_controlled_decryption(&bytes, &name, None, &passwords))
-                .await
-                .context("SMTP attachment decryption task failed")?
-        };
-        let (eff_bytes, dec_err) = match dec {
-            DecryptOutcome::NotEncrypted => (att_bytes.clone(), None),
-            DecryptOutcome::Decrypted {
-                plaintext_bytes, ..
-            } => (plaintext_bytes, None),
+        let opened = checks::open(
+            att_bytes.clone(),
+            about(&att_name, &dir_policy),
+            None,
+            &dir_policy.decryption_passwords,
+        )
+        .await?;
+        let (eff_bytes, dec_err) = match opened.outcome {
             DecryptOutcome::FailedClosed { reason, .. } => (att_bytes.clone(), Some(reason)),
+            _ => (opened.file.unwrap_or_else(|| att_bytes.clone()), None),
         };
-        let mut att_report = {
-            let (bytes, name) = (eff_bytes.clone(), att_name.clone());
-            let (declared, target) = (any_cls.clone(), target_cls.clone());
-            let (policy, markings) = (dir_policy.clone(), storage.markings.clone());
-            tokio::task::spawn_blocking(move || {
-                inspect_file_markings_and_keywords(
-                    &bytes, &name, &declared, &target, &policy, &markings,
-                )
-            })
-            .await
-            .context("SMTP attachment marking inspection task failed")?
-        };
+        let mut att_report = opened.report;
 
         // Mail clients open every part, so message text is scanned too. A locked attachment holds the
         // message below, and scanning it would find nothing.
@@ -1057,7 +1044,7 @@ async fn process_and_relay_message(
         };
 
         // That says nothing about the message, so the sender tries again.
-        if gk_eval.cdr_report.as_ref().is_some_and(was_busy) {
+        if gk_eval.was_busy() || gk_eval.cdr_report.as_ref().is_some_and(was_busy) {
             bail!("all processes that clean files were busy");
         }
         scan.enforce(&mut gk_eval.decision);
@@ -1066,23 +1053,8 @@ async fn process_and_relay_message(
             .clone()
             .filter(|rebuilt| *rebuilt != eff_bytes)
         {
-            let name = att_name.clone();
-            let (declared, target) = (any_cls.clone(), target_cls.clone());
-            let (policy, markings) = (dir_policy.clone(), storage.markings.clone());
-            att_report = tokio::task::spawn_blocking(move || {
-                inspect_rebuilt_file(
-                    &mut att_report,
-                    &rebuilt,
-                    &name,
-                    &declared,
-                    &target,
-                    &policy,
-                    &markings,
-                );
-                att_report
-            })
-            .await
-            .context("SMTP attachment marking inspection task failed")?;
+            att_report =
+                checks::rebuilt(rebuilt, about(&att_name, &dir_policy), att_report).await?;
         }
 
         let blocked = dec_err.is_some()
@@ -1115,10 +1087,7 @@ async fn process_and_relay_message(
                     att_name, gk_eval.decision.final_action
                 ));
             }
-            let summary = details
-                .first()
-                .cloned()
-                .unwrap_or_else(|| format!("Attachment '{att_name}' blocked by policy"));
+            let summary = for_the_sender(&reasons);
             let qid = quarantine_smtp_message(
                 storage,
                 sender,
@@ -1758,19 +1727,15 @@ mod tests {
         let (upstream, delivered) = start_mock_upstream_exchange().await;
         for (target, marking, expected) in [
             ("", "OFFICIAL", Ok(())),
-            (
-                "",
-                "OFFICIAL:Sensitive",
-                Err("exceeds target domain classification 'OFFICIAL'"),
-            ),
+            ("", "OFFICIAL:Sensitive", Err("marking mismatch")),
             ("PROTECTED", "OFFICIAL:Sensitive", Ok(())),
             ("PROTECTED", "PROTECTED", Ok(())),
+            ("PROTECTED", "SECRET", Err("marking mismatch")),
             (
                 "PROTECTED",
-                "SECRET",
-                Err("exceeds target domain classification 'PROTECTED'"),
+                "PROTECTED, CAVEAT=RI:AUSTEO",
+                Err("caveat blocked"),
             ),
-            ("PROTECTED", "PROTECTED, CAVEAT=RI:AUSTEO", Err("AUSTEO")),
         ] {
             let (addr, dir) = gateway_for(Some(upstream.clone()), &[], target).await;
             let text = marking.split(',').next().unwrap();

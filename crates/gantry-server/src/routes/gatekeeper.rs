@@ -6,6 +6,7 @@ use axum::extract::{Path, Request, State};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use chrono::Utc;
+use gantry_core::checks;
 use gantry_core::gatekeeper::evaluate_gatekeeper_with_cdr;
 use gantry_core::{ReleaseScanRequest, ScanScope};
 use gantry_identify::identify_bytes_with_name;
@@ -14,9 +15,9 @@ use gantry_models::{
     GatekeeperProfile, IocReputationResult, ListEntryType, MetaDefenderQuotaBucket,
     MetaDefenderStatusSnapshot, Signature, ThreatFeedKind, ThreatFeedSyncSummary, User,
 };
-use gantry_services::dlp::{redact_bytes_dlp, scan_bytes_dlp, DlpAction, DlpPolicy};
+use gantry_services::dlp::{DlpAction, DlpPolicy};
 use gantry_services::external_intel::is_tlp_red;
-use gantry_services::sbom_vuln::{add_local_advisories, assess_bytes_sbom_vuln};
+use gantry_services::sbom_vuln::add_local_advisories;
 use gantry_services::threat_feeds::{
     fetch_metadefender_status, lookup_metadefender_ioc, parse_malwarebazaar_sha256_feed,
     parse_threatfox_json_feed, parse_yara_bundle,
@@ -27,6 +28,7 @@ use serde_json::{json, Value};
 
 use crate::audit_detail::with_changes;
 use crate::auth::{AdminUser, AuthUser, CallerAuth};
+use crate::check_worker::as_api_error;
 use crate::enterprise_auth::ApiRateLimiter;
 use crate::error::{ApiError, ApiResult};
 use crate::policies::{
@@ -410,6 +412,9 @@ pub async fn evaluate(
     )
     .await;
 
+    if eval.was_busy() {
+        return Err(checks::Busy.into());
+    }
     if let Some(ref scan) = scan {
         scan.enforce(&mut eval.decision);
         if scan.hold_reason.is_some() {
@@ -691,23 +696,26 @@ pub async fn scan_dlp(
     let run_redact = redact_requested || policy_has_enforce_action(&policy);
     let task_filename = final_filename.clone();
 
-    let (report, maybe_bytes) = tokio::task::spawn_blocking(move || {
-        let ident = identify_bytes_with_name(&bytes, Some(&task_filename));
-        if run_redact {
-            redact_bytes_dlp(&bytes, &ident.file_type, &task_filename, &policy)
-        } else {
-            let rep = scan_bytes_dlp(&bytes, &ident.file_type, &task_filename, &policy);
-            (rep, None)
-        }
-    })
-    .await
-    .map_err(|e| ApiError::Internal(format!("DLP scan task failed: {e}")))?;
+    let (bytes, file_type, _) = identified(bytes, &task_filename).await?;
+    let looked = checks::dlp(bytes, &file_type, &task_filename, &policy, run_redact, None);
+    let (report, maybe_bytes) = looked.await.map_err(as_api_error)?;
 
     ok(json!({
         "report": report,
         "redacted_base64": maybe_bytes.map(|b| STANDARD.encode(b)),
         "filename": final_filename,
     }))
+}
+
+/// The file with its type and its SHA-256.
+async fn identified(bytes: Vec<u8>, name: &str) -> ApiResult<(Vec<u8>, String, String)> {
+    let name = name.to_string();
+    let look = move || {
+        let ident = identify_bytes_with_name(&bytes, Some(&name));
+        (bytes, ident.file_type, ident.sha256)
+    };
+    let looked = tokio::task::spawn_blocking(look).await;
+    looked.map_err(|e| ApiError::Internal(format!("The file could not be identified: {e}")))
 }
 
 // ============================================================================
@@ -734,20 +742,10 @@ pub async fn assess_sbom(
     let final_filename = file.name.unwrap_or_else(|| "upload.bin".to_string());
     let task_filename = final_filename.clone();
 
-    let (sha256, file_type, report) = tokio::task::spawn_blocking(move || {
-        let ident = identify_bytes_with_name(&bytes, Some(&task_filename));
-        let mut report = assess_bytes_sbom_vuln(
-            &bytes,
-            &ident.file_type,
-            &task_filename,
-            &ident.sha256,
-            None,
-        );
-        add_local_advisories(&mut report);
-        (ident.sha256, ident.file_type, report)
-    })
-    .await
-    .map_err(|e| ApiError::Internal(format!("SBOM assessment task failed: {e}")))?;
+    let (bytes, file_type, sha256) = identified(bytes, &task_filename).await?;
+    let packages = checks::packages(bytes, &file_type, &task_filename, &sha256).await;
+    let mut report = packages.map_err(as_api_error)?.report;
+    add_local_advisories(&mut report);
 
     ok(json!({
         "filename": final_filename,

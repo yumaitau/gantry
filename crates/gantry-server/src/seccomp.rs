@@ -57,6 +57,23 @@ pub const fn is_seccomp_supported() -> bool {
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 pub fn apply_worker_seccomp() -> anyhow::Result<()> {
+    lock_down(false)
+}
+
+/// The same, for all threads of this process.
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub fn lock_down_all_threads() -> anyhow::Result<()> {
+    lock_down(true)
+}
+
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+fn lock_down(has_threads: bool) -> anyhow::Result<()> {
     // 1. Prevent ptrace attachment and /proc/pid/mem inspection.
     let rc = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
     if rc != 0 {
@@ -82,6 +99,26 @@ pub fn apply_worker_seccomp() -> anyhow::Result<()> {
             .map_err(|_| anyhow::anyhow!("seccomp BPF program too large"))?,
         filter: filter.as_ptr(),
     };
+
+    if has_threads {
+        // It counts for all threads, or for none: then the result is the number of one that does not take it.
+        // SAFETY: the kernel only reads the program, which outlives the call.
+        let rc = unsafe {
+            libc::syscall(
+                libc::SYS_seccomp,
+                libc::SECCOMP_SET_MODE_FILTER,
+                libc::SECCOMP_FILTER_FLAG_TSYNC,
+                &prog as *const SockFprog,
+            )
+        };
+        if rc != 0 {
+            anyhow::bail!(
+                "seccomp(SECCOMP_SET_MODE_FILTER, TSYNC) failed: {rc}, {}",
+                std::io::Error::last_os_error()
+            );
+        }
+        return Ok(());
+    }
 
     let rc = unsafe {
         libc::prctl(
@@ -109,6 +146,14 @@ pub fn apply_worker_seccomp() -> anyhow::Result<()> {
     any(target_arch = "x86_64", target_arch = "aarch64")
 )))]
 pub fn apply_worker_seccomp() -> anyhow::Result<()> {
+    Ok(())
+}
+
+#[cfg(not(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+)))]
+pub fn lock_down_all_threads() -> anyhow::Result<()> {
     Ok(())
 }
 

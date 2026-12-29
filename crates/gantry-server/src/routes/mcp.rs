@@ -1127,11 +1127,9 @@ async fn dispatch_tool(
                     return Err("Provide either 'sha256' or 'content'".to_string());
                 };
 
-            let report = tokio::task::spawn_blocking(move || {
-                gantry_services::dlp::scan_bytes_dlp(&bytes, &ftype, &fname, &policy)
-            })
-            .await
-            .map_err(|e| format!("DLP scan task failed: {e}"))?;
+            let looked =
+                gantry_core::checks::dlp(bytes, &ftype, &fname, &policy, false, None).await;
+            let (report, _) = looked.map_err(|why| format!("DLP scan failed: {why}"))?;
 
             serde_json::to_value(report).map_err(|e| e.to_string())
         }
@@ -1171,15 +1169,11 @@ async fn dispatch_tool(
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("{sha}.bin"));
             let ftype = info.file_type;
-            let report = tokio::task::spawn_blocking(move || {
-                let mut report = gantry_services::sbom_vuln::assess_bytes_sbom_vuln(
-                    &raw, &ftype, &fname, &sha, None,
-                );
-                gantry_services::add_local_advisories(&mut report);
-                report
-            })
-            .await
-            .map_err(|e| format!("SBOM assessment task failed: {e}"))?;
+            let packages = gantry_core::checks::packages(raw, &ftype, &fname, &sha).await;
+            let mut report = packages
+                .map_err(|why| format!("SBOM assessment failed: {why}"))?
+                .report;
+            gantry_services::add_local_advisories(&mut report);
 
             serde_json::to_value(report).map_err(|e| e.to_string())
         }

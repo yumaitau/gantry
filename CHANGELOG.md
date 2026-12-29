@@ -109,6 +109,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Submissions from the console raise an alert only if something is found.** Every file raised one before, unless the submitter turned that off. **Raise an alert even if nothing is found** does it for one submission. The API is unchanged.
 
 ### Security
+- **Files are looked into in a process of its own, without rights and with little memory and time.** Before, only cleaning and the analysis services worked like that. Now it also goes for opening files with a password, for markings, words, signatures, checksums, sensitive data, packages, and text in pictures, and for what a reviewer sees of a file. If a file fills the memory or takes too long, that process is stopped, the file is held, and the server goes on. `GANTRY_CHECK_SECONDS` sets the time.
 - **A file that waited for a reviewer goes only to where its connector delivered when it came in.** If the connector was changed since, or turned off, the file is not delivered, and the audit log says why. SFTP and SMB servers get the file from the memory of Gantry, and not from the output folder, where somebody could have replaced it.
 - **Share links of files that a reviewer released follow the policy as it is now,** as all other ways out do, and not as it was when they were made. Such a file keeps the extension that the reviewer saw. The audit log has the name and the hash of what is shared.
 - **If a profile leaves cleaning out, its files do not count as cleaned** when the policy starts to ask for that.
@@ -392,6 +393,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The first published version. The upgrade notes are for people who built Gantry from source before this.
 
 ### Upgrade notes
+- **The reply to a mail that is held names only the kind of reason,** such as `dirty word match`. The word, the marking, and the name of the attachment are in the transfer, for the people who can see it. Whoever sent the mail got to read them before.
+- **A file that Gantry could not look into is held with the reason `not_checked`.** Only an administrator can let it go, if the policy allows that. If large files are held for this reason, set `GANTRY_CHECK_SECONDS` higher, or give Gantry more memory.
 - **If you use `GANTRY_NO_AUTH=true` with Docker Compose or another address than `127.0.0.1`,** also set `GANTRY_NO_AUTH_ON_NETWORK=true`, or Gantry does not start.
 - **ICAP refuses most files in the text of a request,** such as a PDF as Base64 in JSON. Web applications that send files like that through the proxy have to upload them as files.
 - **Gantry now keeps a record of files that go out:** their names, hashes, senders, and receivers, for a year. Set `GANTRY_LOOK_BACK_DAYS` if that is too long for you, or to `0`. After the upgrade, transfers that were released before are compared with the badlist, so findings may show up at once.

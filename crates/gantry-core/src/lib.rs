@@ -3,6 +3,7 @@ mod verus_specs;
 
 pub mod adapters;
 pub mod alerter;
+pub mod checks;
 mod checksums;
 pub mod config;
 pub mod decrypt;

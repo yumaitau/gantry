@@ -46,7 +46,6 @@ fn largest_answer() -> usize {
 }
 
 /// The memory for a worker: enough for a few copies of a large file.
-#[cfg(target_os = "linux")]
 fn worker_memory(file: usize) -> u64 {
     (512 << 20).max((256 << 20) + 4 * file as u64)
 }
@@ -182,13 +181,20 @@ macro_rules! set_rlimit_capped {
     }};
 }
 
+fn apply_worker_rlimits(timeout_secs: u64, file: usize) -> anyhow::Result<()> {
+    limit_process(
+        timeout_secs.clamp(1, 300).saturating_add(5),
+        worker_memory(file),
+    )
+}
+
+/// Limit what this process may use from now on: seconds of computing time, and bytes of memory.
 #[cfg(unix)]
-fn apply_worker_rlimits(timeout_secs: u64, _file: usize) -> anyhow::Result<()> {
+pub(crate) fn limit_process(cpu_secs: u64, _memory: u64) -> anyhow::Result<()> {
     // Disable core dumps so untrusted payload bytes are never written to disk on crash.
     set_rlimit_capped!(libc::RLIMIT_CORE, 0u64, "RLIMIT_CORE");
 
     // Hard CPU time cap
-    let cpu_secs = timeout_secs.clamp(1, 300).saturating_add(5);
     set_rlimit_capped!(libc::RLIMIT_CPU, cpu_secs, "RLIMIT_CPU");
 
     // Minimal open file descriptor cap (stdin/stdout/stderr + tiny scratch margin)
@@ -197,14 +203,14 @@ fn apply_worker_rlimits(timeout_secs: u64, _file: usize) -> anyhow::Result<()> {
     // Linux virtual memory cap (macOS dyld/allocator reserves >1 GiB virtual space at startup)
     #[cfg(target_os = "linux")]
     {
-        set_rlimit_capped!(libc::RLIMIT_AS, worker_memory(_file), "RLIMIT_AS");
+        set_rlimit_capped!(libc::RLIMIT_AS, _memory, "RLIMIT_AS");
     }
 
     Ok(())
 }
 
 #[cfg(not(unix))]
-fn apply_worker_rlimits(_timeout_secs: u64, _file: usize) -> anyhow::Result<()> {
+pub(crate) fn limit_process(_cpu_secs: u64, _memory: u64) -> anyhow::Result<()> {
     Ok(())
 }
 
@@ -304,7 +310,7 @@ async fn read_bounded_stderr(stderr: tokio::process::ChildStderr) -> Result<Vec<
 
 /// The program that is running. An upgrade can replace or delete its file before the restart. Linux
 /// still knows the one that runs, which is also the version that the worker has to be.
-fn own_program() -> std::io::Result<std::path::PathBuf> {
+pub(crate) fn own_program() -> std::io::Result<std::path::PathBuf> {
     let running = std::path::Path::new("/proc/self/exe");
     if cfg!(target_os = "linux") && running.exists() {
         return Ok(running.to_path_buf());

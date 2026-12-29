@@ -8,17 +8,16 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use chrono::Utc;
+use gantry_core::checks::{self, About};
 use gantry_core::{
-    evaluate_directional_transfer, inspect_file_markings_and_keywords, GantryEngine, ReleaseScan,
-    ReleaseScanRequest, ScanScope,
+    evaluate_directional_transfer, GantryEngine, ReleaseScan, ReleaseScanRequest, ScanScope,
 };
 use gantry_models::{
     CdrAnalysisReport, CdrOutcome, CdrPolicy, CdrReportItem, ContainedFile, DirectionalPolicy,
     Passage, PolicyAction,
 };
 use gantry_services::cdr::{file_name, largest_input};
-use gantry_services::dlp::{scan_bytes_dlp, DlpPolicy};
-use gantry_services::picture_text::FileTimer;
+use gantry_services::dlp::DlpPolicy;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -1298,51 +1297,54 @@ impl UploadRules {
         filename: &str,
         bytes: &[u8],
     ) -> anyhow::Result<Option<String>> {
-        let (policy, dlp, target) = (
-            self.policy.clone(),
-            self.dlp.clone(),
-            self.target_classification.clone(),
-        );
-        let (markings, name, content) = (
-            engine.markings().clone(),
-            filename.to_string(),
-            bytes.to_vec(),
-        );
-        let reasons = tokio::task::spawn_blocking(move || {
-            let _timer = FileTimer::at_most(ICAP_PICTURE_TIMEOUT);
-            // An upload carries no declared classification to compare with, only a destination.
-            let undeclared = markings.restricted();
-            let report = inspect_file_markings_and_keywords(
-                &content, &name, undeclared, &target, &policy, &markings,
-            );
-            let findings = scan_bytes_dlp(&content, "", &name, &dlp);
-            let source = match report.highest_detected_marking {
-                Some(ref found) => markings
-                    .max_classification(&target, found)
-                    .unwrap_or_else(|_| found.clone()),
-                None => target.clone(),
-            };
-            // CDR has its own verdict on ICAP, so only the rest of the policy is judged here.
-            let decision = evaluate_directional_transfer(
-                &markings,
-                &policy,
-                &source,
-                &target,
-                true,
-                findings.blocked || findings.truncated || !findings.findings.is_empty(),
-            );
-            let mut reasons = report.hold_reasons;
-            // Nobody can approve an upload while the sender's browser waits. The reasons already
-            // found explain the refusal better than the policy's general ones.
-            if reasons.is_empty() && (!decision.allowed || decision.requires_human_approval) {
-                reasons.extend(decision.reasons);
+        let (policy, target) = (&self.policy, &self.target_classification);
+        let markings = engine.markings();
+        // An upload carries no declared classification to compare with, only a destination.
+        let undeclared = markings.restricted();
+        let mut about = About::new(filename, undeclared, target, policy, markings);
+        about.seconds_for_pictures = Some(ICAP_PICTURE_TIMEOUT.as_secs());
+        let seconds = about.seconds_for_pictures;
+        let looked = match checks::content(bytes.to_vec(), about).await {
+            Ok(report) => {
+                let found = checks::dlp(bytes.to_vec(), "", filename, &self.dlp, false, seconds);
+                Ok((report, found.await))
             }
-            if reasons.is_empty() && report.block_recommended {
-                reasons.push("The transfer policy blocks this file".to_string());
-            }
-            reasons
-        })
-        .await?;
+            Err(busy) => Err(busy),
+        };
+        // Some proxies let a file go if there is an error, so this has to be a refusal.
+        let (report, looked) = match looked {
+            Ok(both) => both,
+            Err(busy) => return Ok(Some(busy.to_string())),
+        };
+        let (has_findings, not_looked) = match looked {
+            Ok((found, _)) => (
+                found.blocked || found.truncated || !found.findings.is_empty(),
+                None,
+            ),
+            Err(why) => (true, Some(why)),
+        };
+        let source = match report.highest_detected_marking {
+            Some(ref found) => markings
+                .max_classification(target, found)
+                .unwrap_or_else(|_| found.clone()),
+            None => target.clone(),
+        };
+        // CDR has its own verdict on ICAP, so only the rest of the policy is judged here.
+        let decision =
+            evaluate_directional_transfer(markings, policy, &source, target, true, has_findings);
+        let mut reasons = report.hold_reasons;
+        reasons.extend(
+            not_looked
+                .map(|why| format!("Gantry could not look for sensitive data in the file: {why}")),
+        );
+        // Nobody can approve an upload while the sender's browser waits. The reasons already
+        // found explain the refusal better than the policy's general ones.
+        if reasons.is_empty() && (!decision.allowed || decision.requires_human_approval) {
+            reasons.extend(decision.reasons);
+        }
+        if reasons.is_empty() && report.block_recommended {
+            reasons.push("The transfer policy blocks this file".to_string());
+        }
         if reasons.is_empty() {
             return Ok(None);
         }

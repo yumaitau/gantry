@@ -15,11 +15,11 @@ use gantry_server::{
     unused_accounts, BOOTSTRAP_PASSWORD_FILE,
 };
 use gantry_server::{
-    build_router, cdr_sandbox, connector_scheduler, load_http_tls_acceptor, load_icap_tls_acceptor,
-    load_smtp_tls_acceptor, run_healthcheck, seccomp, serve_icap_with_options, serve_smtp_gateway,
-    spawn_connector_scheduler, use_only_tls13, AppState, IcapMetrics, IcapOptions,
-    IcapRuntimeConfig, IcapUploadPolicy, RustlsTcpListener, ServerConfig, SmtpGatewayConfig,
-    SmtpGatewayMetrics, SmtpTls, TlsPeerAddr, TrustedProxies,
+    build_router, cdr_sandbox, check_worker, connector_scheduler, load_http_tls_acceptor,
+    load_icap_tls_acceptor, load_smtp_tls_acceptor, run_healthcheck, seccomp,
+    serve_icap_with_options, serve_smtp_gateway, spawn_connector_scheduler, use_only_tls13,
+    AppState, IcapMetrics, IcapOptions, IcapRuntimeConfig, IcapUploadPolicy, RustlsTcpListener,
+    ServerConfig, SmtpGatewayConfig, SmtpGatewayMetrics, SmtpTls, TlsPeerAddr, TrustedProxies,
 };
 use gantry_services::cdr::{CdrExecutionRunner, CdrSanitizerService};
 use gantry_services::outbound_proxy::use_outbound_proxy;
@@ -129,6 +129,9 @@ fn main() -> anyhow::Result<()> {
     // `ScriptDocAnalyzer`, `QrCodeReader`, `HiddenTextAnalyzer`, `ProactiveDlp`, `VulnSbom`).
     if cfg.parser_worker {
         return cdr_sandbox::run_parser_worker_stdio();
+    }
+    if cfg.check_worker {
+        return check_worker::run_check_worker_stdio();
     }
     gantry_core::use_tls_crypto();
 
@@ -527,6 +530,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     let engine = GantryEngine::new(storage, engine_cfg);
     engine.sinks().set_markings(engine.markings().clone());
     if cfg.cdr_sandbox {
+        check_worker::turn_on(cfg.check_seconds);
         let runner: CdrExecutionRunner = Arc::new(|bytes, file_type, filename, policy| {
             Box::pin(async move {
                 cdr_sandbox::protect_bytes_with_isolation(bytes, file_type, filename, policy, true)

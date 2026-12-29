@@ -47,6 +47,7 @@ unicode-normalization.workspace = true
 unicode-security.workspace = true
 ocrs.workspace = true
 rten.workspace = true
+rayon = { workspace = true }
 fax.workspace = true
 regex.workspace = true
 aho-corasick.workspace = true

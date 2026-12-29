@@ -1,5 +1,6 @@
 use std::future::Future;
 
+use crate::checks::{self, Answer, NotAnswered, Packages, Question};
 use chrono::Utc;
 use gantry_identify::{identify_bytes_with_name, IdentifyResult};
 use gantry_models::{
@@ -52,9 +53,27 @@ pub fn evaluate_gatekeeper(
     cdr_policy: &CdrPolicy,
     dlp_policy: &DlpPolicy,
 ) -> GatekeeperEvalOutput {
-    let mut state = evaluate_stages_1_to_3(bytes, filename, threat_score, profile, dlp_policy);
+    let ident = identify_bytes_with_name(bytes, Some(filename));
+    let looked = dlp_wanted(profile, dlp_policy).map(|(policy, is_redacted)| {
+        Ok(match is_redacted {
+            true => redact_bytes_dlp(bytes, &ident.file_type, filename, &policy),
+            false => (
+                scan_bytes_dlp(bytes, &ident.file_type, filename, &policy),
+                None,
+            ),
+        })
+    });
+    let mut state = evaluate_stages_1_to_3(
+        bytes,
+        filename,
+        ident,
+        threat_score,
+        profile,
+        dlp_policy,
+        looked,
+    );
 
-    let cdr_result = if profile.cdr_enabled {
+    let mut cdr_result: Option<CdrResult> = if profile.cdr_enabled {
         let input_ref = state.working_bytes.as_deref().unwrap_or(bytes);
         Some(Ok(protect_bytes(
             input_ref,
@@ -65,16 +84,15 @@ pub fn evaluate_gatekeeper(
     } else {
         None
     };
-
-    finalize_stages_4_and_5(
-        &mut state,
-        bytes,
-        filename,
-        threat_score,
-        classification,
-        profile,
-        cdr_result,
-    )
+    if let Some((mime, label)) = label_for(profile, classification, cdr_result.as_ref()) {
+        let copy = cdr_result
+            .as_ref()
+            .and_then(|it| it.as_ref().ok()?.1.as_deref());
+        let marked = copy.and_then(|copy| watermarked(copy, &mime, &label));
+        take_marked(&mut cdr_result, marked, &label);
+    }
+    let packages = packages_in(bytes, &state.ident.file_type, filename, &state.ident.sha256);
+    finalize_stages_4_and_5(&mut state, threat_score, profile, cdr_result, Ok(packages))
 }
 
 /// Async variant of [`evaluate_gatekeeper`] that delegates Stage 4 Deep CDR to an injected
@@ -96,18 +114,39 @@ where
     F: FnOnce(Vec<u8>, String, String, CdrPolicy) -> Fut,
     Fut: Future<Output = anyhow::Result<(CdrAnalysisReport, Option<Vec<u8>>)>>,
 {
-    // Reading a scanned document can take many seconds, which must not hold up other requests.
-    let mut state = {
+    // What kind of file it is, and what the profile says about that, is not left to a process that reads the file:
+    // the file could have taken it over.
+    let ident = {
         let (bytes, filename) = (bytes.to_vec(), filename.to_string());
-        let (profile, dlp_policy) = (profile.clone(), dlp_policy.clone());
-        on_own_thread(move || {
-            evaluate_stages_1_to_3(&bytes, &filename, threat_score, &profile, &dlp_policy)
-        })
-        .await
-        .unwrap_or_else(|failed| std::panic::resume_unwind(failed.into_panic()))
+        on_own_thread(move || identify_bytes_with_name(&bytes, Some(&filename)))
+            .await
+            .unwrap_or_else(|failed| std::panic::resume_unwind(failed.into_panic()))
     };
+    let looked = match dlp_wanted(profile, dlp_policy) {
+        Some((policy, is_redacted)) => Some(
+            checks::dlp(
+                bytes.to_vec(),
+                &ident.file_type,
+                filename,
+                &policy,
+                is_redacted,
+                None,
+            )
+            .await,
+        ),
+        None => None,
+    };
+    let mut state = evaluate_stages_1_to_3(
+        bytes,
+        filename,
+        ident,
+        threat_score,
+        profile,
+        dlp_policy,
+        looked,
+    );
 
-    let cdr_result = if profile.cdr_enabled {
+    let mut cdr_result = if profile.cdr_enabled {
         let input_owned = state.working_bytes.as_deref().unwrap_or(bytes).to_vec();
         Some(
             cdr_runner(
@@ -121,24 +160,128 @@ where
     } else {
         None
     };
+    if let Some((mime, label)) = label_for(profile, classification, cdr_result.as_ref()) {
+        let copy = cdr_result
+            .as_ref()
+            .and_then(|it| it.as_ref().ok()?.1.clone());
+        let question = Question::Watermark {
+            mime,
+            label: label.clone(),
+        };
+        match checks::ask(question, copy.unwrap_or_default()).await {
+            Ok((_, marked)) => take_marked(&mut cdr_result, marked, &label),
+            // Not every kind of file can have one. This one can, and whoever gets it has to see it.
+            Err(why) => {
+                let reason = format!("The watermark could not be put on the file: {why}");
+                state.blocked_reasons.push(reason.clone());
+                state.final_action =
+                    escalate_action(state.final_action, fail_closed_action(profile));
+                state.working_bytes = None;
+                state.stages.push(GatekeeperStageOutcome {
+                    stage: "watermark".to_string(),
+                    status: status_of(&why).to_string(),
+                    detail: reason,
+                });
+            }
+        }
+    }
 
-    // So can the packages in an archive, and the watermark.
-    let (bytes, filename) = (bytes.to_vec(), filename.to_string());
-    let (classification, profile) = (classification.to_string(), profile.clone());
+    let question = Question::Packages {
+        name: filename.to_string(),
+        file_type: state.ident.file_type.clone(),
+        sha256: state.ident.sha256.clone(),
+    };
+    let packages = match checks::ask(question, bytes.to_vec()).await {
+        Ok((Answer::Packages(packages), None)) => Ok(*packages),
+        Ok(_) => Err(NotAnswered::Stopped("the answer made no sense".to_string())),
+        Err(why) => Err(why),
+    };
+    // There can be many packages to compare with what is known about them.
+    let profile = profile.clone();
     on_own_thread(move || {
-        finalize_stages_4_and_5(
-            &mut state,
-            &bytes,
-            &filename,
-            threat_score,
-            &classification,
-            &profile,
-            cdr_result,
-        )
+        finalize_stages_4_and_5(&mut state, threat_score, &profile, cdr_result, packages)
     })
     .await
     .unwrap_or_else(|failed| std::panic::resume_unwind(failed.into_panic()))
 }
+
+/// The status of a stage that did not take place because there was too much to do.
+const BUSY: &str = "busy";
+
+fn status_of(why: &NotAnswered) -> &'static str {
+    match why {
+        NotAnswered::Busy => BUSY,
+        NotAnswered::Stopped(_) => "error",
+    }
+}
+
+impl GatekeeperEvalOutput {
+    /// Whether the file was only stopped because there was too much to do. It can be sent again.
+    pub fn was_busy(&self) -> bool {
+        self.decision.stages.iter().any(|it| it.status == BUSY)
+    }
+}
+
+/// The packages in a file, and why some may be missing.
+pub(crate) fn packages_in(bytes: &[u8], file_type: &str, filename: &str, sha256: &str) -> Packages {
+    Packages {
+        report: assess_bytes_sbom_vuln(bytes, file_type, filename, sha256, None),
+        problem: inspect_sbom_archive_integrity(bytes, file_type, filename),
+    }
+}
+
+/// The file with `label` on every page, or `None` if that is not possible.
+pub(crate) fn watermarked(bytes: &[u8], mime: &str, label: &str) -> Option<Vec<u8>> {
+    if mime == "application/pdf" {
+        apply_pdf_watermark(bytes, label).ok()
+    } else if mime.starts_with("image/") && mime != "image/svg+xml" {
+        apply_image_watermark(bytes, mime, label).ok()
+    } else {
+        None
+    }
+}
+
+/// The label for the copy, if the profile wants one and there is a copy.
+fn label_for(
+    profile: &GatekeeperProfile,
+    classification: &str,
+    cdr_result: Option<&CdrResult>,
+) -> Option<(String, String)> {
+    let (report, copy) = cdr_result?.as_ref().ok()?;
+    let is_copy = matches!(report.outcome, CdrOutcome::Sanitised | CdrOutcome::Clean);
+    let can_have_one = report.mime == "application/pdf"
+        || (report.mime.starts_with("image/") && report.mime != "image/svg+xml");
+    (profile.cdr_watermark && can_have_one && is_copy && copy.is_some()).then(|| {
+        let label = format!(
+            "GANTRY CDR [{}] {} {}",
+            profile.name,
+            classification,
+            Utc::now().format("%Y-%m-%d")
+        );
+        (report.mime.clone(), label)
+    })
+}
+
+/// Put the marked copy in the place of the other one.
+fn take_marked(cdr_result: &mut Option<CdrResult>, marked: Option<Vec<u8>>, label: &str) {
+    let (Some(Ok((rep, copy))), Some(marked)) = (cdr_result, marked) else {
+        return;
+    };
+    rep.sanitized_size = marked.len();
+    rep.remedy_items.push(CdrReportItem {
+        item_id: 6013,
+        code: "CDR-WATERMARK".to_string(),
+        category: "cdr.watermark".to_string(),
+        location: rep.sanitized_filename.clone(),
+        description: format!("Applied sanitization watermark ({label})"),
+        risk_level: "low".to_string(),
+        action_taken: "remedied".to_string(),
+        instance_count: 1,
+    });
+    *copy = Some(marked);
+}
+
+type CdrResult = anyhow::Result<(CdrAnalysisReport, Option<Vec<u8>>)>;
 
 struct GatekeeperEvalState {
     ident: IdentifyResult,
@@ -160,14 +303,62 @@ fn fail_closed_action(profile: &GatekeeperProfile) -> GatekeeperAction {
     }
 }
 
+/// What a search for sensitive data found, and the copy without it.
+type Looked = Result<(DlpReport, Option<Vec<u8>>), NotAnswered>;
+
+/// The policy to look for sensitive data with, and whether it is blacked out. `None` if nobody has to look.
+fn dlp_wanted(profile: &GatekeeperProfile, dlp_policy: &DlpPolicy) -> Option<(DlpPolicy, bool)> {
+    if profile.dlp_mode == DlpGateMode::Off || !dlp_policy.enabled {
+        return None;
+    }
+    let mut effective_dlp = dlp_policy.clone();
+    // The mode of the profile comes before what the policy says, for what Gantry knows by itself
+    // and for custom rules alike. What the policy allows is not looked for in any mode.
+    let mode = profile.dlp_mode;
+    let enforced = |action: DlpAction| match (mode, action) {
+        (_, DlpAction::Allow) => DlpAction::Allow,
+        (DlpGateMode::Redact, _) => DlpAction::Redact,
+        (DlpGateMode::Block, _) => DlpAction::Block,
+        (DlpGateMode::Detect, DlpAction::Block) => DlpAction::Detect,
+        (DlpGateMode::Off | DlpGateMode::Detect | DlpGateMode::Policy, action) => action,
+    };
+    let built_in = [
+        &mut effective_dlp.secrets_action,
+        &mut effective_dlp.financial_action,
+        &mut effective_dlp.gov_id_action,
+        &mut effective_dlp.pii_action,
+    ];
+    let custom = effective_dlp.custom_rules.iter_mut();
+    for action in built_in.into_iter().chain(custom.map(|r| &mut r.action)) {
+        *action = enforced(*action);
+    }
+    Some((effective_dlp, mode != DlpGateMode::Detect))
+}
+
+/// Whether something may be blacked out at all.
+fn is_black_out_wanted(profile: &GatekeeperProfile, dlp_policy: &DlpPolicy) -> bool {
+    dlp_wanted(profile, dlp_policy).is_some_and(|(policy, _)| {
+        let built_in = [
+            policy.secrets_action,
+            policy.financial_action,
+            policy.gov_id_action,
+            policy.pii_action,
+        ];
+        let custom = policy.custom_rules.iter().map(|rule| rule.action);
+        let mut all = built_in.into_iter().chain(custom);
+        all.any(|action| action == DlpAction::Redact)
+    })
+}
+
 fn evaluate_stages_1_to_3(
     bytes: &[u8],
     filename: &str,
+    ident: IdentifyResult,
     threat_score: i32,
     profile: &GatekeeperProfile,
     dlp_policy: &DlpPolicy,
+    looked: Option<Looked>,
 ) -> GatekeeperEvalState {
-    let ident = identify_bytes_with_name(bytes, Some(filename));
     let true_type = check_true_file_type(filename, &ident.file_type);
 
     let mut stages = Vec::new();
@@ -270,37 +461,8 @@ fn evaluate_stages_1_to_3(
             status: "skipped".to_string(),
             detail: format!("DLP policy '{}' is turned off", dlp_policy.name),
         });
-    } else {
-        let mut effective_dlp = dlp_policy.clone();
-        // The mode of the profile comes before what the policy says, for what Gantry knows by itself
-        // and for custom rules alike. What the policy allows is not looked for in any mode.
-        let mode = profile.dlp_mode;
-        let enforced = |action: DlpAction| match (mode, action) {
-            (_, DlpAction::Allow) => DlpAction::Allow,
-            (DlpGateMode::Redact, _) => DlpAction::Redact,
-            (DlpGateMode::Block, _) => DlpAction::Block,
-            (DlpGateMode::Detect, DlpAction::Block) => DlpAction::Detect,
-            (DlpGateMode::Off | DlpGateMode::Detect | DlpGateMode::Policy, action) => action,
-        };
-        let built_in = [
-            &mut effective_dlp.secrets_action,
-            &mut effective_dlp.financial_action,
-            &mut effective_dlp.gov_id_action,
-            &mut effective_dlp.pii_action,
-        ];
-        let custom = effective_dlp.custom_rules.iter_mut();
-        for action in built_in.into_iter().chain(custom.map(|r| &mut r.action)) {
-            *action = enforced(*action);
-        }
-
-        let input_ref = working_bytes.as_deref().unwrap_or(bytes);
-        let (rep, maybe_redacted) = if profile.dlp_mode == DlpGateMode::Detect {
-            let r = scan_bytes_dlp(input_ref, &ident.file_type, filename, &effective_dlp);
-            (r, working_bytes.clone())
-        } else {
-            redact_bytes_dlp(input_ref, &ident.file_type, filename, &effective_dlp)
-        };
-
+    } else if let Some(Ok((rep, maybe_redacted))) = looked {
+        let effective_dlp = dlp_policy;
         dlp_matches = rep.total_matches;
         let has_unredacted_redact_findings = rep
             .findings
@@ -318,6 +480,17 @@ fn evaluate_stages_1_to_3(
                 stage: "proactive_dlp".to_string(),
                 status: "blocked".to_string(),
                 detail: reason,
+            });
+        } else if rep.redacted && !is_black_out_wanted(profile, dlp_policy) {
+            // Nobody asked for another copy, so this is not one that may go.
+            let reason = "The search for sensitive data changed the file, and was not meant to";
+            blocked_reasons.push(reason.to_string());
+            final_action = escalate_action(final_action, fail_closed_action(profile));
+            working_bytes = None;
+            stages.push(GatekeeperStageOutcome {
+                stage: "proactive_dlp".to_string(),
+                status: "error".to_string(),
+                detail: reason.to_string(),
             });
         } else if rep.redacted && maybe_redacted.is_some() {
             redacted = true;
@@ -369,6 +542,21 @@ fn evaluate_stages_1_to_3(
             });
         }
         dlp_report = Some(rep);
+    } else {
+        // Nobody knows what is in the file.
+        let why = match looked {
+            Some(Err(why)) => why,
+            _ => NotAnswered::Stopped("nobody looked".to_string()),
+        };
+        let reason = format!("Gantry could not look for sensitive data in the file: {why}");
+        blocked_reasons.push(reason.clone());
+        final_action = escalate_action(final_action, fail_closed_action(profile));
+        working_bytes = None;
+        stages.push(GatekeeperStageOutcome {
+            stage: "proactive_dlp".to_string(),
+            status: status_of(&why).to_string(),
+            detail: reason,
+        });
     }
 
     GatekeeperEvalState {
@@ -387,12 +575,10 @@ fn evaluate_stages_1_to_3(
 
 fn finalize_stages_4_and_5(
     state: &mut GatekeeperEvalState,
-    bytes: &[u8],
-    filename: &str,
     threat_score: i32,
-    classification: &str,
     profile: &GatekeeperProfile,
-    cdr_result: Option<anyhow::Result<(CdrAnalysisReport, Option<Vec<u8>>)>>,
+    cdr_result: Option<CdrResult>,
+    packages: Result<Packages, NotAnswered>,
 ) -> GatekeeperEvalOutput {
     // ------------------------------------------------------------------------
     // Stage 4: Deep CDR + Optional Provenance Watermark
@@ -400,7 +586,7 @@ fn finalize_stages_4_and_5(
     let mut cdr_report: Option<CdrAnalysisReport> = None;
     let mut held_bytes: Option<Vec<u8>> = None;
     match cdr_result {
-        Some(Ok((mut rep, mut maybe_clean))) => {
+        Some(Ok((rep, mut maybe_clean))) => {
             // Enforce encrypted archive / password-protected document policy
             let is_encrypted = rep.result_code == ProcessingResultCode::EncryptedArchive.code()
                 || rep.result_code == ProcessingResultCode::PasswordProtectedDocument.code();
@@ -459,13 +645,7 @@ fn finalize_stages_4_and_5(
                     });
                 }
                 CdrOutcome::Sanitised => {
-                    if let Some(mut clean_bytes) = maybe_clean {
-                        apply_optional_watermark(
-                            &mut clean_bytes,
-                            &mut rep,
-                            profile,
-                            classification,
-                        );
+                    if let Some(clean_bytes) = maybe_clean {
                         match state.working_bytes.is_some() {
                             true => state.working_bytes = Some(clean_bytes),
                             false => held_bytes = Some(clean_bytes),
@@ -502,13 +682,7 @@ fn finalize_stages_4_and_5(
                     }
                 }
                 CdrOutcome::Clean => {
-                    if let Some(mut clean_bytes) = maybe_clean {
-                        apply_optional_watermark(
-                            &mut clean_bytes,
-                            &mut rep,
-                            profile,
-                            classification,
-                        );
+                    if let Some(clean_bytes) = maybe_clean {
                         match state.working_bytes.is_some() {
                             true => state.working_bytes = Some(clean_bytes),
                             false => held_bytes = Some(clean_bytes),
@@ -548,32 +722,42 @@ fn finalize_stages_4_and_5(
     // ------------------------------------------------------------------------
     // Stage 5: File-Based Vulnerability Assessment & CycloneDX SBOM Gate
     // ------------------------------------------------------------------------
-    let mut sbom_rep = assess_bytes_sbom_vuln(
-        bytes,
-        &state.ident.file_type,
-        filename,
-        &state.ident.sha256,
-        None,
-    );
-    let has_more_packages = sbom_rep.truncated;
-    let unread_advisories = add_local_advisories(&mut sbom_rep);
-    let cve_count = sbom_rep.vulnerabilities.len();
+    let was_busy = packages
+        .as_ref()
+        .is_err_and(|why| *why == NotAnswered::Busy);
+    let (sbom_rep, archive_problem) = match packages {
+        Ok(Packages {
+            mut report,
+            problem,
+        }) => {
+            let has_more = report.truncated;
+            let unread = add_local_advisories(&mut report);
+            let has_unread = !report.components.is_empty() && !unread.is_empty();
+            let problem = problem
+                .or_else(|| has_unread.then(|| unread.join(" ")))
+                .or_else(|| has_more.then(|| "it is too large, or it lists too many".to_string()));
+            (Some(report), problem)
+        }
+        Err(why) => (None, Some(why.to_string())),
+    };
+    let vulnerabilities = sbom_rep
+        .as_ref()
+        .map_or(&[][..], |it| it.vulnerabilities.as_slice());
+    let cve_count = vulnerabilities.len();
+    let summary = match &sbom_rep {
+        Some(report) => packages_and_vulnerabilities(report),
+        None => format!(
+            "Packages were not looked for: {}",
+            archive_problem.as_deref().unwrap_or_default()
+        ),
+    };
 
     if profile.cve_gate != CveSeverityGate::None {
-        let blocking_cves: Vec<&str> = sbom_rep
-            .vulnerabilities
+        let blocking_cves: Vec<&str> = vulnerabilities
             .iter()
             .filter(|v| profile.cve_gate.blocks_severity(v.severity.as_str()))
             .map(|v| v.advisory_id.as_str())
             .collect();
-        let archive_integrity_err =
-            inspect_sbom_archive_integrity(bytes, &state.ident.file_type, filename).or_else(|| {
-                let has_packages = !sbom_rep.components.is_empty();
-                if has_packages && !unread_advisories.is_empty() {
-                    return Some(unread_advisories.join(" "));
-                }
-                has_more_packages.then(|| "it is too large, or it lists too many".to_string())
-            });
         if !blocking_cves.is_empty() {
             let fail_action = fail_closed_action(profile);
             let reason = format!(
@@ -592,7 +776,7 @@ fn finalize_stages_4_and_5(
                 .to_string(),
                 detail: reason,
             });
-        } else if let Some(archive_err) = archive_integrity_err {
+        } else if let Some(archive_err) = archive_problem {
             // X-5793d51592: Fail closed when archive inspection is incomplete, truncated,
             // encrypted, exceeds SBOM limits, or encounters a parse error while CVE blocking is active.
             let fail_action = fail_closed_action(profile);
@@ -605,6 +789,7 @@ fn finalize_stages_4_and_5(
             state.stages.push(GatekeeperStageOutcome {
                 stage: "vuln_sbom".to_string(),
                 status: match fail_action {
+                    _ if was_busy => BUSY,
                     GatekeeperAction::Quarantine => "quarantined",
                     _ => "blocked",
                 }
@@ -615,17 +800,27 @@ fn finalize_stages_4_and_5(
             state.stages.push(GatekeeperStageOutcome {
                 stage: "vuln_sbom".to_string(),
                 status: "pass".to_string(),
-                detail: packages_and_vulnerabilities(&sbom_rep),
+                detail: summary,
             });
         }
     } else {
         state.stages.push(GatekeeperStageOutcome {
             stage: "vuln_sbom".to_string(),
             status: "pass".to_string(),
-            detail: packages_and_vulnerabilities(&sbom_rep),
+            detail: summary,
         });
     }
 
+    if matches!(
+        state.final_action,
+        GatekeeperAction::Allow | GatekeeperAction::Sanitize
+    ) && state.working_bytes.is_none()
+    {
+        // Whoever gets this answer could take the file that was sent for the one that may go.
+        let reason = "There is no file that may go".to_string();
+        state.blocked_reasons.push(reason);
+        state.final_action = fail_closed_action(profile);
+    }
     let allowed = matches!(
         state.final_action,
         GatekeeperAction::Allow | GatekeeperAction::Sanitize
@@ -659,45 +854,7 @@ fn finalize_stages_4_and_5(
         held_bytes: held_bytes.filter(|_| is_held_for_score_alone),
         dlp_report: state.dlp_report.take(),
         cdr_report,
-        sbom_report: Some(sbom_rep),
-    }
-}
-
-fn apply_optional_watermark(
-    clean_bytes: &mut Vec<u8>,
-    rep: &mut CdrAnalysisReport,
-    profile: &GatekeeperProfile,
-    classification: &str,
-) {
-    if !profile.cdr_watermark {
-        return;
-    }
-    let label = format!(
-        "GANTRY CDR [{}] {} {}",
-        profile.name,
-        classification,
-        Utc::now().format("%Y-%m-%d")
-    );
-    let watermarked = if rep.mime == "application/pdf" {
-        apply_pdf_watermark(clean_bytes, &label).ok()
-    } else if rep.mime.starts_with("image/") && rep.mime != "image/svg+xml" {
-        apply_image_watermark(clean_bytes, &rep.mime, &label).ok()
-    } else {
-        None
-    };
-    if let Some(wm_bytes) = watermarked {
-        *clean_bytes = wm_bytes;
-        rep.sanitized_size = clean_bytes.len();
-        rep.remedy_items.push(CdrReportItem {
-            item_id: 6013,
-            code: "CDR-WATERMARK".to_string(),
-            category: "cdr.watermark".to_string(),
-            location: rep.sanitized_filename.clone(),
-            description: format!("Applied sanitization watermark ({label})"),
-            risk_level: "low".to_string(),
-            action_taken: "remedied".to_string(),
-            instance_count: 1,
-        });
+        sbom_report: sbom_rep,
     }
 }
 

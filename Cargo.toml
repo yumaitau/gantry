@@ -104,6 +104,7 @@ unicode-security = "0.1.4"
 # Reads text in pictures and scanned pages. The fax decoder is for scans in PDF files.
 ocrs = { version = "0.14", default-features = false, features = ["onnx"] }
 rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
+rayon = "1"
 fax = "0.2.7"
 # Writes QR codes, for the setup of two-factor authentication.
 qrcode = { version = "0.15", default-features = false }

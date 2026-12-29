@@ -5299,7 +5299,7 @@ Preset values that differ from the serde defaults:
 | `submitter` | string | required | Username, or `external:<entity_name>` for share uploads. |
 | `sponsor` | string \| null | `null` | For share uploads, the share creator. Separation of duties is also enforced against this user. |
 | `status` | enum | `pending_review` | `pending_review`, `approved_released`, `rejected`, `remediated`, `expired`. |
-| `reasons` | enum[] | `[]` | `high_to_low_release`, `threat_score_exceeded`, `dlp_violation`, `cdr_disallowed`, `encrypted_archive`, `unsupported_file_type`, `type_mismatch`, `cve_gate_blocked`, `directional_blocked`, `manual_hold`, `marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `signature_broken`, `signature_missing`, `checksum_mismatch`, `structured_data_invalid`. |
+| `reasons` | enum[] | `[]` | `high_to_low_release`, `threat_score_exceeded`, `dlp_violation`, `cdr_disallowed`, `encrypted_archive`, `unsupported_file_type`, `type_mismatch`, `cve_gate_blocked`, `directional_blocked`, `manual_hold`, `marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `signature_broken`, `signature_missing`, `checksum_mismatch`, `not_checked`, `structured_data_invalid`. |
 | `reason_details` | string[] | `[]` | Free-text detail. |
 | `urgent` | bool | `false` | |
 | `urgent_justification` | string \| null | `null` | |
@@ -5690,7 +5690,7 @@ When the end was sent, the reviewer counts as having looked at this file. If the
 5. If the live evaluation disallows the transfer, or `reasons` contains `directional_blocked`, approval needs an effective override (effective admin + `urgent_override` + policy allows it).
 6. Approval also needs an effective override when:
    - there is no `clean_sha256` and either an active hazard is present or `require_cdr_before_release` is set, **or**
-   - a content-policy hazard is present (`marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `signature_broken`, `signature_missing`, `checksum_mismatch`, `structured_data_invalid`).
+   - a content-policy hazard is present (`marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `signature_broken`, `signature_missing`, `checksum_mismatch`, `not_checked`, `structured_data_invalid`).
 7. Approval needs an effective override too if the file, its cleaned copy, or a file inside of them is known as malicious and the scan of the transfer did not say so: they are on the badlist, or a later scan result has 500 points or more.
 8. A reviewer cannot approve the same item twice.
 9. The required count is the larger of the item's and the live policy's `required_approvals`. The status becomes `approved_released` only when the distinct approvals including this one reach that count; otherwise it stays `pending_review`.
@@ -6391,7 +6391,7 @@ curl -sS -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
 - `submitter`, `source_domain`, `target_domain`, `classification`, `target_classification`, `highest_detected_marking`
 - `direction`: `one_way_low_to_high`, `bi_directional`, `low_to_high`, `high_to_low`, `lateral`, `external_ingress` or `external_egress`
 - `policy_name`, `profile_name`
-- `reasons`: snake_case `QuarantineReason` values: `high_to_low_release`, `threat_score_exceeded`, `dlp_violation`, `cdr_disallowed`, `encrypted_archive`, `unsupported_file_type`, `type_mismatch`, `cve_gate_blocked`, `directional_blocked`, `manual_hold`, `marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `signature_broken`, `signature_missing`, `checksum_mismatch`, `structured_data_invalid`
+- `reasons`: snake_case `QuarantineReason` values: `high_to_low_release`, `threat_score_exceeded`, `dlp_violation`, `cdr_disallowed`, `encrypted_archive`, `unsupported_file_type`, `type_mismatch`, `cve_gate_blocked`, `directional_blocked`, `manual_hold`, `marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `signature_broken`, `signature_missing`, `checksum_mismatch`, `not_checked`, `structured_data_invalid`
 - `reason_details`
 - `remediation_steps`: deduplicated fixed strings per reason from `gantry_core::remediation_steps_for_reasons`. If there are no reasons: `"No remediation required; transfer passed all automated checks."`
 - `required_approvals` (clamped 1..=10)
@@ -9074,7 +9074,7 @@ After the end of the message:
 | Result | Reply |
 | --- | --- |
 | Delivered to the mail server | `250 2.0.0 OK (Gantry scanned <n> attachment(s), sanitised=<true\|false>)` |
-| Held | `550 5.7.1 Message quarantined by Gantry Email Gateway (id=<qid>): <summary>` |
+| Held | `550 5.7.1 Message quarantined by Gantry Email Gateway (id=<qid>): <reasons>` |
 | Refused for good by the mail server | `554 5.0.0 Message permanently refused by the downstream mail server` |
 | Passed through more than 50 mail servers | `554 5.4.6 Too many hops, the message is going in circles` |
 | Too large | `552 5.3.4 Message exceeds maximum permitted size` |
@@ -9143,7 +9143,7 @@ C: X-Protective-Marking: VER=2018.4, NS=gov.au, SEC=PROTECTED, CAVEAT=AUSTEO
 C:
 C: PROTECTED // AUSTEO sensitive payload
 C: .
-S: 550 5.7.1 Message quarantined by Gantry Email Gateway (id=tx-<16 hex>): <first hold reason>
+S: 550 5.7.1 Message quarantined by Gantry Email Gateway (id=tx-<16 hex>): dirty word match
 C: QUIT
 S: 221 2.0.0 Bye
 ```

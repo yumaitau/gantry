@@ -49,17 +49,149 @@ pub fn attempt_controlled_decryption(
     submitter_password: Option<&str>,
     policy_passwords: &[String],
 ) -> DecryptOutcome {
-    let mut candidates: Vec<(String, &'static str)> = Vec::new();
+    let _ = filename;
+    let (lock, opened) = open_lock(bytes, submitter_password, policy_passwords);
+    lock.outcome(opened, tried(submitter_password, policy_passwords).len())
+}
+
+/// What the file has instead of an open door. A process that reads the file can say this and no more, also no numbers
+/// that people get to read: it knows the passwords, and whoever sent the file could learn them that way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Lock {
+    None,
+    Opened {
+        kind: Kind,
+        by_submitter: bool,
+        entries: usize,
+    },
+    Stays(Kind, Why),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Kind {
+    Zip,
+    Pdf,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Why {
+    Unparsable,
+    TooManyFiles,
+    NoPassword,
+    WrongPassword,
+    /// It fits the first file, but not all.
+    NotForAll,
+    UnsafePath,
+    TooLarge,
+    Damaged,
+}
+
+const REPACK: &str = "Re-package the files without password encryption, or as smaller archives with one password each.";
+
+impl Lock {
+    /// What to tell people, after `tried` passwords.
+    pub(crate) fn outcome(self, opened: Option<Vec<u8>>, tried: usize) -> DecryptOutcome {
+        let name = |kind| match kind {
+            Kind::Zip => "zip".to_string(),
+            Kind::Pdf => "pdf".to_string(),
+        };
+        match self {
+            Self::None => DecryptOutcome::NotEncrypted,
+            Self::Opened {
+                kind,
+                by_submitter,
+                entries,
+            } => DecryptOutcome::Decrypted {
+                format: name(kind),
+                password_source: match by_submitter {
+                    true => "submitter",
+                    false => "policy_list",
+                }
+                .to_string(),
+                entries_decrypted: entries.min(MAX_ARCHIVE_ENTRIES),
+                plaintext_bytes: opened.unwrap_or_default(),
+            },
+            Self::Stays(kind, why) => {
+                let (reason, remediation) = match (kind, why) {
+                    (_, Why::Unparsable) => (
+                        "ZIP container could not be parsed for encryption inspection".to_string(),
+                        "Re-create the ZIP archive with standard tooling and re-submit.",
+                    ),
+                    (_, Why::TooManyFiles) => (
+                        format!(
+                            "ZIP archive has more entries than the inspection cap ({MAX_ARCHIVE_ENTRIES})"
+                        ),
+                        "Split the archive into smaller bundles and re-submit.",
+                    ),
+                    (Kind::Zip, Why::NoPassword) => (
+                        "ZIP archive is encrypted and no decryption password was supplied or configured".to_string(),
+                        "Re-submit the archive with a valid decryption password via the controlled prompt or remove archive encryption before transfer.",
+                    ),
+                    (Kind::Pdf, Why::NoPassword) => (
+                        "PDF document is encrypted and no decryption password was supplied or configured".to_string(),
+                        "Re-submit the PDF with its password via the controlled prompt or supply an unencrypted copy.",
+                    ),
+                    (_, Why::NotForAll) => (
+                        "Encrypted ZIP archive could not be opened completely: a file in it has another password, or is damaged".to_string(),
+                        REPACK,
+                    ),
+                    (_, Why::UnsafePath) => (
+                        "Encrypted ZIP archive could not be opened completely: it contains an unsafe path".to_string(),
+                        REPACK,
+                    ),
+                    (_, Why::TooLarge) => (
+                        format!("Encrypted ZIP archive could not be opened completely: its contents are larger than {} MB", most_unpacked() >> 20),
+                        REPACK,
+                    ),
+                    (_, Why::Damaged) => (
+                        "Encrypted ZIP archive could not be opened completely: it is damaged".to_string(),
+                        REPACK,
+                    ),
+                    (Kind::Zip, Why::WrongPassword) => (
+                        format!("Encrypted ZIP archive could not be decrypted with {tried} candidate password(s)"),
+                        "Supply the correct archive password through the transfer prompt or re-package the files without password encryption.",
+                    ),
+                    (Kind::Pdf, Why::WrongPassword) => (
+                        format!("Encrypted PDF could not be decrypted with {tried} candidate password(s)"),
+                        "Provide the correct PDF password through the transfer prompt or save an unencrypted PDF before uploading.",
+                    ),
+                };
+                DecryptOutcome::FailedClosed {
+                    format: name(kind),
+                    reason,
+                    remediation: remediation.to_string(),
+                }
+            }
+        }
+    }
+}
+
+/// The passwords that are tried, and whether each is from whoever sent the file.
+pub(crate) fn tried(
+    submitter_password: Option<&str>,
+    policy_passwords: &[String],
+) -> Vec<(String, bool)> {
+    let mut candidates: Vec<(String, bool)> = Vec::new();
     if let Some(pw) = submitter_password.map(str::trim).filter(|s| !s.is_empty()) {
-        candidates.push((pw.to_string(), "submitter"));
+        candidates.push((pw.to_string(), true));
     }
     for pw in policy_passwords.iter().take(MAX_PASSWORDS_TRIED) {
         let trimmed = pw.trim();
         if !trimmed.is_empty() && !candidates.iter().any(|(existing, _)| existing == trimmed) {
-            candidates.push((trimmed.to_string(), "policy_list"));
+            candidates.push((trimmed.to_string(), false));
         }
     }
 
+    candidates
+}
+
+/// Open the file with one of the passwords, if it needs one.
+pub(crate) fn open_lock(
+    bytes: &[u8],
+    submitter_password: Option<&str>,
+    policy_passwords: &[String],
+) -> (Lock, Option<Vec<u8>>) {
+    let candidates = tried(submitter_password, policy_passwords);
     let preceded = gantry_services::preceded_document(bytes);
     if bytes.starts_with(b"PK\x03\x04") || preceded.is_zip {
         return try_decrypt_zip(bytes, &candidates);
@@ -69,30 +201,25 @@ pub fn attempt_controlled_decryption(
         return try_decrypt_pdf(bytes, &candidates);
     }
 
-    let _ = filename;
-    DecryptOutcome::NotEncrypted
+    (Lock::None, None)
 }
 
-fn try_decrypt_zip(bytes: &[u8], candidates: &[(String, &'static str)]) -> DecryptOutcome {
+/// Whether [`attempt_controlled_decryption`] could find something to open. It costs more to look at a large file
+/// than to ask.
+pub(crate) fn may_be_locked(bytes: &[u8]) -> bool {
+    let has = |mark: &[u8]| bytes.windows(mark.len()).any(|part| part == mark);
+    bytes.len() > 1 << 20 || has(b"PK\x03\x04") || has(b"PK\x05\x06") || has(b"%PDF-")
+}
+
+fn try_decrypt_zip(bytes: &[u8], candidates: &[(String, bool)]) -> (Lock, Option<Vec<u8>>) {
+    let stays = |why| (Lock::Stays(Kind::Zip, why), None);
     let Ok(mut archive) = ZipArchive::new(Cursor::new(bytes)) else {
         // Council M6: Fail closed on unparseable ZIP-magic containers instead of NotEncrypted.
-        return DecryptOutcome::FailedClosed {
-            format: "zip".to_string(),
-            reason: "ZIP container could not be parsed for encryption inspection".to_string(),
-            remediation: "Re-create the ZIP archive with standard tooling and re-submit."
-                .to_string(),
-        };
+        return stays(Why::Unparsable);
     };
 
     if archive.len() > MAX_ARCHIVE_ENTRIES {
-        return DecryptOutcome::FailedClosed {
-            format: "zip".to_string(),
-            reason: format!(
-                "ZIP archive contains {} entries, exceeding inspection cap ({MAX_ARCHIVE_ENTRIES})",
-                archive.len()
-            ),
-            remediation: "Split the archive into smaller bundles and re-submit.".to_string(),
-        };
+        return stays(Why::TooManyFiles);
     }
 
     let mut first_encrypted_idx: Option<usize> = None;
@@ -106,24 +233,17 @@ fn try_decrypt_zip(bytes: &[u8], candidates: &[(String, &'static str)]) -> Decry
     }
 
     let Some(enc_idx) = first_encrypted_idx else {
-        return DecryptOutcome::NotEncrypted;
+        return (Lock::None, None);
     };
 
     if candidates.is_empty() {
-        return DecryptOutcome::FailedClosed {
-            format: "zip".to_string(),
-            reason: "ZIP archive is encrypted and no decryption password was supplied or configured"
-                .to_string(),
-            remediation:
-                "Re-submit the archive with a valid decryption password via the controlled prompt or remove archive encryption before transfer."
-                    .to_string(),
-        };
+        return stays(Why::NoPassword);
     }
 
-    // Why the archive could not be rebuilt with a password that opened its first file.
-    let mut opened_but: Option<String> = None;
+    // Whether the archive could not be rebuilt with a password that opened its first file.
+    let mut why = Why::WrongPassword;
     // Council M7: Probe the first encrypted entry cheaply before rebuilding the entire archive.
-    for (pw, source) in candidates {
+    for (pw, by_submitter) in candidates {
         let probe_ok = match archive.by_index_decrypt(enc_idx, pw.as_bytes()) {
             Ok(mut entry) => {
                 let mut probe = [0u8; 64];
@@ -135,42 +255,23 @@ fn try_decrypt_zip(bytes: &[u8], candidates: &[(String, &'static str)]) -> Decry
             continue;
         }
         match decrypt_zip_with_password(bytes, pw.as_bytes()) {
-            Ok((rebuilt, count)) => {
-                return DecryptOutcome::Decrypted {
-                    format: "zip".to_string(),
-                    password_source: (*source).to_string(),
-                    entries_decrypted: count,
-                    plaintext_bytes: rebuilt,
+            Ok((rebuilt, entries)) => {
+                let opened = Lock::Opened {
+                    kind: Kind::Zip,
+                    by_submitter: *by_submitter,
+                    entries,
                 };
+                return (opened, Some(rebuilt));
             }
-            Err(e) => opened_but = Some(e.to_string()),
+            Err(problem) => why = problem,
         }
     }
-
-    if let Some(problem) = opened_but {
-        return DecryptOutcome::FailedClosed {
-            format: "zip".to_string(),
-            reason: format!("Encrypted ZIP archive could not be opened completely: {problem}"),
-            remediation:
-                "Re-package the files without password encryption, or as smaller archives with one password each."
-                    .to_string(),
-        };
-    }
-
-    DecryptOutcome::FailedClosed {
-        format: "zip".to_string(),
-        reason: format!(
-            "Encrypted ZIP archive could not be decrypted with {} candidate password(s)",
-            candidates.len()
-        ),
-        remediation:
-            "Supply the correct archive password through the transfer prompt or re-package the files without password encryption."
-                .to_string(),
-    }
+    stays(why)
 }
 
-fn decrypt_zip_with_password(bytes: &[u8], password: &[u8]) -> anyhow::Result<(Vec<u8>, usize)> {
-    let mut archive = ZipArchive::new(Cursor::new(bytes))?;
+fn decrypt_zip_with_password(bytes: &[u8], password: &[u8]) -> Result<(Vec<u8>, usize), Why> {
+    let damaged = |_| Why::Damaged;
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(damaged)?;
     let mut out_cursor = Cursor::new(Vec::new());
     let mut decrypted_count = 0usize;
     let mut total_bytes = 0usize;
@@ -182,14 +283,14 @@ fn decrypt_zip_with_password(bytes: &[u8], password: &[u8]) -> anyhow::Result<(V
         for i in 0..count {
             let mut entry = archive
                 .by_index_decrypt(i, password)
-                .map_err(|e| anyhow::anyhow!("file {} of {}: {e}", i + 1, count))?;
-            let name = entry.name()?.into_owned();
+                .map_err(|_| Why::NotForAll)?;
+            let name = entry.name().map_err(damaged)?.into_owned();
             // Enforce strict Zip-Slip confinement during reassembly
             if name.starts_with('/')
                 || name.contains('\\')
                 || name.split('/').any(|part| part == "..")
             {
-                anyhow::bail!("it contains the unsafe path '{name}'");
+                return Err(Why::UnsafePath);
             }
             if entry.is_dir() {
                 continue;
@@ -198,59 +299,44 @@ fn decrypt_zip_with_password(bytes: &[u8], password: &[u8]) -> anyhow::Result<(V
             let mut buf = Vec::new();
             let read_n = (&mut entry)
                 .take((remaining + 1) as u64)
-                .read_to_end(&mut buf)?;
+                .read_to_end(&mut buf)
+                .map_err(|_| Why::Damaged)?;
             if read_n > remaining {
-                anyhow::bail!("its contents are larger than {} MB", most_unpacked() >> 20);
+                return Err(Why::TooLarge);
             }
             total_bytes += read_n;
-            writer.start_file(&name, opts)?;
-            writer.write_all(&buf)?;
+            writer.start_file(&name, opts).map_err(damaged)?;
+            writer.write_all(&buf).map_err(|_| Why::Damaged)?;
             decrypted_count += 1;
         }
-        writer.finish()?;
+        writer.finish().map_err(damaged)?;
     }
 
     Ok((out_cursor.into_inner(), decrypted_count))
 }
 
-fn try_decrypt_pdf(bytes: &[u8], candidates: &[(String, &'static str)]) -> DecryptOutcome {
+fn try_decrypt_pdf(bytes: &[u8], candidates: &[(String, bool)]) -> (Lock, Option<Vec<u8>>) {
     match open_pdf(bytes) {
         OpenedPdf::Encrypted => {}
         // Rebuilding refuses one that is damaged.
-        OpenedPdf::Readable(_) | OpenedPdf::Damaged => return DecryptOutcome::NotEncrypted,
+        OpenedPdf::Readable(_) | OpenedPdf::Damaged => return (Lock::None, None),
     }
 
-    for (password, source) in candidates {
-        if let Some(plaintext_bytes) = unlock_pdf(bytes, password) {
-            return DecryptOutcome::Decrypted {
-                format: "pdf".to_string(),
-                password_source: (*source).to_string(),
-                entries_decrypted: 1,
-                plaintext_bytes,
+    for (password, by_submitter) in candidates {
+        if let Some(opened) = unlock_pdf(bytes, password) {
+            let lock = Lock::Opened {
+                kind: Kind::Pdf,
+                by_submitter: *by_submitter,
+                entries: 1,
             };
+            return (lock, Some(opened));
         }
     }
-
-    let (reason, remediation) = if candidates.is_empty() {
-        (
-            "PDF document is encrypted and no decryption password was supplied or configured"
-                .to_string(),
-            "Re-submit the PDF with its password via the controlled prompt or supply an unencrypted copy.",
-        )
-    } else {
-        (
-            format!(
-                "Encrypted PDF could not be decrypted with {} candidate password(s)",
-                candidates.len()
-            ),
-            "Provide the correct PDF password through the transfer prompt or save an unencrypted PDF before uploading.",
-        )
+    let why = match candidates.is_empty() {
+        true => Why::NoPassword,
+        false => Why::WrongPassword,
     };
-    DecryptOutcome::FailedClosed {
-        format: "pdf".to_string(),
-        reason,
-        remediation: remediation.to_string(),
-    }
+    (Lock::Stays(Kind::Pdf, why), None)
 }
 
 #[cfg(test)]
@@ -290,7 +376,10 @@ mod tests {
         assert!(matches!(dots, DecryptOutcome::Decrypted { .. }), "{dots:?}");
         for (files, expected) in [
             (vec![("../a.txt", "one", 9)], "unsafe path"),
-            (vec![("a", "one", 9), ("b", "two", 9)], "file 2 of 2"),
+            (
+                vec![("a", "one", 9), ("b", "two", 9)],
+                "has another password",
+            ),
             (vec![("a", "one", most_unpacked() + 1)], "200 MB"),
             (vec![("a", "two", 9)], "candidate password"),
         ] {

@@ -22,6 +22,7 @@ const REASONS: Record<string, string> = {
   signature_broken: 'The signature does not match the file',
   signature_missing: 'No signature that the policy trusts',
   checksum_mismatch: 'Does not match its checksum',
+  not_checked: 'Could not be looked into',
 };
 
 const words = (code: string) => REASONS[code] ?? inWords(code);

@@ -828,6 +828,8 @@ pub enum QuarantineReason {
     SignatureBroken,
     SignatureMissing,
     ChecksumMismatch,
+    /// Nobody could look into it.
+    NotChecked,
 }
 
 impl QuarantineReason {
@@ -854,6 +856,7 @@ impl QuarantineReason {
             QuarantineReason::SignatureBroken => "signature_broken",
             QuarantineReason::SignatureMissing => "signature_missing",
             QuarantineReason::ChecksumMismatch => "checksum_mismatch",
+            QuarantineReason::NotChecked => "not_checked",
         }
     }
 }

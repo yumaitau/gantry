@@ -2,6 +2,8 @@
 //! data, and only up to the marking that the reader may have.
 
 use gantry_core::marking_detector::inspect_file_markings_and_keywords;
+use gantry_markings::{ClassificationDefinition, ClassificationEngine};
+use gantry_models::DirectionalPolicy;
 use gantry_services::ai_instructions;
 use gantry_services::dlp::{redact_bytes_dlp, DlpAction, DlpCategory, DlpPolicy};
 use gantry_services::{safe_text, LeftOut};
@@ -10,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+use crate::check_worker::{cannot_be_read, done, Done, Job};
 use crate::error::{ApiError, ApiResult};
 use crate::policies::dlp_policy;
 use crate::state::AppState;
@@ -39,7 +42,7 @@ pub(crate) struct Wanted {
     pub limit: Option<usize>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct TextOfFile {
     pub name: String,
     pub sha256: String,
@@ -60,7 +63,7 @@ pub struct TextOfFile {
     pub not_read: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Redacted {
     pub what: String,
     pub count: usize,
@@ -136,13 +139,63 @@ pub(crate) async fn text_of(
     });
     let highest = highest.transpose()?;
     let labels = label_policy(state).map_err(|err| ApiError::Internal(format!("{err:#}")))?;
-    let engine = state.engine.clone();
-    let work = move || {
-        let markings = engine.markings();
+    let asked = Asked {
+        name,
+        marking,
+        highest,
+        labels,
+        markings: state.markings().definition().clone(),
+        policy,
+        offset: wanted.offset,
+        limit: wanted.limit.unwrap_or(DEFAULT_LIMIT).max(1),
+    };
+    match done(Job::Text(Box::new(asked)), vec![bytes]).await? {
+        Done::Text(text) => Ok(*text),
+        _ => Err(cannot_be_read("the answer made no sense")),
+    }
+}
+
+/// What it takes to get the text of a file, for the process that does it.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Asked {
+    name: String,
+    marking: Option<String>,
+    highest: Option<String>,
+    labels: DirectionalPolicy,
+    markings: ClassificationDefinition,
+    policy: Option<DlpPolicy>,
+    offset: usize,
+    limit: usize,
+}
+
+/// Why there is no text.
+#[derive(Debug)]
+pub(crate) enum NoText {
+    /// Whoever asks may not have it.
+    Refused(String),
+    /// The file has none that can be read.
+    Failed(String),
+}
+
+impl Asked {
+    pub(crate) fn answer(self, bytes: &[u8]) -> Result<TextOfFile, NoText> {
+        let Self {
+            name,
+            marking,
+            highest,
+            labels,
+            policy,
+            offset,
+            limit,
+            ..
+        } = self;
+        let markings = ClassificationEngine::new(self.markings);
+        let markings = &markings
+            .map_err(|err| NoText::Failed(format!("the markings are not valid: {err}")))?;
         let lowest = markings.unrestricted().to_string();
         let declared = marking.clone().unwrap_or_else(|| lowest.clone());
         let found = inspect_file_markings_and_keywords(
-            &bytes, &name, &declared, &declared, &labels, markings,
+            bytes, &name, &declared, &declared, &labels, markings,
         );
         let marking = match (marking, found.highest_detected_marking) {
             (Some(known), Some(found)) => {
@@ -152,36 +205,32 @@ pub(crate) async fn text_of(
         };
         if let (Some(highest), Some(marking)) = (&highest, &marking) {
             if !markings.is_accessible(highest, marking).unwrap_or(false) {
-                return Err(ApiError::Forbidden(format!(
+                return Err(NoText::Refused(format!(
                     "The file is marked {marking}, and only text up to {highest} was asked for"
                 )));
             }
         }
-        let shown = safe_text(&bytes, &name).map_err(ApiError::BadRequest)?;
+        let shown = safe_text(bytes, &name).map_err(NoText::Failed)?;
         let mut not_read = shown.not_read;
         let (text, redacted) = without_sensitive_data(shown.text, policy.as_ref(), &mut not_read)?;
         let orders = ai_instructions::passages(&text, MOST_ORDERS);
         let characters = text.chars().count();
-        let limit = wanted.limit.unwrap_or(DEFAULT_LIMIT).max(1);
-        let part: String = text.chars().skip(wanted.offset).take(limit).collect();
-        let end = wanted.offset.saturating_add(limit);
+        let part: String = text.chars().skip(offset).take(limit).collect();
+        let end = offset.saturating_add(limit);
         Ok(TextOfFile {
-            sha256: hex::encode(Sha256::digest(&bytes)),
+            sha256: hex::encode(Sha256::digest(bytes)),
             name,
             marking,
             text: part,
             characters,
-            offset: wanted.offset,
+            offset,
             next_offset: (end < characters).then_some(end),
             orders,
             redacted,
             left_out: shown.left_out,
             not_read,
         })
-    };
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(|err| ApiError::Internal(format!("The text could not be read: {err}")))?
+    }
 }
 
 fn blacks_out_everything(policy: &DlpPolicy) -> bool {
@@ -222,14 +271,14 @@ fn without_sensitive_data(
     text: String,
     policy: Option<&DlpPolicy>,
     not_read: &mut Vec<String>,
-) -> ApiResult<(String, Vec<Redacted>)> {
+) -> Result<(String, Vec<Redacted>), NoText> {
     let Some(policy) = policy else {
         return Ok((text, Vec::new()));
     };
     let (report, cleaned) = redact_bytes_dlp(text.as_bytes(), "text/plain", "text.txt", policy);
     let refused = |why: &str| {
         let name = &policy.name;
-        ApiError::Forbidden(format!(
+        NoText::Refused(format!(
             "The DLP policy '{name}' {why}, so there is no text to give"
         ))
     };

@@ -10,7 +10,7 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
@@ -193,7 +193,33 @@ pub fn enable(folder: &Path, time_per_file: Duration) -> Result<()> {
     })
     .map_err(|e| anyhow!("could not start text recognition: {e}"))?;
     start(Some(engine), time_per_file);
+    let _ = SOURCE.set((folder.to_path_buf(), time_per_file));
     Ok(())
+}
+
+/// Where the models are, and the time for each file.
+static SOURCE: OnceLock<(PathBuf, Duration)> = OnceLock::new();
+
+/// What another process has to know to read pictures as this one does: the folder with the models, and how long the
+/// pictures of a file may take for whoever asks now. `None` if words are not read.
+pub fn for_another_process() -> Option<(PathBuf, Duration)> {
+    let (folder, time) = SOURCE.get()?;
+    let time = match has_time() {
+        true => time.saturating_mul(WITHOUT_HURRY),
+        false => *time,
+    };
+    Some((folder.clone(), time))
+}
+
+/// Whether nobody waits for this with an open connection.
+pub fn has_time() -> bool {
+    HAS_TIME.try_with(|()| ()).is_ok() || HAS_TIME_HERE.get()
+}
+
+/// Start the threads that read words, for a process that may not start any later. `RTEN_NUM_THREADS` says how many.
+pub fn start_threads() {
+    // They give themselves names when they start, so wait until each of them has done something.
+    rten::thread_pool().run(|| rayon::broadcast(|_| ()));
 }
 
 /// Open pictures without reading them, which is all that fuzzing needs.
