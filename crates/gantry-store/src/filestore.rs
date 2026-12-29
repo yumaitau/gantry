@@ -1,5 +1,6 @@
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
 use tokio::fs;
@@ -366,7 +367,9 @@ pub struct LocalFileStore {
     root: PathBuf,
     cipher: Option<AtRestCipher>,
     /// How much of the disk stays free for the database.
-    reserve: u64,
+    pub(crate) reserve: u64,
+    /// The bytes that are being written now. The system does not count them as used yet.
+    under_way: std::sync::Arc<AtomicU64>,
     /// When each blob was last stored by this process. A blob is written before the row that
     /// references it, so housekeeping must leave recent ones alone.
     recent_puts:
@@ -376,6 +379,20 @@ pub struct LocalFileStore {
     gc_lock: std::sync::Arc<tokio::sync::RwLock<()>>,
     /// Blobs that were due for deletion while still protected; retried on the next pass.
     deferred: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+}
+
+/// Room on the disk that a file is being written to.
+#[derive(Debug)]
+pub(crate) struct Room(std::sync::Arc<AtomicU64>, u64);
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        self.0.fetch_sub(self.1, Ordering::SeqCst);
+    }
+}
+
+async fn sync_folder(folder: PathBuf) -> std::io::Result<()> {
+    tokio::task::spawn_blocking(move || crate::rekey::sync_directory(&folder)).await?
 }
 
 /// How long a stored blob is protected before something must reference it. Longer than any scan.
@@ -403,10 +420,22 @@ impl LocalFileStore {
             root,
             cipher,
             reserve: RESERVE,
+            under_way: Default::default(),
             recent_puts: Default::default(),
             gc_lock: Default::default(),
             deferred: Default::default(),
         })
+    }
+
+    /// Make sure that `bytes` fit, also next to the files that others are writing.
+    pub(crate) fn take_room(&self, bytes: u64) -> StoreResult<Room> {
+        let before = self.under_way.fetch_add(bytes, Ordering::SeqCst);
+        let room = Room(self.under_way.clone(), bytes);
+        let needed = self.reserve.saturating_add(before).saturating_add(bytes);
+        match DiskSpace::at(&self.root) {
+            Some(disk) if disk.free_bytes < needed => Err(StoreError::DiskFull),
+            _ => Ok(room),
+        }
     }
 
     /// Returns `true` when AES-256-GCM at-rest encryption is active on this filestore.
@@ -548,14 +577,12 @@ impl BlobStore for LocalFileStore {
             _ => {}
         }
 
-        let needed = self.reserve.saturating_add(data.len() as u64);
-        if DiskSpace::at(&self.root).is_some_and(|disk| disk.free_bytes < needed) {
-            return Err(StoreError::DiskFull);
-        }
+        let _room = self.take_room(data.len() as u64)?;
 
         let parent = target.parent().ok_or_else(|| {
             StoreError::InvalidKey(format!("could not determine parent dir for {sha256:?}"))
         })?;
+        let is_new_folder = !fs::try_exists(parent).await?;
         fs::create_dir_all(parent).await?;
         #[cfg(unix)]
         {
@@ -601,7 +628,13 @@ impl BlobStore for LocalFileStore {
                 use std::os::unix::fs::PermissionsExt;
                 fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o600)).await?;
             }
-            fs::rename(&tmp_path, &target).await
+            fs::rename(&tmp_path, &target).await?;
+            // Without this, a power cut can take the name of the file away again.
+            let folders = parent.ancestors().take(if is_new_folder { 5 } else { 1 });
+            for folder in folders.take_while(|it| it.starts_with(&self.root)) {
+                sync_folder(folder.to_path_buf()).await?;
+            }
+            Ok(())
         }
         .await;
 
@@ -611,7 +644,10 @@ impl BlobStore for LocalFileStore {
             if fs::try_exists(&target).await.unwrap_or(false) {
                 return Ok(());
             }
-            return Err(StoreError::Io(err));
+            return Err(match err.kind() {
+                std::io::ErrorKind::StorageFull => StoreError::DiskFull,
+                _ => StoreError::Io(err),
+            });
         }
 
         Ok(())

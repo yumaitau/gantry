@@ -484,7 +484,7 @@ def outages(gantry: Gantry, world: World) -> None:
 
 
 def crash(gantry: Gantry) -> None:
-    print("== the machine loses its power while files arrive")
+    print("== the program is killed while files arrive")
     answers: list[tuple[int, object]] = []
 
     def send(number: int) -> None:
@@ -564,6 +564,8 @@ def full_disk(image: str, world: World) -> None:
            "head -c $(( ($(df -k /v | awk 'END{print $4}') - 40960) * 1024 )) /dev/zero > /v/fill")
     status, sent = gantry.transfer("second.pdf", pdf("While it is full " + "x" * 3000))
     expect("no file is released", status >= 500 or (status == 200 and not sent["released"]), (status, sent))
+    status, said = gantry.api("POST", "submit", {"content": "While it is full", "name": "full.txt"}, "sam")
+    expect("no file is taken for analysis", status == 503 and "room" in str(said), (status, said))
     answer = gantry.mail("full-1", TFN)
     expect("the sender of a mail that would be held is told to try again", answer.startswith("451"), answer)
     expect("it is not delivered", not world.arrived("full-1"))

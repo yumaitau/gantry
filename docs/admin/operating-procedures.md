@@ -85,7 +85,7 @@ Files are held and mail waits with the sender. That is right, and nothing is los
 
 ## 6. The disk is full
 
-Gantry warns the administrators when less than a tenth of the disk is free. With less than 50 MiB, it takes no more files: uploads are refused, and mail that has to be held waits with its sender. Ordinary mail still gets through, because nothing of it is stored. Nothing is lost, and nothing gets out unchecked.
+Gantry warns the administrators when less than a tenth of the disk is free, or less than 10 GiB on a large one. With less than 50 MiB, it takes no more files: uploads are refused, and mail that has to be held waits with its sender. Ordinary mail still gets through, because nothing of it is stored. Nothing is lost, and nothing gets out unchecked.
 
 1. Look at **System → Status**: it says how much is stored and how much is free. If Gantry stores little, something else fills the disk. Often that is old backups in the same place, or logs.
 2. Make the disk larger. That is the safest way, and Gantry can keep running.

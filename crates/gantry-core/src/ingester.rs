@@ -620,6 +620,8 @@ impl GantryEngine {
                         drop(bytes);
                     }
                 }
+                // The sender must not take it for stored, and the room that is left is for the database.
+                Err(err @ gantry_store::StoreError::DiskFull) => return Err(err.into()),
                 Err(err) => {
                     tracing::warn!(
                         error = %err,

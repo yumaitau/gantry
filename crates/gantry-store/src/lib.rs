@@ -1690,6 +1690,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn new_files_are_refused_before_the_disk_is_full() {
+        let dir = tempdir().unwrap();
+        let mut store = LocalFileStore::new(dir.path()).unwrap();
+        let (before, after) = (sample_sha256('a'), sample_sha256('b'));
+        store.put(&before, b"before").await.unwrap();
+        // More than any disk has.
+        store.reserve = u64::MAX;
+        let refused = store.put(&after, b"after").await;
+        assert!(matches!(refused, Err(StoreError::DiskFull)), "{refused:?}");
+        assert!(!store.exists(&after).await.unwrap());
+        // What is there is not stored again, can be read, and can be deleted to make room.
+        store.put(&before, b"before").await.unwrap();
+        assert!(store.delete(&before).await.unwrap());
+
+        // Others are writing half of what is left.
+        store.reserve = 0;
+        let free = crate::disk::DiskSpace::at(dir.path()).unwrap().free_bytes;
+        let others = store.take_room(free / 2).unwrap();
+        assert!(store.take_room(free / 4 * 3).is_err());
+        drop(others);
+        store.take_room(free / 4 * 3).unwrap();
+    }
+
+    #[tokio::test]
     async fn housekeeping_leaves_a_blob_that_was_just_stored() {
         let dir = tempdir().unwrap();
         let storage = Storage::open(dir.path(), ClassificationEngine::default()).unwrap();

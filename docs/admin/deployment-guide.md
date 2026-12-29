@@ -163,11 +163,16 @@ Then write down the version, the settings, and the results, and who accepted the
 # As a container
 docker stop gantry
 docker volume create gantry-before
-docker run --rm -v gantry_gantry_data:/from:ro -v gantry-before:/to alpine cp -a /from/. /to/
+docker run --rm --volumes-from gantry:ro -v gantry-before:/to alpine cp -a /data/. /to/
+docker run --rm -v gantry-before:/to alpine ls -l /to/gantry.db      # there has to be one
+docker inspect gantry --format '{{range .Mounts}}{{.Name}}{{end}}'   # the name of the volume with your data
+docker rename gantry gantry-old
 
 # As a service
 systemctl stop gantry && cp -a /var/lib/gantry /var/lib/gantry.before
 ```
+
+**If the volume is not called `gantry_gantry_data`,** tell the new `docker-compose.yml` its name, or Gantry starts empty: replace `driver: local` at its end with `external: true` and `name: <the name>`.
 
 To go back, start the older version with that copy. Then read the **Upgrade notes** in the changelog: several rules are stricter now. Mail that the older version holds cannot be sent on. Download the part, or ask for the mail again.
 

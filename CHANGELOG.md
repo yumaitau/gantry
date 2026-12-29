@@ -345,7 +345,9 @@ Nobody outside has tested or assessed it yet.
 - Upgraded `rusqlite` (`0.43`), `lopdf` (`0.48`), `quick-xml` (`0.42`), and `zip` (`9.10`) to remediate 10 RustSec advisories.
 
 ### Fixed
-
+- **What Gantry has confirmed is still there after a power cut.** The last transfers and entries of the audit log could be missing before, because the database did not wait until they were on the disk.
+- **An upload for analysis is refused if the file cannot be stored.** On a full disk, Gantry took it, and lost the file.
+- **The mail gateway counts it as an error if the mail server does not answer** when a sender names a recipient, so that monitoring sees it.
 - **Old Office files (`.doc`, `.xls`, `.ppt`) keep their content.** Office 2007 and later put a small package with the theme into such files. Gantry took the whole file for an archive, and delivered only that package: the text was gone. If you used Gantry before, look for such files that got through, and ask for them again.
 - **Presentations and documents with charts are cleaned.** About one presentation in eight was refused, because the workbook in a chart was taken for a second archive.
 - **Cleaned `.doc`, `.xls`, and `.ppt` files open on macOS too.** They were written in a later version of the format, and did not say which program they belong to.

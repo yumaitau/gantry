@@ -291,7 +291,7 @@ Gantry replaces Elasticsearch + 3 Redis instances + MinIO/S3 with a unified, zer
 
 ```text
 $GANTRY_DATA_DIR/
-├── gantry.db            # SQLite database (WAL mode, synchronous=NORMAL, foreign_keys=ON)
+├── gantry.db            # SQLite database (WAL mode, synchronous=FULL, foreign_keys=ON)
 ├── gantry.db-wal        # Write-ahead log for concurrent readers + writers
 ├── gantry.db-shm        # Shared-memory index
 └── filestore/           # Content-addressed 4-level hex-sharded blob store

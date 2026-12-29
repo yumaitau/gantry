@@ -534,6 +534,7 @@ async fn handle_smtp_session(
                                 error = format!("{err:#}"),
                                 "could not check a recipient with the mail server"
                             );
+                            metrics.errors_total.fetch_add(1, Ordering::Relaxed);
                             b"451 4.4.1 The mail server cannot take mail for this recipient now\r\n"
                         }
                     },

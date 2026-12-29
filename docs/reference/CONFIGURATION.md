@@ -112,11 +112,10 @@ Source: `crates/gantry-server/src/config.rs`, `crates/gantry-server/src/main.rs`
 See §3 for the full first-boot rules. Summary:
 
 - Used only when no user called `admin` exists at start-up. Changing it later does not change an existing account's password.
-- Refused at start-up if it equals `gantry-admin` and the bind address is not loopback.
+- Refused at start-up if it is an example from these guides or does not follow the [rules for passwords](#passwords), and the bind address is not loopback.
 - The value is trimmed. An empty value counts as unset.
-- The rules for passwords are **not** applied to this value.
 - Security: passing the password on the command line exposes it in the process list. Prefer the environment variable or a secrets mechanism.
-- Example: `GANTRY_ADMIN_PASSWORD='a-long-random-passphrase-here'`
+- Example: `GANTRY_ADMIN_PASSWORD="$(openssl rand -hex 16)"`
 
 ### `--no-auth` / `GANTRY_NO_AUTH`
 

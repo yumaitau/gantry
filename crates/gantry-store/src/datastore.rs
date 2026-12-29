@@ -1221,7 +1221,8 @@ impl Datastore {
             conn.execute_batch(
                 "PRAGMA busy_timeout = 5000;
                  PRAGMA journal_mode = WAL;
-                 PRAGMA synchronous = NORMAL;
+                 -- What was confirmed to somebody, and what is in the audit log, is still there after a power cut.
+                 PRAGMA synchronous = FULL;
                  -- Overwrite what is deleted, so that it is not left in the free parts of the file.
                  PRAGMA secure_delete = ON;
                  PRAGMA foreign_keys = ON;
