@@ -3309,6 +3309,49 @@ fn is_email(bytes: &[u8], filename: &str) -> bool {
         || tnef::is_tnef(bytes)
 }
 
+/// Scan what people read of a file without opening it: its name, the names in an archive, and the subject and the names
+/// of files of an email. Nothing of that can be blacked out.
+fn scan_headlines(
+    bytes: &[u8],
+    file_type: &str,
+    filename: &str,
+    policy: &DlpPolicy,
+    custom_rules: &[CompiledCustomRule<'_>],
+    collector: &mut FindingCollector,
+) {
+    let mut scan = |place: &str, text: &str| {
+        let (spans, _) = scan_text_spans(text, "", policy, custom_rules);
+        collector.record_spans(place, &spans);
+        // Names often have these in the place of spaces.
+        let spaced = text.replace(['_', '+'], " ");
+        if spaced != text {
+            scan_again(
+                place,
+                text,
+                &spans,
+                &spaced,
+                policy,
+                custom_rules,
+                collector,
+            );
+        }
+    };
+    scan("name of the file", filename);
+    if is_zip_container(bytes, file_type) {
+        if let Ok(archive) = open_zip_validated(bytes) {
+            let names = archive.file_names().take(MAX_ZIP_ENTRIES);
+            let names: Vec<_> = names.filter_map(Result::ok).collect();
+            scan("names in the archive", &names.join("\n"));
+        }
+    } else if is_email(bytes, filename) && !tnef::is_tnef(bytes) {
+        // The rest is found where the whole message is read as text.
+        let raw = String::from_utf8_lossy(bytes);
+        let mut encoded = crate::cdr::mail_headlines(bytes);
+        encoded.retain(|it| !raw.contains(it.trim()));
+        scan("headers of the email", &encoded.join("\n"));
+    }
+}
+
 /// Scan the decoded parts of an email. Without `include_plain_text`, skip message text that can be
 /// read in the raw message, for a caller that scans that as well.
 fn scan_email_parts(
@@ -3676,6 +3719,14 @@ pub fn scan_bytes_dlp(
     let custom_rules = compile_custom_rules(policy);
     let mut collector = FindingCollector::new(&policy.name);
     let enforcing = policy.is_enforcing();
+    scan_headlines(
+        bytes,
+        file_type,
+        filename,
+        policy,
+        &custom_rules,
+        &mut collector,
+    );
 
     if tnef::is_tnef(bytes) {
         scan_email_parts(
@@ -3905,6 +3956,18 @@ pub fn redact_bytes_dlp(
     let custom_rules = compile_custom_rules(policy);
     let mut collector = FindingCollector::new(&policy.name);
     let enforcing = policy.is_enforcing();
+    scan_headlines(
+        bytes,
+        file_type,
+        filename,
+        policy,
+        &custom_rules,
+        &mut collector,
+    );
+    if collector.has_redact_finding {
+        let reason = "Sensitive data in the name of a file or in the headers of an email cannot be blacked out";
+        collector.record_inspection_failure("name", reason, true);
+    }
 
     if tnef::is_tnef(bytes) {
         scan_email_parts(
@@ -5456,5 +5519,56 @@ mod tests {
             1,
             "TFN in XMP metadata must be detected"
         );
+    }
+}
+
+#[cfg(test)]
+mod headline_tests {
+    use std::io::Write as _;
+
+    use super::{redact_bytes_dlp, scan_bytes_dlp, DlpAction, DlpPolicy};
+
+    #[test]
+    fn a_name_and_a_subject_are_looked_at_like_the_text() {
+        let policy = DlpPolicy::default();
+        let is_found = |name: &str, content: &[u8]| {
+            let report = scan_bytes_dlp(content, "text/plain", name, &policy);
+            report.findings.iter().any(|it| it.rule_id == "DLP-AU-TFN")
+        };
+        assert!(is_found("Tax file number 123 456 782.txt", b"hello"));
+        assert!(is_found("Lee_TFN_123_456_782.txt", b"hello"));
+        // The words are "Tax file number 123 456 782".
+        let mail = "From: a@x.test\r\nTo: b@x.test\r\nSubject: Hi\r\n\
+                    Subject: =?utf-8?b?VGF4IGZpbGUgbnVtYmVyIDEyMyA0NTYgNzgy?=\r\n\r\nhello\r\n";
+        assert!(is_found("saved.eml", mail.as_bytes()));
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("TFN 123 456 782.txt", options).unwrap();
+        zip.write_all(b"hello").unwrap();
+        assert!(is_found("a.zip", &zip.finish().unwrap().into_inner()));
+
+        // Names that cameras, scanners, and programs give.
+        for name in [
+            "IMG_20261229_123456782.jpg",
+            "scan0012-2026-12-29-101500.pdf",
+            "123456789012345_1234567890123456789_n.jpg",
+            "Invoice INV-2026-004711 (final).pdf",
+            "0f8fad5b-d9cb-469f-a165-70867728950e.txt",
+            "ABN 51 824 753 556 statement.txt",
+        ] {
+            let report = scan_bytes_dlp(b"hello", "text/plain", name, &policy);
+            assert!(report.findings.is_empty(), "{name}: {report:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_cannot_be_blacked_out_so_the_file_does_not_go() {
+        let policy = DlpPolicy {
+            gov_id_action: DlpAction::Redact,
+            ..DlpPolicy::default()
+        };
+        let name = "Tax file number 123 456 782.txt";
+        let (report, copy) = redact_bytes_dlp(b"hello", "text/plain", name, &policy);
+        assert!(report.blocked && copy.is_none(), "{report:?}");
     }
 }

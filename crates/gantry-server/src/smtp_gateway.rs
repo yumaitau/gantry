@@ -1334,7 +1334,9 @@ pub(crate) async fn process_and_relay_message(
     };
     // People read the subject and the names of files, so sensitive data in them leaves too. It cannot be blacked out
     // there, so what the policy wants blacked out is held.
-    let headlines = mail_headlines(raw_msg);
+    let mut headlines = mail_headlines(raw_msg);
+    // The names of its own files are looked at with each file.
+    headlines.retain(|it| !leaves.iter().any(|leaf| leaf.name == *it));
     let wanted = dlp_wanted(&profile, &dlp_policy).filter(|_| !headlines.is_empty());
     if let Some((policy, _)) = wanted {
         let text = headlines.join("\n").into_bytes();
@@ -1791,7 +1793,7 @@ async fn quarantine_smtp_message(
     let sha = hex::encode(Sha256::digest(bytes));
     storage.filestore.put(&sha, bytes).await?;
     // The whole message is kept as long as somebody can still let it go.
-    let filename = without_turns(&part.name);
+    let filename = without_turns(&part.name).replace(char::is_control, "_");
     let reason_details: Vec<String> = reason_details.iter().map(|it| without_turns(it)).collect();
     let mail = if block_recommended {
         None
