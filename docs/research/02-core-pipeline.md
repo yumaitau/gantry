@@ -1,5 +1,7 @@
 # Gantry Research 02 — Core Pipeline Specification (`assemblyline-core` & `assemblyline-server`)
 
+> **Notes from before Gantry was built.** Some of it was done differently, and some settings in it do not exist. How Gantry works is in [Architecture](../ARCHITECTURE.md) and in the [configuration reference](../reference/CONFIGURATION.md).
+
 > **Scope:** Exhaustive file-by-file and line-by-line analysis of `_upstream/assemblyline/assemblyline-core/assemblyline_core/` (37 Python files, 8,593 LOC), cross-checked against `_upstream/assemblyline-rust/assemblyline-server/src/` (12,134+ LOC across dispatcher, ingester, plumber, postprocessing, service_api, services, submit, archive, heuristics) and supporting model/helper definitions in `_upstream/assemblyline/assemblyline-base/` and `assemblyline-ui/`.
 >
 > **Goal:** Capture every invariant, edge case, formula, key schema, state transition, and concurrency pattern required to re-architect the entire Assemblyline core pipeline into **Gantry**'s standalone single-binary Rust Tokio runtime (`gantry-core`).

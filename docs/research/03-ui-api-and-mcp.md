@@ -1,5 +1,7 @@
 # Research Report 03: Assemblyline UI REST API v4, Security, Socket.IO & MCP Server
 
+> **Notes from before Gantry was built.** Some of it was done differently, and some settings in it do not exist. How Gantry works is in [Architecture](../ARCHITECTURE.md) and in the [configuration reference](../reference/CONFIGURATION.md).
+
 > **Scope**: Line-by-line research of `_upstream/assemblyline/assemblyline-ui/` (commit `3457f62`) and `_upstream/assemblyline/assemblyline-mcp/` (commit `50cf544`), plus directly referenced models/messages from `assemblyline-base` (commit `34cddbd`) and `assemblyline-core`.
 > **Target**: Architectural & protocol specification for `gantry-server` (Axum + WebSockets + embedded MCP).
 

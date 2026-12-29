@@ -1,5 +1,7 @@
 # Gantry Research 06 — Ecosystem Extensions: CDR, Strelka Ingress, ClamAV, Sandbox/Multiscan Lookups & SIEM Sinks
 
+> **Notes from before Gantry was built.** Some of it was done differently, and some settings in it do not exist. How Gantry works is in [Architecture](../ARCHITECTURE.md) and in the [configuration reference](../reference/CONFIGURATION.md).
+
 > **Scope:** Concrete, implementation-ready specification extending **Gantry** beyond standalone Assemblyline parity by integrating five high-value capabilities inspired by the broader open-source file-triage ecosystem:
 > 1. **Content Disarm & Reconstruction (CDR)** — DocBleach-style structural sanitization (OOXML, PDF, HTML/SVG) + Dangerzone-style container-isolated pixel-rendering CDR.
 > 2. **Bulk / Email / Network Ingress** — Target Strelka-inspired low-latency fast-path scanning, flat NDJSON event output, RFC 3507 ICAP, and Zeek/Suricata filestore ingestion.

@@ -374,6 +374,7 @@ All of them but `/submit` take one file at a time, and refuse a request that has
 | 22 | POST | `/api/v4/feeds/import` | Admin | Gatekeeper, DLP, SBOM, feeds and intel |
 | 23 | GET | `/api/v4/intel/metadefender/status` | User | Gatekeeper, DLP, SBOM, feeds and intel |
 | 24 | GET | `/api/v4/av/health` | User | Gatekeeper, DLP, SBOM, feeds and intel |
+| | POST | `/api/v4/av/test` | Admin | Gatekeeper, DLP, SBOM, feeds and intel |
 | 25 | POST | `/api/v4/intel/ioc` | User | Gatekeeper, DLP, SBOM, feeds and intel |
 | 26 | GET | `/api/v4/intel/tip` | User | TIP connectors and STIX export |
 | 27 | POST | `/api/v4/intel/tip` | Admin | TIP connectors and STIX export |
@@ -4595,6 +4596,20 @@ Boolean variables accept `1|true|yes|on`.
 
 **Behaviour notes:** Every call probes the configured backends live, with no caching and no admin restriction.
 
+#### `POST /api/v4/av/test`
+**Auth:** effective admin. An API key needs `E`.
+**Purpose:** Asks one engine right now whether it works. ClamAV and Defender on this server get the harmless EICAR test file. **Status → Engines** in the console uses this.
+
+| Body field | Type | Required | Notes |
+|---|---|---|---|
+| `engine` | string | yes | `yara`, `clamav`, `mde_local`, `mde_cloud`, `metadefender_core`, `icap_multi_av`, `metadefender_cloud`, or `virustotal` |
+
+**Response:** `api_response` = `{ engine, configured, ok, latency_ms, message, details }`. `ok` is false if the engine is not set up, does not answer, or does not find the test file. `message` says which.
+
+**Errors:** 400 for another engine, 403 for people who are not administrators.
+
+**Behaviour notes:** Each test is in the audit log as `av.engine.test`.
+
 #### `POST /api/v4/intel/ioc`
 **Auth:** `AuthUser`. An API key needs `W`.
 **Purpose:** Looks up the reputation of an IP, domain, URL or hash. It checks the local badlist, then the cache, then live TIP connectors, then MetaDefender Cloud, with TLP/PSPF egress guardrails throughout.
@@ -8673,64 +8688,58 @@ ws.onclose = (e) => console.log("closed", e.code); // 1005: the server sends no 
   - `ApiKeySecret`: header `X-Apikey`
   - `SessionCookie`: cookie `gantry_session`
 - `components.schemas`, 13 entries: `PolicyAction`, `CdrOutcome`, `CdrCatalogueEntry`, `SysPolicyLimits`, `CdrPolicy`, `CdrReportItem`, `ArchiveManifest`, `ArchiveMemberReport`, `CdrAnalysisReport`, `CdrProtectResponse`, `CdrProtectEnvelope`, `IcapStatus`, `McpJsonRpcRequest`
-- `paths`: **111 path keys and 132 operations**, merged from 7 builder functions. There are no duplicate keys.
+- `paths`: 141 paths
   - Paths with `"security": []`: the public share routes, `/auth/sso/providers`, the OIDC authorize and callback routes, `/healthz`, `/readyz`, `/openapi.json` and `/auth/login`.
 
 **Errors:** only the global middleware errors (429, 408). The handler itself cannot fail.
 
-**Spec coverage against the router.** The router has 159 `.route(` calls with 159 unique paths and 195 path+method pairs (routes/mod.rs:35-440).
+**What the document leaves out.** The server has 186 paths, and the document describes 141 of them. These 45 work, and are only described here:
 
-- **Spec paths that do not exist in the router:** none.
-- **HTTP-method mismatches on the 110 shared paths:** none. Every method listed in the spec matches the router.
-- **Router paths absent from the spec (43), with routes/mod.rs line and methods:**
-
-| # | Line | Method(s) | Path |
-|---|---|---|---|
-| 1 | 69 | PUT, DELETE | `/api/v4/dlp/policy/{name}` |
-| 2 | 89 | GET | `/api/v4/av/health` |
-| 3 | 92 | GET, POST | `/api/v4/intel/tip` |
-| 4 | 96 | DELETE | `/api/v4/intel/tip/{id}` |
-| 5 | 97 | POST | `/api/v4/intel/tip/{id}/test` |
-| 6 | 101 | POST | `/api/v4/intel/tip/{id}/sync` |
-| 7 | 105 | POST | `/api/v4/intel/tip/{id}/push/{sid}` |
-| 8 | 109 | GET | `/api/v4/intel/stix/submission/{sid}` |
-| 9 | 113 | GET | `/api/v4/intel/stix/alert/{id}` |
-| 10 | 178 | POST | `/api/v4/gatekeeper/structured/sanitize` |
-| 11 | 243 | POST | `/api/v4/auth/logout` |
-| 12 | 244 | POST | `/api/v4/auth/apikey` |
-| 13 | 245 | DELETE | `/api/v4/auth/apikey/{name}` |
-| 14 | 287 | GET | `/api/v4/result/{key}` |
-| 15 | 288 | GET | `/api/v4/error/{key}` |
-| 16 | 290 | GET | `/api/v4/ontology/submission/{sid}` |
-| 17 | 298 | POST | `/api/v4/alert/label/{alert_id}` |
-| 18 | 299 | DELETE | `/api/v4/alert/label/{alert_id}/{label}` |
-| 19 | 303 | POST | `/api/v4/alert/priority/{alert_id}` |
-| 20 | 307 | POST | `/api/v4/alert/status/{alert_id}` |
-| 21 | 308 | PUT, POST | `/api/v4/alert/verdict/{alert_id}/{verdict}` |
-| 22 | 312 | POST | `/api/v4/alert/ownership/{alert_id}` |
-| 23 | 323 | GET, PUT, DELETE | `/api/v4/workflow/{id}` |
-| 24 | 334 | GET | `/api/v4/service/constants` |
-| 25 | 335 | GET, PUT | `/api/v4/service/{name}` |
-| 26 | 344 | PUT | `/api/v4/signature/change_status/{id}/{status}` |
-| 27 | 348 | GET, PUT, DELETE | `/api/v4/signature/{id}` |
-| 28 | 356 | GET | `/api/v4/heuristic/{id}` |
-| 29 | 362 | PUT | `/api/v4/badlist/enable/{id}` |
-| 30 | 363 | GET, DELETE | `/api/v4/badlist/{id}` |
-| 31 | 372 | PUT | `/api/v4/safelist/enable/{id}` |
-| 32 | 373 | GET, DELETE | `/api/v4/safelist/{id}` |
-| 33 | 378 | GET | `/api/v4/user/list` |
-| 34 | 379 | GET, POST | `/api/v4/user/settings/{username}` |
-| 35 | 383 | DELETE | `/api/v4/user/{username}/mfa` |
-| 36 | 384 | GET, POST, DELETE | `/api/v4/user/{username}` |
-| 37 | 403 | GET | `/api/v4/system/classification` |
-| 38 | 413 | GET | `/api/v4/system/sinks/{id}/dlq` |
-| 39 | 414 | POST | `/api/v4/system/sinks/{id}/dlq/replay` |
-| 40 | 418 | GET | `/api/v4/help/configuration` |
-| 41 | 428 | POST | `/api/v1/service/task/poll` |
-| 42 | 438 | GET (WebSocket) | `/api/v4/ws/submission/{sid}` |
-| 43 | 439 | GET (WebSocket) | `/api/v4/ws/events` |
-
-That is 95 + 43 = 138, which accounts for every router path.
+- `/api/v1/service/task/poll`
+- `/api/v4/alert/label/{alert_id}`
+- `/api/v4/alert/label/{alert_id}/{label}`
+- `/api/v4/alert/ownership/{alert_id}`
+- `/api/v4/alert/priority/{alert_id}`
+- `/api/v4/alert/status/{alert_id}`
+- `/api/v4/alert/verdict/{alert_id}/{verdict}`
+- `/api/v4/auth/apikey`
+- `/api/v4/auth/apikey/{name}`
+- `/api/v4/auth/logout`
+- `/api/v4/badlist/enable/{id}`
+- `/api/v4/badlist/{id}`
+- `/api/v4/change`
+- `/api/v4/change/{id}`
+- `/api/v4/dlp/policy/{name}`
+- `/api/v4/error/{key}`
+- `/api/v4/gatekeeper/structured/sanitize`
+- `/api/v4/help/configuration`
+- `/api/v4/heuristic/{id}`
+- `/api/v4/intel/stix/alert/{id}`
+- `/api/v4/intel/stix/submission/{sid}`
+- `/api/v4/intel/tip`
+- `/api/v4/intel/tip/{id}`
+- `/api/v4/intel/tip/{id}/push/{sid}`
+- `/api/v4/intel/tip/{id}/sync`
+- `/api/v4/intel/tip/{id}/test`
+- `/api/v4/ontology/submission/{sid}`
+- `/api/v4/result/{key}`
+- `/api/v4/safelist/enable/{id}`
+- `/api/v4/safelist/{id}`
+- `/api/v4/service/constants`
+- `/api/v4/service/{name}`
+- `/api/v4/signature/change_status/{id}/{status}`
+- `/api/v4/signature/{id}`
+- `/api/v4/system/classification`
+- `/api/v4/system/sinks/{id}/dlq`
+- `/api/v4/system/sinks/{id}/dlq/replay`
+- `/api/v4/user/list`
+- `/api/v4/user/settings/{username}`
+- `/api/v4/user/{username}`
+- `/api/v4/user/{username}/confirm-roles`
+- `/api/v4/user/{username}/mfa`
+- `/api/v4/workflow/{id}`
+- `/api/v4/ws/events`
+- `/api/v4/ws/submission/{sid}`
 
 ---
 

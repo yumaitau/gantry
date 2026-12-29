@@ -1,5 +1,7 @@
 # Gantry Research Specification 05: Frontend UI (`assemblyline-ui-frontend`)
 
+> **Notes from before Gantry was built.** Some of it was done differently, and some settings in it do not exist. How Gantry works is in [Architecture](../ARCHITECTURE.md) and in the [configuration reference](../reference/CONFIGURATION.md).
+
 > **Upstream Baseline:** `CybercentreCanada/assemblyline-ui-frontend` v4.1.0 (commit `87a9889`, ~39,107 LOC across 258 TypeScript/JavaScript source files).  
 > **Target System:** `gantry/frontend/` — standalone React + TypeScript + Tailwind CSS SPA talking to `gantry-server` (Axum REST API v4 + native WebSockets).
 

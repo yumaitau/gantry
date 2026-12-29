@@ -132,6 +132,9 @@ class Job:
         volumes = [f"--volume={NAME}-{name}:{place}" for name, place in VOLUMES.items()]
         variables = [f"--env={name}={value}" for name, value in self.env.items()]
         variables += ["--env=CARGO_TARGET_DIR=/target", "--env=CARGO_HOME=/cargo"]
+        # Linking the tests takes up to 4 GB each. With too many at once, Linux ends one of them.
+        cores, memory = text_of(["docker", "info", "--format", "{{.NCPU}} {{.MemTotal}}"]).split()
+        variables.append(f"--env=CARGO_BUILD_JOBS={max(1, min(int(cores), int(memory) // 4_000_000_000))}")
         text_of(["docker", "run", "-d", "--init", "--name", self.container, *volumes, *variables, image, "sleep", "infinity"])
         # As on GitHub, the commands do not run as root.
         prepare = (

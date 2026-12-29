@@ -1,5 +1,7 @@
 # Gantry Research 04 — Service SDK, Worker Protocol & Built-in Services Specification
 
+> **Notes from before Gantry was built.** Some of it was done differently, and some settings in it do not exist. How Gantry works is in [Architecture](../ARCHITECTURE.md) and in the [configuration reference](../reference/CONFIGURATION.md).
+
 > **Scope:** Exhaustive file-by-file, line-by-line analysis of `_upstream/assemblyline/assemblyline-v4-service/` (commit `3f40d89`) and `_upstream/assemblyline/assemblyline-service-client/` (commit `51aaf9c`), cross-referenced against `assemblyline-base` ODM models, `assemblyline-core` dispatching/caching, and `assemblyline-ui-frontend` ResultCard renderers, culminating in a concrete Rust Service SDK & 7-service blueprint for **Gantry**.
 
 ---
