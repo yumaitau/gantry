@@ -79,6 +79,8 @@ upgrade() { h upgrade gantry "$chart" -f "$work/values.yaml" --wait --timeout 3m
 
 echo "--- a wrong setting, repaired by an upgrade"
 h install gantry "$chart" -f "$work/values.yaml" --set settings.GANTRY_CLASSIFICATION_PRESET=wrong > /dev/null
+# Nothing can be waited for that the cluster has not made yet.
+for _ in $(seq 60); do k get pod gantry-0 > /dev/null 2>&1 && break; sleep 1; done
 k wait pod/gantry-0 --for=jsonpath='{.status.containerStatuses[0].restartCount}'=1 --timeout=90s
 upgrade
 use http

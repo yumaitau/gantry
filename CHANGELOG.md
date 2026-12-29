@@ -93,6 +93,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The audit log can be sent to a SIEM.** Tick **Also send the audit log** when adding a sink, or set `GANTRY_SIEM_AUDIT_EVENTS=true` for those set up through the environment. File names stay in Gantry. Each entry has its hash, so the copy shows if Gantry's own log is altered.
 
 ### Changed
+- **Libraries are up to date,** among them those that read 7z, XZ, ZIP, and XML files. The proof library `vstd` stays at the version of the Verus tool, because the proofs cannot be confirmed with another one.
 - **The feed format "OSV Advisory Bundle" is gone.** It said that advisories were imported, but only checked the file. Import the ZIP files of OSV instead.
 - **Vulnerability data that cannot be read holds files.** Gatekeeper profiles that do not allow vulnerabilities let files through if the file at `GANTRY_OSV_BUNDLE_PATH` could not be read, and did not say so. They also let lists of packages through that were too long to check completely, and now hold them. The limits are higher: 8 MB and 20,000 packages for each list, instead of 2 MB and 4,096.
 - **Profiles that do not allow vulnerabilities let archives with more than 256 files through** if they are fine. Every such ZIP or TAR file was held before.

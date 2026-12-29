@@ -9,6 +9,10 @@ updates:
     labels:
       - "dependencies"
       - "rust"
+    # It belongs to the version of the Verus tool, which `pdd-kit` pins. With another one, CI cannot confirm the proofs.
+    # Update both together.
+    ignore:
+      - dependency-name: "vstd"
     groups:
       rust-minor-patch:
         update-types:
