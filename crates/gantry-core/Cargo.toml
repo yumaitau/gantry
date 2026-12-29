@@ -51,6 +51,7 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 libc = { workspace = true }
+tar = { workspace = true }
 rusqlite = { workspace = true }
 fax = { workspace = true }
 image = { workspace = true }

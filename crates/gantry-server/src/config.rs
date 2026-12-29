@@ -265,6 +265,11 @@ pub struct ServerConfig {
     #[arg(long, env = "GANTRY_SMTP_ALLOWED_DOMAINS")]
     pub smtp_allowed_domains: Option<String>,
 
+    /// How many connections one address may have to the SMTP gateway at once. 0 is any number, for a gateway
+    /// that sees the same address for everybody.
+    #[arg(long, env = "GANTRY_SMTP_CONNECTIONS_EACH", default_value_t = crate::smtp_gateway::SMTP_CONNECTIONS_EACH)]
+    pub smtp_connections_each: usize,
+
     /// Optional comma-separated list of allowed CORS origins (empty = same-origin only).
     #[arg(long, env = "GANTRY_CORS_ORIGINS")]
     pub cors_origins: Option<String>,

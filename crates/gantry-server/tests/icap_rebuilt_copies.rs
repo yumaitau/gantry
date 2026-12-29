@@ -7,6 +7,7 @@ use gantry_core::GantryEngine;
 use gantry_markings::ClassificationEngine;
 use gantry_server::{serve_icap, IcapMetrics};
 use gantry_store::Storage;
+use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -34,7 +35,7 @@ async fn start() -> (String, TempDir) {
 }
 
 /// The answer to a client that would take a 204.
-async fn exchange(addr: &str, method: &str, req: &str, res: &str, body: &[u8]) -> String {
+async fn raw_exchange(addr: &str, method: &str, req: &str, res: &str, body: &[u8]) -> Vec<u8> {
     let (at, both) = (req.len(), req.len() + res.len());
     let parts = match res {
         "" => format!("req-hdr=0, req-body={at}"),
@@ -51,7 +52,20 @@ async fn exchange(addr: &str, method: &str, req: &str, res: &str, body: &[u8]) -
     stream.shutdown().await.unwrap();
     let mut out = Vec::new();
     stream.read_to_end(&mut out).await.unwrap();
-    String::from_utf8_lossy(&out).into_owned()
+    out
+}
+
+async fn exchange(addr: &str, method: &str, req: &str, res: &str, body: &[u8]) -> String {
+    let answer = raw_exchange(addr, method, req, res, body).await;
+    String::from_utf8_lossy(&answer).into_owned()
+}
+
+/// The hash of the PDF in an answer. It comes in one piece, after a line with its length.
+fn hash_of_pdf(answer: &[u8]) -> String {
+    let start = answer.windows(5).position(|w| w == b"%PDF-").unwrap();
+    let line = answer[..start - 2].rsplit(|&b| b == b'\n').next().unwrap();
+    let length = usize::from_str_radix(std::str::from_utf8(line).unwrap(), 16).unwrap();
+    hex::encode(Sha256::digest(&answer[start..start + length]))
 }
 
 async fn download(addr: &str, name: &str, headers: &str, body: &[u8]) -> String {
@@ -123,6 +137,39 @@ async fn a_download_is_the_copy_that_gantry_wrote() {
 }
 
 #[tokio::test]
+async fn the_record_is_about_what_was_delivered() {
+    let (addr, dir) = start().await;
+    let pdf = pdf();
+    let req = "GET /minutes.pdf HTTP/1.1\r\nHost: files.example.invalid\r\n\r\n";
+    let res = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: {}\r\n\r\n",
+        pdf.len()
+    );
+    let answer = raw_exchange(&addr, "RESPMOD", req, &res, &pdf).await;
+    let data = rusqlite::Connection::open(dir.path().join("gantry.db")).unwrap();
+    let noted: (String, Option<String>) = data
+        .query_row("SELECT sha256, clean_sha256 FROM passages", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    let original = hex::encode(Sha256::digest(&pdf));
+    assert_eq!(noted, (original, Some(hash_of_pdf(&answer))));
+
+    // What somebody typed is no file.
+    let answer = upload(
+        &addr,
+        "Content-Type: application/json\r\n",
+        b"{\"a\":\"b\"}",
+    )
+    .await;
+    assert!(answer.starts_with("ICAP/1.0 204"), "{answer}");
+    let all: i64 = data
+        .query_row("SELECT COUNT(*) FROM passages", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(all, 1);
+}
+
+#[tokio::test]
 async fn an_upload_is_the_copy_that_gantry_wrote() {
     let (addr, _dir) = start().await;
     let answer = upload(&addr, "Content-Type: application/pdf\r\n", &pdf()).await;
@@ -188,6 +235,11 @@ async fn an_upload_that_can_be_read_in_two_ways_is_refused() {
         format!("{form}; boundary=A; boundary=B\r\n"),
         format!("{form}; boundary=A; boundary*=utf-8''B\r\n"),
         format!("{form}; boundary=\"A;boundary=B\"\r\n"),
+        format!("{form}; boundary=A;\r\n boundary=B\r\n"),
+        format!("{form}; boundary='A'\r\n"),
+        format!("{form}; boundary=A,B\r\n"),
+        format!("{form}; boundary=\"A \"\r\n"),
+        format!("{form}; boundary=\"A\\\"B\"\r\n"),
     ] {
         let answer = upload(&addr, &headers, body.as_bytes()).await;
         assert!(

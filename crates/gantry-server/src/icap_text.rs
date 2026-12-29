@@ -19,9 +19,19 @@ const MIN_BASE64_CHARS: usize = 16;
 pub(crate) struct RequestText {
     /// Everything readable, decoded, one item per line.
     pub text: String,
-    /// Files and web page fragments found inside the text, each with the CDR file type to use, or
-    /// an empty type if it still has to be identified.
-    pub files: Vec<(Vec<u8>, &'static str)>,
+    /// Files and web page fragments found inside the text.
+    pub files: Vec<FileInText>,
+    /// Whether what is added now was in Base64, as files are.
+    is_packed: bool,
+}
+
+#[derive(Debug)]
+pub(crate) struct FileInText {
+    pub bytes: Vec<u8>,
+    /// The CDR file type to use, or an empty one if it still has to be identified.
+    pub file_type: &'static str,
+    /// Whether it is markup that somebody typed, and not a file.
+    pub is_typed: bool,
 }
 
 impl RequestText {
@@ -73,6 +83,14 @@ impl RequestText {
         self.files.extend(other.files);
     }
 
+    fn add_file(&mut self, bytes: &[u8], file_type: &'static str) {
+        self.files.push(FileInText {
+            bytes: bytes.to_vec(),
+            file_type,
+            is_typed: file_type == "code/html" && !self.is_packed,
+        });
+    }
+
     fn add(&mut self, value: &[u8], depth: usize) {
         if value.is_empty() {
             return;
@@ -83,11 +101,11 @@ impl RequestText {
             {
                 text
             }
-            _ => return self.files.push((value.to_vec(), "")),
+            _ => return self.add_file(value, ""),
         };
         self.push(text);
         if is_markup(text) {
-            self.files.push((value.to_vec(), "code/html"));
+            self.add_file(value, "code/html");
         }
         if depth >= MAX_DEPTH {
             return;
@@ -101,7 +119,9 @@ impl RequestText {
                 .is_ok_and(|s| !s.chars().any(|c| c.is_control() && !c.is_whitespace()));
             // Anything else is a token or an encrypted value, which cannot be read.
             if readable || gantry_identify::identify_binary(&decoded).is_some() {
+                let was_packed = std::mem::replace(&mut self.is_packed, true);
                 self.add(&decoded, depth + 1);
+                self.is_packed = was_packed;
             }
         }
     }
@@ -279,6 +299,7 @@ mod tests {
         ] {
             let found = RequestText::parse(content_type, body.as_bytes()).expect(&body);
             assert_eq!(found.files.len(), 1, "{body}: {found:?}");
+            assert_eq!(found.files[0].is_typed, body.contains("<img"), "{body}");
         }
         for text in [
             "BMW service",

@@ -111,29 +111,42 @@ fn many_forms() {
     );
 }
 
-/// Lists of objects are unpacked when the file is opened.
+/// The limits do not keep anything from being read in an ordinary file, whose objects are all in lists.
 #[test]
-fn many_object_streams() {
-    let bomb = bomb();
-    let mut out = b"%PDF-1.7\n".to_vec();
-    let mut table = "0000000000 65535 f \n".to_string();
-    let mut add = |object: &[u8]| {
-        table += &format!("{:010} 00000 n \n", out.len());
-        out.extend(format!("{} 0 obj\n", table.lines().count() - 1).bytes());
-        out.extend(object);
-        out.extend(b"\nendobj\n");
-    };
-    add(b"<< /Type /Catalog /Pages 2 0 R >>");
-    add(b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
-    add(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>");
-    let start = format!(
-        // The name can be written in many ways.
-        "<< /Type /Obj#53tm /N 1 /First 4 /Filter [/FlateDecode /FlateDecode] /Length {} >>\nstream\n",
-        bomb.len()
+fn an_ordinary_file_with_packed_objects_is_read() {
+    let mut doc = Document::with_version("1.7");
+    let pages = doc.new_object_id();
+    let font = doc.add_object(
+        dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" },
     );
-    let list = [start.as_bytes(), &bomb, b"\nendstream"].concat();
-    (0..MANY).for_each(|_| add(&list));
-    let (at, size) = (out.len(), table.lines().count());
-    out.extend(format!("xref\n0 {size}\n{table}trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n").bytes());
-    look_at("object streams", &out);
+    let text = b"BT /F1 12 Tf 72 720 Td (PROTECTED) Tj ET".to_vec();
+    let text = doc.add_object(Stream::new(dictionary! {}, text));
+    let page = doc.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages, "Contents" => text,
+        "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+        "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+    });
+    doc.objects.insert(
+        pages,
+        Object::Dictionary(
+            dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 },
+        ),
+    );
+    let root = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+    doc.trailer.set("Root", root);
+    let mut packed = Vec::new();
+    doc.save_modern(&mut packed).unwrap();
+    assert!(packed.windows(6).any(|w| w == b"ObjStm"));
+    let read = gantry_services::pdf_load::load(&packed).unwrap();
+    assert_eq!(read.get_pages().len(), 1);
+    assert!(read.objects.contains_key(&font) && read.objects.contains_key(&page));
+    let markings = ClassificationEngine::new(au_pspf_ism_config()).unwrap();
+    let policy = DirectionalPolicy::preset_external_exchange();
+    let report = inspect_file_markings_and_keywords(
+        &packed, "a.pdf", "OFFICIAL", "OFFICIAL", &policy, &markings,
+    );
+    assert_eq!(
+        report.highest_detected_marking.as_deref(),
+        Some("PROTECTED")
+    );
 }

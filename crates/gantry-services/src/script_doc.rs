@@ -232,11 +232,7 @@ fn count_pdf_name_tokens(data: &[u8], streams: &[(usize, usize)], kw: &[u8]) -> 
 /// Callers then keep the raw byte scan over stream bodies, so a partially parsed PDF cannot hide
 /// keys (fail closed).
 fn parse_pdf_completely(data: &[u8]) -> Option<lopdf::Document> {
-    let opts = lopdf::LoadOptions {
-        max_decompressed_size: Some(64 * 1024 * 1024),
-        ..Default::default()
-    };
-    let doc = crate::pdf_load::load_with(data, opts).ok()?;
+    let doc = crate::pdf_load::load(data).ok()?;
     let objstm_members_loaded = doc.reference_table.entries.iter().all(|(num, entry)| {
         !matches!(entry, lopdf::xref::XrefEntry::Compressed { .. })
             || doc.objects.contains_key(&(*num, 0))

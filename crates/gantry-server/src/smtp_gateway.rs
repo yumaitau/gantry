@@ -46,15 +46,13 @@ use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::audit_detail::with_arrival;
-use crate::cdr_sandbox::protect_bytes_with_isolation;
+use crate::cdr_sandbox::{protect_bytes_with_isolation, was_busy};
 use crate::look_back::{note_copy, note_passage};
 use crate::policies;
 use crate::routes::transfers::apply_content_reasons;
 use crate::tls::TLS_HANDSHAKE_TIMEOUT;
 
 const MAX_SMTP_CONNECTIONS: usize = 64;
-/// From one address, so that nobody can take all of them. Mail servers come back later if they are told to.
-const MAX_SMTP_CONNECTIONS_EACH: usize = 20;
 const SMTP_SCAN_TIMEOUT_SECS: u64 = 60;
 const MAX_SMTP_MESSAGE_BYTES: usize = 25 * 1024 * 1024;
 const MAX_SMTP_COMMAND_BYTES: usize = 4096;
@@ -95,7 +93,12 @@ pub struct SmtpGatewayConfig {
     pub cdr_sandbox: bool,
     /// Recipient domains this gateway accepts mail for. Empty accepts any domain.
     pub allowed_recipient_domains: Vec<String>,
+    /// How many connections one address may have, so that nobody can take all of them. 0 is any number.
+    pub connections_each: usize,
 }
+
+/// Mail servers open some at a time, and come back later if they are told to.
+pub const SMTP_CONNECTIONS_EACH: usize = 20;
 
 impl Default for SmtpGatewayConfig {
     fn default() -> Self {
@@ -107,6 +110,7 @@ impl Default for SmtpGatewayConfig {
             target_classification: String::new(),
             cdr_sandbox: true,
             allowed_recipient_domains: Vec::new(),
+            connections_each: SMTP_CONNECTIONS_EACH,
         }
     }
 }
@@ -209,7 +213,7 @@ where
                         continue;
                     }
                 };
-                let place = callers.enter(peer.ip().to_canonical());
+                let place = callers.enter(peer.ip().to_canonical(), config.connections_each);
                 let (Some(place), Ok(permit)) = (place, sem.clone().try_acquire_owned()) else {
                     // It fits into the buffer of a new connection. Anybody who does not take it is not waited for.
                     let _ = stream.try_write(b"421 4.7.0 Too many concurrent connections\r\n");
@@ -246,7 +250,7 @@ struct Place {
 
 impl Callers {
     /// A place for one more connection, if there is one. It is free again when the result is dropped.
-    fn enter(&self, address: IpAddr) -> Option<Place> {
+    fn enter(&self, address: IpAddr, most: usize) -> Option<Place> {
         let who = match address {
             // One customer of a provider has at least this many addresses.
             IpAddr::V6(it) if !it.is_loopback() => {
@@ -256,7 +260,7 @@ impl Callers {
         };
         let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let count = all.entry(who).or_default();
-        if *count >= MAX_SMTP_CONNECTIONS_EACH {
+        if most > 0 && *count >= most {
             return None;
         }
         *count += 1;
@@ -1052,6 +1056,10 @@ async fn process_and_relay_message(
             .context("SMTP attachment Gatekeeper task failed")?
         };
 
+        // That says nothing about the message, so the sender tries again.
+        if gk_eval.cdr_report.as_ref().is_some_and(was_busy) {
+            bail!("all processes that clean files were busy");
+        }
         scan.enforce(&mut gk_eval.decision);
         if let Some(rebuilt) = gk_eval
             .output_bytes
@@ -1686,7 +1694,7 @@ mod tests {
             (code, stream)
         };
         let mut open = Vec::new();
-        for _ in 0..MAX_SMTP_CONNECTIONS_EACH {
+        for _ in 0..SMTP_CONNECTIONS_EACH {
             let (code, stream) = greeting().await;
             assert_eq!(code, 220);
             open.push(stream);
@@ -1705,8 +1713,8 @@ mod tests {
         assert_eq!(code, 220);
 
         let callers = Callers::default();
-        let place = |address: &str| callers.enter(address.parse().unwrap());
-        let taken: Vec<_> = (0..MAX_SMTP_CONNECTIONS_EACH)
+        let place = |address: &str| callers.enter(address.parse().unwrap(), SMTP_CONNECTIONS_EACH);
+        let taken: Vec<_> = (0..SMTP_CONNECTIONS_EACH)
             .map(|n| place(&format!("2001:db8::{n}")).unwrap())
             .collect();
         assert!(

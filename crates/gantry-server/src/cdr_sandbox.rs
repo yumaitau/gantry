@@ -315,6 +315,13 @@ fn own_program() -> std::io::Result<std::path::PathBuf> {
 /// Execute CDR protection either in-process (when `sandbox == false`) or inside an isolated
 /// `gantry --cdr-worker` child process with OS rlimits and wall-clock timeout (when `sandbox == true`).
 ///
+/// Whether a file was only refused because all workers were busy.
+pub fn was_busy(report: &CdrAnalysisReport) -> bool {
+    report.issue_items.iter().any(|it| it.code == BUSY)
+}
+
+const BUSY: &str = "SYS-SANDBOX-BUSY";
+
 /// Passing an empty `file_type` performs lightweight file-type identification inside the
 /// isolated worker (or `spawn_blocking` task) without computing unused cryptographic/ssdeep digests.
 pub async fn protect_bytes_with_isolation(
@@ -357,7 +364,7 @@ pub async fn protect_bytes_with_isolation(
                     &orig_sha,
                     started.elapsed().as_millis() as u64,
                     9006,
-                    "SYS-SANDBOX-BUSY",
+                    BUSY,
                     "CDR isolation worker pool is saturated; please retry shortly".to_string(),
                 ),
                 None,

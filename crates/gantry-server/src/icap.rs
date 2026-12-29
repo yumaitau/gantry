@@ -750,7 +750,15 @@ async fn handle_mod_request<W: AsyncWriteExt + Unpin>(
         is_respmod,
         &body,
     );
-    if let Some(conflict) = names.conflict.filter(|_| !is_respmod) {
+    // The end of a header can be in the next line, where not every reader looks for it.
+    let is_folded = target_hdr_bytes.is_some_and(|headers| {
+        let mut lines = headers
+            .split(|&b| b == b'\n')
+            .take_while(|line| *line != b"\r");
+        lines.any(|line| matches!(line.first(), Some(b' ' | b'\t')))
+    });
+    let folded = is_folded.then_some("The request has a header that goes on in the next line");
+    if let Some(conflict) = names.conflict.or(folded).filter(|_| !is_respmod) {
         let report = build_icap_disallowed_report(
             &policy.name,
             policy_source,
@@ -983,6 +991,10 @@ impl WebTrip {
             true => (&self.person, &self.site),
             false => (&self.site, &self.person),
         };
+        // Text of a request is no file.
+        if report.original_sha256.is_empty() {
+            return;
+        }
         let is_changed = report.sanitized_sha256 != report.original_sha256;
         let passage = Passage {
             at: Utc::now(),
@@ -1185,8 +1197,9 @@ async fn inspect_text(
         let reason = format!("The request has more than {MAX_FILES_IN_TEXT} files inside its text");
         return Ok(block(9017, "ICAP-FILE-IN-TEXT", reason));
     }
-    for (bytes, file_type) in &request.files {
-        let name = match *file_type {
+    for file in &request.files {
+        let (bytes, file_type) = (&file.bytes, file.file_type);
+        let name = match file_type {
             "code/html" => "pasted.html",
             _ => "pasted.bin",
         };
@@ -1205,8 +1218,7 @@ async fn inspect_text(
         match found.report.outcome {
             // Typed markup is only text. A file has to be the copy that Gantry wrote, which cannot go there.
             CdrOutcome::Clean
-                if *file_type == "code/html"
-                    || found.output.as_ref().is_none_or(|copy| copy == bytes) => {}
+                if file.is_typed || found.output.as_ref().is_none_or(|copy| copy == bytes) => {}
             CdrOutcome::Clean | CdrOutcome::Sanitised => {
                 let reason = "The request has a file inside its text that would need rebuilding, \
                               which is only possible for files uploaded separately";
@@ -2586,18 +2598,20 @@ fn extract_multipart_boundary(content_type_header: &str) -> Option<String> {
             continue;
         }
         let trimmed = v.trim();
-        let unquoted = if let Some(inner) = trimmed.strip_prefix('"') {
-            inner.split('"').next().unwrap_or("")
-        } else {
-            trimmed
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .trim_matches('\'')
+        // A single quote is a letter like others here, and stays.
+        let quoted = trimmed
+            .strip_prefix('"')
+            .and_then(|it| it.strip_suffix('"'));
+        let unquoted = quoted.unwrap_or(trimmed);
+        // Without quotes, some readers end it at the first letter that may not be in a word (RFC 2045).
+        let may_be_there = |b: u8| match quoted {
+            Some(_) => matches!(b, b' '..=b'~') && !matches!(b, b'"' | b'\\'),
+            None => b.is_ascii_graphic() && !br#"()<>@,;:\"/[]?="#.contains(&b),
         };
         let is_valid = !unquoted.is_empty()
             && unquoted.len() <= 70
-            && !unquoted.bytes().any(|b| b < 0x20 || b == 0x7f);
+            && !unquoted.ends_with(' ')
+            && unquoted.bytes().all(may_be_there);
         if name != "boundary" || !is_valid || found.is_some() {
             return None;
         }

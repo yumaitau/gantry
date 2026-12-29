@@ -86,6 +86,7 @@ Store both files somewhere that does not depend on the cluster. **If the master 
 - The pod follows the *restricted* [Pod Security Standard](https://kubernetes.io/docs/concepts/security/pod-security-standards/): no root, no capabilities, a file system that cannot be written to, and the system calls of the default seccomp profile. Gantry's own [sandbox](reference/CONFIGURATION.md#7-parser-and-cdr-sandbox) works inside of that.
 - It gets no token for the Kubernetes API.
 - **It can connect only to the cluster's name servers** until you list your identity provider, SIEM, antivirus, and mail server in `networkPolicy.egress`. This and `networkPolicy.from` need a network plugin that enforces network policies, such as Calico or Cilium. Name servers usually pass questions on to the outside, so this does not stop everything that could leave that way.
+- If the cluster hides the addresses of mail servers, all of them share the 20 connections that one address may have. Set `externalTrafficPolicy: Local` on the Service, or `GANTRY_SMTP_CONNECTIONS_EACH` to `0`.
 - Everybody who reaches the ports for ICAP and mail can use them. Say who may with `networkPolicy.icapFrom` and `smtpFrom`.
 
 ## Web proxies and mail

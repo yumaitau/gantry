@@ -730,6 +730,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
             target_classification: smtp_classification,
             cdr_sandbox: cfg.cdr_sandbox,
             allowed_recipient_domains,
+            connections_each: cfg.smtp_connections_each,
         };
         smtp_running = Some((smtp_bind.to_string(), smtp_cfg.clone()));
         let smtp_engine = engine.clone();

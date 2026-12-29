@@ -693,6 +693,7 @@ Source: `crates/gantry-server/src/smtp_gateway.rs`, `crates/gantry-server/src/ma
 | `--smtp-upstream` | `GANTRY_SMTP_UPSTREAM` | `host:port` | Unset | Smart host to which clean or rebuilt messages are forwarded. |
 | `--smtp-policy` | `GANTRY_SMTP_POLICY` | Directional transfer policy name | `external-exchange` | Directional policy applied to each message. |
 | `--smtp-allowed-domains` | `GANTRY_SMTP_ALLOWED_DOMAINS` | Comma-separated domains | *(any)* | Recipient domains the gateway accepts. |
+| `--smtp-connections-each` | `GANTRY_SMTP_CONNECTIONS_EACH` | Number | `20` | Connections that one address may have at once, of 64 in all. An IPv6 network of `/64` counts as one address. Set it to `0` (any number) if a load balancer or a mail server in front of Gantry makes everybody appear with the same address, and limit connections there. |
 | `--smtp-classification` | `GANTRY_SMTP_CLASSIFICATION` | Classification | Lowest level | Highest classification of mail that the mail server may get. Mail and attachments that are marked higher are held. |
 | `--smtp-upstream-tls` | `GANTRY_SMTP_UPSTREAM_TLS` | Boolean | `false` | Pass mail on only encrypted (STARTTLS), and only if the mail server shows a certificate for its host name from a trusted authority. |
 | `--smtp-upstream-ca` | `GANTRY_SMTP_UPSTREAM_CA` | Path to PEM | Public authorities | Authorities to trust for `--smtp-upstream-tls`, instead of the public ones. |

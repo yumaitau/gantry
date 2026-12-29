@@ -35,26 +35,20 @@ struct List {
 pub(crate) fn problems(name: &str, bytes: &[u8]) -> Vec<String> {
     let mut lists: Vec<List> = Vec::new();
     let mut lines = 0;
-    let mut unread = Vec::new();
+    let mut unread = Wrong::default();
     every_file(name, bytes, &mut |file| {
         let Some(within) = file.within.filter(|_| is_list(file.name)) else {
             return;
         };
         if file.bytes.len() > LARGEST_LIST || lines >= MOST_LISTED {
-            unread.push(format!(
-                "The checksums in '{}' are too many to compare",
-                file.place
-            ));
+            unread.add(|| format!("The checksums in '{}' are too many to compare", file.place));
             return;
         }
         let mut files: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for (path, hash) in listed(file.name, file.bytes) {
             lines += 1;
             if lines > MOST_LISTED {
-                unread.push(format!(
-                    "The checksums in '{}' are too many to compare",
-                    file.place
-                ));
+                unread.add(|| format!("The checksums in '{}' are too many to compare", file.place));
                 break;
             }
             files.entry(path).or_default().insert(hash);
@@ -68,10 +62,10 @@ pub(crate) fn problems(name: &str, bytes: &[u8]) -> Vec<String> {
             });
         }
     });
-    if lists.is_empty() && unread.is_empty() {
+    if lists.is_empty() && unread.named.is_empty() {
         return Vec::new();
     }
-    let mut wrong = Vec::new();
+    let mut wrong = Wrong::default();
     let mut seen: Vec<BTreeSet<String>> = vec![BTreeSet::new(); lists.len()];
     let mut lists_of: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (n, list) in lists.iter().enumerate() {
@@ -87,34 +81,50 @@ pub(crate) fn problems(name: &str, bytes: &[u8]) -> Vec<String> {
                 continue;
             };
             seen[n].insert(path.clone());
-            for hash in hashes {
+            let is_right = |hash: &String| {
                 let found = match hash.len() {
                     64 => sha256.get_or_init(|| hex::encode(Sha256::digest(file.bytes))),
                     _ => sha512.get_or_init(|| hex::encode(Sha512::digest(file.bytes))),
                 };
-                if found != hash {
-                    wrong.push(format!(
-                        "'{}' does not match its checksum in '{}'",
-                        file.place, lists[n].place
-                    ));
-                }
+                found == hash
+            };
+            // There are only two kinds, so more hashes than that cannot all be right.
+            if hashes.len() > 2 || !hashes.iter().all(is_right) {
+                let list = &lists[n].place;
+                wrong.add(|| format!("'{}' does not match its checksum in '{list}'", file.place));
             }
         }
     });
     for (list, seen) in lists.iter().zip(&seen) {
         for path in list.files.keys().filter(|path| !seen.contains(*path)) {
             let place = &list.place;
-            wrong.push(format!("'{path}' is in '{place}', but it did not come"));
+            wrong.add(|| format!("'{path}' is in '{place}', but it did not come"));
         }
     }
-    let more = wrong.len().saturating_sub(MOST_NAMED);
-    wrong.truncate(MOST_NAMED);
-    if more > 0 {
-        wrong.push(format!("{more} more files do not match their checksums"));
+    let mut all = wrong.named;
+    if wrong.more > 0 {
+        let more = wrong.more;
+        all.push(format!("{more} more files do not match their checksums"));
     }
-    unread.truncate(MOST_NAMED);
-    wrong.extend(unread);
-    wrong
+    all.extend(unread.named);
+    all
+}
+
+/// Some files that are wrong by name, and how many more there are. A small file can cause millions of them.
+#[derive(Default)]
+struct Wrong {
+    named: Vec<String>,
+    more: usize,
+}
+
+impl Wrong {
+    fn add(&mut self, what: impl FnOnce() -> String) {
+        if self.named.len() < MOST_NAMED {
+            self.named.push(what());
+        } else {
+            self.more += 1;
+        }
+    }
 }
 
 /// The ending of a list for one file, or an empty one if `name` is that of a list for several.
@@ -231,15 +241,15 @@ mod tests {
         let list = format!("{other}  a.txt");
         let outer = zip(&[("a.txt", "one"), ("notes.txt", &list)]);
         assert!(problems("a.zip", &outer).is_empty(), "no list by its name");
-        let many = |n: &dyn Fn(usize) -> String| {
-            let lines: Vec<String> = (0..20).map(|at| format!("{}  a.txt", n(at))).collect();
-            lines.join("\n")
+        let many = |name: &dyn Fn(usize) -> String| {
+            let line = |n| format!("{}  {}", sha256(&format!("other {n}")), name(n));
+            (0..20).map(line).collect::<Vec<_>>().join("\n")
         };
-        let again = many(&|_| other.clone());
-        let wrong = problems("a.zip", &zip(&[("a.txt", "one"), ("SHA256SUMS", &again)]));
-        assert_eq!(wrong.len(), 1, "the same line again says nothing new");
-        let many = many(&|at| sha256(&format!("other {at}")));
-        let wrong = problems("a.zip", &zip(&[("a.txt", "one"), ("SHA256SUMS", &many)]));
+        let of_one = many(&|_| "a.txt".to_string());
+        let wrong = problems("a.zip", &zip(&[("a.txt", "one"), ("SHA256SUMS", &of_one)]));
+        assert_eq!(wrong.len(), 1, "one file, however many lines are wrong");
+        let gone = many(&|n| format!("{n}.txt"));
+        let wrong = problems("a.zip", &zip(&[("a.txt", "one"), ("SHA256SUMS", &gone)]));
         assert_eq!(wrong.len(), 6);
         assert!(wrong[5].starts_with("15 more files"));
     }
@@ -277,6 +287,32 @@ mod tests {
         assert_eq!(
             wrong,
             ["The checksums in 'a.zip → 2.sha256' are too many to compare"]
+        );
+    }
+
+    /// A TAR can hold any number of files with the same name, and each is wrong in each line.
+    #[test]
+    fn many_wrong_files_and_lines_do_not_multiply() {
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut add = |name: &str, bytes: &[u8]| {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(bytes.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            tar.append_data(&mut header, name, bytes).unwrap();
+        };
+        (0..1_900).for_each(|n| add("a", format!("{n}").as_bytes()));
+        let lines: String = (0..50_000).map(|n| format!("{n:064x}  a\n")).collect();
+        add("SHA256SUMS", lines.as_bytes());
+        let bytes = tar.into_inner().unwrap();
+        let watch = Stopwatch::now();
+        let wrong = problems("a.tar", &bytes);
+        assert_eq!(wrong.len(), 6);
+        assert!(wrong[5].starts_with("1895 more files"), "{}", wrong[5]);
+        assert!(
+            watch.elapsed() < Duration::from_secs(20),
+            "{:?}",
+            watch.elapsed()
         );
     }
 }
