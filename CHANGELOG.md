@@ -356,7 +356,7 @@ Nobody outside has tested or assessed it yet.
 ### Fixed
 
 - **It can be seen why a mail did not arrive.** A mail that the gateway turned away left no trace. **Status** now counts them and says what the last problem was, and the log has each mail that was refused.
-- **Numbers in other scripts do not stop the search for sensitive data.** Three groups of Arabic or other digits, written like a US social security number, ended the check of a file. The file was held then.
+- **Numbers in other scripts do not stop the search for sensitive data.** Three groups of Arabic or other digits, written like a US social security number, ended the check of a file with an error.
 - **Partners get files under their real name.** A download link from the console led to a file with a long number as its name, and a link to a text file could not be made at all. The form now also has **Name that they see (optional)**, and the list of shares shows the name. The page for partners says in plain words what they can do.
 - **Held mails show their subject,** in the list, in the search, and next to the content. All of them were called `body.txt` before.
 - **Approvers read before they click that only an administrator can release a file,** and messages about it are in plain words. People whose file is held read what happens next.
