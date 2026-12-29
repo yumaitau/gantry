@@ -173,6 +173,10 @@ pub struct ServerConfig {
     #[arg(long, env = "GANTRY_NO_AUTH", default_value_t = false)]
     pub no_auth: bool,
 
+    /// Let `--no-auth` work on an address that others can reach. They are all administrators then.
+    #[arg(long, env = "GANTRY_NO_AUTH_ON_NETWORK", default_value_t = false)]
+    pub no_auth_on_network: bool,
+
     /// Optional filesystem directory override for serving the React SPA instead of
     /// the embedded `rust-embed` frontend bundle.
     #[arg(long, env = "GANTRY_STATIC_DIR")]

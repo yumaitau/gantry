@@ -410,6 +410,12 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
         .context("failed to verify classification preset compatibility with datastore")?;
 
     let is_loopback_bind = bind_addr_is_loopback(&cfg.bind);
+    anyhow::ensure!(
+        !cfg.no_auth || cfg.no_auth_on_network || is_loopback_bind,
+        "Refusing to start: with --no-auth everybody who can reach {} would be an administrator. Take --no-auth \
+         away, use --bind 127.0.0.1:8080, or set GANTRY_NO_AUTH_ON_NETWORK=true if nobody else can reach this address",
+        cfg.bind
+    );
     let admin_missing = storage
         .db
         .get_user("admin")
@@ -871,6 +877,12 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     let local_addr = listener.local_addr()?;
 
     if cfg.no_auth && !local_addr.ip().is_loopback() {
+        // A name can stand for any address.
+        anyhow::ensure!(
+            cfg.no_auth_on_network,
+            "Refusing to start: --no-auth, and {} is {local_addr}, which others can reach",
+            cfg.bind
+        );
         warn!(
             bind = %local_addr,
             "SECURITY WARNING: --no-auth is enabled on a non-loopback address; all network callers have full administrator privileges!"

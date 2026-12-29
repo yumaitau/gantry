@@ -6751,11 +6751,14 @@ impl Datastore {
         Ok(deleted as u64)
     }
 
-    /// Return the current number of rows in `oidc_states` (for bounding state-table DoS).
-    pub fn count_oidc_states(&self) -> StoreResult<usize> {
-        let conn = self.conn()?;
-        let n: i64 = conn.query_row("SELECT COUNT(*) FROM oidc_states", [], |r| r.get(0))?;
-        Ok(n.max(0) as usize)
+    /// Keep the newest `most` sign-ins that were begun.
+    pub fn drop_oldest_oidc_states(&self, most: usize) -> StoreResult<()> {
+        self.conn()?.execute(
+            "DELETE FROM oidc_states WHERE rowid IN
+                (SELECT rowid FROM oidc_states ORDER BY rowid DESC LIMIT -1 OFFSET ?1)",
+            params![most as i64],
+        )?;
+        Ok(())
     }
 
     pub fn list_sso_providers(&self) -> StoreResult<Vec<SsoProviderConfig>> {

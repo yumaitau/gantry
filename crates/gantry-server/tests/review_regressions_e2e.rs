@@ -293,6 +293,59 @@ async fn connector_records_releases_and_delivers_files_approved_later() {
     assert_eq!(st, StatusCode::OK, "{r}");
     let after = std::fs::read_dir(base.join("out")).unwrap().count();
     assert_eq!(after, before + 1, "approved file was never delivered");
+
+    // If the connector goes somewhere else by the time of the approval, the file goes nowhere.
+    let connector = json!({
+        "id": "drop", "name": "drop", "kind": "watched_folder", "enabled": true,
+        "watch_subdir": "drop/in", "output_subdir": "drop/out",
+        "quarantine_subdir": "drop/held", "profile_name": "default",
+        "directional_policy_name": "one-way-low-to-high",
+        "classification": "TLP:CLEAR", "target_classification": "TLP:AMBER",
+        "delete_source_after_ingest": true, "poll_interval_secs": 60,
+        "files_processed": 0, "files_quarantined": 0, "updated_at": chrono::Utc::now(),
+    });
+    let changes = [
+        json!({ "output_subdir": "drop/elsewhere" }),
+        json!({ "target_classification": "TLP:GREEN" }),
+        json!({ "enabled": false }),
+    ];
+    for (n, change) in changes.into_iter().enumerate() {
+        let save = async |extra: &Value| {
+            let mut body = connector.clone();
+            let extra = extra.as_object().unwrap().clone();
+            body.as_object_mut().unwrap().extend(extra);
+            let path = "/api/v4/transfer/connectors/drop";
+            let (st, r) = env.call("admin", "PUT", path, body).await;
+            assert_eq!(st, StatusCode::OK, "{r}");
+        };
+        save(&json!({})).await;
+        std::fs::write(
+            base.join("in/again.txt"),
+            format!("note {n} for a reviewer\n"),
+        )
+        .unwrap();
+        let path = "/api/v4/transfer/connectors/drop/run";
+        let (_, run) = env.call("admin", "POST", path, json!({})).await;
+        let held = run["results"][0]["quarantine_id"].as_str();
+        let held = held.unwrap_or_else(|| panic!("{run}"));
+        save(&change).await;
+        let path = format!("/api/v4/transfer/quarantine/{held}/review");
+        let approve = json!({ "action": "approve", "justification": "read it" });
+        let (st, r) = env.call("carol", "POST", &path, approve).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        let there = std::fs::read_dir(base.join("out")).unwrap().count();
+        assert_eq!(there, after, "{change}");
+        let elsewhere = std::fs::read_dir(base.join("elsewhere"));
+        assert_eq!(elsewhere.map_or(0, Iterator::count), 0, "{change}");
+        let path = "/api/v4/system/audit?action=connector.delivery";
+        let (_, log) = env.call("admin", "GET", path, Value::Null).await;
+        let last = log["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|it| it["target"] == held);
+        assert_eq!(last.unwrap()["outcome"], "failed", "{change}: {log}");
+    }
 }
 
 #[tokio::test]

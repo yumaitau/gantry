@@ -22,7 +22,7 @@ use crate::auth::CallerAuth;
 use crate::error::{ApiError, ApiResult};
 use crate::policies::{directional_policy, dlp_policy};
 use crate::response::{ok, ApiJson};
-use crate::routes::transfers::{caller_can_approve, can_see_transfer, sanitized_artifact_sha};
+use crate::routes::transfers::{caller_can_approve, can_see_transfer, sha_of_copy};
 use crate::state::AppState;
 
 /// Characters in one answer. The console asks for the next ones when somebody has read this far, so that
@@ -134,7 +134,7 @@ pub async fn look_inside(
         return Err(ApiError::Forbidden(why));
     }
     // The other copy of a file with a password may only be unlocked.
-    let is_cleaned = sanitized_artifact_sha(&item).is_some();
+    let is_cleaned = sha_of_copy(&item).is_some();
     let sha256 = item
         .clean_sha256
         .clone()

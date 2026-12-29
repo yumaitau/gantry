@@ -317,3 +317,45 @@ async fn a_dlp_rule_that_cannot_work_is_refused_and_never_skipped() {
         "{status} {reply}"
     );
 }
+
+/// Everybody who reaches the server is an administrator without a sign-in.
+#[test]
+fn without_a_sign_in_gantry_only_listens_on_this_computer() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gantry"))
+        .args(["--no-auth", "--bind", "0.0.0.0:0", "--data-dir"])
+        .arg(dir.path())
+        .env_remove("GANTRY_NO_AUTH_ON_NETWORK")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{said}");
+    assert!(said.contains("Refusing to start"), "{said}");
+}
+
+#[tokio::test]
+async fn sign_ins_that_somebody_began_do_not_keep_others_out() {
+    let server = Server::new();
+    let db = server.engine.db();
+    for n in 0..5 {
+        db.put_oidc_state_full(&gantry_store::OidcStateFull {
+            state_token: format!("state-{n}"),
+            provider_id: "entra".to_string(),
+            code_verifier: "verifier".to_string(),
+            expires_at: chrono::Utc::now() + chrono::Duration::minutes(10),
+            provider_updated_at: None,
+            browser_binding_hash: None,
+            nonce: None,
+            redirect_uri: None,
+        })
+        .unwrap();
+    }
+    db.drop_oldest_oidc_states(2).unwrap();
+    let data = server.state.data_dir().join("gantry.db");
+    let data = rusqlite::Connection::open(data).unwrap();
+    let mut left = data
+        .prepare("SELECT state_token FROM oidc_states ORDER BY state_token")
+        .unwrap();
+    let left: Result<Vec<String>, _> = left.query_map([], |row| row.get(0)).unwrap().collect();
+    assert_eq!(left.unwrap(), ["state-3", "state-4"]);
+}

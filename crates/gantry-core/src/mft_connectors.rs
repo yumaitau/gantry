@@ -795,29 +795,24 @@ pub async fn sftp_delete_files(
 }
 
 /// Push a cleaned file from `local_src` to an SFTP server.
-pub async fn sftp_push_file(
-    cfg: &MftEndpointConfig,
-    local_src: &Path,
-    remote_dest: &str,
-) -> Result<()> {
+pub async fn sftp_push_file(cfg: &MftEndpointConfig, file: &[u8], remote_dest: &str) -> Result<()> {
     if remote_dest.contains(['\n', '\r', '"']) || remote_dest.contains("..") {
         bail!("Unsafe SFTP destination path");
     }
-    let size = tokio::fs::metadata(local_src).await?.len();
-    let limit = time_to_move(size as usize);
+    let limit = time_to_move(file.len());
     let part = match remote_dest.rsplit_once('/') {
         Some((folder, name)) => format!("{folder}/{}", partial_name(name)),
         None => partial_name(remote_dest),
     };
     let pushed = on_sftp(cfg, limit, async |server| {
-        server.push(local_src, &part, remote_dest).await
+        server.push(file, &part, remote_dest).await
     });
     if pushed.await? == Pushed::Completely {
         return Ok(());
     }
     warn_about_direct_push(remote_dest);
     on_sftp(cfg, limit, async |server| {
-        server.push_directly(local_src, remote_dest).await
+        server.push_directly(file, remote_dest).await
     })
     .await
 }
@@ -948,7 +943,7 @@ pub async fn smb_delete_files(
 pub async fn smb_push_file(
     cfg: &MftEndpointConfig,
     password: Option<&str>,
-    local_src: &Path,
+    file: &[u8],
     remote_filename: &str,
 ) -> Result<()> {
     let name = sanitize_leaf_filename(remote_filename);
@@ -959,17 +954,16 @@ pub async fn smb_push_file(
         folder => format!("{folder}/{name}"),
     };
     let (part, to) = (path(&partial_name(&name)), path(&name));
-    let size = tokio::fs::metadata(local_src).await?.len();
-    let limit = time_to_move(size as usize);
+    let limit = time_to_move(file.len());
     let pushed = on_smb(cfg, password, limit, async |share| {
-        share.push(local_src, &part, &to).await
+        share.push(file, &part, &to).await
     });
     if pushed.await? == Pushed::Completely {
         return Ok(());
     }
     warn_about_direct_push(&to);
     on_smb(cfg, password, limit, async |share| {
-        share.push_directly(local_src, &to).await
+        share.push_directly(file, &to).await
     })
     .await
 }

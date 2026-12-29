@@ -261,7 +261,7 @@ impl Sftp {
 
     /// Upload a file as `to`, which replaces one that is there. Nobody finds half of it under that name: it goes
     /// up as `part` first.
-    pub(crate) async fn push(&self, from: &Path, part: &str, to: &str) -> Result<Pushed> {
+    pub(crate) async fn push(&self, from: &[u8], part: &str, to: &str) -> Result<Pushed> {
         // Some servers only take files with certain names.
         if self.files.create(part).await.is_err() {
             return Ok(Pushed::OnlyDirectly);
@@ -280,10 +280,9 @@ impl Sftp {
     }
 
     /// Upload a file under its own name, for folders where nobody may rename files.
-    pub(crate) async fn push_directly(&self, from: &Path, to: &str) -> Result<()> {
-        let mut source = tokio::fs::File::open(from).await?;
+    pub(crate) async fn push_directly(&self, from: &[u8], to: &str) -> Result<()> {
         let mut target = self.files.create(to).await.map_err(status)?;
-        tokio::io::copy(&mut source, &mut target).await?;
+        target.write_all(from).await?;
         // Only now the server has said for every piece that it has it.
         target.flush().await?;
         target.shutdown().await?;

@@ -247,6 +247,12 @@ function normalizeQuarantineStatus(raw: unknown): QuarantineStatus {
   return 'pending_review';
 }
 
+function isCleaningSkipped(item: Record<string, unknown>): boolean {
+  const { stages } = asRecord(item.gatekeeper_summary);
+  const all = Array.isArray(stages) ? stages.map(asRecord) : [];
+  return all.some((it) => it.stage === 'deep_cdr' && it.status === 'skipped');
+}
+
 function normalizeQuarantineItem(raw: unknown): TransferQuarantineItem {
   const o = asRecord(raw);
   const rawApprovals = Array.isArray(o.approvals) ? o.approvals : [];
@@ -268,7 +274,9 @@ function normalizeQuarantineItem(raw: unknown): TransferQuarantineItem {
     released_name: asString(o.clean_filename, asString(o.filename, 'unnamed.bin')),
     is_cleaned:
       Boolean(asNullableString(o.clean_sha256)) &&
-      asRecord(o.gatekeeper_summary).clean_sha256_is_raw_plaintext !== true,
+      asRecord(o.gatekeeper_summary).clean_sha256_is_raw_plaintext !== true &&
+      // A profile can leave cleaning out. Then it is the file as it came, unless DLP took something out.
+      !(isCleaningSkipped(o) && o.clean_sha256 === o.sha256),
     sha256: asString(o.sha256, asString(o.file_sha256, '')),
     size_bytes: asNumber(o.size, asNumber(o.size_bytes, 0)),
     status: normalizeQuarantineStatus(o.status),

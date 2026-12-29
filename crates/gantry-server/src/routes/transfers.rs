@@ -54,7 +54,7 @@ use crate::auth::{extract_session_cookie, AdminUser, AuthUser, CallerAuth, SESSI
 use crate::cdr_sandbox::protect_bytes_with_isolation;
 use crate::client_ip::ClientIp;
 use crate::connector_pull::{pull_remote_files, TEMP_PREFIX};
-use crate::enterprise_auth;
+use crate::enterprise_auth::{self, ApiRateLimiter};
 use crate::error::{ApiError, ApiResult};
 use crate::look_back::{note_contents, note_copy, note_passage};
 use crate::policies;
@@ -79,6 +79,8 @@ const MAX_ACTIVE_SHARES_PER_USER: u64 = 50;
 const MAX_METADATA_FILENAME_BYTES: usize = 255;
 const OIDC_STATE_TTL_MINS: i64 = 10;
 const MAX_PENDING_OIDC_STATES: usize = 10_000;
+/// From one address. A whole office can have the same one.
+const SSO_SIGN_INS_EACH_MINUTE: u32 = 300;
 const OIDC_BINDING_COOKIE_NAME: &str = "gantry_oidc_binding";
 const TOTP_ISSUER: &str = "Gantry";
 const MAX_SHARE_PASSPHRASE_FAILURES: u32 = 10;
@@ -398,8 +400,8 @@ fn name_after_cleaning(name: &str, gk_eval: &GatekeeperEvalOutput) -> Option<Str
     with_extension_of(name, &report.sanitized_filename)
 }
 
-/// Hash of the sanitised artifact, or `None` when only original bytes exist.
-pub(crate) fn sanitized_artifact_sha(item: &TransferQuarantineItem) -> Option<&str> {
+/// Hash of the copy that leaves instead of the original, or `None` if there is none.
+pub(crate) fn sha_of_copy(item: &TransferQuarantineItem) -> Option<&str> {
     let is_raw = item
         .gatekeeper_summary
         .get(RAW_PLAINTEXT_MARKER)
@@ -408,22 +410,28 @@ pub(crate) fn sanitized_artifact_sha(item: &TransferQuarantineItem) -> Option<&s
     item.clean_sha256.as_deref().filter(|_| !is_raw)
 }
 
+/// Hash of the sanitised artifact, or `None` if the file was not cleaned.
+pub(crate) fn sanitized_artifact_sha(item: &TransferQuarantineItem) -> Option<&str> {
+    // A profile can leave cleaning out, and take out only what DLP found. The policy can ask for cleaning later.
+    let is_skipped = gatekeeper_stage(item, "deep_cdr") == Some("skipped");
+    sha_of_copy(item).filter(|_| !is_skipped)
+}
+
 /// Whether CDR really ran on the released artifact, for the signed receipt.
 fn receipt_cdr_applied(item: &TransferQuarantineItem) -> bool {
     sanitized_artifact_sha(item).is_some() && gatekeeper_stage_passed(item, "deep_cdr")
 }
 
+fn gatekeeper_stage<'a>(item: &'a TransferQuarantineItem, stage: &str) -> Option<&'a str> {
+    let stages = item.gatekeeper_summary.get("stages")?.as_array()?;
+    let found = stages
+        .iter()
+        .find(|s| s.get("stage").and_then(Value::as_str) == Some(stage))?;
+    found.get("status")?.as_str()
+}
+
 fn gatekeeper_stage_passed(item: &TransferQuarantineItem, stage: &str) -> bool {
-    item.gatekeeper_summary
-        .get("stages")
-        .and_then(Value::as_array)
-        .and_then(|stages| {
-            stages
-                .iter()
-                .find(|s| s.get("stage").and_then(Value::as_str) == Some(stage))
-        })
-        .and_then(|s| s.get("status").and_then(Value::as_str))
-        .is_some_and(|status| matches!(status, "pass" | "sanitized"))
+    matches!(gatekeeper_stage(item, stage), Some("pass" | "sanitized"))
 }
 
 fn quarantine_item_cdr_ok(item: &TransferQuarantineItem) -> bool {
@@ -3231,6 +3239,8 @@ pub async fn create_share(
             "expires_at": share.expires_at,
             "max_uses": share.max_uses,
             "quarantine_id": share.quarantine_id,
+            "filename": share.filename,
+            "sha256": share.file_sha256,
         }),
     );
 
@@ -3246,11 +3256,15 @@ pub async fn create_share(
 
 const OWN_TRANSFER: &str = "A reviewer has released it, but whoever sent the transfer or sponsored it cannot share the file. Ask another approver to do that";
 
-/// `name` with the extension that the cleaned copy got.
+/// `name` with the extension of the file that was released. The reviewer saw that one, and `notes.txt` shared as
+/// `notes.bat` would be a program.
 fn name_of_copy(name: &str, released: &TransferQuarantineItem) -> String {
-    let copy = released.clean_filename.as_deref();
-    let renamed = copy.and_then(|copy| with_extension_of(name, copy));
-    renamed.unwrap_or_else(|| name.to_string())
+    let released = released.released_filename();
+    match (name.contains('.'), released.contains('.')) {
+        (true, true) => with_extension_of(name, released).unwrap_or_else(|| name.to_string()),
+        (true, false) => released.to_string(),
+        (false, _) => name.to_string(),
+    }
 }
 
 /// Whether a reviewer other than those involved has let this file out of the organisation, and that still stands.
@@ -4181,6 +4195,28 @@ pub async fn public_share_download(
         Some(id) => state.db().get_quarantine_item(id)?,
         None => None,
     };
+    // Nor has it to be allowed any more: the policy counts as it is now, as for all other ways out.
+    if let Some(release) = &release {
+        let may_go = authorise_release_blob(&state, release);
+        let why = match may_go {
+            Ok(copy) if copy.eq_ignore_ascii_case(&sha) => None,
+            Ok(_) => Some("another copy of the file was released".to_string()),
+            Err(err) if err.status_code().is_server_error() => return Err(err),
+            Err(err) => Some(err.to_string()),
+        };
+        if let Some(why) = why {
+            let _ = state.db().append_audit_log(
+                &format!("external:{}", share.entity_name),
+                "share.external_download",
+                &share.id,
+                "denied",
+                json!({ "entity_name": share.entity_name, "sha256": sha, "why": why }),
+            );
+            return Err(ApiError::Forbidden(
+                "This file is not available any more".to_string(),
+            ));
+        }
+    }
     let reason = match &release {
         Some(release) => malicious_since_release(&state, release, &sha)?,
         None => {
@@ -4491,17 +4527,7 @@ async fn deliver_connector_release(
     let Some((mft, prefix)) = target else {
         return Ok(None);
     };
-    match push_connector_release(
-        state,
-        conn.kind,
-        mft,
-        prefix,
-        &local_path,
-        out_name,
-        out_bytes,
-    )
-    .await
-    {
+    match push_connector_release(state, conn.kind, mft, prefix, out_name, out_bytes).await {
         Ok(()) => Ok(Some("pushed".to_string())),
         Err(err) => {
             let _ = tokio::fs::remove_file(&local_path).await;
@@ -4515,7 +4541,6 @@ async fn push_connector_release(
     kind: gantry_models::ConnectorKind,
     mft: &gantry_models::MftEndpointConfig,
     prefix: &str,
-    local_path: &StdPath,
     out_name: &str,
     out_bytes: &[u8],
 ) -> anyhow::Result<()> {
@@ -4541,16 +4566,92 @@ async fn push_connector_release(
         }
         ConnectorKind::Sftp => {
             let dest = format!("{}/{out_name}", prefix.trim_end_matches('/'));
-            gantry_core::sftp_push_file(mft, local_path, &dest).await
+            gantry_core::sftp_push_file(mft, out_bytes, &dest).await
         }
         ConnectorKind::Smb => {
-            gantry_core::smb_push_file(mft, secret.as_deref(), local_path, out_name).await
+            gantry_core::smb_push_file(mft, secret.as_deref(), out_bytes, out_name).await
         }
         _ => Ok(()),
     }
 }
 
 const AUDIT_LOG_BROKEN: &str = "Nothing is delivered while the audit log cannot be written to";
+
+/// The markings of what a connector takes, and of where it delivers. Without the second, it is the first.
+fn markings_of_connector(
+    state: &AppState,
+    conn: &TransferConnector,
+) -> ApiResult<(String, String)> {
+    let src_cls_raw = conn.classification.trim();
+    let classification = if src_cls_raw.is_empty() {
+        state.markings().unrestricted().to_string()
+    } else {
+        state
+            .markings()
+            .normalize_classification(src_cls_raw, true)
+            .map_err(|e| ApiError::BadRequest(format!("Invalid connector classification: {e}")))?
+    };
+    let dst_cls_raw = conn.target_classification.trim();
+    let target_classification = if dst_cls_raw.is_empty() {
+        classification.clone()
+    } else {
+        state
+            .markings()
+            .normalize_classification(dst_cls_raw, true)
+            .map_err(|e| {
+                ApiError::BadRequest(format!("Invalid connector target_classification: {e}"))
+            })?
+    };
+    Ok((classification, target_classification))
+}
+
+/// Key in `gatekeeper_summary` for where the connector delivered to when it took the file.
+const DESTINATION: &str = "connector_destination";
+
+/// Stands for where a connector delivers to. The name of a password does not matter for that.
+fn destination_of(conn: &TransferConnector) -> String {
+    let server = conn.mft_config.as_ref().map(|mft| {
+        json!([
+            mft.endpoint,
+            mft.port,
+            mft.username_or_client_id,
+            mft.bucket_or_drive,
+            mft.region_or_tenant,
+            mft.remote_outbound_path,
+            mft.token_endpoint,
+            mft.ssh_known_hosts_file,
+            mft.allow_unencrypted,
+        ])
+    });
+    sha256_hex(
+        json!([conn.kind, conn.output_subdir, server])
+            .to_string()
+            .as_bytes(),
+    )
+}
+
+/// A reviewer approves that a file goes to where the connector delivered at that time, for what may go there.
+fn ensure_same_destination(
+    state: &AppState,
+    conn: &TransferConnector,
+    item: &TransferQuarantineItem,
+) -> Result<(), String> {
+    if !conn.enabled {
+        return Err("The connector is turned off".to_string());
+    }
+    let (_, target) = markings_of_connector(state, conn).map_err(|e| e.to_string())?;
+    let is_same_marking = item.target_classification == target;
+    // Transfers from before this was recorded have none.
+    let known = item.gatekeeper_summary[DESTINATION].as_str();
+    if !is_same_marking || known.is_some_and(|known| known != destination_of(conn)) {
+        return Err(
+            "The connector was changed after it took this file, and would deliver it to another place or \
+             marking. Download the file, or send it in again"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
 
 /// Deliver a connector transfer that a reviewer has just approved. Automatic releases are
 /// delivered during the sweep; held ones have to be delivered here or they never leave.
@@ -4564,6 +4665,7 @@ async fn deliver_approved_connector_item(state: &AppState, item: &TransferQuaran
             .get_transfer_connector(conn_id)
             .map_err(|e| e.to_string())?
             .ok_or_else(|| format!("connector '{conn_id}' no longer exists"))?;
+        ensure_same_destination(state, &conn, item)?;
         let blob_sha = authorise_release_blob(state, item).map_err(|e| e.to_string())?;
         refuse_if_malicious_since(state, item, &blob_sha, &item.submitter)
             .map_err(|e| e.to_string())?;
@@ -4796,26 +4898,7 @@ async fn sweep_connector_locked(
     let dlp_policy = policies::dlp_policy(state.db(), &profile.dlp_policy_name)?;
     let dir_policy = policies::directional_policy(state.db(), &conn.directional_policy_name)?;
 
-    let src_cls_raw = conn.classification.trim();
-    let classification = if src_cls_raw.is_empty() {
-        state.markings().unrestricted().to_string()
-    } else {
-        state
-            .markings()
-            .normalize_classification(src_cls_raw, true)
-            .map_err(|e| ApiError::BadRequest(format!("Invalid connector classification: {e}")))?
-    };
-    let dst_cls_raw = conn.target_classification.trim();
-    let target_classification = if dst_cls_raw.is_empty() {
-        classification.clone()
-    } else {
-        state
-            .markings()
-            .normalize_classification(dst_cls_raw, true)
-            .map_err(|e| {
-                ApiError::BadRequest(format!("Invalid connector target_classification: {e}"))
-            })?
-    };
+    let (classification, target_classification) = markings_of_connector(state, conn)?;
 
     // Files pulled from a remote server go through the same decryption, marking, malware scan,
     // CDR, DLP, quarantine, and audit controls as files dropped in a local folder.
@@ -5295,6 +5378,8 @@ async fn sweep_connector_locked(
                 continue;
             }
 
+            let mut summary = gatekeeper_summary_json(&gk_eval, &scan, was_decrypted);
+            summary[DESTINATION] = json!(destination_of(conn));
             let q_item = TransferQuarantineItem {
                 id: q_id.clone(),
                 filename: orig_name.clone(),
@@ -5332,7 +5417,7 @@ async fn sweep_connector_locked(
                     .required_approvals
                     .clamp(1, gantry_models::MAX_REQUIRED_APPROVALS),
                 approvals: Vec::new(),
-                gatekeeper_summary: gatekeeper_summary_json(&gk_eval, &scan, was_decrypted),
+                gatekeeper_summary: summary,
                 quarantine_file_rel: Some(q_rel),
             };
             note_contents(state, &q_item.sha256, &scan);
@@ -6054,9 +6139,15 @@ pub async fn delete_sso_provider(
     agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
 }
 
+fn sign_ins_begun() -> &'static ApiRateLimiter {
+    static BEGUN: OnceLock<ApiRateLimiter> = OnceLock::new();
+    BEGUN.get_or_init(|| ApiRateLimiter::new(SSO_SIGN_INS_EACH_MINUTE))
+}
+
 /// `GET /api/v4/auth/sso/{id}/authorize` — Initiate an OIDC Authorization Code + PKCE (`S256`) flow.
 pub async fn oidc_authorize(
     State(state): State<AppState>,
+    MaybeClientIp(client): MaybeClientIp,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
@@ -6074,12 +6165,17 @@ pub async fn oidc_authorize(
     };
 
     // F-b8cf32ac17: Opportunistically purge expired OIDC states and enforce a strict table cap.
-    let _ = state.db().purge_expired_oidc_states();
-    if state.db().count_oidc_states()? >= MAX_PENDING_OIDC_STATES {
+    // Whoever fills the table does not keep others out: the oldest go first, and one address can only add so many.
+    let who = client.map(ClientIp::rate_key);
+    if who.is_some_and(|who| !sign_ins_begun().check(&who).allowed) {
         return Err(ApiError::TooManyRequests(
-            "Too many pending OIDC authorization requests; please retry shortly".to_string(),
+            "Too many sign-ins were begun from your address. Try again in a minute".to_string(),
         ));
     }
+    let _ = state.db().purge_expired_oidc_states();
+    state
+        .db()
+        .drop_oldest_oidc_states(MAX_PENDING_OIDC_STATES - 1)?;
 
     // Every provider has its own path for this: Entra ID, Okta, and Keycloak all differ.
     let authorization_endpoint = match provider.authorization_endpoint.clone() {
@@ -7926,4 +8022,93 @@ pub async fn sanitize_structured_payload(
 ) -> ApiResult<ApiJson<Value>> {
     req.canonicalize = true;
     validate_structured_payload(State(state), AuthUser(user), Json(req)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_change_of_the_server_is_another_destination() {
+        let connector = json!({
+            "id": "drop", "name": "drop", "kind": "sftp", "watch_subdir": "in", "output_subdir": "out",
+            "quarantine_subdir": "held",
+            "mft_config": {
+                "endpoint": "sftp.example.invalid", "port": 22, "username_or_client_id": "gantry",
+                "remote_outbound_path": "/in", "secret_env": "GANTRY_MFT_A",
+            },
+        });
+        let place = |change: &dyn Fn(&mut Value)| {
+            let mut connector = connector.clone();
+            change(&mut connector);
+            destination_of(&serde_json::from_value(connector).unwrap())
+        };
+        let before = place(&|_| ());
+        let changes: [&dyn Fn(&mut Value); 9] = [
+            &|it| it["kind"] = json!("smb"),
+            &|it| it["output_subdir"] = json!("other"),
+            &|it| it["mft_config"]["endpoint"] = json!("other.example.invalid"),
+            &|it| it["mft_config"]["port"] = json!(2222),
+            &|it| it["mft_config"]["username_or_client_id"] = json!("other"),
+            &|it| it["mft_config"]["bucket_or_drive"] = json!("other"),
+            &|it| it["mft_config"]["remote_outbound_path"] = json!("/other"),
+            &|it| it["mft_config"]["ssh_known_hosts_file"] = json!("/other"),
+            &|it| it["mft_config"]["allow_unencrypted"] = json!(true),
+        ];
+        for (n, change) in changes.iter().enumerate() {
+            assert_ne!(place(change), before, "change {n}");
+        }
+        // Another password is not another place, nor is what it takes.
+        assert_eq!(
+            place(&|it| it["mft_config"]["secret_env"] = json!("GANTRY_MFT_B")),
+            before
+        );
+        assert_eq!(place(&|it| it["watch_subdir"] = json!("other")), before);
+    }
+
+    #[test]
+    fn a_connector_without_a_marking_for_its_target_delivers_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let markings = gantry_markings::ClassificationEngine::default();
+        let storage = gantry_store::Storage::open(dir.path(), markings).unwrap();
+        let engine = gantry_core::GantryEngine::with_defaults(storage);
+        let state = AppState::new(engine, false, None, 500);
+        let connector = |classification: &str, target: &str| -> TransferConnector {
+            let connector = json!({
+                "id": "drop", "name": "drop", "watch_subdir": "in", "output_subdir": "out",
+                "quarantine_subdir": "held", "classification": classification,
+                "target_classification": target,
+            });
+            serde_json::from_value(connector).unwrap()
+        };
+        for (classification, target) in [("TLP:AMBER", ""), ("", ""), ("TLP:CLEAR", "TLP:AMBER")] {
+            let taken_by = connector(classification, target);
+            // As the sweep notes it.
+            let (_, goes_to) = markings_of_connector(&state, &taken_by).unwrap();
+            let item = json!({
+                "id": "tx-1", "filename": "a.txt", "sha256": "aa", "submitter": "connector:drop",
+                "target_classification": goes_to,
+                "gatekeeper_summary": { (DESTINATION): destination_of(&taken_by) },
+            });
+            let item = serde_json::from_value(item).unwrap();
+            ensure_same_destination(&state, &taken_by, &item).unwrap();
+            let changed = connector(classification, "TLP:GREEN");
+            assert!(ensure_same_destination(&state, &changed, &item).is_err());
+        }
+    }
+
+    #[test]
+    fn a_file_that_was_not_cleaned_is_no_cleaned_copy() {
+        let item = |status: &str| -> TransferQuarantineItem {
+            let item = json!({
+                "id": "tx-1", "filename": "a.txt", "sha256": "aa", "clean_sha256": "bb", "submitter": "bob",
+                "gatekeeper_summary": { "stages": [{ "stage": "deep_cdr", "status": status }] },
+            });
+            serde_json::from_value(item).unwrap()
+        };
+        assert_eq!(sanitized_artifact_sha(&item("sanitized")), Some("bb"));
+        assert_eq!(sanitized_artifact_sha(&item("skipped")), None);
+        // It is another file than the original all the same.
+        assert_eq!(sha_of_copy(&item("skipped")), Some("bb"));
+    }
 }

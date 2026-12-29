@@ -108,7 +108,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Submissions from the console raise an alert only if something is found.** Every file raised one before, unless the submitter turned that off. **Raise an alert even if nothing is found** does it for one submission. The API is unchanged.
 
 ### Security
-- **A small PDF or a list of checksums could fill the memory of the server, or keep it busy for a long time.** What is read from the packed parts of a PDF is counted together now, and each file is hashed once, however often a list names it. A file that goes over these limits is held.
+- **A file that waited for a reviewer goes only to where its connector delivered when it came in.** If the connector was changed since, or turned off, the file is not delivered, and the audit log says why. SFTP and SMB servers get the file from the memory of Gantry, and not from the output folder, where somebody could have replaced it.
+- **Share links of files that a reviewer released follow the policy as it is now,** as all other ways out do, and not as it was when they were made. Such a file keeps the extension that the reviewer saw. The audit log has the name and the hash of what is shared.
+- **If a profile leaves cleaning out, its files do not count as cleaned** when the policy starts to ask for that.
+- **Nobody can block single sign-on for others** by beginning many sign-ins.
+- **Gantry does not start with `--no-auth` on an address that others can reach.** `GANTRY_NO_AUTH_ON_NETWORK=true` allows it, for containers whose port is only open on the same computer.
+- **Some small PDFs and lists of checksums could fill the memory of the server, or keep it busy for a long time.** What is read from the packed parts of a PDF is counted together now, and each file is hashed once, however often a list names it. A file that goes over these limits is held.
 - **One address can have 20 connections to the email gateway at most** (`GANTRY_SMTP_CONNECTIONS_EACH`), and a connection without a message ends after five minutes. So a single address cannot take all connections any more. Work on mail does not hold up other requests, and a message with a bare CR is refused, as one with a bare LF was.
 - **What could not be read in a file is a reason to hold it if the policy names words or caveats,** also if it does not compare markings.
 - **A worker that reads files cannot send signals to other processes any more.** If all workers are busy, a mail server is asked to try again, where the mail was refused before.
@@ -385,6 +390,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The first published version. The upgrade notes are for people who built Gantry from source before this.
 
 ### Upgrade notes
+- **If you use `GANTRY_NO_AUTH=true` with Docker Compose or another address than `127.0.0.1`,** also set `GANTRY_NO_AUTH_ON_NETWORK=true`, or Gantry does not start.
+- **ICAP refuses most files in the text of a request,** such as a PDF as Base64 in JSON. Web applications that send files like that through the proxy have to upload them as files.
 - **Gantry now keeps a record of files that go out:** their names, hashes, senders, and receivers, for a year. Set `GANTRY_LOOK_BACK_DAYS` if that is too long for you, or to `0`. After the upgrade, transfers that were released before are compared with the badlist, so findings may show up at once.
 - **The built-in `strict` CDR policy of existing installations keeps QR codes.** To paint over them, set **QR Codes** to **Sanitise**, or reset the policy.
 - **All CDR policies of existing installations take hidden instructions for an AI out of files,** also `strict` and `permissive`. In new installations, `strict` blocks such files, and `permissive` lets them pass.

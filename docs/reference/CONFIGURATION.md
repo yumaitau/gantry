@@ -82,6 +82,7 @@ Source: `crates/gantry-server/src/config.rs`, `crates/gantry-server/src/main.rs`
 | `--data-dir` | `GANTRY_DATA_DIR` | Directory path | `./data` | Root for `gantry.db`, `filestore/`, keys and transfer folders (see §18). |
 | `--admin-password` | `GANTRY_ADMIN_PASSWORD` | String | Unset | Password for the `admin` account when it is created (see §3). |
 | `--no-auth` | `GANTRY_NO_AUTH` | Flag / `true`, `false` | `false` | Disables authentication. Every request is treated as `admin`. |
+| `--no-auth-on-network` | `GANTRY_NO_AUTH_ON_NETWORK` | Flag / `true`, `false` | `false` | Lets `--no-auth` work on an address that is not a loopback address. |
 | `--static-dir` | `GANTRY_STATIC_DIR` | Directory path | Unset (embedded bundle) | Serve the React console from disk instead of the copy embedded in the binary. |
 | `--alert-threshold` | `GANTRY_ALERT_THRESHOLD` | Signed 32-bit integer | `500` | Minimum submission `max_score` that automatically creates an alert. The points that a fail-closed engine gives because it could not scan do not count for this. |
 | `--log-level` | `GANTRY_LOG_LEVEL` | `tracing` filter directive | `info` | Log filter used only when `RUST_LOG` is unset or invalid. |
@@ -121,7 +122,7 @@ See §3 for the full first-boot rules. Summary:
 
 - Every request is authenticated as `admin`, including `/metrics` and the external worker API (`/api/v1/service/*`).
 - With `--require-mfa`, the MFA check on transfer reviews is skipped.
-- On a non-loopback address Gantry logs: `SECURITY WARNING: --no-auth is enabled on a non-loopback address; all network callers have full administrator privileges!` It still starts.
+- On a non-loopback address Gantry does not start, unless `GANTRY_NO_AUTH_ON_NETWORK` is `true` as well. That is for containers, where the server cannot see that the port is only open on this computer. It logs a warning then.
 - With `--no-auth` on a non-loopback address and no `GANTRY_ADMIN_PASSWORD`, Gantry generates a random admin password instead of refusing to start (see §3).
 - Security: never use on a network-reachable address.
 - Example: `gantry --no-auth --data-dir ./data`
@@ -321,7 +322,7 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 ### `--api-rate-limit-rpm` / `GANTRY_API_RATE_LIMIT_RPM`
 
 - Applies to `/api/*` (except `/api/v4/ws/*`), `/metrics` and `/readyz`.
-- Requests are counted for each client address, whoever is signed in. Behind a reverse proxy that is the proxy's address, so every client shares one budget, unless [`GANTRY_TRUSTED_PROXIES`](#--trusted-proxies--gantry_trusted_proxies) names the proxy.
+- Requests are counted for each client address, whoever is signed in. Behind a reverse proxy that is the proxy's address, so every client shares one budget, also the 300 single sign-ons that one address may begin in a minute, unless [`GANTRY_TRUSTED_PROXIES`](#--trusted-proxies--gantry_trusted_proxies) names the proxy.
 - Fixed 60-second window. Over-limit requests get HTTP 429 with `X-RateLimit-Limit`, `X-RateLimit-Remaining: 0`, `X-RateLimit-Reset` and `Retry-After`. Allowed requests also carry the rate-limit headers.
 - `/healthz` is not rate limited. `/readyz` is, which matters if a load balancer probes it often.
 - Example: `GANTRY_API_RATE_LIMIT_RPM=0` (disable, for example behind a proxy that already rate limits)

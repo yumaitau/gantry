@@ -378,7 +378,7 @@ async fn move_files_on_a_share(server: &Samba, dir: &Path) {
     let (stalled, port) = stall_after(server.port, 3_000_000).await;
     let mut slow = config.clone();
     slow.port = Some(port);
-    let from = local.join("1");
+    let from = std::fs::read(local.join("1")).unwrap();
     let push = gantry_core::smb_push_file(&slow, password, &from, "never.bin");
     let given_up = tokio::time::timeout(std::time::Duration::from_secs(4), push).await;
     assert!(given_up.is_err(), "the server says nothing any more");
@@ -401,7 +401,7 @@ async fn move_files_on_a_share(server: &Samba, dir: &Path) {
     // A shorter file takes the place of a longer one completely.
     std::fs::write(remote.join("cleaned.bin"), vec![1; 21_000_000]).unwrap();
     let push = async |from: &str, to: &str| {
-        let from = local.join(from);
+        let from = std::fs::read(local.join(from)).unwrap();
         let pushed = gantry_core::smb_push_file(&config, password, &from, to).await;
         pushed.unwrap();
     };
@@ -410,8 +410,7 @@ async fn move_files_on_a_share(server: &Samba, dir: &Path) {
     push("0", "nothing.txt").await;
     // This share takes no files with the temporary name.
     let strict = with(&json!(config), json!({ "bucket_or_drive": "strict" }));
-    let pushed =
-        gantry_core::smb_push_file(&strict, password, &local.join("3"), "direct.txt").await;
+    let pushed = gantry_core::smb_push_file(&strict, password, b"taken", "direct.txt").await;
     pushed.unwrap();
     assert_eq!(
         std::fs::read_to_string(remote.join("direct.txt")).unwrap(),
@@ -549,9 +548,13 @@ async fn move_files(config: &Value, folder: &Path) {
     // The new file takes the place of the old one in one step, so nobody ever finds half of one.
     std::fs::write(&target, vec![1; 21_000_000]).unwrap();
     let before = std::fs::metadata(&target).unwrap();
-    gantry_core::sftp_push_file(&config, &local.join("0"), target.to_str().unwrap())
-        .await
-        .unwrap();
+    gantry_core::sftp_push_file(
+        &config,
+        &std::fs::read(local.join("0")).unwrap(),
+        target.to_str().unwrap(),
+    )
+    .await
+    .unwrap();
     assert!(std::fs::read(&target).unwrap() == large);
     use std::os::unix::fs::MetadataExt;
     assert_ne!(std::fs::metadata(&target).unwrap().ino(), before.ino());

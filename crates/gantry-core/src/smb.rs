@@ -4,7 +4,7 @@
 //! gave a name is signed in as a guest, and Gantry does not follow a share to another server.
 
 use std::future::Future;
-use std::io::{ErrorKind as ErrorKindOfIo, Read};
+use std::io::ErrorKind as ErrorKindOfIo;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
@@ -257,7 +257,7 @@ impl Share {
 
     /// Upload a file as `to`, which replaces one that is there. Nobody finds half of it under that name: it goes
     /// up as `part` first.
-    pub(crate) async fn push(&mut self, from: &Path, part: &str, to: &str) -> Result<Pushed> {
+    pub(crate) async fn push(&mut self, from: &[u8], part: &str, to: &str) -> Result<Pushed> {
         use ErrorKind::{AccessDenied, InvalidName, NotFound, Unsupported};
         if let Err(why) = self.write(from, part).await? {
             // Some servers only take files with certain names.
@@ -278,22 +278,15 @@ impl Share {
     }
 
     /// Upload a file under its own name, for folders where nobody may rename files.
-    pub(crate) async fn push_directly(&mut self, from: &Path, to: &str) -> Result<()> {
+    pub(crate) async fn push_directly(&mut self, from: &[u8], to: &str) -> Result<()> {
         self.write(from, to).await?.map_err(in_words)
     }
 
-    /// The outer error is about the file here, and the inner one about the server.
-    async fn write(&mut self, from: &Path, to: &str) -> Result<smb2::Result<()>> {
-        let mut source = std::fs::File::open(from)?;
-        let size = source.metadata()?.len();
-        let mut next = || {
-            let mut piece = Vec::with_capacity(PIECE);
-            match (&mut source).take(PIECE as u64).read_to_end(&mut piece) {
-                Ok(0) => None,
-                Ok(_) => Some(Ok(piece)),
-                Err(why) => Some(Err(why)),
-            }
-        };
+    /// The inner error is one that the server gave.
+    async fn write(&mut self, from: &[u8], to: &str) -> Result<smb2::Result<()>> {
+        let size = from.len() as u64;
+        let mut pieces = from.chunks(PIECE);
+        let mut next = || pieces.next().map(|piece| Ok(piece.to_vec()));
         let connection = &mut self.connection;
         let written = self.tree.write_file_streamed(connection, to, &mut next);
         let written = match written.await {

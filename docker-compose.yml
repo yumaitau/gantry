@@ -21,6 +21,8 @@ services:
       GANTRY_ADMIN_PASSWORD: "${GANTRY_ADMIN_PASSWORD:?set a strong admin password in GANTRY_ADMIN_PASSWORD}"
       # Set to "true" for passwordless single-analyst local lab mode
       GANTRY_NO_AUTH: "${GANTRY_NO_AUTH:-false}"
+      # That mode also needs this, because the server cannot see that the port is only open on this computer
+      GANTRY_NO_AUTH_ON_NETWORK: "${GANTRY_NO_AUTH_ON_NETWORK:-false}"
       # Optional shared secret for external workers (/api/v1/service/*)
       GANTRY_SERVICE_API_KEY: "${GANTRY_SERVICE_API_KEY:-}"
       # Optional comma-separated allowed CORS origins (default: same-origin only)

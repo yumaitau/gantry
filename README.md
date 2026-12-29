@@ -177,7 +177,7 @@ GANTRY_ADMIN_PASSWORD='a-long-random-password' docker compose up --build
 
 # Or passwordless local lab mode on a custom host port (the compose file still
 # requires a non-default GANTRY_ADMIN_PASSWORD)
-GANTRY_PORT=8080 GANTRY_NO_AUTH=true GANTRY_ADMIN_PASSWORD='any-non-default-value' docker compose up --build
+GANTRY_PORT=8080 GANTRY_NO_AUTH=true GANTRY_NO_AUTH_ON_NETWORK=true GANTRY_ADMIN_PASSWORD='any-non-default-value' docker compose up --build
 ```
 
 The compose health check uses the binary's built-in probe (`/usr/local/bin/gantry --healthcheck`); see [Configuration Reference](docs/reference/CONFIGURATION.md).

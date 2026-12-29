@@ -111,6 +111,25 @@ async fn a_partner_gets_the_cleaned_copy_and_nothing_that_has_to_be_held() {
         download(&server, &link).await,
         (200, "TLP:RED\n\nCleaned\n".to_string())
     );
+    // The name cannot make another kind of file of it.
+    for name in ["notes.bat", "notes.txt.exe", "run.bat."] {
+        let link = share(&server, &admin, &sha, name).await.unwrap();
+        let name = link["share"]["filename"].as_str().unwrap();
+        assert!(name.ends_with(".md"), "{name}");
+    }
+    // The policy counts as it is when somebody uses the link.
+    let mut policy = gantry_models::DirectionalPolicy::preset_external_exchange();
+    policy.allow_lateral = false;
+    db.put_directional_policy(&policy).unwrap();
+    let (status, said) = download(&server, &link).await;
+    assert_eq!(status, 403, "{said}");
+    assert!(
+        !said.contains("policy"),
+        "outsiders do not get to know why: {said}"
+    );
+    policy.allow_lateral = true;
+    db.put_directional_policy(&policy).unwrap();
+    assert_eq!(download(&server, &link).await.0, 200);
 
     // The last word of a reviewer counts, even if somebody let it go before.
     let mut rejected = approved.clone();
