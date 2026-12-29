@@ -1,0 +1,1599 @@
+{
+ "product": "Gantry",
+ "assessed": "2026-12-29",
+ "by": "The makers of Gantry. Nobody outside has checked it.",
+ "frameworks": [
+  {
+   "key": "ssdf",
+   "name": "NIST SP 800-218, Secure Software Development Framework, version 1.1",
+   "source": "https://csrc.nist.gov/pubs/sp/800/218/final",
+   "rows": [
+    {
+     "id": "PO.1.1",
+     "practice": "Security requirements for the places where software is developed are written down",
+     "status": "partly",
+     "how": "Rules for contributions, pinned tools, and what CI may do are in the repository.",
+     "evidence": [
+      "CONTRIBUTING.md",
+      ".github/workflows/ci.yml"
+     ],
+     "gap": "No written requirements for the computers of developers."
+    },
+    {
+     "id": "PO.1.2",
+     "practice": "Security requirements for the software are written down",
+     "status": "yes",
+     "how": "Threat model with what must always hold, the ISM matrix, and claims with their limits.",
+     "evidence": [
+      "THREAT_MODEL.md",
+      "docs/ISM_CONTROLS_MATRIX.md",
+      "docs/SECURITY_ASSURANCE.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "PO.1.3",
+     "practice": "Requirements are passed on to makers of components",
+     "status": "partly",
+     "how": "Libraries have to meet rules for licence, source, and known weaknesses, or a change fails.",
+     "evidence": [
+      "deny.toml"
+     ],
+     "gap": "Open-source authors have no contract with us."
+    },
+    {
+     "id": "PO.2.1",
+     "practice": "Roles are defined",
+     "status": "partly",
+     "how": "One maintainer owns all code and decides.",
+     "evidence": [
+      ".github/CODEOWNERS",
+      "SECURITY.md"
+     ],
+     "gap": "One person holds all roles. Nobody stands in."
+    },
+    {
+     "id": "PO.2.2",
+     "practice": "People are trained for their role",
+     "status": "no",
+     "how": "",
+     "evidence": [],
+     "gap": "No record of training."
+    },
+    {
+     "id": "PO.2.3",
+     "practice": "Management commits to secure development",
+     "status": "partly",
+     "how": "Times for answers to reports are public.",
+     "evidence": [
+      "SECURITY.md"
+     ],
+     "gap": "No signed policy. The statement in this folder is one once it is signed."
+    },
+    {
+     "id": "PO.3.1",
+     "practice": "Tools are chosen",
+     "status": "yes",
+     "how": "The same tools run for every change.",
+     "evidence": [
+      ".github/workflows/ci.yml"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "PO.3.2",
+     "practice": "Tools are used and kept in a secure way",
+     "status": "partly",
+     "how": "GitHub Actions are pinned to a commit and have only the rights they need. Dependabot proposes updates.",
+     "evidence": [
+      ".github/workflows/ci.yml",
+      ".github/dependabot.yml"
+     ],
+     "gap": "Base images are pinned to a version, not to their content."
+    },
+    {
+     "id": "PO.3.3",
+     "practice": "Tools leave evidence",
+     "status": "yes",
+     "how": "Logs of each run, a list of components, and a signed record of the build.",
+     "evidence": [
+      ".github/workflows/ci.yml",
+      ".github/workflows/release.yml"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "PO.4.1",
+     "practice": "There are criteria for security checks",
+     "status": "yes",
+     "how": "No warnings from the linter, all tests, proofs, no known weakness above the limits, and the sandbox has to hold. A release needs all of that.",
+     "evidence": [
+      ".github/workflows/ci.yml",
+      ".github/workflows/release.yml"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "PO.4.2",
+     "practice": "Data for these criteria is collected",
+     "status": "partly",
+     "how": "Results of each run are kept by GitHub.",
+     "evidence": [
+      ".github/workflows/ci.yml"
+     ],
+     "gap": "No figures over time."
+    },
+    {
+     "id": "PO.5.1",
+     "practice": "Development, build, and test are separate and protected",
+     "status": "partly",
+     "how": "Each build and test in CI runs on a fresh machine without secrets of ours. Releases are signed without a stored key.",
+     "evidence": [
+      ".github/workflows/ci.yml",
+      ".github/workflows/release.yml"
+     ],
+     "gap": "The rules of GitHub that protect the main branch are not turned on."
+    },
+    {
+     "id": "PO.5.2",
+     "practice": "Computers of developers are hardened",
+     "status": "no",
+     "how": "",
+     "evidence": [],
+     "gap": "Not shown."
+    },
+    {
+     "id": "PS.1.1",
+     "practice": "Code is protected from change by others",
+     "status": "partly",
+     "how": "Few accounts can write. GitHub looks for secrets and refuses pushes with them.",
+     "evidence": [
+      ".github/CODEOWNERS"
+     ],
+     "gap": "The main branch is not protected by a rule, and commits are not signed."
+    },
+    {
+     "id": "PS.2.1",
+     "practice": "Whoever gets the software can check it",
+     "status": "yes",
+     "how": "Signed checksums and images, with steps, also without a network.",
+     "evidence": [
+      "docs/RELEASES.md",
+      "docs/LINUX_AND_OFFLINE.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "PS.3.1",
+     "practice": "Each release is archived",
+     "status": "partly",
+     "how": "Source, files, and signatures stay with GitHub.",
+     "evidence": [
+      ".github/workflows/release.yml"
+     ],
+     "gap": "No copy elsewhere."
+    },
+    {
+     "id": "PS.3.2",
+     "practice": "Where each release came from is recorded",
+     "status": "yes",
+     "how": "List of components (CycloneDX) and record of the build (SLSA).",
+     "evidence": [
+      ".github/workflows/release.yml",
+      "docs/RELEASES.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "PW.1.1",
+     "practice": "Risks are modelled",
+     "status": "yes",
+     "how": "Attackers, boundaries, and abuse cases, with the tests that cover them. A model for clients too.",
+     "evidence": [
+      "THREAT_MODEL.md",
+      "docs/client/03-threat-model.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "PW.1.2",
+     "practice": "Requirements, risks, and design decisions are recorded",
+     "status": "partly",
+     "how": "In the changelog, the threat model, and the messages of commits.",
+     "evidence": [
+      "CHANGELOG.md",
+      "docs/THREAT_MODEL.md"
+     ],
+     "gap": "No separate records of decisions."
+    },
+    {
+     "id": "PW.1.3",
+     "practice": "Standard security features are used",
+     "status": "yes",
+     "how": "TLS, OpenID Connect, WebAuthn, Argon2id, and Sigstore come from known libraries.",
+     "evidence": [
+      "Cargo.toml"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "PW.2.1",
+     "practice": "Somebody who did not design it reviews the design",
+     "status": "partly",
+     "how": "Changes to security are reviewed by separate AI reviewers with the task to break them. What they find is corrected and tested.",
+     "evidence": [
+      "docs/THREAT_MODEL.md"
+     ],
+     "gap": "No second person, and nobody from outside."
+    },
+    {
+     "id": "PW.4.1",
+     "practice": "Well-made components are used",
+     "status": "yes",
+     "how": "Reasons for the choice of important libraries are written down. Only the official registry is allowed.",
+     "evidence": [
+      "deny.toml",
+      "docs/ARCHITECTURE.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "PW.4.2",
+     "practice": "Own components are made and kept in the same way",
+     "status": "yes",
+     "how": "All of them are in this repository, under the same checks.",
+     "evidence": [
+      ".github/workflows/ci.yml"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "PW.4.4",
+     "practice": "Components are checked all the time",
+     "status": "partly",
+     "how": "For known weaknesses with each change and by Dependabot. Versions are locked with their hashes.",
+     "evidence": [
+      "Cargo.lock",
+      "frontend/package-lock.json",
+      ".github/workflows/ci.yml"
+     ],
+     "gap": "Their code is not read as a rule. Two are not maintained any more: chrono and unsafe-libyaml."
+    },
+    {
+     "id": "PW.5.1",
+     "practice": "Code follows secure practices",
+     "status": "yes",
+     "how": "Rust, with few unsafe lines. Warnings of the linter stop a change.",
+     "evidence": [
+      "CONTRIBUTING.md",
+      ".github/workflows/ci.yml"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "PW.6.1",
+     "practice": "Compilers with security features are used",
+     "status": "yes",
+     "how": "Current Rust, which checks access to memory and makes position-independent programs.",
+     "evidence": [
+      "Dockerfile"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "PW.6.2",
+     "practice": "These features are configured",
+     "status": "partly",
+     "how": "Standard settings for releases.",
+     "evidence": [
+      "Dockerfile"
+     ],
+     "gap": "No written decision on each setting. Builds are not the same byte for byte."
+    },
+    {
+     "id": "PW.7.1",
+     "practice": "It is decided how code is reviewed and analysed",
+     "status": "partly",
+     "how": "The template for changes asks for the checks.",
+     "evidence": [
+      ".github/PULL_REQUEST_TEMPLATE.md"
+     ],
+     "gap": "Changes by the maintainer go to the main branch without one."
+    },
+    {
+     "id": "PW.7.2",
+     "practice": "Code is reviewed and analysed",
+     "status": "partly",
+     "how": "Linter for each change, AI reviewers for changes to security, and proofs of eight rules.",
+     "evidence": [
+      "docs/ASSURANCE.md",
+      ".github/workflows/ci.yml"
+     ],
+     "gap": "No second person reads each change. No analysis tool such as CodeQL."
+    },
+    {
+     "id": "PW.8.1",
+     "practice": "It is decided how the software is tested",
+     "status": "yes",
+     "how": "What is proved, tested, and trusted is written down.",
+     "evidence": [
+      "docs/ASSURANCE.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "PW.8.2",
+     "practice": "The software is tested for weaknesses",
+     "status": "yes",
+     "how": "More than 1,100 tests, 28 fuzzers, attempts to break out of the sandbox, and real files from other programs.",
+     "evidence": [
+      "docs/ASSURANCE_MATRIX.md",
+      "fuzz/fuzz_targets",
+      "docs/ACCEPTANCE_TEST.md"
+     ],
+     "gap": "Fuzzers and browser tests are run by hand. No outside penetration test."
+    },
+    {
+     "id": "PW.9.1",
+     "practice": "The secure default settings are defined",
+     "status": "yes",
+     "how": "Without settings, Gantry has no default password, uses the sandbox, and holds what it cannot check.",
+     "evidence": [
+      "docs/ENTERPRISE_READINESS_AUDIT.md",
+      "docs/ADMIN_GUIDE.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "PW.9.2",
+     "practice": "They are used, and explained to administrators",
+     "status": "yes",
+     "how": "Every setting has its default and what it does. A test fails if one is missing.",
+     "evidence": [
+      "docs/reference/CONFIGURATION.md",
+      "crates/gantry-server/tests/documented_settings.rs"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "RV.1.1",
+     "practice": "News about weaknesses is collected",
+     "status": "partly",
+     "how": "Dependabot, databases for Rust and npm, and reports by mail.",
+     "evidence": [
+      "SECURITY.md",
+      ".github/dependabot.yml"
+     ],
+     "gap": "Private reports on GitHub are not turned on yet."
+    },
+    {
+     "id": "RV.1.2",
+     "practice": "The code is searched for weaknesses",
+     "status": "yes",
+     "how": "Reviews, fuzzers, and comparisons with real files. The findings are listed.",
+     "evidence": [
+      "docs/THREAT_MODEL.md",
+      "fuzz/fuzz_targets"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "RV.1.3",
+     "practice": "There is a policy for reports",
+     "status": "yes",
+     "how": "How to report, how fast we answer, and what is covered.",
+     "evidence": [
+      "SECURITY.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "RV.2.1",
+     "practice": "Each weakness is assessed",
+     "status": "yes",
+     "how": "Within five working days, by what an attacker gains.",
+     "evidence": [
+      "SECURITY.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "RV.2.2",
+     "practice": "Weaknesses are fixed and made known",
+     "status": "partly",
+     "how": "Fixes come with a test and are in the changelog.",
+     "evidence": [
+      "CHANGELOG.md"
+     ],
+     "gap": "No promised time for a fix by severity. No advisories were published so far."
+    },
+    {
+     "id": "RV.3.1",
+     "practice": "Causes are analysed",
+     "status": "partly",
+     "how": "For findings in the threat model.",
+     "evidence": [
+      "docs/THREAT_MODEL.md"
+     ],
+     "gap": "Not for each one."
+    },
+    {
+     "id": "RV.3.2",
+     "practice": "Patterns in causes are looked for",
+     "status": "partly",
+     "how": "Limits, answers of processes, and names of files got one common solution each.",
+     "evidence": [
+      "docs/THREAT_MODEL.md"
+     ],
+     "gap": "No regular review."
+    },
+    {
+     "id": "RV.3.3",
+     "practice": "The software is searched for the same kind",
+     "status": "yes",
+     "how": "Tests go through all ways in, not only the one with the fault.",
+     "evidence": [
+      "docs/ASSURANCE_MATRIX.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "RV.3.4",
+     "practice": "The way of working is improved",
+     "status": "partly",
+     "how": "New checks in CI after faults, such as attempts to break out of the sandbox.",
+     "evidence": [
+      ".github/workflows/ci.yml"
+     ],
+     "gap": "Not recorded as such."
+    }
+   ]
+  },
+  {
+   "key": "ism",
+   "name": "ASD Information Security Manual, Guidelines for software development, 2026.12.18",
+   "source": "https://www.cyber.gov.au/ism",
+   "rows": [
+    {
+     "id": "ISM-0400",
+     "practice": "Development, testing, staging and production environments are segregated.",
+     "status": "partly",
+     "how": "CI, tests, and releases run on fresh machines. We run no production.",
+     "evidence": [
+      ".github/workflows/ci.yml"
+     ],
+     "gap": "Clients separate their own."
+    },
+    {
+     "id": "ISM-1419",
+     "practice": "Development and modification of software only take place in development environments.",
+     "status": "yes",
+     "how": "Changes are made in the repository only. Gantry cannot change its own program.",
+     "evidence": [
+      ".github/workflows/ci.yml"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-1420",
+     "practice": "Data from production environments is not used in non-production environments unless the non-production environment is secured to at least the same level as the production environment.",
+     "status": "yes",
+     "how": "Tests use made-up or public files.",
+     "evidence": [
+      "docs/ASSURANCE_MATRIX.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2023",
+     "practice": "An authoritative source for software is established and maintained.",
+     "status": "yes",
+     "how": "The repository on GitHub.",
+     "evidence": [
+      "README.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2024",
+     "practice": "The authoritative source for software is used for all software development activities.",
+     "status": "yes",
+     "how": "Releases are built from it only.",
+     "evidence": [
+      ".github/workflows/release.yml"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-1422",
+     "practice": "Unauthorised access to the authoritative source for software is prevented.",
+     "status": "buyer",
+     "how": "The source is public.",
+     "evidence": [],
+     "gap": ""
+    },
+    {
+     "id": "ISM-1816",
+     "practice": "Unauthorised modification of the authoritative source for software is prevented.",
+     "status": "partly",
+     "how": "Few accounts can write.",
+     "evidence": [
+      ".github/CODEOWNERS"
+     ],
+     "gap": "No rule protects the main branch. Commits are not signed."
+    },
+    {
+     "id": "ISM-2025",
+     "practice": "An issue tracking solution is used to link software development tasks to security issues and decisions, change or feature requests, programming issues, or bug fixes.",
+     "status": "partly",
+     "how": "Issues on GitHub, and the changelog.",
+     "evidence": [
+      "CHANGELOG.md"
+     ],
+     "gap": "Many changes have no issue."
+    },
+    {
+     "id": "ISM-2120",
+     "practice": "A secure software development policy is developed, implemented and maintained.",
+     "status": "partly",
+     "how": "Rules for contributions, for reports, and this attestation.",
+     "evidence": [
+      "CONTRIBUTING.md",
+      "SECURITY.md"
+     ],
+     "gap": "No single policy."
+    },
+    {
+     "id": "ISM-2033",
+     "practice": "All software security requirements are documented, stored securely and maintained throughout the software development life cycle.",
+     "status": "yes",
+     "how": "Threat model, ISM matrix, and claims, in the repository.",
+     "evidence": [
+      "THREAT_MODEL.md",
+      "docs/ISM_CONTROLS_MATRIX.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2034",
+     "practice": "Security design decisions are documented and reviewed throughout the software development cycle.",
+     "status": "partly",
+     "how": "In the threat model and the architecture.",
+     "evidence": [
+      "docs/ARCHITECTURE.md",
+      "docs/THREAT_MODEL.md"
+     ],
+     "gap": "No separate records."
+    },
+    {
+     "id": "ISM-2035",
+     "practice": "Security roles, responsibilities and knowledge required to support the software development life cycle are identified and documented.",
+     "status": "partly",
+     "how": "One maintainer.",
+     "evidence": [
+      ".github/CODEOWNERS"
+     ],
+     "gap": "No description of knowledge."
+    },
+    {
+     "id": "ISM-2036",
+     "practice": "Security responsibilities for software developers are identified and documented.",
+     "status": "partly",
+     "how": "In the rules for contributions.",
+     "evidence": [
+      "CONTRIBUTING.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2121",
+     "practice": "Software developers that lack sufficient cyber security knowledge and skills required for their projects or tasks are not used.",
+     "status": "no",
+     "how": "",
+     "evidence": [],
+     "gap": "Not shown."
+    },
+    {
+     "id": "ISM-2037",
+     "practice": "Software developers that lack sufficient cyber security knowledge and skills required for their projects or tasks undertake suitable training or upskilling on secure software development and programming practices.",
+     "status": "no",
+     "how": "",
+     "evidence": [],
+     "gap": "No record."
+    },
+    {
+     "id": "ISM-2038",
+     "practice": "A software developer cyber security knowledge and skills register is developed, implemented and maintained.",
+     "status": "no",
+     "how": "",
+     "evidence": [],
+     "gap": "No register."
+    },
+    {
+     "id": "ISM-0401",
+     "practice": "Secure by Design principles and practices are followed throughout the software development life cycle.",
+     "status": "yes",
+     "how": "Safe defaults, least rights, open evidence.",
+     "evidence": [
+      "docs/SECURITY_ASSURANCE.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-1238",
+     "practice": "Threat modelling is used in support of the software development life cycle.",
+     "status": "yes",
+     "how": "Two models: for those who develop, and for clients.",
+     "evidence": [
+      "THREAT_MODEL.md",
+      "docs/client/03-threat-model.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2039",
+     "practice": "The software threat model is reviewed throughout the software development life cycle to ensure it reflects the as-built software and any changes to the threat environment.",
+     "status": "yes",
+     "how": "The template for changes asks for it.",
+     "evidence": [
+      ".github/PULL_REQUEST_TEMPLATE.md",
+      "THREAT_MODEL.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2040",
+     "practice": "Secure programming practices for the chosen programming language are used for software development.",
+     "status": "yes",
+     "how": "Warnings of the linter stop a change.",
+     "evidence": [
+      ".github/workflows/ci.yml"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2041",
+     "practice": "Memory-safe programming languages, or less preferably memory-safe programming practices, are used for software development.",
+     "status": "yes",
+     "how": "Rust. Libraries in C remain for the database, cryptography, and Zstandard.",
+     "evidence": [
+      "docs/SECURITY_ASSURANCE.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2042",
+     "practice": "Secure by Default principles and practices are followed throughout the software development life cycle, including by ensuring that all built-in security measures are included and enabled in the base product at no extra cost to consumers.",
+     "status": "partly",
+     "how": "All features are free, and most measures are on.",
+     "evidence": [
+      "docs/ENTERPRISE_READINESS_AUDIT.md"
+     ],
+     "gap": "Encryption of stored files, a second factor, and a second administrator have to be turned on."
+    },
+    {
+     "id": "ISM-1780",
+     "practice": "SecDevOps practices are used for software development.",
+     "status": "yes",
+     "how": "Checks for security are part of every run.",
+     "evidence": [
+      ".github/workflows/ci.yml"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2043",
+     "practice": "Software is architected and structured to support readability and maintainability.",
+     "status": "yes",
+     "how": "Seven parts with one task each.",
+     "evidence": [
+      "docs/ARCHITECTURE.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-1796",
+     "practice": "Files containing executable content are digitally signed by a certificate with a verifiable chain of trust as part of software development.",
+     "status": "partly",
+     "how": "Images and archives are signed with Sigstore.",
+     "evidence": [
+      "docs/RELEASES.md"
+     ],
+     "gap": "The program itself has no signature of its own."
+    },
+    {
+     "id": "ISM-1797",
+     "practice": "Installers, patches and updates are digitally signed or provided with cryptographic checksums as part of software development.",
+     "status": "yes",
+     "how": "Signed checksums.",
+     "evidence": [
+      "docs/RELEASES.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2044",
+     "practice": "Software has no default credentials; however, if credentials are required, they are created on first install by the installing organisation.",
+     "status": "yes",
+     "how": "There is no default password.",
+     "evidence": [
+      "docs/ADMIN_GUIDE.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2045",
+     "practice": "Application backwards compatibility does not compromise any security measures or features.",
+     "status": "yes",
+     "how": "Old and unsafe ways are refused. Upgrade notes say what changes.",
+     "evidence": [
+      "CHANGELOG.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2046",
+     "practice": "Where software allows user impersonation, sensitive data is not logged and appropriate permissions are set.",
+     "status": "buyer",
+     "how": "Gantry has no way to act as somebody else.",
+     "evidence": [],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2047",
+     "practice": "Where software allows an authentication factor to be reset for a human user, the human user is notified of the reset through a secondary channel.",
+     "status": "no",
+     "how": "It is in the audit log.",
+     "evidence": [],
+     "gap": "Nobody gets a message when their second factor is reset."
+    },
+    {
+     "id": "ISM-2048",
+     "practice": "Where software supports multiple user roles, non-administrative users are prevented from altering their profile permissions or privileges.",
+     "status": "yes",
+     "how": "Only administrators can change roles and clearance.",
+     "evidence": [
+      "docs/ADMIN_GUIDE.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2049",
+     "practice": "When user permissions or credentials are changed, software forces all impacted users to re-authenticate.",
+     "status": "yes",
+     "how": "New password, role, or clearance ends all sessions.",
+     "evidence": [
+      "docs/ADMIN_GUIDE.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2050",
+     "practice": "When digital signatures are processed by software, they are validated against a certificate trust chain and checked for revocation using a Certificate Revocation List or with the Online Certificate Status Protocol.",
+     "status": "partly",
+     "how": "Signatures of files are checked against authorities that the client trusts.",
+     "evidence": [
+      "docs/SIGNED_FILES.md"
+     ],
+     "gap": "Revoked certificates are not recognised."
+    },
+    {
+     "id": "ISM-2051",
+     "practice": "Software generates sufficient event logs to support the detection of cyber security events.",
+     "status": "yes",
+     "how": "Audit log, events for a SIEM, metrics.",
+     "evidence": [
+      "docs/ADMIN_GUIDE.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2052",
+     "practice": "Event logs produced by software ensure that any sensitive data is protected.",
+     "status": "yes",
+     "how": "Names of files and content are left out of events. Secrets are never logged.",
+     "evidence": [
+      "docs/reference/CONFIGURATION.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-1798",
+     "practice": "Secure configuration guidance, in the form of a hardening guide or loosening guide, is produced and made available to consumers as part of software development.",
+     "status": "yes",
+     "how": "Hardening for a DMZ, and a deployment guide.",
+     "evidence": [
+      "docs/admin/deployment-guide.md",
+      "docs/SECURITY_ASSURANCE.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2053",
+     "practice": "End of life procedures for software, including procedures for software removal and the archival or destruction of user accounts and data, are produced and made available to consumers.",
+     "status": "partly",
+     "how": "How to remove it from Linux and Kubernetes.",
+     "evidence": [
+      "docs/LINUX_AND_OFFLINE.md",
+      "docs/KUBERNETES.md"
+     ],
+     "gap": "No end of support is stated for a version."
+    },
+    {
+     "id": "ISM-2210",
+     "practice": "CI/CD pipeline definitions are maintained as version-controlled source code and any changes to them are subject to the same review and approval requirements as changes to application source code.",
+     "status": "partly",
+     "how": "The pipeline is part of the source.",
+     "evidence": [
+      ".github/workflows/ci.yml"
+     ],
+     "gap": "Same limits of review as for the source."
+    },
+    {
+     "id": "ISM-2211",
+     "practice": "CI/CD pipeline execution uses approved CI/CD pipeline definitions, with CI/CD pipeline control logic protected from unauthorised modification before and during execution.",
+     "status": "partly",
+     "how": "Definitions come from the repository.",
+     "evidence": [
+      ".github/workflows/ci.yml"
+     ],
+     "gap": "No rule protects the main branch."
+    },
+    {
+     "id": "ISM-2212",
+     "practice": "CI/CD pipeline execution is initiated only by authorised identities, approved systems or verified triggering events from approved sources.",
+     "status": "yes",
+     "how": "By pushes, changes, and tags in this repository.",
+     "evidence": [
+      ".github/workflows/ci.yml",
+      ".github/workflows/release.yml"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2213",
+     "practice": "CI/CD pipelines that have access to production secrets, signing keys or deployment infrastructure are only triggered against code that has been tested, reviewed and approved, and are prevented from executing against code from untrusted sources.",
+     "status": "partly",
+     "how": "Releases need a tag on the main branch for which CI passed. Changes by strangers get no rights to sign.",
+     "evidence": [
+      ".github/workflows/release.yml"
+     ],
+     "gap": "No approval by a second person."
+    },
+    {
+     "id": "ISM-2214",
+     "practice": "CI/CD pipelines enforce their approved sequence of CI/CD pipeline activities and prevent unauthorised bypass or out-of-sequence execution of required security verification, approval or deployment stages.",
+     "status": "partly",
+     "how": "A release stops if CI has not passed.",
+     "evidence": [
+      ".github/workflows/release.yml"
+     ],
+     "gap": "An administrator could push without CI."
+    },
+    {
+     "id": "ISM-2215",
+     "practice": "Any emergency bypass or out-of-sequence execution of required CI/CD pipeline stages is explicitly authorised, time-limited, logged, subject to compensating security controls and reviewed after use.",
+     "status": "no",
+     "how": "",
+     "evidence": [],
+     "gap": "No rule for emergencies."
+    },
+    {
+     "id": "ISM-2216",
+     "practice": "CI/CD pipelines execute each build in an ephemeral build environment that is provisioned for that build and destroyed upon completion, failure or cancellation.",
+     "status": "yes",
+     "how": "Machines of GitHub, new for each job.",
+     "evidence": [
+      ".github/workflows/ci.yml"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2217",
+     "practice": "Execution environments for CI/CD pipelines are isolated from the CI/CD control plane, underlying execution infrastructure and other execution environments.",
+     "status": "yes",
+     "how": "By GitHub.",
+     "evidence": [
+      ".github/workflows/ci.yml"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2218",
+     "practice": "Execution environments for CI/CD pipelines are restricted to the network access required for each CI/CD pipeline activity being performed.",
+     "status": "no",
+     "how": "",
+     "evidence": [],
+     "gap": "Jobs can reach the whole internet."
+    },
+    {
+     "id": "ISM-2219",
+     "practice": "Where CI/CD pipeline activities operate at different classifications or trust levels, access boundaries are enforced to prevent data, credentials, artefacts and execution state from being accessed or modified across those boundaries unless explicitly authorised.",
+     "status": "yes",
+     "how": "There is only one level of trust: everything is public.",
+     "evidence": [
+      ".github/workflows/ci.yml"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2220",
+     "practice": "Third-party actions, reusable workflows, plugins and other externally sourced components used within CI/CD pipelines are obtained from trustworthy sources, authorised before use and pinned to approved component versions in a manner that prevents referenced content from changing without approval.",
+     "status": "partly",
+     "how": "Actions are pinned to a commit.",
+     "evidence": [
+      ".github/workflows/ci.yml"
+     ],
+     "gap": "No list of allowed ones. Base images are pinned to a version only."
+    },
+    {
+     "id": "ISM-2221",
+     "practice": "The integrity and continued trustworthiness of third-party actions, reusable workflows, plugins and other externally sourced components used within CI/CD pipelines are verified before use and regularly thereafter, including following material changes, changes in ownership or maintenance arrangements, the disclosure of vulnerabilities or suspected compromise.",
+     "status": "partly",
+     "how": "Dependabot proposes new versions of actions, which are pinned to a commit.",
+     "evidence": [
+      ".github/dependabot.yml"
+     ],
+     "gap": "Their code is not read as a rule."
+    },
+    {
+     "id": "ISM-2222",
+     "practice": "Before changes to source code are merged into branches designated for release or integration, they are reviewed and approved by an authorised reviewer other than the entity that made the changes.",
+     "status": "no",
+     "how": "AI reviewers look at changes to security.",
+     "evidence": [],
+     "gap": "No second person approves."
+    },
+    {
+     "id": "ISM-2223",
+     "practice": "All signing operations performed as part of software release processes are centrally logged and monitored for anomalous activity.",
+     "status": "partly",
+     "how": "Signatures are in the public log of Sigstore.",
+     "evidence": [
+      "docs/RELEASES.md"
+     ],
+     "gap": "Nobody watches it."
+    },
+    {
+     "id": "ISM-2224",
+     "practice": "Production deployments performed by CI/CD pipelines cannot be authorised solely by the initiator of the deployment or an entity that made any of the changes being deployed.",
+     "status": "no",
+     "how": "",
+     "evidence": [],
+     "gap": "One person can start a release."
+    },
+    {
+     "id": "ISM-2225",
+     "practice": "User accounts and credentials used by CI/CD pipelines are scoped to the minimum privileges required for each discrete automated task, with short-lived dynamically issued credentials used in preference to long-lived static credentials.",
+     "status": "yes",
+     "how": "Each job has only the rights that it needs, with credentials that last for the job.",
+     "evidence": [
+      ".github/workflows/ci.yml",
+      ".github/workflows/release.yml"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2226",
+     "practice": "Credentials and secrets used by CI/CD pipelines are made available only to the discrete automated tasks for which they are required.",
+     "status": "yes",
+     "how": "No stored secrets are used.",
+     "evidence": [
+      ".github/workflows/release.yml"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2227",
+     "practice": "User accounts and credentials used by CI/CD pipelines are constrained to approved execution environments.",
+     "status": "yes",
+     "how": "They count only for the job in which they were made.",
+     "evidence": [
+      ".github/workflows/release.yml"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2228",
+     "practice": "CI/CD pipelines that use stored secrets have them rotated at least every 90 days or immediately upon suspected compromise.",
+     "status": "yes",
+     "how": "There are none to rotate.",
+     "evidence": [
+      ".github/workflows/release.yml"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2229",
+     "practice": "CI/CD pipeline execution outputs, including logs and artefacts, do not disclose credentials or secrets used during execution.",
+     "status": "yes",
+     "how": "No secrets, so none in the output.",
+     "evidence": [
+      ".github/workflows/release.yml"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2026",
+     "practice": "All software artefacts are scanned for malicious content before being imported into the authoritative source for software.",
+     "status": "partly",
+     "how": "Known weaknesses are looked for, and packages come from the official registries.",
+     "evidence": [
+      "deny.toml"
+     ],
+     "gap": "Packages are not scanned for malware by us."
+    },
+    {
+     "id": "ISM-2027",
+     "practice": "All software artefacts are verified by a digital signature, or a secure hash provided over a secure channel, before being imported into the authoritative source for software.",
+     "status": "partly",
+     "how": "Packages are compared with the hash that is written down.",
+     "evidence": [
+      "Cargo.lock",
+      "frontend/package-lock.json"
+     ],
+     "gap": "The first hash comes from the registry itself."
+    },
+    {
+     "id": "ISM-2028",
+     "practice": "All software artefacts are tested to detect known weaknesses using static application security testing (SAST), dynamic application security testing (DAST) or software composition analysis (SCA), depending on the software artefact type, before being imported into the authoritative source for software.",
+     "status": "partly",
+     "how": "Libraries: cargo audit, npm audit, Trivy. Own code: linter, fuzzers.",
+     "evidence": [
+      ".github/workflows/ci.yml"
+     ],
+     "gap": "No tool for static analysis beyond the linter."
+    },
+    {
+     "id": "ISM-2102",
+     "practice": "Existing software artefacts in the authoritative source for software are periodically tested to detect known weaknesses using SAST, DAST or SCA, depending on the software artefact type, throughout the software development life cycle.",
+     "status": "partly",
+     "how": "Dependabot looks all the time, CI with each change.",
+     "evidence": [
+      ".github/dependabot.yml"
+     ],
+     "gap": "Not by a schedule for own code."
+    },
+    {
+     "id": "ISM-2029",
+     "practice": "The authoritative source for software restricts the use and import of third-party libraries and software components to trustworthy sources.",
+     "status": "yes",
+     "how": "Only the official registries.",
+     "evidence": [
+      "deny.toml"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2230",
+     "practice": "The authoritative source for software prevents the import of third-party software artefacts published within the previous 24 hours, unless required for urgent vulnerability response activities.",
+     "status": "no",
+     "how": "",
+     "evidence": [],
+     "gap": "New versions are not held back for 24 hours."
+    },
+    {
+     "id": "ISM-2154",
+     "practice": "Software artefact dependencies are pinned to approved versions in source code.",
+     "status": "yes",
+     "how": "With hashes.",
+     "evidence": [
+      "Cargo.lock",
+      "frontend/package-lock.json"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2030",
+     "practice": "Scanning is used during commits to identify plain text or encoded credentials, keys and secrets, which are then blocked from being stored in the authoritative source for software.",
+     "status": "yes",
+     "how": "GitHub refuses pushes with known kinds of secrets.",
+     "evidence": [
+      "SECURITY.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2031",
+     "practice": "Compilers, interpreters and build tools (including CI/CD pipelines) that provide security features to improve executable file security are implemented and such security features are used.",
+     "status": "yes",
+     "how": "Rust with its standard protections.",
+     "evidence": [
+      "Dockerfile"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2155",
+     "practice": "Software is built using reproducible build practices that enable independent verification that release artefacts were produced from the stated source code.",
+     "status": "no",
+     "how": "",
+     "evidence": [],
+     "gap": "Two builds differ."
+    },
+    {
+     "id": "ISM-2032",
+     "practice": "The build solution ensures that all automated testing is completed without warnings, alerts or errors before building software artefacts.",
+     "status": "yes",
+     "how": "A release needs CI without warnings.",
+     "evidence": [
+      ".github/workflows/ci.yml",
+      ".github/workflows/release.yml"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2054",
+     "practice": "If a software bill of materials is available for imported third-party software components, it is used during software development to ensure such software components have no known vulnerabilities.",
+     "status": "partly",
+     "how": "Known weaknesses are looked up from the locked versions.",
+     "evidence": [
+      ".github/workflows/ci.yml"
+     ],
+     "gap": "Lists by the makers of components are not used."
+    },
+    {
+     "id": "ISM-1730",
+     "practice": "A software bill of materials is produced and made available to consumers of software.",
+     "status": "yes",
+     "how": "CycloneDX, with each release.",
+     "evidence": [
+      "docs/RELEASES.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2082",
+     "practice": "If a cryptographic bill of materials is available for imported third-party software components, it is used during software development to ensure such software components provide support for standardised implementations of ASD-Approved Cryptographic Algorithms.",
+     "status": "no",
+     "how": "",
+     "evidence": [],
+     "gap": "Not used for libraries."
+    },
+    {
+     "id": "ISM-2083",
+     "practice": "A cryptographic bill of materials is produced and made available to consumers of software.",
+     "status": "no",
+     "how": "What is used for what is described in words.",
+     "evidence": [
+      "docs/SECURITY_ASSURANCE.md"
+     ],
+     "gap": "No list in a format for machines."
+    },
+    {
+     "id": "ISM-2055",
+     "practice": "If a software build provenance is available for imported third-party software components, it is used during software development to ensure such software components are built to an appropriate standard.",
+     "status": "no",
+     "how": "",
+     "evidence": [],
+     "gap": "Not used for libraries."
+    },
+    {
+     "id": "ISM-2056",
+     "practice": "A software build provenance is produced and made available to consumers of software.",
+     "status": "yes",
+     "how": "With each release.",
+     "evidence": [
+      "docs/RELEASES.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-1818",
+     "practice": "Authentication and authorisation of clients is performed when clients call network APIs that facilitate modification of data and are accessible over the internet.",
+     "status": "yes",
+     "how": "Every request that changes something needs an account, a key, or a link of a partner.",
+     "evidence": [
+      "THREAT_MODEL.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2013",
+     "practice": "Authentication and authorisation of clients is performed when clients call network APIs that facilitate modification of data but are not accessible over the internet.",
+     "status": "yes",
+     "how": "The same as over the internet.",
+     "evidence": [
+      "THREAT_MODEL.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-1817",
+     "practice": "Authentication and authorisation of clients is performed when clients call network APIs that facilitate access to data not authorised for release into the public domain and are accessible over the internet.",
+     "status": "yes",
+     "how": "The same for reading, and clearance is checked.",
+     "evidence": [
+      "THREAT_MODEL.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2014",
+     "practice": "Authentication and authorisation of clients is performed when clients call network APIs that facilitate access to data not authorised for release into the public domain but are not accessible over the internet.",
+     "status": "yes",
+     "how": "The same as over the internet.",
+     "evidence": [
+      "THREAT_MODEL.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-1910",
+     "practice": "Network API calls that facilitate modification of data, or access to data not authorised for release into the public domain, and are accessible over the internet, are centrally logged.",
+     "status": "partly",
+     "how": "Changes and access to marked files are in the audit log.",
+     "evidence": [
+      "docs/ADMIN_GUIDE.md"
+     ],
+     "gap": "Ordinary reading is only in the log of the program."
+    },
+    {
+     "id": "ISM-2015",
+     "practice": "Network API calls that facilitate modification of data, or access to data not authorised for release into the public domain, but are not accessible over the internet, are centrally logged.",
+     "status": "partly",
+     "how": "The same as over the internet.",
+     "evidence": [
+      "docs/ADMIN_GUIDE.md"
+     ],
+     "gap": "Ordinary reading is only in the log of the program."
+    },
+    {
+     "id": "ISM-1240",
+     "practice": "Validation and sanitisation are performed on all input received over the internet by software.",
+     "status": "yes",
+     "how": "Each protocol and format is checked, with limits.",
+     "evidence": [
+      "THREAT_MODEL.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2016",
+     "practice": "Validation and sanitisation are performed on all input received over a local network by software.",
+     "status": "yes",
+     "how": "The same for all networks.",
+     "evidence": [
+      "THREAT_MODEL.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2057",
+     "practice": "All input validation rules are documented, implemented in code, and tested using both positive and negative unit tests and integration tests.",
+     "status": "partly",
+     "how": "Tests with right and wrong input for each way in.",
+     "evidence": [
+      "docs/ASSURANCE_MATRIX.md"
+     ],
+     "gap": "Rules are written in code and tests, not in a list."
+    },
+    {
+     "id": "ISM-2058",
+     "practice": "Data sources and serialised data inputs are validated before being deserialised.",
+     "status": "yes",
+     "how": "Answers of the processes that read files are checked too.",
+     "evidence": [
+      "crates/gantry-core/tests/hostile_answers.rs"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2059",
+     "practice": "File uploads or input are restricted to specific file types, with malicious content scanning occurring prior to file access, file execution or file storage.",
+     "status": "yes",
+     "how": "That is what Gantry is for.",
+     "evidence": [
+      "docs/ASSURANCE_MATRIX.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-1275",
+     "practice": "All queries to databases from software are filtered for legitimate content and correct syntax.",
+     "status": "yes",
+     "how": "Searches are translated into queries with limits.",
+     "evidence": [
+      "THREAT_MODEL.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-1276",
+     "practice": "Parameterised queries or stored procedures, instead of dynamically generated queries, are used by software for database interactions.",
+     "status": "yes",
+     "how": "Values are always parameters.",
+     "evidence": [
+      "THREAT_MODEL.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-1278",
+     "practice": "Software is designed or configured to provide as little error information as possible about the structure of databases.",
+     "status": "yes",
+     "how": "Errors of the database are not shown to people.",
+     "evidence": [
+      "THREAT_MODEL.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-1536",
+     "practice": "All queries to databases from software, and any resulting crash or error messages, are centrally logged.",
+     "status": "partly",
+     "how": "Errors are in the log of the program.",
+     "evidence": [
+      "docs/ADMIN_GUIDE.md"
+     ],
+     "gap": "Queries are not logged."
+    },
+    {
+     "id": "ISM-2061",
+     "practice": "Peer reviews are conducted on all critical and security-related software components.",
+     "status": "no",
+     "how": "AI reviewers look at them.",
+     "evidence": [
+      "docs/THREAT_MODEL.md"
+     ],
+     "gap": "No review by a second person."
+    },
+    {
+     "id": "ISM-2060",
+     "practice": "Code reviews are utilised to ensure software components meet Secure by Design principles and practices as well as secure programming practices.",
+     "status": "partly",
+     "how": "AI reviewers, with the task to break it.",
+     "evidence": [
+      "docs/THREAT_MODEL.md"
+     ],
+     "gap": "Not for every change."
+    },
+    {
+     "id": "ISM-2062",
+     "practice": "Unit testing and integration testing, covering both positive and negative use cases, are used for software components to ensure code quality and correctness.",
+     "status": "yes",
+     "how": "More than 1,100 tests, with right and wrong input.",
+     "evidence": [
+      ".github/workflows/ci.yml"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-0402",
+     "practice": "Software is comprehensively tested for vulnerabilities using SAST, DAST and SCA prior to its initial release, any subsequent release, and periodically to help identify any previously unidentified vulnerabilities.",
+     "status": "partly",
+     "how": "Before each release: libraries, image, fuzzers, and running program.",
+     "evidence": [
+      ".github/workflows/ci.yml",
+      "fuzz/fuzz_targets"
+     ],
+     "gap": "No tool for static analysis, and no outside test."
+    },
+    {
+     "id": "ISM-2122",
+     "practice": "Suitable AI models are used to augment software security testing.",
+     "status": "yes",
+     "how": "AI models review changes to security.",
+     "evidence": [
+      "docs/THREAT_MODEL.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-1616",
+     "practice": "A vulnerability disclosure program is implemented to assist with the secure development and maintenance of products and services.",
+     "status": "partly",
+     "how": "Reports are welcome, with times for answers. No rewards.",
+     "evidence": [
+      "SECURITY.md"
+     ],
+     "gap": "Private reports on GitHub are not turned on yet."
+    },
+    {
+     "id": "ISM-1755",
+     "practice": "A vulnerability disclosure policy is developed, implemented and maintained.",
+     "status": "yes",
+     "how": "",
+     "evidence": [
+      "SECURITY.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-1756",
+     "practice": "Vulnerability disclosure processes, and supporting vulnerability disclosure procedures, are developed, implemented and maintained.",
+     "status": "yes",
+     "how": "",
+     "evidence": [
+      "SECURITY.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-1717",
+     "practice": "A ‘security.txt’ file is hosted for each of an organisation’s internet-facing website domains to assist in the responsible disclosure of vulnerabilities in the organisation’s products and services.",
+     "status": "no",
+     "how": "",
+     "evidence": [],
+     "gap": "The website has no security.txt."
+    },
+    {
+     "id": "ISM-1908",
+     "practice": "Vulnerabilities identified in software are publicly disclosed in a responsible and timely manner, including with Common Weakness Enumeration and Common Platform Enumeration information.",
+     "status": "partly",
+     "how": "Fixes are in the changelog.",
+     "evidence": [
+      "CHANGELOG.md"
+     ],
+     "gap": "No advisories with CWE and CPE so far."
+    },
+    {
+     "id": "ISM-1754",
+     "practice": "Vulnerabilities identified in software are resolved in a timely manner.",
+     "status": "partly",
+     "how": "Mostly within days.",
+     "evidence": [
+      "CHANGELOG.md"
+     ],
+     "gap": "No promised time by severity."
+    },
+    {
+     "id": "ISM-1909",
+     "practice": "In resolving vulnerabilities, root cause analysis is performed and, to the greatest extent possible, entire vulnerability classes are remediated.",
+     "status": "partly",
+     "how": "For findings in the threat model.",
+     "evidence": [
+      "docs/THREAT_MODEL.md"
+     ],
+     "gap": "Not for each one."
+    },
+    {
+     "id": "ISM-1911",
+     "practice": "Security-relevant usage, error messages and crashes for software are centrally logged.",
+     "status": "yes",
+     "how": "With a SIEM.",
+     "evidence": [
+      "docs/ADMIN_GUIDE.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2086",
+     "practice": "The source and integrity of AI models, structures and weights are verified.",
+     "status": "partly",
+     "how": "The models for text recognition are in the repository.",
+     "evidence": [
+      "docs/OPEN_SOURCE.md"
+     ],
+     "gap": "No signature by their makers."
+    },
+    {
+     "id": "ISM-1239",
+     "practice": "Robust web application frameworks are used in the development of web applications.",
+     "status": "yes",
+     "how": "React and Axum.",
+     "evidence": [
+      "docs/ARCHITECTURE.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-0971",
+     "practice": "The OWASP Application Security Verification Standard is used in the development of web applications.",
+     "status": "partly",
+     "how": "Used as a guide.",
+     "evidence": [
+      "THREAT_MODEL.md"
+     ],
+     "gap": "Not gone through point by point."
+    },
+    {
+     "id": "ISM-1849",
+     "practice": "The OWASP Top 10 Proactive Controls are used in the development of web applications.",
+     "status": "partly",
+     "how": "Used as a guide.",
+     "evidence": [
+      "THREAT_MODEL.md"
+     ],
+     "gap": "Not gone through point by point."
+    },
+    {
+     "id": "ISM-1850",
+     "practice": "The OWASP Top 10 are mitigated in the development of web applications.",
+     "status": "partly",
+     "how": "The abuse cases of the threat model cover them.",
+     "evidence": [
+      "THREAT_MODEL.md"
+     ],
+     "gap": "Not gone through point by point."
+    },
+    {
+     "id": "ISM-2063",
+     "practice": "If supported, web application session cookies set the HttpOnly flag, Secure flag and the SameSite flag by default.",
+     "status": "partly",
+     "how": "HttpOnly and SameSite always, Secure behind HTTPS.",
+     "evidence": [
+      "docs/ADMIN_GUIDE.md"
+     ],
+     "gap": "Secure is a setting if Gantry cannot see that HTTPS is used."
+    },
+    {
+     "id": "ISM-2064",
+     "practice": "Web application session cookies contain only digitally signed opaque bearer tokens.",
+     "status": "buyer",
+     "how": "Sessions are random numbers without a signature, for which ISM-2065 counts.",
+     "evidence": [],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2065",
+     "practice": "Web application session cookies using opaque bearer tokens that are not digitally signed use non-sequential random identifiers with a minimum of 128 bits of entropy, preferably 256 bits of entropy.",
+     "status": "yes",
+     "how": "Random, and stored only as a hash.",
+     "evidence": [
+      "THREAT_MODEL.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2066",
+     "practice": "Web application sessions are centrally managed server side.",
+     "status": "yes",
+     "how": "",
+     "evidence": [
+      "THREAT_MODEL.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-2067",
+     "practice": "Web applications that support Single Sign On equally support Single Logout.",
+     "status": "no",
+     "how": "",
+     "evidence": [],
+     "gap": "Signing out of Gantry does not sign out of the identity provider."
+    },
+    {
+     "id": "ISM-1424",
+     "practice": "Content-Security-Policy, Hypertext Transfer Protocol Strict Transport Security and X-Frame-Options are specified by web server software via security policy in response headers.",
+     "status": "partly",
+     "how": "Content-Security-Policy and X-Frame-Options.",
+     "evidence": [
+      "THREAT_MODEL.md"
+     ],
+     "gap": "Strict-Transport-Security has to come from the proxy."
+    },
+    {
+     "id": "ISM-1552",
+     "practice": "All web application content is offered exclusively using HTTPS.",
+     "status": "buyer",
+     "how": "With a certificate, or a proxy in front.",
+     "evidence": [
+      "docs/admin/deployment-guide.md"
+     ],
+     "gap": ""
+    },
+    {
+     "id": "ISM-1851",
+     "practice": "The OWASP API Security Top 10 are mitigated in the development of web APIs.",
+     "status": "partly",
+     "how": "The abuse cases of the threat model cover them.",
+     "evidence": [
+      "THREAT_MODEL.md"
+     ],
+     "gap": "Not gone through point by point."
+    },
+    {
+     "id": "ISM-1241",
+     "practice": "Output encoding is performed on all output produced by web applications.",
+     "status": "yes",
+     "how": "React writes text as text. Pictures and pages of files are drawn again.",
+     "evidence": [
+      "THREAT_MODEL.md"
+     ],
+     "gap": ""
+    }
+   ]
+  }
+ ]
+}

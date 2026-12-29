@@ -1,0 +1,173 @@
+# Deployment guide
+
+How to plan, install, check, and update Gantry. For each way to install it, there is a drawing and the steps. The details of each step are in the linked pages.
+
+- [Choose](#choose)
+- [Before you start](#before-you-start)
+- [Variant 1: one server in a DMZ](#variant-1-one-server-in-a-dmz)
+- [Variant 2: container](#variant-2-container)
+- [Variant 3: Kubernetes](#variant-3-kubernetes)
+- [Variant 4: two networks with a diode](#variant-4-two-networks-with-a-diode)
+- [Variant 5: in the way of mail](#variant-5-in-the-way-of-mail)
+- [Variant 6: behind a web proxy](#variant-6-behind-a-web-proxy)
+- [Without internet](#without-internet)
+- [Settings for sensitive networks](#settings-for-sensitive-networks)
+- [Check it](#check-it)
+- [Update, and go back](#update-and-go-back)
+- [If something goes wrong](#if-something-goes-wrong)
+
+## Choose
+
+```mermaid
+flowchart TD
+  A{Two networks with<br/>different classifications?} -->|Yes| B[Variant 4<br/>one Gantry on each side]
+  A -->|No| C{Do you run<br/>Kubernetes already?}
+  C -->|Yes, and it fits| D[Variant 3]
+  C -->|No| E{Containers<br/>usual for you?}
+  E -->|Yes| F[Variant 2]
+  E -->|No| G[Variant 1<br/>Linux service]
+  B --> H[Each side is variant 1, 2, or 3]
+```
+
+Mail (variant 5) and the web (variant 6) are switched on in any of them. **For a DMZ and for classified networks, we suggest variant 1:** one machine with nothing else on it is the easiest to lock down and to assess.
+
+Gantry is always one server. Two of them cannot share their data.
+
+## Before you start
+
+| You need | Notes |
+| :--- | :--- |
+| A Linux machine, x86-64 or ARM | glibc 2.36 or later for the service, such as Debian 12, Ubuntu 24.04, or RHEL 10. The container runs on older systems too. |
+| 2 cores, 4 GiB of memory, 50 GB of disk to try it | For a gateway, start with 4 to 8 cores and 8 to 16 GiB, and measure with your own files |
+| A local disk | Not NFS or SMB: the database can be damaged there |
+| A name and a certificate | For the console, and for mail if you use it |
+| An antivirus engine | ClamAV or one that speaks ICAP. Better two |
+| An identity provider with OpenID Connect | Or local accounts with passkeys |
+| A place for keys | A safe or a vault that does not depend on this machine |
+| A place for logs and for backups | Not on this machine |
+| Decisions | The marking scheme (it cannot be changed later), the highest marking, who approves, and which kinds of files are allowed |
+
+**Make the keys first,** on a computer that you trust:
+
+```bash
+umask 077
+openssl rand -hex 32 > master.key
+openssl genpkey -algorithm ed25519 -out signing.pem
+```
+
+Put a copy of both into the safe. Without the master key, nobody can read the stored files again.
+
+## Variant 1: one server in a DMZ
+
+![One server in a DMZ](../client/images/04-deployment-dmz.png)
+
+1. Set up the machine with nothing else on it, an encrypted disk, automatic updates, and a way for administrators that does not cross the DMZ.
+2. [Check the release](../RELEASES.md#check-what-you-downloaded), and [install the service](../LINUX_AND_OFFLINE.md#as-a-service-on-linux).
+3. Copy the keys to `/etc/gantry`, readable only for root and the group `gantry` (mode `0640`).
+4. Write the settings into `/etc/gantry/gantry.env`. Start with [these](#settings-for-sensitive-networks).
+5. Start it: `sudo systemctl enable --now gantry`.
+6. Put a reverse proxy in front, or give Gantry its own certificate. If partners use upload links, let only `/share` and what that page needs through from outside, and everything else only from inside. Try it from outside.
+7. Open the firewall for the lines in the drawing, and close it for everything else, also outwards.
+8. Go on with [Check it](#check-it).
+
+## Variant 2: container
+
+The same drawing and the same rules as variant 1. Use the image of a release, by its digest:
+
+```bash
+docker pull ghcr.io/yumaitau/gantry:0.1.0
+```
+
+[`docker-compose.yml`](../../docker-compose.yml) has the safe defaults: no root, no capabilities, no new rights, and a port that only the machine itself can reach. Add your settings as environment variables, the keys as files, and a volume for backups on another disk. Until version 0.1.0 is released, build the image from source.
+
+## Variant 3: Kubernetes
+
+![On Kubernetes](../client/images/06-deployment-kubernetes.png)
+
+1. Check that the cluster has disks (not NFS), and a network plugin that enforces network policies.
+2. Put the image into your registry, and the first password and the keys into Secrets.
+3. Write `gantry-values.yaml`, and list under `networkPolicy.egress` what Gantry may connect to.
+4. Install the chart, and wait until the pod is ready.
+
+The [Kubernetes guide](../KUBERNETES.md) has the commands. **If the node fails, Gantry does not move by itself.** Somebody has to make sure that the old node is off. Practise that.
+
+## Variant 4: two networks with a diode
+
+![Two networks with a diode](../client/images/05-deployment-two-networks.png)
+
+1. Install one Gantry on each side, by variant 1. They share nothing: no accounts, keys, or logs.
+2. On the lower side, get the public key of the installation. Carry it to the higher side by hand, and compare its fingerprint by phone.
+3. Connect the diode's sender to a folder on the lower side, and its receiver to one on the higher side. Write the small scripts that fetch a bundle from the lower Gantry and give it to the higher one, as in the [diode guide](../DIODE_INTEGRATION.md).
+4. Give the higher side stricter rules, and its own antivirus, better from another maker.
+5. Send a file, a changed bundle, and the same bundle twice. The second and third have to be refused.
+6. Decide who looks for missing numbers each day (`GET /api/v4/diode/channels`).
+
+## Variant 5: in the way of mail
+
+![In the way of mail](../client/images/07-deployment-mail.png)
+
+Set up one of the variants above first, and see that it works. Then follow the [email guide](../EMAIL.md). Start with a domain or a group of people for tests, and look at what is held each day before you turn it on for everybody.
+
+## Variant 6: behind a web proxy
+
+Gantry checks what a proxy such as Squid gives it over ICAP: downloads, and uploads if you set a policy for them.
+
+```bash
+GANTRY_ICAP_BIND=0.0.0.0:1344
+GANTRY_ICAP_UPLOAD_POLICY=<your policy>    # without it, uploads are not checked for markings or data
+```
+
+The [ICAP guide](../ICAP_MFT_INTEROP.md) has the configuration of proxies. Let only the proxy reach the port. Tell the proxy to block, and not to let through, when Gantry does not answer.
+
+## Without internet
+
+Each release has one archive with everything: image, chart, program, and guides. Check it outside, carry it in, and check it again inside. [The steps](../LINUX_AND_OFFLINE.md#without-a-network).
+
+Decide who brings in, and how often: new versions of Gantry, antivirus signatures (daily, if you can), rules, and data on known vulnerabilities.
+
+## Settings for sensitive networks
+
+The list with explanations is in [Security assurance](../SECURITY_ASSURANCE.md#in-a-dmz). In short: a master key from outside of the data folder, TLS 1.3, a second factor, two administrators, the audit log in your SIEM, backups on another disk, an antivirus that has to answer, and a policy of your own without **Urgent override**.
+
+## Check it
+
+Do not let files through before all of this is done.
+
+| Check | How |
+| :--- | :--- |
+| The server is well | `curl https://gantry.example.org/readyz` says `ready` |
+| The sandbox works | [Try to break out](../ACCEPTANCE_TEST.md#2-try-to-break-out-of-the-sandbox) |
+| The rules work | [Send the samples](../ACCEPTANCE_TEST.md#3-send-samples-through-it) |
+| Your files survive | [Use your own](../ACCEPTANCE_TEST.md#4-use-your-own-files) |
+| Outages hold files | [Take the antivirus away](../ACCEPTANCE_TEST.md#5-take-the-antivirus-away) |
+| Nothing else is open | Scan the machine from the internet, the DMZ, and inside |
+| Logs arrive | Sign in with a wrong password, and find it in the SIEM |
+| It can be restored | [Lose the server](../ACCEPTANCE_TEST.md#8-lose-the-server) |
+| People know what to do | Approvers have held, approved, and rejected a file |
+
+Then write down the version, the settings, and the results, and who accepted them.
+
+## Update, and go back
+
+1. Read the [changelog](../../CHANGELOG.md), above all **Upgrade notes** and **Security**.
+2. Try it on the test installation.
+3. Make a backup, and wait until it is complete.
+4. Install the new version. Gantry is away for the time of a restart. Mail servers wait and try again.
+5. Look at `/readyz` and **Status**, and repeat the first three checks above.
+
+**To go back,** install the older version and restore the backup from before. An older version may not start with a database that a newer one has changed.
+
+## If something goes wrong
+
+| What you see | Likely reason | What to do |
+| :--- | :--- | :--- |
+| It does not start, and names a setting | A setting is wrong or missing. Gantry does not guess | Read the last lines of the log (`journalctl -u gantry`), and correct it |
+| It refuses to start without a password | It listens on the network, and has no accounts yet | Set `GANTRY_ADMIN_PASSWORD` for the first start |
+| Every file is held | An antivirus engine does not answer | **Status**, then the engine and the firewall |
+| Sign-in works, but ends at once | No HTTPS, or the proxy does not pass on the host name | Check `X-Forwarded-Proto` and `Host` in the proxy |
+| Large files fail with 413 | The proxy in front limits their size | Raise its limit to more than `GANTRY_MAX_FILE_MIB` |
+| Scans are held: "too much time or memory" | Too little memory for reading text in pictures | Give it 8 GiB, or more time with `GANTRY_CHECK_SECONDS` |
+| Mail marked OFFICIAL: Sensitive is refused | The gateway takes only the lowest marking | Set `GANTRY_SMTP_CLASSIFICATION` |
+| Files are there, but cannot be opened after a restore | The master key is missing or another one | Put the right key back from the safe |
+
+More is in the [administrator guide](../ADMIN_GUIDE.md).

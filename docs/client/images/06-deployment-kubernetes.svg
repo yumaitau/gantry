@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 560" role="img" aria-label="On Kubernetes" font-family="Helvetica, Arial, sans-serif"><defs><marker id="2f4d6be" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2f4d6b"/></marker><marker id="2f4d6bs" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#2f4d6b"/></marker><marker id="9b2c2ce" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#9b2c2c"/></marker><marker id="9b2c2cs" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#9b2c2c"/></marker><marker id="2c6e49e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2c6e49"/></marker><marker id="2c6e49s" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#2c6e49"/></marker></defs><rect width="100%" height="100%" fill="#ffffff"/><text x="24" y="36" font-size="22" fill="#1b2530" font-weight="600">On Kubernetes</text>
+<text x="24" y="62" font-size="14" fill="#55616e">One pod with a disk of its own, installed with the Helm chart.</text>
+<rect x="24" y="90" width="200" height="310" rx="7" fill="#f4f6fa" stroke="#7b8794" stroke-width="1.6"/>
+<text x="38" y="115" font-size="15" fill="#1b2530" font-weight="600">Outside</text>
+<rect x="40" y="130" width="168" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="52" y="152" font-size="14" fill="#1b2530" font-weight="600">People</text>
+<text x="52" y="171" font-size="12" fill="#55616e">HTTPS</text>
+<rect x="40" y="216" width="168" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="52" y="238" font-size="14" fill="#1b2530" font-weight="600">Web proxies</text>
+<text x="52" y="257" font-size="12" fill="#55616e">ICAP</text>
+<rect x="40" y="302" width="168" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="52" y="324" font-size="14" fill="#1b2530" font-weight="600">Mail servers</text>
+<text x="52" y="343" font-size="12" fill="#55616e">SMTP</text>
+<rect x="270" y="90" width="640" height="310" rx="7" fill="#f4f6fa" stroke="#7b8794" stroke-width="1.6"/>
+<text x="284" y="115" font-size="15" fill="#1b2530" font-weight="600">Namespace gantry</text>
+<text x="284" y="134" font-size="12" fill="#55616e">Pod security: restricted. Network policy: nothing in or out that is not listed.</text>
+<rect x="288" y="154" width="160" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="300" y="176" font-size="14" fill="#1b2530" font-weight="600">Ingress</text>
+<text x="300" y="195" font-size="12" fill="#55616e">TLS</text>
+<rect x="288" y="230" width="160" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="300" y="252" font-size="14" fill="#1b2530" font-weight="600">Service for ICAP</text>
+<text x="300" y="271" font-size="12" fill="#55616e">If you turn it on</text>
+<rect x="288" y="306" width="160" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="300" y="328" font-size="14" fill="#1b2530" font-weight="600">Service for SMTP</text>
+<text x="300" y="347" font-size="12" fill="#55616e">If you turn it on</text>
+<rect x="500" y="154" width="180" height="208" rx="7" fill="#ffffff" stroke="#2c6e49" stroke-width="1.2"/>
+<text x="512" y="176" font-size="14" fill="#1b2530" font-weight="600">Pod gantry-0</text>
+<text x="512" y="195" font-size="12" fill="#55616e">One, never two</text>
+<text x="512" y="212" font-size="12" fill="#55616e">No root, no capabilities</text>
+<text x="512" y="229" font-size="12" fill="#55616e">File system read-only</text>
+<text x="512" y="246" font-size="12" fill="#55616e">No token for the cluster</text>
+<text x="512" y="263" font-size="12" fill="#55616e">The sandbox of Gantry</text>
+<text x="512" y="280" font-size="12" fill="#55616e">works inside of it</text>
+<rect x="724" y="154" width="168" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="736" y="176" font-size="14" fill="#1b2530" font-weight="600">Volume: data</text>
+<text x="736" y="195" font-size="12" fill="#55616e">A disk, not NFS</text>
+<rect x="724" y="230" width="168" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="736" y="252" font-size="14" fill="#1b2530" font-weight="600">Volume: backups</text>
+<text x="736" y="271" font-size="12" fill="#55616e">Copy it elsewhere too</text>
+<rect x="724" y="306" width="168" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="736" y="328" font-size="14" fill="#1b2530" font-weight="600">Secrets</text>
+<text x="736" y="347" font-size="12" fill="#55616e">Password, keys, TLS</text>
+<rect x="956" y="90" width="200" height="310" rx="7" fill="#f4f6fa" stroke="#7b8794" stroke-width="1.6"/>
+<text x="970" y="115" font-size="15" fill="#1b2530" font-weight="600">What it connects to</text>
+<rect x="972" y="130" width="168" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="984" y="152" font-size="14" fill="#1b2530" font-weight="600">Antivirus</text>
+<text x="984" y="171" font-size="12" fill="#55616e">ClamAV</text>
+<rect x="972" y="216" width="168" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="984" y="238" font-size="14" fill="#1b2530" font-weight="600">Identity provider</text>
+<text x="984" y="257" font-size="12" fill="#55616e">OpenID Connect</text>
+<rect x="972" y="302" width="168" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="984" y="324" font-size="14" fill="#1b2530" font-weight="600">SIEM, mail</text>
+<text x="984" y="343" font-size="12" fill="#55616e">Logs, cleaned mail</text>
+<polyline points="208,158 248,158 248,182 288,182" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
+<polyline points="208,244 248,244 248,258 288,258" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
+<polyline points="208,330 248,330 248,334 288,334" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
+<polyline points="448,182 500,182" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
+<polyline points="680,182 724,182" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-start="url(#2f4d6bs)" marker-end="url(#2f4d6be)"/>
+<polyline points="448,258 500,258" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
+<polyline points="680,258 724,258" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-start="url(#2f4d6bs)" marker-end="url(#2f4d6be)"/>
+<polyline points="448,334 500,334" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
+<polyline points="680,334 724,334" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
+<polyline points="590,362 590,384 932,384 932,330 972,330" fill="none" stroke="#2f4d6b" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#2f4d6be)"/>
+<text x="24" y="435" font-size="13" fill="#1b2530">One pod, because the database is a file on its disk. If a node fails, an administrator has to say that it is off before the pod moves.</text>
+<text x="24" y="456" font-size="13" fill="#1b2530">Keep the master key and the signing key in a Secret that also exists outside of the cluster. Without the master key, the data cannot be read.</text>
+<text x="24" y="477" font-size="13" fill="#1b2530">Network policies count only if the network plugin of the cluster enforces them, such as Calico or Cilium.</text></svg>

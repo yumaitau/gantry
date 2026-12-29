@@ -51,7 +51,7 @@ Gantry puts a signed list on the drive each time it copies files, in a folder su
 First get the public key of your Gantry, once and over a way that you trust, not from the drive:
 
 ```bash
-curl -sS -H "X-API-Key: $GANTRY_API_KEY" https://gantry.example/api/v4/drive/public-key | jq -r .api_response.public_key_pem > gantry.pem
+curl -sS -H "Authorization: Bearer $GANTRY_API_KEY" https://gantry.example/api/v4/drive/public-key | jq -r .api_response.public_key_pem > gantry.pem
 ```
 
 **With the Gantry program**, without a server or a network:

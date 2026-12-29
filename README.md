@@ -35,6 +35,7 @@ You should not have to believe us, so each claim comes with something that you c
 | The rules that decide are right for every input | [Eight of them are proved](docs/ASSURANCE.md) in the code that ships, such as that nobody can approve what they sent | CI proves them again for each change |
 | If a check that decides cannot be done, the file is held | More than 1,100 tests, among them with the antivirus gone and files cut off | [Take your antivirus away](docs/ACCEPTANCE_TEST.md#5-take-the-antivirus-away) and look |
 | It says which controls of the ISM it meets, and which not | [85 controls](docs/ISM_CONTROLS_MATRIX.md): 37 met, 22 with a setting, 18 partly, 8 not | A script compares the list with the data of ASD |
+| It is developed in a secure way | [Self-attestation](docs/attestation/README.md) against NIST SP 800-218 and the ISM, with what is missing | Each practice links to its evidence |
 | You run what was published | [Signed releases](docs/RELEASES.md) with a list of components | `cosign verify`, also without a network |
 
 These pages describe version 0.1.0, which is not released yet. The release candidates before it do not have all of this.
@@ -47,6 +48,10 @@ Found a weakness? [Tell us in private](SECURITY.md).
 
 ## Documentation & Guides
 
+- **Start here:** [**Walkthroughs**](docs/guides/00-about-the-walkthroughs.md) for everybody who uses Gantry, step by step and by role.
+- [**Deployment Guide**](docs/admin/deployment-guide.md) and [**Operating Procedures**](docs/admin/operating-procedures.md) — Which way to install it, with a drawing for each, and what to do each day and when something happens.
+- [**Client Pack**](docs/client/README.md) — High-level design, security design, and threat model with diagrams, also as Word files for your own template.
+- [**Self-Attestation**](docs/attestation/README.md) — How Gantry is developed, against NIST's framework and the ISM: what is done, with evidence, and what is missing.
 - [**Security Assurance**](docs/SECURITY_ASSURANCE.md) and [**Acceptance Test**](docs/ACCEPTANCE_TEST.md) — What Gantry claims, the evidence and its limits, and how to check it on your own server before it guards anything.
 - **Public Knowledge Centre ([`gantry.yumait.au/docs`](https://gantry.yumait.au/docs)) & Built-in Offline Docs (`/docs`):** Searchable OPSWAT-style enterprise documentation hub (also embedded inside every Gantry deployment for offline/air-gapped use) covering architecture, quick start, Deep CDR, cross-domain governance, backup & DR, integrations, API reference, and troubleshooting.
 - [**Open Source & Licensing**](docs/OPEN_SOURCE.md) — What the Apache-2.0 licence lets you do, what is free (everything), what optional Yuma IT support covers, and how to contribute.

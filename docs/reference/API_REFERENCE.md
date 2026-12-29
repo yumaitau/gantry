@@ -6698,7 +6698,7 @@ A `Finding` has
 
 ```bash
 curl -sS -X POST "https://gantry.example/api/v4/look-back/ask" \
-  -H "X-API-Key: $GANTRY_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $GANTRY_API_KEY" -H "Content-Type: application/json" \
   -d '{"hashes":["44d88612fea8a8f36de82e1278abb02f"]}'
 ```
 
@@ -6849,7 +6849,7 @@ A `Hunt` has
 
 ```bash
 curl -sS -X POST "https://gantry.example/api/v4/hunt" \
-  -H "X-API-Key: $GANTRY_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $GANTRY_API_KEY" -H "Content-Type: application/json" \
   -d '{"rule":"rule Beacon { strings: $h = \"updates.example.com\" condition: $h }","days":90}'
 ```
 
@@ -6894,7 +6894,7 @@ curl -sS -X POST "https://gantry.example/api/v4/hunt" \
 
 ```bash
 curl -sS -X POST "https://gantry.example/api/v4/text" \
-  -H "X-API-Key: $GANTRY_API_KEY" -F "bin=@letter.docx" -F "highest=OFFICIAL"
+  -H "Authorization: Bearer $GANTRY_API_KEY" -F "bin=@letter.docx" -F "highest=OFFICIAL"
 ```
 
 ### Storage scans
@@ -6941,7 +6941,7 @@ People who are not administrators do not get `access_id` and `secret_env`.
 
 ```bash
 curl -sS -X POST "https://gantry.example/api/v4/storage" \
-  -H "X-API-Key: $GANTRY_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $GANTRY_API_KEY" -H "Content-Type: application/json" \
   -d '{"name":"Case records","kind":"s3","bucket":"agency-records","region":"ap-southeast-2","interval_minutes":60}'
 ```
 

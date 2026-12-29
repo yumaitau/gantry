@@ -50,6 +50,10 @@ The British NCSC published [six design principles](https://www.ncsc.gov.uk/colle
 
 ## In a DMZ
 
+![One server in a DMZ](client/images/04-deployment-dmz.png)
+
+The [deployment guide](admin/deployment-guide.md) has the steps, and drawings of the other ways to install it.
+
 What we suggest for files from the internet. Try the settings together before you rely on them.
 
 ```bash
@@ -132,5 +136,7 @@ In the order in which we think it matters:
 | Which controls does it meet? | [ISM matrix](ISM_CONTROLS_MATRIX.md). A script compares it with the data of ASD. |
 | What is proved, tested, and trusted? | [Formal assurance](ASSURANCE.md) |
 | What happens to each kind of file? | [Assurance matrix](ASSURANCE_MATRIX.md) |
+| How is it developed? | [Self-attestation](attestation/README.md) against NIST SP 800-218 and the ISM |
+| How is it built, and where are the boundaries? | [Client pack](client/README.md): design, security design, and threat model, with drawings |
 | Does it work here? | [Acceptance test](ACCEPTANCE_TEST.md) |
 | Can I have all of it in one folder? | `./scripts/generate-assurance-bundle.sh --out-dir ./evidence` runs the proofs and tests, and puts the results next to these pages, with hashes. |

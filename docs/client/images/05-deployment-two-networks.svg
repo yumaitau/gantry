@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 560" role="img" aria-label="Two networks with a diode" font-family="Helvetica, Arial, sans-serif"><defs><marker id="2f4d6be" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2f4d6b"/></marker><marker id="2f4d6bs" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#2f4d6b"/></marker><marker id="9b2c2ce" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#9b2c2c"/></marker><marker id="9b2c2cs" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#9b2c2c"/></marker><marker id="2c6e49e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2c6e49"/></marker><marker id="2c6e49s" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#2c6e49"/></marker></defs><rect width="100%" height="100%" fill="#ffffff"/><text x="24" y="36" font-size="22" fill="#1b2530" font-weight="600">Two networks with a diode</text>
+<text x="24" y="62" font-size="14" fill="#55616e">Two independent installations. The higher one trusts only the signature of the lower one, and checks again.</text>
+<rect x="24" y="90" width="420" height="310" rx="7" fill="#f4f6fa" stroke="#7b8794" stroke-width="1.6"/>
+<text x="38" y="115" font-size="15" fill="#1b2530" font-weight="600">Lower network</text>
+<text x="38" y="134" font-size="12" fill="#55616e">For example OFFICIAL</text>
+<rect x="40" y="150" width="180" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="52" y="172" font-size="14" fill="#1b2530" font-weight="600">Sources</text>
+<text x="52" y="191" font-size="12" fill="#55616e">People, mail, partners,</text>
+<text x="52" y="208" font-size="12" fill="#55616e">SFTP, drives</text>
+<rect x="248" y="150" width="180" height="110" rx="7" fill="#ffffff" stroke="#2c6e49" stroke-width="1.2"/>
+<text x="260" y="172" font-size="14" fill="#1b2530" font-weight="600">Gantry, lower side</text>
+<text x="260" y="191" font-size="12" fill="#55616e">First full check</text>
+<text x="260" y="208" font-size="12" fill="#55616e">Cleans, holds, approves</text>
+<text x="260" y="225" font-size="12" fill="#55616e">Signs each bundle and</text>
+<text x="260" y="242" font-size="12" fill="#55616e">gives it a number</text>
+<rect x="40" y="300" width="180" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="52" y="322" font-size="14" fill="#1b2530" font-weight="600">Own accounts</text>
+<text x="52" y="341" font-size="12" fill="#55616e">Own keys, own log,</text>
+<text x="52" y="358" font-size="12" fill="#55616e">own database</text>
+<rect x="248" y="300" width="180" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="260" y="322" font-size="14" fill="#1b2530" font-weight="600">Sender of the diode</text>
+<text x="260" y="341" font-size="12" fill="#55616e">Gets bundles in a folder</text>
+<text x="260" y="358" font-size="12" fill="#55616e">that you connect</text>
+<rect x="494" y="170" width="192" height="150" rx="7" fill="#f4f6fa" stroke="#9b2c2c" stroke-width="1.6"/>
+<text x="508" y="195" font-size="15" fill="#1b2530" font-weight="600">Diode</text>
+<text x="508" y="214" font-size="12" fill="#55616e">Certified hardware</text>
+<rect x="510" y="232" width="160" height="70" rx="7" fill="#ffffff" stroke="#9b2c2c" stroke-width="1.2"/>
+<text x="522" y="254" font-size="14" fill="#1b2530" font-weight="600">One way</text>
+<text x="522" y="273" font-size="12" fill="#55616e">Light, no return</text>
+<text x="522" y="290" font-size="12" fill="#55616e">path at all</text>
+<rect x="736" y="90" width="420" height="310" rx="7" fill="#f4f6fa" stroke="#7b8794" stroke-width="1.6"/>
+<text x="750" y="115" font-size="15" fill="#1b2530" font-weight="600">Higher network</text>
+<text x="750" y="134" font-size="12" fill="#55616e">For example PROTECTED</text>
+<rect x="752" y="300" width="180" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="764" y="322" font-size="14" fill="#1b2530" font-weight="600">Receiver of the diode</text>
+<text x="764" y="341" font-size="12" fill="#55616e">Puts bundles into</text>
+<text x="764" y="358" font-size="12" fill="#55616e">a folder</text>
+<rect x="752" y="150" width="180" height="110" rx="7" fill="#ffffff" stroke="#2c6e49" stroke-width="1.2"/>
+<text x="764" y="172" font-size="14" fill="#1b2530" font-weight="600">Gantry, higher side</text>
+<text x="764" y="191" font-size="12" fill="#55616e">Checks the signature</text>
+<text x="764" y="208" font-size="12" fill="#55616e">Notes missing numbers</text>
+<text x="764" y="225" font-size="12" fill="#55616e">Second full check</text>
+<text x="764" y="242" font-size="12" fill="#55616e">with rules of its own</text>
+<rect x="960" y="150" width="180" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="972" y="172" font-size="14" fill="#1b2530" font-weight="600">Destinations</text>
+<text x="972" y="191" font-size="12" fill="#55616e">People, folders,</text>
+<text x="972" y="208" font-size="12" fill="#55616e">document systems</text>
+<rect x="960" y="300" width="180" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="972" y="322" font-size="14" fill="#1b2530" font-weight="600">Own accounts</text>
+<text x="972" y="341" font-size="12" fill="#55616e">Own keys, own log,</text>
+<text x="972" y="358" font-size="12" fill="#55616e">own database</text>
+<polyline points="220,187 248,187" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
+<polyline points="338,260 338,300" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
+<polyline points="428,337 466,337 466,267 510,267" fill="none" stroke="#9b2c2c" stroke-width="1.8" marker-end="url(#9b2c2ce)"/>
+<polyline points="670,267 710,267 710,337 752,337" fill="none" stroke="#9b2c2c" stroke-width="1.8" marker-end="url(#9b2c2ce)"/>
+<polyline points="842,300 842,260" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
+<polyline points="932,187 960,187" fill="none" stroke="#2c6e49" stroke-width="1.8" marker-end="url(#2c6e49e)"/>
+<text x="24" y="435" font-size="13" fill="#1b2530">The diode is not part of Gantry. For classified networks, use one that was evaluated. Gantry&#x27;s rules do not replace it.</text>
+<text x="24" y="456" font-size="13" fill="#1b2530">The public key of the lower side is carried over once, by a person. A bundle that is changed, repeated, or out of order is noticed.</text>
+<text x="24" y="477" font-size="13" fill="#1b2530">Writing the bundle to the sender and reading it at the receiver takes a small script, which the diode guide describes.</text>
+<text x="24" y="498" font-size="13" fill="#1b2530">A mistake in Gantry is on both sides. For the most sensitive networks, put a filter of another maker on one of them.</text></svg>

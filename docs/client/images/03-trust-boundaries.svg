@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 640" role="img" aria-label="Trust boundaries" font-family="Helvetica, Arial, sans-serif"><defs><marker id="2f4d6be" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2f4d6b"/></marker><marker id="2f4d6bs" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#2f4d6b"/></marker><marker id="9b2c2ce" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#9b2c2c"/></marker><marker id="9b2c2cs" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#9b2c2c"/></marker><marker id="2c6e49e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2c6e49"/></marker><marker id="2c6e49s" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#2c6e49"/></marker></defs><rect width="100%" height="100%" fill="#ffffff"/><text x="24" y="36" font-size="22" fill="#1b2530" font-weight="600">Trust boundaries</text>
+<text x="24" y="62" font-size="14" fill="#55616e">Where data passes from something less trusted to something more trusted. The threat model goes through each.</text>
+<rect x="24" y="90" width="250" height="420" rx="7" fill="#f4f6fa" stroke="#9b2c2c" stroke-width="1.6" stroke-dasharray="7 5"/>
+<text x="38" y="115" font-size="15" fill="#1b2530" font-weight="600">Not trusted</text>
+<text x="38" y="134" font-size="12" fill="#55616e">Internet, partners, other networks</text>
+<rect x="40" y="154" width="218" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="52" y="176" font-size="14" fill="#1b2530" font-weight="600">Files</text>
+<text x="52" y="195" font-size="12" fill="#55616e">Every byte can be made</text>
+<text x="52" y="212" font-size="12" fill="#55616e">by an attacker</text>
+<rect x="40" y="244" width="218" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="52" y="266" font-size="14" fill="#1b2530" font-weight="600">Senders</text>
+<text x="52" y="285" font-size="12" fill="#55616e">Mail servers, proxies,</text>
+<text x="52" y="302" font-size="12" fill="#55616e">partners with a link</text>
+<rect x="40" y="334" width="218" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="52" y="356" font-size="14" fill="#1b2530" font-weight="600">People with an account</text>
+<text x="52" y="375" font-size="12" fill="#55616e">Up to their clearance</text>
+<text x="52" y="392" font-size="12" fill="#55616e">and role</text>
+<rect x="40" y="424" width="218" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="52" y="446" font-size="14" fill="#1b2530" font-weight="600">Answers of servers</text>
+<text x="52" y="465" font-size="12" fill="#55616e">SFTP, SMB, identity</text>
+<rect x="340" y="90" width="480" height="420" rx="7" fill="#f4f6fa" stroke="#7b8794" stroke-width="1.6"/>
+<text x="354" y="115" font-size="15" fill="#1b2530" font-weight="600">Gantry server</text>
+<rect x="358" y="126" width="444" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="370" y="148" font-size="14" fill="#1b2530" font-weight="600">Protocols</text>
+<text x="370" y="167" font-size="12" fill="#55616e">HTTP, SMTP, ICAP, diode bundles. Bounded, strict,</text>
+<text x="370" y="184" font-size="12" fill="#55616e">with sign-in or a list of who may connect</text>
+<rect x="358" y="222" width="444" height="104" rx="7" fill="#f4f6fa" stroke="#9b2c2c" stroke-width="1.6" stroke-dasharray="7 5"/>
+<text x="372" y="247" font-size="15" fill="#1b2530" font-weight="600">Locked processes</text>
+<text x="372" y="266" font-size="12" fill="#55616e">They see the file. The server does not trust what they say.</text>
+<rect x="372" y="276" width="130" height="40" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="384" y="298" font-size="14" fill="#1b2530" font-weight="600">Cleaning</text>
+<rect x="515" y="276" width="130" height="40" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="527" y="298" font-size="14" fill="#1b2530" font-weight="600">Analysis</text>
+<rect x="658" y="276" width="130" height="40" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="670" y="298" font-size="14" fill="#1b2530" font-weight="600">Checks</text>
+<rect x="358" y="350" width="214" height="74" rx="7" fill="#ffffff" stroke="#2c6e49" stroke-width="1.2"/>
+<text x="370" y="372" font-size="14" fill="#1b2530" font-weight="600">Decisions</text>
+<text x="370" y="391" font-size="12" fill="#55616e">Policies, approvals,</text>
+<text x="370" y="408" font-size="12" fill="#55616e">separation of duties</text>
+<rect x="588" y="350" width="214" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="600" y="372" font-size="14" fill="#1b2530" font-weight="600">Data and keys</text>
+<text x="600" y="391" font-size="12" fill="#55616e">Files, database, audit log,</text>
+<text x="600" y="408" font-size="12" fill="#55616e">master and signing key</text>
+<rect x="358" y="440" width="444" height="52" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="370" y="462" font-size="14" fill="#1b2530" font-weight="600">Administration</text>
+<text x="370" y="481" font-size="12" fill="#55616e">Second factor, and a second administrator if you turn it on</text>
+<rect x="886" y="90" width="270" height="420" rx="7" fill="#f4f6fa" stroke="#7b8794" stroke-width="1.6"/>
+<text x="900" y="115" font-size="15" fill="#1b2530" font-weight="600">Your trusted network</text>
+<rect x="902" y="126" width="238" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="914" y="148" font-size="14" fill="#1b2530" font-weight="600">Destinations</text>
+<text x="914" y="167" font-size="12" fill="#55616e">Mailboxes, folders,</text>
+<text x="914" y="184" font-size="12" fill="#55616e">the higher network</text>
+<rect x="902" y="226" width="238" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="914" y="248" font-size="14" fill="#1b2530" font-weight="600">Security services</text>
+<text x="914" y="267" font-size="12" fill="#55616e">Antivirus, SIEM,</text>
+<text x="914" y="284" font-size="12" fill="#55616e">identity provider</text>
+<rect x="902" y="326" width="238" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="914" y="348" font-size="14" fill="#1b2530" font-weight="600">Host and platform</text>
+<text x="914" y="367" font-size="12" fill="#55616e">Operating system, containers,</text>
+<text x="914" y="384" font-size="12" fill="#55616e">disks, backups</text>
+<rect x="902" y="426" width="238" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="914" y="448" font-size="14" fill="#1b2530" font-weight="600">Administrators</text>
+<text x="914" y="467" font-size="12" fill="#55616e">With access to the host</text>
+<polyline points="274,163 358,163" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
+<polyline points="802,163 902,163" fill="none" stroke="#2c6e49" stroke-width="1.8" marker-end="url(#2c6e49e)"/>
+<polyline points="802,263 902,263" fill="none" stroke="#2f4d6b" stroke-width="1.8" stroke-dasharray="6 4" marker-start="url(#2f4d6bs)" marker-end="url(#2f4d6be)"/>
+<polyline points="902,400 802,400" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
+<polyline points="274,371 316,371 316,466 358,466" fill="none" stroke="#2f4d6b" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#2f4d6be)"/>
+<circle cx="307" cy="163" r="15" fill="#9b2c2c"/>
+<text x="307" y="167" font-size="11" fill="#ffffff" font-weight="600" text-anchor="middle">TB1</text>
+<circle cx="316" cy="418" r="15" fill="#9b2c2c"/>
+<text x="316" y="422" font-size="11" fill="#ffffff" font-weight="600" text-anchor="middle">TB2</text>
+<circle cx="580" cy="212" r="15" fill="#9b2c2c"/>
+<text x="580" y="216" font-size="11" fill="#ffffff" font-weight="600" text-anchor="middle">TB3</text>
+<circle cx="580" cy="338" r="15" fill="#9b2c2c"/>
+<text x="580" y="342" font-size="11" fill="#ffffff" font-weight="600" text-anchor="middle">TB4</text>
+<circle cx="853" cy="163" r="15" fill="#9b2c2c"/>
+<text x="853" y="167" font-size="11" fill="#ffffff" font-weight="600" text-anchor="middle">TB5</text>
+<circle cx="853" cy="263" r="15" fill="#9b2c2c"/>
+<text x="853" y="267" font-size="11" fill="#ffffff" font-weight="600" text-anchor="middle">TB6</text>
+<circle cx="853" cy="400" r="15" fill="#9b2c2c"/>
+<text x="853" y="404" font-size="11" fill="#ffffff" font-weight="600" text-anchor="middle">TB7</text>
+<text x="24" y="545" font-size="13" fill="#1b2530">TB1 files and senders to the protocols. TB2 people with an account to what they may see and do. TB3 the server to the processes that read files.</text>
+<text x="24" y="566" font-size="13" fill="#1b2530">TB4 the answers of these processes to the decisions. TB5 released files to their destinations. TB6 the server to connected services.</text>
+<text x="24" y="587" font-size="13" fill="#1b2530">TB7 the host, its administrators, and the pipeline that builds Gantry, to the server and its keys.</text></svg>

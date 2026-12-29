@@ -200,7 +200,7 @@ On the tab **Threat feeds**, under **Look up an indicator**, choose the **Kind**
 
 ## Step 6: Sending and approving files
 
-**Clean & transfer → Transfers** has five tabs: **Quarantine**, **Send a file**, **Policies**, **External shares**, and **Watched folders**.
+**Clean & transfer → Transfers** has six tabs: **Quarantine**, **Send a file**, **Policies**, **External shares**, **Watched folders** (administrators only), and **Log checks**.
 
 ![Gantry Transfers page](assets/screenshots/09-transfers.png)
 

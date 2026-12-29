@@ -63,7 +63,7 @@ Verify these five items before exposing Gantry to users or network traffic:
 - **What decides whether a file may go is looked for in such a process too** (`gantry --check-worker`): how to open a file with a password, markings, words, signatures, checksums, sensitive data, packages, and text in pictures. The same goes for what a reviewer sees of a file. The process only says what it found, and the server decides what that means. A file that takes over its process can hide what is in it, or give back a bad copy where a copy is made: when it is opened, cleaned, blacked out, or gets a watermark. It cannot reach other files, passwords of the server, or the network.
   - On Linux, each process has at least 512 MiB of memory, 1,280 MiB if it reads pictures, and all together five eighths of what the server may use. Files that nobody waits for leave room for one of the others. On a server with 4 GiB that is two files at a time if text in pictures is read. Whoever has to wait for more than 30 seconds is told to try again. Files that nobody waits for take their turn, however long that is, up to two hours. Give Gantry more memory if that happens often.
   - A file whose process is stopped is held, and the reviewer is told so. The same question about the same file is not tried again for ten minutes. A scan with very many pages may take longer than somebody waits: send it so that nobody waits for the answer, for example with a connector, and it gets 40 times as long.
-- **Some reading still happens in the server itself,** with limits on size and work: what kind of file it is, its hashes, YARA rules, the services `Characterize`, `FrankenStrings`, and `SafelistBadlist`, the parts of a mail and putting them together again, archives in a [hunt](reference/console/README.md), XML, JSON, and CSV that somebody checks against a schema, and the frames of ICAP, SMTP, and diode bundles. That is written in Rust.
+- **Some reading still happens in the server itself,** with limits on size and work: what kind of file it is, its hashes, YARA rules, the services `Characterize`, `FrankenStrings`, and `SafelistBadlist`, the parts of a mail and putting them together again, archives in a [hunt](reference/console/hunt.md), XML, JSON, and CSV that somebody checks against a schema, and the frames of ICAP, SMTP, and diode bundles. That is written in Rust.
 - **If you turn the sandbox off, or use another system than Linux,** all of this is read in the server, or without these limits. Do not do that for files that you do not trust.
 
 ### 3. Terminate HTTPS & Enforce Secure Cookies
@@ -417,7 +417,7 @@ jq -Rs '{kind: "malware_bazaar_sha256", source: "malwarebazaar-2026-12", data: .
 
 ## Step 5: Configuring Cross-Domain Transfers, Quarantine & Connectors
 
-Open **Clean & transfer → Transfers** (`/transfers`). It has five tabs: **Quarantine**, **Send a file**, **Policies**, **External shares**, and **Watched folders**.
+Open **Clean & transfer → Transfers** (`/transfers`). It has six tabs: **Quarantine**, **Send a file**, **Policies**, **External shares**, **Watched folders** (administrators only), and **Log checks**.
 
 ![Cross-Domain Transfers, Quarantine & External Shares](assets/screenshots/09-transfers.png)
 
@@ -443,7 +443,7 @@ Transfer policies prevent unintended **high-to-low** data spills across security
 Transfers that require human review (e.g. high-to-low downgrade, DLP violation, CDR disallow, encrypted archive, or `urgent=true` manual hold) land in **Transfers → Quarantine** (`GET /api/v4/transfer/quarantine`).
 
 - **Two-Person Separation of Duties (SoD):** Only an `approver` or `admin` whose username is **different** from both `submitter` and `sponsor` can review the item via `POST /api/v4/transfer/quarantine/{id}/review` (`approve`, `remediate`, or `reject` with written justification).
-- **Hard-Block Safety:** Items held for `ThreatScoreExceeded`, `CdrDisallowed`, `DlpViolation`, `TypeMismatch`, or `DirectionalBlocked` cannot be approved by a standard approver — they require remediation, rejection, or an explicit administrator `urgent_override` (only when the transfer policy allows it).
+- **Hard-Block Safety:** Items held for `ThreatScoreExceeded`, `CdrDisallowed`, `DlpViolation`, `TypeMismatch`, or `DirectionalBlocked` cannot be approved by an approver as long as the problem is still in the file. If there is a cleaned copy, an approver can release that. Otherwise the file has to be solved in another way, rejected, or released by an administrator with `urgent_override`, if the transfer policy allows it.
 - **Retention & Expiry:** Set `retention_purpose` and `expires_at` on submissions; background housekeeping expires overdue items automatically.
 
 ### 3. Creating External Entity Dropboxes (**External shares** tab)

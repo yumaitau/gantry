@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 760" role="img" aria-label="Gantry logical architecture" font-family="Helvetica, Arial, sans-serif"><defs><marker id="2f4d6be" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2f4d6b"/></marker><marker id="2f4d6bs" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#2f4d6b"/></marker><marker id="9b2c2ce" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#9b2c2c"/></marker><marker id="9b2c2cs" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#9b2c2c"/></marker><marker id="2c6e49e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2c6e49"/></marker><marker id="2c6e49s" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#2c6e49"/></marker></defs><rect width="100%" height="100%" fill="#ffffff"/><text x="24" y="36" font-size="22" fill="#1b2530" font-weight="600">Gantry logical architecture</text>
+<text x="24" y="62" font-size="14" fill="#55616e">One program on one server. Files are read in processes of their own, which have no rights.</text>
+<rect x="24" y="90" width="230" height="520" rx="7" fill="#f4f6fa" stroke="#7b8794" stroke-width="1.6"/>
+<text x="38" y="115" font-size="15" fill="#1b2530" font-weight="600">Where files come from</text>
+<rect x="40" y="126" width="198" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="52" y="148" font-size="14" fill="#1b2530" font-weight="600">People</text>
+<text x="52" y="167" font-size="12" fill="#55616e">Console in the browser</text>
+<rect x="40" y="194" width="198" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="52" y="216" font-size="14" fill="#1b2530" font-weight="600">Partners</text>
+<text x="52" y="235" font-size="12" fill="#55616e">Upload links</text>
+<rect x="40" y="262" width="198" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="52" y="284" font-size="14" fill="#1b2530" font-weight="600">Programs</text>
+<text x="52" y="303" font-size="12" fill="#55616e">REST API, MCP</text>
+<rect x="40" y="330" width="198" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="52" y="352" font-size="14" fill="#1b2530" font-weight="600">Mail servers</text>
+<text x="52" y="371" font-size="12" fill="#55616e">SMTP</text>
+<rect x="40" y="398" width="198" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="52" y="420" font-size="14" fill="#1b2530" font-weight="600">Web proxies</text>
+<text x="52" y="439" font-size="12" fill="#55616e">ICAP</text>
+<rect x="40" y="466" width="198" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="52" y="488" font-size="14" fill="#1b2530" font-weight="600">Other systems</text>
+<text x="52" y="507" font-size="12" fill="#55616e">Folders, SFTP, SMB, diode</text>
+<rect x="40" y="534" width="198" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="52" y="556" font-size="14" fill="#1b2530" font-weight="600">USB drives</text>
+<text x="52" y="575" font-size="12" fill="#55616e">In the browser</text>
+<rect x="300" y="90" width="560" height="520" rx="7" fill="#f4f6fa" stroke="#7b8794" stroke-width="1.6"/>
+<text x="314" y="115" font-size="15" fill="#1b2530" font-weight="600">Gantry server</text>
+<text x="314" y="134" font-size="12" fill="#55616e">One process, one account without rights on the machine</text>
+<rect x="318" y="150" width="250" height="92" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="330" y="172" font-size="14" fill="#1b2530" font-weight="600">Ways in</text>
+<text x="330" y="191" font-size="12" fill="#55616e">Sign-in, roles, clearance,</text>
+<text x="330" y="208" font-size="12" fill="#55616e">limits for size and rate,</text>
+<text x="330" y="225" font-size="12" fill="#55616e">each protocol checked strictly</text>
+<rect x="592" y="150" width="250" height="92" rx="7" fill="#ffffff" stroke="#2c6e49" stroke-width="1.2"/>
+<text x="604" y="172" font-size="14" fill="#1b2530" font-weight="600">Rules that decide</text>
+<text x="604" y="191" font-size="12" fill="#55616e">Direction, markings, approvals,</text>
+<text x="604" y="208" font-size="12" fill="#55616e">names of files. Eight of them</text>
+<text x="604" y="225" font-size="12" fill="#55616e">are proved mathematically</text>
+<rect x="318" y="270" width="250" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="330" y="292" font-size="14" fill="#1b2530" font-weight="600">Malware scan</text>
+<text x="330" y="311" font-size="12" fill="#55616e">YARA rules, lists of known files,</text>
+<text x="330" y="328" font-size="12" fill="#55616e">your antivirus engines</text>
+<rect x="592" y="270" width="250" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="604" y="292" font-size="14" fill="#1b2530" font-weight="600">Review</text>
+<text x="604" y="311" font-size="12" fill="#55616e">Held files, content as it would</text>
+<text x="604" y="328" font-size="12" fill="#55616e">leave, up to ten approvers</text>
+<rect x="318" y="368" width="524" height="124" rx="7" fill="#f4f6fa" stroke="#9b2c2c" stroke-width="1.6" stroke-dasharray="7 5"/>
+<text x="332" y="393" font-size="15" fill="#1b2530" font-weight="600">Processes that read files</text>
+<text x="332" y="412" font-size="12" fill="#55616e">No files, no network, no keys of the server. The kernel enforces it.</text>
+<rect x="332" y="424" width="156" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="344" y="446" font-size="14" fill="#1b2530" font-weight="600">Cleaning</text>
+<text x="344" y="465" font-size="12" fill="#55616e">Writes a new file</text>
+<rect x="502" y="424" width="156" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="514" y="446" font-size="14" fill="#1b2530" font-weight="600">Analysis</text>
+<text x="514" y="465" font-size="12" fill="#55616e">Unpacks and looks</text>
+<rect x="672" y="424" width="156" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="684" y="446" font-size="14" fill="#1b2530" font-weight="600">Content check</text>
+<text x="684" y="465" font-size="12" fill="#55616e">Markings, words, DLP</text>
+<rect x="318" y="516" width="250" height="76" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="330" y="538" font-size="14" fill="#1b2530" font-weight="600">Database and files</text>
+<text x="330" y="557" font-size="12" fill="#55616e">SQLite and files by hash,</text>
+<text x="330" y="574" font-size="12" fill="#55616e">encrypted if you turn it on</text>
+<rect x="592" y="516" width="250" height="76" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="604" y="538" font-size="14" fill="#1b2530" font-weight="600">Audit log</text>
+<text x="604" y="557" font-size="12" fill="#55616e">Each entry has the hash</text>
+<text x="604" y="574" font-size="12" fill="#55616e">of the one before</text>
+<rect x="906" y="90" width="250" height="250" rx="7" fill="#f4f6fa" stroke="#7b8794" stroke-width="1.6"/>
+<text x="920" y="115" font-size="15" fill="#1b2530" font-weight="600">Where files go</text>
+<rect x="922" y="126" width="218" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="934" y="148" font-size="14" fill="#1b2530" font-weight="600">People and partners</text>
+<text x="934" y="167" font-size="12" fill="#55616e">Download, share</text>
+<rect x="922" y="194" width="218" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="934" y="216" font-size="14" fill="#1b2530" font-weight="600">Mail and proxy servers</text>
+<text x="934" y="235" font-size="12" fill="#55616e">Mail and pages go on</text>
+<rect x="922" y="262" width="218" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="934" y="284" font-size="14" fill="#1b2530" font-weight="600">Other systems</text>
+<text x="934" y="303" font-size="12" fill="#55616e">Folders, SFTP, SMB, diode</text>
+<rect x="906" y="362" width="250" height="248" rx="7" fill="#f4f6fa" stroke="#7b8794" stroke-width="1.6"/>
+<text x="920" y="387" font-size="15" fill="#1b2530" font-weight="600">What you can connect</text>
+<rect x="922" y="398" width="218" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="934" y="420" font-size="14" fill="#1b2530" font-weight="600">Identity provider</text>
+<text x="934" y="439" font-size="12" fill="#55616e">OpenID Connect</text>
+<rect x="922" y="466" width="218" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="934" y="488" font-size="14" fill="#1b2530" font-weight="600">Antivirus</text>
+<text x="934" y="507" font-size="12" fill="#55616e">ClamAV, ICAP, Defender</text>
+<rect x="922" y="534" width="218" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="934" y="556" font-size="14" fill="#1b2530" font-weight="600">SIEM and monitoring</text>
+<text x="934" y="575" font-size="12" fill="#55616e">Syslog, Sentinel, Elastic</text>
+<polyline points="254,196 318,196" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
+<polyline points="568,196 592,196" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
+<polyline points="443,242 443,270" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
+<polyline points="443,344 443,368" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
+<polyline points="717,368 717,344" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
+<polyline points="842,196 906,196" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
+<polyline points="842,555 906,555" fill="none" stroke="#2f4d6b" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#2f4d6be)"/>
+<polyline points="568,325 580,325 580,256 874,256 874,494 906,494" fill="none" stroke="#2f4d6b" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#2f4d6be)"/>
+<text x="24" y="645" font-size="13" fill="#1b2530">Nothing outside of the server is needed to run it. Dashed lines are optional or carry no files.</text>
+<text x="24" y="666" font-size="13" fill="#1b2530">The files themselves leave only by the lines at the top right, and only after the rules have decided.</text>
+<text x="24" y="687" font-size="13" fill="#1b2530">Lookups on the internet, such as VirusTotal, are off unless you give a key, and never get marked files.</text>
+<text x="24" y="708" font-size="13" fill="#1b2530">Everything on this page is one installation. Two networks need two of them: see the deployment guide.</text></svg>

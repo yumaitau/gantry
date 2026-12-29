@@ -2,11 +2,7 @@
 
 Gantry can stand in front of your mail system. Every message goes through it: attachments are scanned and written again without anything active, the text is checked for markings and sensitive data, and the message goes on to your mail server. What must not arrive is refused and kept for a reviewer.
 
-```
-Internet ──► spam filter ──► Gantry ──► Exchange, Microsoft 365, Postfix, …
-                              │
-                              └──► held messages, under Transfers
-```
+![In the way of mail](client/images/07-deployment-mail.png)
 
 **Gantry is not a spam filter.** It does not check SPF, DKIM, or DMARC, knows no blocklists, and does not look for phishing in the text. Keep the filter that you have, and put Gantry behind it. In front of Microsoft 365, its own filter can go on working, see [below](#microsoft-365).
 

@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **A complete set of documents:** [walkthroughs](docs/guides/00-about-the-walkthroughs.md) by role, a [deployment guide](docs/admin/deployment-guide.md) with a drawing for each way to install Gantry, [operating procedures](docs/admin/operating-procedures.md), and a [client pack](docs/client/README.md) with high-level design, security design, and threat model, also as Word files.
+- **[Self-attestation](docs/attestation/README.md)** of how Gantry is developed, against NIST SP 800-218 and the ISM's guidelines for software development, with evidence and with what is missing.
 - **[A guide for email](docs/EMAIL.md):** how to put Gantry in front of Exchange, Microsoft 365, or another mail server, and what happens to each message.
 - **[Security assurance](docs/SECURITY_ASSURANCE.md)** says what Gantry claims, with the evidence and its limits. With the [acceptance test](docs/ACCEPTANCE_TEST.md) and its script, everybody can check it on their own server.
 - **Networks without internet can have all known vulnerabilities.** Administrators import the files that OSV publishes for npm, PyPI, Maven, Go, NuGet, crates.io, Packagist, and RubyGems, in the console or with `gantry --import-advisories`. Before, there was room for one file of 32 MB, and Gantry knew about 20 vulnerabilities without it. Packages that were made to do harm count as critical, and several advisories about one vulnerability become one line. Results say when there is no data for a package, or only old data. See [Vulnerability data](docs/reference/console/gatekeeper.md#vulnerability-data).

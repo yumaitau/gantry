@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 500" role="img" aria-label="In the way of mail" font-family="Helvetica, Arial, sans-serif"><defs><marker id="2f4d6be" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2f4d6b"/></marker><marker id="2f4d6bs" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#2f4d6b"/></marker><marker id="9b2c2ce" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#9b2c2c"/></marker><marker id="9b2c2cs" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#9b2c2c"/></marker><marker id="2c6e49e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2c6e49"/></marker><marker id="2c6e49s" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#2c6e49"/></marker></defs><rect width="100%" height="100%" fill="#ffffff"/><text x="24" y="36" font-size="22" fill="#1b2530" font-weight="600">In the way of mail</text>
+<text x="24" y="62" font-size="14" fill="#55616e">Gantry stands between the filter that knows senders and the server with the mailboxes.</text>
+<rect x="24" y="130" width="170" height="74" rx="7" fill="#ffffff" stroke="#9b2c2c" stroke-width="1.2"/>
+<text x="36" y="152" font-size="14" fill="#1b2530" font-weight="600">Internet</text>
+<text x="36" y="171" font-size="12" fill="#55616e">Other mail servers</text>
+<rect x="254" y="130" width="200" height="92" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="266" y="152" font-size="14" fill="#1b2530" font-weight="600">Spam filter</text>
+<text x="266" y="171" font-size="12" fill="#55616e">Who sent it?</text>
+<text x="266" y="188" font-size="12" fill="#55616e">SPF, DKIM, DMARC,</text>
+<text x="266" y="205" font-size="12" fill="#55616e">blocklists, phishing</text>
+<rect x="514" y="110" width="260" height="146" rx="7" fill="#ffffff" stroke="#2c6e49" stroke-width="1.2"/>
+<text x="526" y="132" font-size="14" fill="#1b2530" font-weight="600">Gantry</text>
+<text x="526" y="151" font-size="12" fill="#55616e">What is in it?</text>
+<text x="526" y="168" font-size="12" fill="#55616e">Scans each attachment, writes it</text>
+<text x="526" y="185" font-size="12" fill="#55616e">again, checks markings and data.</text>
+<text x="526" y="202" font-size="12" fill="#55616e">Passes the mail on, and answers only</text>
+<text x="526" y="219" font-size="12" fill="#55616e">when the next server has it.</text>
+<rect x="834" y="130" width="200" height="92" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="846" y="152" font-size="14" fill="#1b2530" font-weight="600">Mail system</text>
+<text x="846" y="171" font-size="12" fill="#55616e">Exchange, Microsoft 365,</text>
+<text x="846" y="188" font-size="12" fill="#55616e">Postfix. Takes mail from</text>
+<text x="846" y="205" font-size="12" fill="#55616e">Gantry only.</text>
+<rect x="1074" y="148" width="82" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="1086" y="170" font-size="14" fill="#1b2530" font-weight="600">People</text>
+<text x="1086" y="189" font-size="12" fill="#55616e"></text>
+<polyline points="194,167 254,167" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
+<polyline points="454,167 514,167" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
+<polyline points="774,167 834,167" fill="none" stroke="#2c6e49" stroke-width="1.8" marker-end="url(#2c6e49e)"/>
+<polyline points="1034,176 1074,176" fill="none" stroke="#2c6e49" stroke-width="1.8" marker-end="url(#2c6e49e)"/>
+<rect x="514" y="310" width="260" height="74" rx="7" fill="#ffffff" stroke="#9b2c2c" stroke-width="1.2"/>
+<text x="526" y="332" font-size="14" fill="#1b2530" font-weight="600">Held</text>
+<text x="526" y="351" font-size="12" fill="#55616e">Under Transfers, for reviewers.</text>
+<text x="526" y="368" font-size="12" fill="#55616e">The sender hears 550.</text>
+<rect x="114" y="310" width="340" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="126" y="332" font-size="14" fill="#1b2530" font-weight="600">The sender&#x27;s server waits</text>
+<text x="126" y="351" font-size="12" fill="#55616e">Antivirus or mail system down: it hears 451</text>
+<text x="126" y="368" font-size="12" fill="#55616e">and tries again for days. Nothing is lost.</text>
+<polyline points="644,256 644,310" fill="none" stroke="#9b2c2c" stroke-width="1.8" marker-end="url(#9b2c2ce)"/>
+<polyline points="540,256 540,284 354,284 354,310" fill="none" stroke="#2f4d6b" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#2f4d6be)"/>
+<text x="24" y="425" font-size="13" fill="#1b2530">Port 25 of the filter leads to port 2525 of Gantry. Use encryption (STARTTLS) on both sides, and let only the filter connect.</text>
+<text x="24" y="446" font-size="13" fill="#1b2530">Microsoft 365: the connector knows Gantry by its public address. Enhanced filtering tells Microsoft who really sent the mail.</text>
+<text x="24" y="467" font-size="13" fill="#1b2530">Approving a held mail does not deliver it yet.</text></svg>

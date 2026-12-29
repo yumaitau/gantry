@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 560" role="img" aria-label="Who may do what" font-family="Helvetica, Arial, sans-serif"><defs><marker id="2f4d6be" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2f4d6b"/></marker><marker id="2f4d6bs" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#2f4d6b"/></marker><marker id="9b2c2ce" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#9b2c2c"/></marker><marker id="9b2c2cs" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#9b2c2c"/></marker><marker id="2c6e49e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2c6e49"/></marker><marker id="2c6e49s" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#2c6e49"/></marker></defs><rect width="100%" height="100%" fill="#ffffff"/><text x="24" y="36" font-size="22" fill="#1b2530" font-weight="600">Who may do what</text>
+<text x="24" y="62" font-size="14" fill="#55616e">Clearance decides what somebody can see. The role decides what they can do. No role gets around the separation of duties.</text>
+<rect x="24" y="90" width="250" height="330" rx="7" fill="#f4f6fa" stroke="#7b8794" stroke-width="1.6"/>
+<text x="38" y="115" font-size="15" fill="#1b2530" font-weight="600">Sign-in</text>
+<rect x="40" y="128" width="218" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="52" y="150" font-size="14" fill="#1b2530" font-weight="600">Identity provider</text>
+<text x="52" y="169" font-size="12" fill="#55616e">Entra ID, Okta, Keycloak.</text>
+<text x="52" y="186" font-size="12" fill="#55616e">Groups give role and clearance</text>
+<rect x="40" y="216" width="218" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="52" y="238" font-size="14" fill="#1b2530" font-weight="600">Local account</text>
+<text x="52" y="257" font-size="12" fill="#55616e">Password, and a passkey</text>
+<text x="52" y="274" font-size="12" fill="#55616e">or a code from an app</text>
+<rect x="40" y="304" width="218" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="52" y="326" font-size="14" fill="#1b2530" font-weight="600">API key</text>
+<text x="52" y="345" font-size="12" fill="#55616e">Read, write, or</text>
+<text x="52" y="362" font-size="12" fill="#55616e">administer. Can expire</text>
+<rect x="330" y="100" width="320" height="70" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="342" y="122" font-size="14" fill="#1b2530" font-weight="600">Everybody</text>
+<text x="342" y="141" font-size="12" fill="#55616e">Send files, see their own transfers,</text>
+<text x="342" y="158" font-size="12" fill="#55616e">clean files, read results</text>
+<rect x="330" y="182" width="320" height="70" rx="7" fill="#ffffff" stroke="#2c6e49" stroke-width="1.2"/>
+<text x="342" y="204" font-size="14" fill="#1b2530" font-weight="600">Approver</text>
+<text x="342" y="223" font-size="12" fill="#55616e">See held files up to their clearance,</text>
+<text x="342" y="240" font-size="12" fill="#55616e">approve or reject what others sent</text>
+<rect x="330" y="264" width="320" height="70" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="342" y="286" font-size="14" fill="#1b2530" font-weight="600">Auditor</text>
+<text x="342" y="305" font-size="12" fill="#55616e">Read records and the audit log,</text>
+<text x="342" y="322" font-size="12" fill="#55616e">monthly check. Cannot approve</text>
+<rect x="330" y="346" width="320" height="70" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
+<text x="342" y="368" font-size="14" fill="#1b2530" font-weight="600">Administrator</text>
+<text x="342" y="387" font-size="12" fill="#55616e">Policies, accounts, connections.</text>
+<text x="342" y="404" font-size="12" fill="#55616e">Urgent override, if the policy allows it</text>
+<rect x="706" y="90" width="450" height="330" rx="7" fill="#f4f6fa" stroke="#7b8794" stroke-width="1.6"/>
+<text x="720" y="115" font-size="15" fill="#1b2530" font-weight="600">What no role gets around</text>
+<rect x="722" y="128" width="418" height="56" rx="7" fill="#ffffff" stroke="#9b2c2c" stroke-width="1.2"/>
+<text x="734" y="150" font-size="14" fill="#1b2530" font-weight="600">Own files</text>
+<text x="734" y="169" font-size="12" fill="#55616e">Nobody approves what they sent or sponsored</text>
+<rect x="722" y="200" width="418" height="56" rx="7" fill="#ffffff" stroke="#9b2c2c" stroke-width="1.2"/>
+<text x="734" y="222" font-size="14" fill="#1b2530" font-weight="600">Clearance</text>
+<text x="734" y="241" font-size="12" fill="#55616e">What is marked higher is not shown, not even in a search</text>
+<rect x="722" y="272" width="418" height="56" rx="7" fill="#ffffff" stroke="#9b2c2c" stroke-width="1.2"/>
+<text x="734" y="294" font-size="14" fill="#1b2530" font-weight="600">One-way policies</text>
+<text x="734" y="313" font-size="12" fill="#55616e">An override cannot send a file down</text>
+<rect x="722" y="344" width="418" height="56" rx="7" fill="#ffffff" stroke="#9b2c2c" stroke-width="1.2"/>
+<text x="734" y="366" font-size="14" fill="#1b2530" font-weight="600">Second administrator, if you turn it on</text>
+<text x="734" y="385" font-size="12" fill="#55616e">Changes to rules wait for somebody else</text>
+<polyline points="274,255 330,255" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
+<polyline points="650,255 706,255" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
+<text x="24" y="455" font-size="13" fill="#1b2530">Not covered: two people who work together, or one person with two accounts. Look at the list of accounts regularly.</text>
+<text x="24" y="476" font-size="13" fill="#1b2530">Whoever administers the host can read the data and change the program. Encryption at rest helps against a stolen disk, not against them.</text>
+<text x="24" y="497" font-size="13" fill="#1b2530">Send the audit log to a SIEM that these people do not administer.</text></svg>
