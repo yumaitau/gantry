@@ -30,6 +30,16 @@ pub fn seccomp_mode_label(sandbox_enabled: bool) -> &'static str {
     }
 }
 
+/// Look whether a signal could be sent to the first process. Workers run as the same user as the server, so one that
+/// was taken over could stop it, and all other workers.
+pub fn try_to_signal() {
+    #[cfg(target_os = "linux")]
+    // SAFETY: signal 0 is only a question, and no pointers are passed.
+    unsafe {
+        libc::syscall(libc::SYS_tgkill, 1, 1, 0);
+    }
+}
+
 /// Whether strict Linux `seccomp-bpf` syscall lockdown is compiled in for this target.
 pub const fn is_seccomp_supported() -> bool {
     cfg!(all(
@@ -158,7 +168,8 @@ fn build_worker_bpf_program() -> Vec<SockFilter> {
     // Explicitly EXCLUDES all path/filesystem openers (open, openat, openat2, stat, newfstatat,
     // unlink, rename, mkdir, chmod, chown, getdents64), all networking (socket, connect, bind,
     // listen, accept, sendto, recvfrom), all process/thread creation & execution (execve,
-    // execveat, fork, vfork, clone, clone3), ptrace, mount, ioctl, prctl, memfd_create, io_uring.
+    // execveat, fork, vfork, clone, clone3), signals to other processes (kill, tkill, tgkill), ptrace, mount,
+    // ioctl, prctl, memfd_create, io_uring. A worker that aborts is stopped for its attempt to signal itself.
     let allowed_syscalls: &[i64] = &[
         // Already-open fd I/O (stdin is already closed; only stdout/stderr pipes remain open)
         libc::SYS_read,
@@ -182,7 +193,6 @@ fn build_worker_bpf_program() -> Vec<SockFilter> {
         libc::SYS_sched_getaffinity,
         libc::SYS_getpid,
         libc::SYS_gettid,
-        libc::SYS_tgkill,
         libc::SYS_rt_sigreturn,
         libc::SYS_rt_sigaction,
         libc::SYS_rt_sigprocmask,

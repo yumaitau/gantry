@@ -74,7 +74,7 @@ pub(crate) fn without_hidden_text(
             doc.get_page_content_with_limit(id, max_bytes).ok()
         } else {
             let form = doc.get_object(id).and_then(Object::as_stream).ok();
-            form.and_then(|form| plain_content(form, max_bytes))
+            form.and_then(|form| plain_content(form, max_bytes).ok())
         };
         let Some(Ok(mut content)) = content.map(|content| {
             let content = Content::decode(&content)?;
@@ -109,12 +109,22 @@ pub(crate) fn without_hidden_text(
     doc.renumber_objects();
 }
 
+/// Whether a stream was given up because it is too large, or packed too many times. Whoever unpacks one after the
+/// other has to stop there: unpacking up to the limit takes as long as the largest file that is allowed, and a small
+/// file has room for thousands of such streams.
+pub fn is_over_limit(err: &lopdf::Error) -> bool {
+    use lopdf::DecompressError::{MemoryLimitExceeded, TooManyFilters};
+    matches!(
+        err,
+        lopdf::Error::Decompress(MemoryLimitExceeded { .. } | TooManyFilters { .. })
+    )
+}
+
 /// The drawing instructions of a form.
-pub(crate) fn plain_content(form: &Stream, max_bytes: usize) -> Option<Vec<u8>> {
+pub(crate) fn plain_content(form: &Stream, max_bytes: usize) -> lopdf::Result<Vec<u8>> {
     match form.decompressed_content_with_limit(max_bytes) {
-        Ok(content) => Some(content),
-        Err(_) if form.is_compressed() => None,
-        Err(_) => Some(form.content.clone()),
+        Err(err) if !form.is_compressed() && !is_over_limit(&err) => Ok(form.content.clone()),
+        content => content,
     }
 }
 
@@ -129,7 +139,7 @@ fn read_document(doc: &Document, max_bytes: usize) -> PdfText {
         every_font.extend(fonts.iter().map(|(name, font)| (name.clone(), *font)));
         match doc.get_page_content_with_limit(page, reader.budget) {
             Ok(content) => reader.read(&content, &[&fonts], &mut pages),
-            Err(_) => reader.incomplete = true,
+            Err(err) => reader.give_up_on(&err),
         }
     }
     for (id, object) in &doc.objects {
@@ -142,8 +152,8 @@ fn read_document(doc: &Document, max_bytes: usize) -> PdfText {
         }
         let fonts = form_fonts(doc, &stream.dict);
         match plain_content(stream, reader.budget) {
-            Some(content) => reader.read(&content, &[&fonts, &every_font], &mut forms),
-            None => reader.incomplete = true,
+            Ok(content) => reader.read(&content, &[&fonts, &every_font], &mut forms),
+            Err(err) => reader.give_up_on(&err),
         }
     }
     let has_many_unread = reader.has_many_unread();
@@ -271,6 +281,13 @@ struct Pen {
 }
 
 impl<'a> Reader<'a> {
+    pub(crate) fn give_up_on(&mut self, err: &lopdf::Error) {
+        self.incomplete = true;
+        if is_over_limit(err) {
+            self.budget = 0;
+        }
+    }
+
     pub(crate) fn new(doc: &'a Document, max_bytes: usize) -> Self {
         Self {
             doc,

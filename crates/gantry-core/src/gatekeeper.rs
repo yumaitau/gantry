@@ -122,15 +122,22 @@ where
         None
     };
 
-    finalize_stages_4_and_5(
-        &mut state,
-        bytes,
-        filename,
-        threat_score,
-        classification,
-        profile,
-        cdr_result,
-    )
+    // So can the packages in an archive, and the watermark.
+    let (bytes, filename) = (bytes.to_vec(), filename.to_string());
+    let (classification, profile) = (classification.to_string(), profile.clone());
+    on_own_thread(move || {
+        finalize_stages_4_and_5(
+            &mut state,
+            &bytes,
+            &filename,
+            threat_score,
+            &classification,
+            &profile,
+            cdr_result,
+        )
+    })
+    .await
+    .unwrap_or_else(|failed| std::panic::resume_unwind(failed.into_panic()))
 }
 
 struct GatekeeperEvalState {

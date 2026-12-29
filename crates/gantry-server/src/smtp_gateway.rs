@@ -12,8 +12,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -31,6 +32,7 @@ use gantry_models::{
 use gantry_services::cdr::{
     collect_mime_leaves, replace_mime_leaves, without_signatures, LeafReplacement,
 };
+use gantry_services::picture_text::on_own_thread;
 use gantry_store::asked_from::{asked_from, Origin};
 use gantry_store::{BlobStore, Storage};
 use serde::{Deserialize, Serialize};
@@ -51,6 +53,8 @@ use crate::routes::transfers::apply_content_reasons;
 use crate::tls::TLS_HANDSHAKE_TIMEOUT;
 
 const MAX_SMTP_CONNECTIONS: usize = 64;
+/// From one address, so that nobody can take all of them. Mail servers come back later if they are told to.
+const MAX_SMTP_CONNECTIONS_EACH: usize = 20;
 const SMTP_SCAN_TIMEOUT_SECS: u64 = 60;
 const MAX_SMTP_MESSAGE_BYTES: usize = 25 * 1024 * 1024;
 const MAX_SMTP_COMMAND_BYTES: usize = 4096;
@@ -58,6 +62,8 @@ const MAX_SMTP_RECIPIENTS: usize = 100;
 const SMTP_IO_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long one message may take to arrive, so that a sender who trickles does not keep a connection.
 const SMTP_MESSAGE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// How long a connection may stay without getting a message through. The arrival of a message is not part of it.
+const SMTP_IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// Commands that a connection may send without getting a message through.
 const MAX_IDLE_COMMANDS: usize = 300;
 /// A message that passed through this many mail servers is going in circles (RFC 5321, 6.3).
@@ -174,6 +180,7 @@ where
     let local_addr = listener.local_addr()?;
     let sem = Arc::new(Semaphore::new(MAX_SMTP_CONNECTIONS));
     let config = Arc::new(config);
+    let callers = Callers::default();
 
     info!(
         bind = %local_addr,
@@ -202,19 +209,17 @@ where
                         continue;
                     }
                 };
-                let permit = match sem.clone().try_acquire_owned() {
-                    Ok(p) => p,
-                    Err(_) => {
-                        let mut s = stream;
-                        let _ = s.write_all(b"421 4.7.0 Too many concurrent connections\r\n").await;
-                        continue;
-                    }
+                let place = callers.enter(peer.ip().to_canonical());
+                let (Some(place), Ok(permit)) = (place, sem.clone().try_acquire_owned()) else {
+                    // It fits into the buffer of a new connection. Anybody who does not take it is not waited for.
+                    let _ = stream.try_write(b"421 4.7.0 Too many concurrent connections\r\n");
+                    continue;
                 };
                 let metrics = metrics.clone();
                 let config = config.clone();
                 let engine = engine.clone();
                 tokio::spawn(async move {
-                    let _permit = permit;
+                    let _permit = (permit, place);
                     let origin = Origin {
                         address: Some(peer.ip().to_canonical()),
                         ..Origin::default()
@@ -228,6 +233,54 @@ where
         }
     }
     Ok(())
+}
+
+/// How many connections each address has.
+#[derive(Clone, Default)]
+struct Callers(Arc<Mutex<HashMap<IpAddr, usize>>>);
+
+struct Place {
+    callers: Callers,
+    who: IpAddr,
+}
+
+impl Callers {
+    /// A place for one more connection, if there is one. It is free again when the result is dropped.
+    fn enter(&self, address: IpAddr) -> Option<Place> {
+        let who = match address {
+            // One customer of a provider has at least this many addresses.
+            IpAddr::V6(it) if !it.is_loopback() => {
+                IpAddr::V6((u128::from(it) & !u128::from(u64::MAX)).into())
+            }
+            it => it,
+        };
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let count = all.entry(who).or_default();
+        if *count >= MAX_SMTP_CONNECTIONS_EACH {
+            return None;
+        }
+        *count += 1;
+        Some(Place {
+            callers: self.clone(),
+            who,
+        })
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut all = self
+            .callers
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = all.get_mut(&self.who) {
+            *count -= 1;
+            if *count == 0 {
+                all.remove(&self.who);
+            }
+        }
+    }
 }
 
 /// The size that a client announces with `MAIL FROM:<…> SIZE=…` (RFC 1870).
@@ -336,6 +389,7 @@ async fn handle_smtp_session(
     let mut protocol = "SMTP";
     let mut is_encrypted = false;
     let mut idle_commands = 0;
+    let mut idle_since = Instant::now();
 
     loop {
         let raw_line = read_line_bounded(&mut stream, MAX_SMTP_COMMAND_BYTES).await?;
@@ -343,7 +397,7 @@ async fn handle_smtp_session(
             return Ok(());
         }
         idle_commands += 1;
-        if idle_commands > MAX_IDLE_COMMANDS {
+        if idle_commands > MAX_IDLE_COMMANDS || idle_since.elapsed() > SMTP_IDLE_TIMEOUT {
             stream
                 .write_all(b"421 4.7.0 Too many commands without a message\r\n")
                 .await?;
@@ -518,6 +572,18 @@ async fn handle_smtp_session(
                 if data_line == b".\r\n" {
                     break;
                 }
+                // Some servers take a CR alone for the end of a line too, and could see another message in this one.
+                let has_bare_cr = data_line
+                    .windows(2)
+                    .any(|two| two[0] == b'\r' && two[1] != b'\n');
+                if has_bare_cr {
+                    metrics.errors_total.fetch_add(1, Ordering::Relaxed);
+                    stream
+                        .write_all(b"550 5.5.2 Bare <CR> is not permitted in message data\r\n")
+                        .await?;
+                    stream.flush().await?;
+                    return Ok(());
+                }
                 // A bare LF lets two servers disagree on where a message ends, which is how SMTP
                 // smuggling forges a second message. RFC 5321 forbids it, so end the session.
                 if !data_line.ends_with(b"\r\n") {
@@ -618,6 +684,7 @@ async fn handle_smtp_session(
             }
             mail_from = None;
             rcpt_to.clear();
+            idle_since = Instant::now();
         } else {
             stream
                 .write_all(b"500 5.5.2 Command not recognized\r\n")
@@ -741,13 +808,16 @@ async fn process_and_relay_message(
 
     // 1. Inspect the headers and message text for protective markings, dirty words, and caveats.
     //    Attachments are inspected in step 2, once any that are encrypted have been opened.
-    let eml_report = inspect_email_text_markings(
-        raw_msg,
-        &any_cls,
-        &target_cls,
-        &dir_policy,
-        &storage.markings,
-    );
+    let eml_report = {
+        let (message, policy) = (raw_msg.to_vec(), dir_policy.clone());
+        let (declared, target) = (any_cls.clone(), target_cls.clone());
+        let markings = storage.markings.clone();
+        on_own_thread(move || {
+            inspect_email_text_markings(&message, &declared, &target, &policy, &markings)
+        })
+        .await
+        .context("SMTP message inspection task failed")?
+    };
     let message_cls = eml_report
         .highest_detected_marking
         .as_deref()
@@ -891,12 +961,13 @@ async fn process_and_relay_message(
         }
 
         // Decrypt + inspect markings/MIP/dirty words + Deep CDR/DLP on attachment
-        let dec = attempt_controlled_decryption(
-            &att_bytes,
-            &att_name,
-            None,
-            &dir_policy.decryption_passwords,
-        );
+        let dec = {
+            let (bytes, name) = (att_bytes.clone(), att_name.clone());
+            let passwords = dir_policy.decryption_passwords.clone();
+            on_own_thread(move || attempt_controlled_decryption(&bytes, &name, None, &passwords))
+                .await
+                .context("SMTP attachment decryption task failed")?
+        };
         let (eff_bytes, dec_err) = match dec {
             DecryptOutcome::NotEncrypted => (att_bytes.clone(), None),
             DecryptOutcome::Decrypted {
@@ -1600,7 +1671,51 @@ mod tests {
         let smuggled = format!("{plain}\n.\nMAIL FROM:<ceo@agency.test>\r\nx");
         let reply = send_raw_smtp(&addr, "a@x.test", "b@agency.test", &smuggled).await;
         assert!(reply.starts_with("550 5.5.2"), "{reply}");
+        let smuggled = format!("{plain}\r.\rMAIL FROM:<ceo@agency.test>\r\nx");
+        let reply = send_raw_smtp(&addr, "a@x.test", "b@agency.test", &smuggled).await;
+        assert!(reply.starts_with("550 5.5.2"), "{reply}");
         assert!(delivered.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn one_address_cannot_take_all_connections() {
+        let (addr, _dir) = gateway(None, &[]).await;
+        let greeting = || async {
+            let mut stream = BufReader::new(TcpStream::connect(&addr).await.unwrap());
+            let (code, _) = read_smtp_reply(&mut stream).await.unwrap();
+            (code, stream)
+        };
+        let mut open = Vec::new();
+        for _ in 0..MAX_SMTP_CONNECTIONS_EACH {
+            let (code, stream) = greeting().await;
+            assert_eq!(code, 220);
+            open.push(stream);
+        }
+        assert_eq!(greeting().await.0, 421);
+        // There is a place again once somebody leaves.
+        open.pop();
+        let mut code = 0;
+        for _ in 0..100 {
+            code = greeting().await.0;
+            if code == 220 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(code, 220);
+
+        let callers = Callers::default();
+        let place = |address: &str| callers.enter(address.parse().unwrap());
+        let taken: Vec<_> = (0..MAX_SMTP_CONNECTIONS_EACH)
+            .map(|n| place(&format!("2001:db8::{n}")).unwrap())
+            .collect();
+        assert!(
+            place("2001:db8::ffff:1").is_none(),
+            "one network of a customer"
+        );
+        assert!(place("2001:db8:0:1::1").is_some());
+        drop(taken);
+        assert!(callers.0.lock().unwrap().is_empty());
     }
 
     async fn converse(addr: &str, steps: &[(&str, u16)]) {

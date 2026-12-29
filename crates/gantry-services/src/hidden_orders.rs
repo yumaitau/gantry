@@ -8,7 +8,6 @@ use std::io::{Cursor, Read, Write};
 use std::ops::Range;
 
 use gantry_identify::{identify_bytes_with_name, open_zip_validated};
-use lopdf::Document;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
@@ -60,7 +59,7 @@ pub(crate) fn without_hidden_orders(bytes: &[u8], file_type: &str) -> Option<Vec
 
 fn rewritten(bytes: &[u8], file_type: &str, extent: Extent, nesting: usize) -> Option<Vec<u8>> {
     if bytes.starts_with(b"%PDF-") {
-        let mut doc = Document::load_mem(bytes).ok()?;
+        let mut doc = crate::pdf_load::load(bytes).ok()?;
         without_hidden_text(&mut doc, MAX_UNPACKED, |pieces| unwanted(pieces, extent));
         let mut out = Vec::new();
         doc.save_to(&mut out).ok()?;

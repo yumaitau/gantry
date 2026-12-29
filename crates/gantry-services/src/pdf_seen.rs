@@ -1193,7 +1193,7 @@ impl<'a> Reader<'a> {
             .get_deref(b"Resources", self.doc)
             .and_then(Object::as_dict);
         match plain_content(form, self.budget) {
-            Some(content) => {
+            Ok(content) => {
                 self.follow(
                     &content,
                     id,
@@ -1204,7 +1204,7 @@ impl<'a> Reader<'a> {
                     known,
                 );
             }
-            None => self.incomplete = true,
+            Err(err) => self.give_up_on(&err),
         }
     }
 
@@ -1480,8 +1480,11 @@ impl<'a> Reader<'a> {
                 .get(b"BitsPerComponent")
                 .and_then(Object::as_i64)
                 .unwrap_or(1);
-            let data = plain_content(mask, MOST.min(*left)).filter(|data| !data.is_empty())?;
-            *left = left.saturating_sub(data.len());
+            let most = MOST.min(*left);
+            let data = plain_content(mask, most);
+            let used = data.as_ref().map_or(most, Vec::len);
+            *left = left.saturating_sub(used);
+            let data = data.ok().filter(|data| !data.is_empty())?;
             let share = match bits {
                 8 => data
                     .iter()

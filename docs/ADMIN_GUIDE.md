@@ -48,6 +48,7 @@ Verify these five items before exposing Gantry to users or network traffic:
   gantry --sandbox-selftest --sandbox-selftest-probe=open  # expect exit 159 (SIGSYS)
   gantry --sandbox-selftest --sandbox-selftest-probe=socket
   gantry --sandbox-selftest --sandbox-selftest-probe=exec
+  gantry --sandbox-selftest --sandbox-selftest-probe=signal
   ```
 - Run the end-to-end real-world CDR & sandbox verification gauntlet (`scripts/cdr-gauntlet.py`) against a live deployment (and optionally your own real-world document folder via `--corpus-dir`):
   ```bash
@@ -56,7 +57,7 @@ Verify these five items before exposing Gantry to users or network traffic:
     --icap-host gantry.example.org --icap-port 1344 \
     --corpus-dir ~/path/to/test-files
   ```
-- If a malformed file triggers a crash, OOM, disallowed syscall, or timeout, the worker fails closed (`Disallowed`, Item ID `9006` for CDR) while the main Gantry server stays completely unaffected.
+- If a malformed file triggers a crash, OOM, disallowed syscall, or timeout, the worker fails closed (`Disallowed`, Item ID `9006` for CDR) while the main Gantry server goes on. Not everything runs in a worker: what looks for markings, words, sensitive data, signatures, and text in pictures runs in the server itself, with limits on size and work. It is written in Rust, apart from the unpacking of Zstandard.
 
 ### 3. Terminate HTTPS & Enforce Secure Cookies
 - By default Gantry serves plain HTTP on `--bind` (default `127.0.0.1:8080`). Terminate TLS in front of Gantry using Nginx, Caddy, Envoy, HAProxy, or **Tailscale Serve**, or enable native HTTPS with `--tls-cert` / `--tls-key` (rustls, TLS 1.2 and 1.3; optional mutual TLS with `--tls-client-ca`). See the [Configuration Reference](reference/CONFIGURATION.md).

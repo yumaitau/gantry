@@ -323,7 +323,7 @@ impl Search {
             place => format!("{place}, {inner}"),
         };
         if bytes.starts_with(b"%PDF-") || file_type == "document/pdf" {
-            if let Ok(doc) = lopdf::Document::load_mem(bytes) {
+            if let Ok(doc) = crate::pdf_load::load(bytes) {
                 let (seen, _) = pdf_seen_text(&doc, MAX_UNPACKED);
                 let how = "white, tiny, invisible, or next to the page";
                 self.add(place, how, true, seen.hidden);

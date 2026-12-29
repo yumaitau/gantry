@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 
 use gantry_identify::{identify_bytes_with_name, open_zip_validated};
-use lopdf::Document;
 use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
 use serde::Serialize;
@@ -184,7 +183,8 @@ impl SafeText {
     }
 
     fn read_pdf(&mut self, file: &[u8]) -> Result<(), String> {
-        let doc = Document::load_mem(file).map_err(|_| "The PDF cannot be opened".to_string())?;
+        let doc =
+            crate::pdf_load::load(file).map_err(|_| "The PDF cannot be opened".to_string())?;
         if doc.is_encrypted() {
             return Err("The PDF has a password".to_string());
         }

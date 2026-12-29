@@ -27,6 +27,7 @@ use gantry_services::office_text::{
     excel_page_headers, is_shown_attribute, letter_by_number, whole_card_lines,
 };
 use gantry_services::pdf_extras::{pdf_attachments, pdf_notes};
+use gantry_services::pdf_text::is_over_limit;
 use gantry_services::security_labels::{self, Category, SecurityLabel};
 use gantry_services::tnef;
 use gantry_services::xml_text::decode_xml_part;
@@ -405,7 +406,9 @@ fn inspect(
         }
     }
 
-    if policy.enforce_content_marking_match {
+    // What could not be read can hold a word or a caveat that is not allowed, too.
+    let looks_for_words = !policy.dirty_words.is_empty() || !policy.blocked_caveats.is_empty();
+    if policy.enforce_content_marking_match || looks_for_words {
         for warn in inspection_warnings {
             report.hold_reasons.push(warn);
         }
@@ -1363,7 +1366,7 @@ fn detect_rms_or_irm_encryption(bytes: &[u8], filename: &str) -> Option<String> 
     // PDF protected by Microsoft Purview / AIP: check via lopdf trailer AND full-buffer scan
     let bytes = preceded_document(bytes).pdf.unwrap_or(bytes);
     if bytes.starts_with(b"%PDF-") {
-        let has_encrypt = lopdf::Document::load_mem(bytes)
+        let has_encrypt = gantry_services::pdf_load::load(bytes)
             .map(|d| d.is_encrypted())
             .unwrap_or_else(|_| bytes.windows(8).any(|w| w == b"/Encrypt"));
         if has_encrypt
@@ -1554,7 +1557,7 @@ fn extract_pdf_segments(
     warnings: &mut Vec<String>,
     unpack_budget: &mut usize,
 ) {
-    if let Ok(doc) = lopdf::Document::load_mem(bytes) {
+    if let Ok(doc) = gantry_services::pdf_load::load(bytes) {
         segments.push(ExtractedSegment {
             source: "pdf:notes".to_string(),
             text: pdf_notes(&doc),
@@ -1619,6 +1622,8 @@ fn extract_pdf_segments(
         let mut xmp_text = String::new();
         let mut page_text = String::new();
         let mut unread_pages = false;
+        let mut is_too_large = false;
+        let mut left = MAX_PDF_CONTENT_BYTES;
         let without_text = streams_without_text(&doc);
         for (id, obj) in &doc.objects {
             if let lopdf::Object::Stream(ref stream) = obj {
@@ -1627,9 +1632,22 @@ fn extract_pdf_segments(
                 if is_picture && !has_properties(&stream.content) {
                     continue;
                 }
-                let decoded = match stream.decompressed_content() {
-                    Ok(decoded) if !is_picture => decoded,
-                    _ => stream.content.clone(),
+                let decoded = match is_picture {
+                    true => Err(None),
+                    false => stream.decompressed_content_with_limit(left).map_err(Some),
+                };
+                let decoded = match decoded {
+                    Ok(decoded) => {
+                        left = left.saturating_sub(decoded.len());
+                        decoded
+                    }
+                    Err(err) => {
+                        if err.is_some_and(|err| is_over_limit(&err)) {
+                            is_too_large = true;
+                            left = 0;
+                        }
+                        stream.content.clone()
+                    }
                 };
                 let text = String::from_utf8_lossy(&decoded);
                 if text.contains("xmpmeta")
@@ -1683,6 +1701,11 @@ fn extract_pdf_segments(
             source: "pdf:raw".to_string(),
             text: text_among_noise(bytes),
         });
+        if is_too_large {
+            warnings.push(format!(
+                "PDF is larger than what can be inspected once it is unpacked ({MAX_PDF_CONTENT_BYTES} bytes); held for review"
+            ));
+        }
         if unread_pages {
             warnings.push(format!(
                 "PDF text exceeds what can be inspected ({MAX_PDF_TEXT_BYTES} bytes); held for review"

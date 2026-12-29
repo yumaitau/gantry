@@ -579,8 +579,12 @@ export function StatusPage() {
         {!!status?.queue_depth && <Fact name="Files waiting">{status.queue_depth.toLocaleString()}</Fact>}
         {status?.sandbox_mode && (
           <Fact name="Sandbox">
-            {status.sandbox_mode.startsWith('out-of-process') ? (
+            {status.sandbox_mode.includes('seccomp') ? (
               'On'
+            ) : status.sandbox_mode.startsWith('out-of-process') ? (
+              <span className="text-[var(--verdict-suspicious)]" title={status.sandbox_mode}>
+                In part: only Linux can lock it down
+              </span>
             ) : (
               <span className="text-[var(--verdict-critical)]" title={status.sandbox_mode}>
                 Off: files are opened in the server itself

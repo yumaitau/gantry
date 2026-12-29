@@ -31,7 +31,7 @@ use crate::pdf_extras::{attached_files, pdf_attachments};
 use crate::pdf_strings::{
     drawing_streams, streams_without_text, strings_of_instructions, PdfStrings,
 };
-use crate::pdf_text::pdf_shown_text;
+use crate::pdf_text::{is_over_limit, pdf_shown_text};
 use crate::picture_text;
 use crate::qr_codes;
 use crate::sdk::{
@@ -2103,7 +2103,7 @@ fn extract_pdf_text(bytes: &[u8]) -> PdfExtraction {
         .map(|off| &bytes[off..])
         .unwrap_or(bytes);
     let mut found = PdfExtraction::default();
-    match lopdf::Document::load_mem(working) {
+    match crate::pdf_load::load(working) {
         Ok(doc) => read_pdf(&doc, &mut found),
         Err(_) => found.lacks("PDF failed structural parse"),
     }
@@ -2193,8 +2193,11 @@ fn read_pdf(doc: &lopdf::Document, found: &mut PdfExtraction) {
                     rest.push(&extract_printable_runs(&content, MAX_PDF_TEXT_BYTES));
                 }
             }
-            Err(_) => {
-                left = left.saturating_sub(4096);
+            Err(err) => {
+                left = match is_over_limit(&err) {
+                    true => 0,
+                    false => left.saturating_sub(4096),
+                };
                 if stream.is_compressed() {
                     found.lacks("PDF stream decompression failed or exceeded limit");
                 }

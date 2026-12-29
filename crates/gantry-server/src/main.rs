@@ -876,6 +876,14 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
         );
     }
 
+    if !cfg.cdr_sandbox || !seccomp::is_seccomp_supported() {
+        warn!(
+            sandbox_mode = %seccomp::seccomp_mode_label(cfg.cdr_sandbox),
+            "SECURITY WARNING: files from others are read without the full sandbox. Do not use Gantry like this for \
+             files that you do not trust: run it on Linux (x86_64 or aarch64) with GANTRY_CDR_SANDBOX=true"
+        );
+    }
+
     let auth_mode = if cfg.no_auth {
         "disabled (--no-auth: auto-authenticated as admin)"
     } else {

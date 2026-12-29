@@ -108,6 +108,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Submissions from the console raise an alert only if something is found.** Every file raised one before, unless the submitter turned that off. **Raise an alert even if nothing is found** does it for one submission. The API is unchanged.
 
 ### Security
+- **A small PDF or a list of checksums could fill the memory of the server, or keep it busy for a long time.** All that a PDF packs is counted together now, and each file is hashed once, however often a list names it. A file that goes over these limits is held.
+- **One address can have 20 connections to the email gateway at most,** and a connection without a message ends after five minutes. Nobody can take all connections that way any more. Work on mail does not hold up other requests, and a message with a bare CR is refused, as one with a bare LF was.
+- **What could not be read in a file is a reason to hold it if the policy names words or caveats,** also if it does not compare markings.
+- **A worker that reads files cannot send signals to other processes any more.** If all workers are busy, a mail server is asked to try again, where the mail was refused before.
+- **Gantry warns at the start if files are read without the full sandbox,** and the status page says "In part" on systems other than Linux.
 - **ICAP passed the original on if nothing had to be taken out of a file,** although Gantry had written it anew, and the look back said that the copy went out. Other ways out always gave the copy. ICAP does so now too, for downloads and uploads. A file in the text of a request, where it cannot be replaced, is refused if its copy differs.
 - **ICAP uploads that can be read in two ways are refused:** those with two `Content-Type` headers, or two boundaries. If there is an upload policy, the copy that Gantry wrote is checked as well, as it is in transfers.
 - **A drive import takes a transfer only for a file of the same size, only if it was checked with the profile of the import, and only up to its marking.** Before, a file that nobody had checked could be recorded as released with the transfer of another one, and the signed list could state a lower marking than one of its files has. Gantry does not see the drive itself, so it cannot compare more than the size.

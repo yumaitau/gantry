@@ -33,7 +33,7 @@ pub fn ranges(file: &[u8]) -> Vec<Range> {
     if !file.starts_with(b"%PDF") || !file.windows(name.len()).any(|part| part == name) {
         return Vec::new();
     }
-    let Ok(doc) = Document::load_mem(file) else {
+    let Ok(doc) = crate::pdf_load::load(file) else {
         return Vec::new();
     };
     let mut found = Vec::new();

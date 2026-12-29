@@ -266,7 +266,7 @@ impl Search {
                 self.add_picture(picture_text::read_picture(&picture, ""), place);
             }
         } else if file_type == "document/pdf" || bytes.starts_with(b"%PDF-") {
-            if let Ok(doc) = lopdf::Document::load_mem(bytes) {
+            if let Ok(doc) = crate::pdf_load::load(bytes) {
                 let shown = pdf_shown_text(&doc, MAX_UNPACKED);
                 let pictures = picture_text::read_pdf_pictures(&doc, &shown.inline_pictures);
                 self.add_picture(pictures, place);

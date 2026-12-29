@@ -587,7 +587,7 @@ Source: `crates/gantry-server/src/cdr_sandbox.rs`, `crates/gantry-server/src/sec
 | `--cdr-worker` (hidden) | (none) | Flag | `false` | Internal: run one CDR job over stdin/stdout and exit. |
 | `--parser-worker` (hidden) | (none) | Flag | `false` | Internal: run one parser job over stdin/stdout and exit. |
 | `--sandbox-selftest` (hidden) | (none) | Flag | `false` | Check the sandbox and exit. See §8. |
-| `--sandbox-selftest-probe` (hidden) | (none) | `open`, `socket` or `exec` | Unset | Forbidden action to attempt during the self-test. |
+| `--sandbox-selftest-probe` (hidden) | (none) | `open`, `socket`, `exec` or `signal` | Unset | Forbidden action to attempt during the self-test. |
 
 ### `--cdr-sandbox` / `GANTRY_CDR_SANDBOX`
 

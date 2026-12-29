@@ -446,7 +446,7 @@ pub(crate) fn protect_pdf(
     // (never fall back to a lossy lexical scanner that preserves uninspected streams).
     let had_encrypt_token = raw_contains_encrypt_token(working);
     let mut decrypted_with_user_password = false;
-    let mut doc = match Document::load_mem(working) {
+    let mut doc = match crate::pdf_load::load(working) {
         Ok(d) => d,
         Err(err) => {
             let mut loaded_doc = None;
@@ -458,10 +458,7 @@ pub(crate) fn protect_pdf(
                     .filter(|s| !s.is_empty())
                     .take(8)
                 {
-                    if let Ok(mut d) = Document::load_mem_with_options(
-                        working,
-                        lopdf::LoadOptions::with_password(candidate),
-                    ) {
+                    if let Ok(mut d) = crate::pdf_load::load_with_password(working, candidate) {
                         if !d.is_encrypted() || d.decrypt(candidate).is_ok() {
                             decrypted_with_user_password = true;
                             loaded_doc = Some(d);
@@ -544,10 +541,7 @@ pub(crate) fn protect_pdf(
                 .filter(|s| !s.is_empty())
                 .take(8)
             {
-                if let Ok(mut d) = Document::load_mem_with_options(
-                    working,
-                    lopdf::LoadOptions::with_password(candidate),
-                ) {
+                if let Ok(mut d) = crate::pdf_load::load_with_password(working, candidate) {
                     if !d.is_encrypted() || d.decrypt(candidate).is_ok() {
                         doc = d;
                         decrypted_with_user_password = true;

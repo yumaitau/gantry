@@ -30,6 +30,9 @@ pub mod sinks;
 mod smb;
 pub mod smtp_client;
 pub mod structured_data;
+#[cfg(test)]
+#[path = "../../gantry-services/src/test_clock.rs"]
+mod test_clock;
 mod tls_client;
 pub mod workflow;
 

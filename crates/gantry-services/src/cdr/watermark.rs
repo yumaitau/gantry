@@ -96,7 +96,7 @@ pub fn apply_pdf_watermark(pdf_bytes: &[u8], label: &str) -> Result<Vec<u8>> {
         bail!("Cannot apply PDF watermark to empty input");
     }
 
-    let mut doc = Document::load_mem(pdf_bytes)
+    let mut doc = crate::pdf_load::load(pdf_bytes)
         .map_err(|e| anyhow!("Failed to load PDF for watermarking: {e}"))?;
     if doc.is_encrypted() || doc.trailer.has(b"Encrypt") {
         bail!("Cannot apply PDF watermark to encrypted PDF");

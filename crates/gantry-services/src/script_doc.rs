@@ -236,7 +236,7 @@ fn parse_pdf_completely(data: &[u8]) -> Option<lopdf::Document> {
         max_decompressed_size: Some(64 * 1024 * 1024),
         ..Default::default()
     };
-    let doc = lopdf::Document::load_mem_with_options(data, opts).ok()?;
+    let doc = crate::pdf_load::load_with(data, opts).ok()?;
     let objstm_members_loaded = doc.reference_table.entries.iter().all(|(num, entry)| {
         !matches!(entry, lopdf::xref::XrefEntry::Compressed { .. })
             || doc.objects.contains_key(&(*num, 0))
@@ -1365,7 +1365,7 @@ mod pdf_token_tests {
              5 0 obj\n<< /S /GoTo /D [3 0 R /Fit] >>\nendobj\n\
              trailer\n<< /Root 1 0 R /Size 6 >>\n%%EOF"
         );
-        let mut doc = lopdf::Document::load_mem(pdf.as_bytes()).unwrap();
+        let mut doc = crate::pdf_load::load(pdf.as_bytes()).unwrap();
         let mut packed = Vec::new();
         let options = lopdf::SaveOptions::builder()
             .use_object_streams(true)
@@ -1524,7 +1524,7 @@ mod pdf_token_tests {
         // loads. The parse must be reported incomplete so stream bodies keep their raw scan.
         let pdf = pdf_with_objstm("", "4 0 << /S /JavaScript /JS (app.alert(1)) >>");
         assert!(
-            lopdf::Document::load_mem(&pdf).is_ok(),
+            crate::pdf_load::load(&pdf).is_ok(),
             "fixture must still load leniently"
         );
         assert!(parse_pdf_completely(&pdf).is_none());

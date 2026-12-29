@@ -4,10 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::OnceLock;
 
-use lopdf::{Dictionary, Document, LoadOptions, Object, ObjectId};
+use lopdf::{Dictionary, Document, Object, ObjectId};
 use regex::Regex;
 
 use crate::embedded::EmbeddedFile;
+use crate::pdf_text::is_over_limit;
 use crate::shortcuts::is_on_a_share;
 
 /// Entries whose text a reader can see: notes, what a form was filled in with, tooltips, bookmarks,
@@ -123,9 +124,13 @@ pub(crate) fn readable_attachments(
             continue;
         };
         let bytes = if stream.dict.has(b"Filter") {
-            stream
-                .decompressed_content_with_limit(remaining.max(1))
-                .map_err(|_| format!("the attached file '{name}' could not be read"))
+            let read = stream.decompressed_content_with_limit(remaining.max(1));
+            read.map_err(|err| {
+                if is_over_limit(&err) {
+                    remaining = 0;
+                }
+                format!("the attached file '{name}' could not be read")
+            })
         } else if stream.content.len() > remaining {
             Err("its attached files are larger than can be read".to_string())
         } else {
@@ -154,7 +159,7 @@ pub enum OpenedPdf {
 
 /// Open a PDF. One that only restricts printing or copying needs no password.
 pub fn open_pdf(bytes: &[u8]) -> OpenedPdf {
-    match Document::load_mem(bytes) {
+    match crate::pdf_load::load(bytes) {
         Ok(doc) if !doc.is_encrypted() => OpenedPdf::Readable(Box::new(doc)),
         Ok(_) => OpenedPdf::Encrypted,
         Err(_) if bytes.windows(8).any(|w| w == b"/Encrypt") => OpenedPdf::Encrypted,
@@ -164,8 +169,7 @@ pub fn open_pdf(bytes: &[u8]) -> OpenedPdf {
 
 /// A copy of an encrypted PDF that opens without a password, or `None` if `password` is wrong.
 pub fn unlock_pdf(bytes: &[u8], password: &str) -> Option<Vec<u8>> {
-    let mut doc =
-        Document::load_mem_with_options(bytes, LoadOptions::with_password(password)).ok()?;
+    let mut doc = crate::pdf_load::load_with_password(bytes, password).ok()?;
     if doc.is_encrypted() {
         doc.decrypt(password).ok()?;
     }
@@ -207,7 +211,10 @@ pub(crate) fn pdf_scripts(doc: &Document, max_bytes: usize) -> Result<String, St
             Some(Object::Stream(stream)) => {
                 match stream.decompressed_content_with_limit(remaining.max(1)) {
                     Ok(bytes) => bytes,
-                    Err(_) => {
+                    Err(err) => {
+                        if is_over_limit(&err) {
+                            remaining = 0;
+                        }
                         problem.get_or_insert("a script could not be read");
                         return String::new();
                     }

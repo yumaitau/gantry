@@ -805,6 +805,11 @@ async fn read_bounded_parser_stdout(
     }
 }
 
+/// All workers were busy for as long as a file may wait. That says nothing about the file.
+#[derive(Debug, thiserror::Error)]
+#[error("all processes that read files were busy")]
+struct PoolIsFull;
+
 async fn run_parser_in_sandbox(
     service_name: &str,
     timeout_secs: u64,
@@ -817,7 +822,7 @@ async fn run_parser_in_sandbox(
         parser_worker_semaphore().clone().acquire_owned(),
     )
     .await
-    .map_err(|_| anyhow::anyhow!("isolated parser worker pool saturated for '{service_name}'"))?
+    .map_err(|_| PoolIsFull)?
     .map_err(|_| anyhow::anyhow!("isolated parser worker semaphore closed"))?;
 
     let exe = own_program()?;
@@ -996,7 +1001,19 @@ impl<S: GantryService> GantryService for SandboxedParserService<S> {
             return Ok(ServiceOutput::default());
         }
         let spec = self.inner.spec();
-        match run_parser_in_sandbox(&spec.name, spec.timeout, req).await? {
+        let answer = match run_parser_in_sandbox(&spec.name, spec.timeout, req).await {
+            // Then a mail server is asked to try again, and does not send the message back to its author.
+            Err(err) if err.is::<PoolIsFull>() => {
+                let mut nothing = ServiceOutput::default();
+                nothing.temp_data_updates.insert(
+                    gantry_services::SCAN_UNAVAILABLE_KEY.to_string(),
+                    serde_json::json!(err.to_string()),
+                );
+                return Ok(nothing);
+            }
+            answer => answer?,
+        };
+        match answer {
             ParserWorkerResponse::ServiceOutput(out) => Ok(out),
             ParserWorkerResponse::SbomReport(mut report) => {
                 add_configured_advisories(&mut report, &req.file_info.classification).await;
@@ -1054,8 +1071,12 @@ pub fn run_sandbox_selftest(probe: Option<&str>) -> anyhow::Result<()> {
                 let _ = std::process::Command::new("/bin/true").status();
                 anyhow::bail!("probe 'exec' was NOT killed by seccomp");
             }
+            "signal" => {
+                crate::seccomp::try_to_signal();
+                anyhow::bail!("probe 'signal' was NOT killed by seccomp");
+            }
             other => anyhow::bail!(
-                "unknown sandbox selftest probe '{other}' (expected open|socket|exec)"
+                "unknown sandbox selftest probe '{other}' (expected open|socket|exec|signal)"
             ),
         }
     }

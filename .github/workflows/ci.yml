@@ -276,7 +276,7 @@ jobs:
 
           # Verify real Linux kernel seccomp-bpf lockdown & SIGSYS kill probes in Distroless runtime
           docker exec gantry-ci-smoke /usr/local/bin/gantry --sandbox-selftest | grep '"seccomp_supported":true' > /dev/null
-          for probe in open socket exec; do
+          for probe in open socket exec signal; do
             set +e
             docker exec gantry-ci-smoke /usr/local/bin/gantry --sandbox-selftest --sandbox-selftest-probe "$probe" >/dev/null 2>&1
             rc=$?

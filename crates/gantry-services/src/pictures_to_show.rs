@@ -195,7 +195,7 @@ impl PicturesToShow {
     }
 
     fn look_in_pdf(&mut self, file: &[u8], place: &str) {
-        let Some(doc) = lopdf::Document::load_mem(file).ok() else {
+        let Some(doc) = crate::pdf_load::load(file).ok() else {
             return self.miss(place);
         };
         let inline = pdf_shown_text(&doc, MOST_UNPACKED).inline_pictures;
