@@ -60,7 +60,9 @@ pub fn apply_worker_seccomp() -> anyhow::Result<()> {
     lock_down(false)
 }
 
-/// The same, for all threads of this process.
+/// The same, for all threads of this process. Files are out of reach too, but an attempt to open one gets an error, and
+/// does not end the process: Rust looks into `/proc` to count the processors, and the library that reads text in
+/// pictures asks for that each time it changes the size of one.
 #[cfg(all(
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
@@ -93,7 +95,7 @@ fn lock_down(has_threads: bool) -> anyhow::Result<()> {
     }
 
     // 3. Install strict classic BPF filter.
-    let filter = build_worker_bpf_program();
+    let filter = build_worker_bpf_program(has_threads);
     let prog = SockFprog {
         len: u16::try_from(filter.len())
             .map_err(|_| anyhow::anyhow!("seccomp BPF program too large"))?,
@@ -184,7 +186,7 @@ struct SockFprog {
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
-fn build_worker_bpf_program() -> Vec<SockFilter> {
+fn build_worker_bpf_program(open_gets_an_error: bool) -> Vec<SockFilter> {
     // Classic BPF opcodes (linux/filter.h)
     const BPF_LD_W_ABS: u16 = 0x20;
     const BPF_JMP_JEQ_K: u16 = 0x15;
@@ -199,6 +201,7 @@ fn build_worker_bpf_program() -> Vec<SockFilter> {
 
     // Seccomp return actions
     const SECCOMP_RET_KILL_PROCESS: u32 = 0x8000_0000;
+    const SECCOMP_RET_ERRNO: u32 = 0x0005_0000;
     const SECCOMP_RET_ALLOW: u32 = 0x7FFF_0000;
 
     // PROT_EXEC bit from sys/mman.h
@@ -277,6 +280,20 @@ fn build_worker_bpf_program() -> Vec<SockFilter> {
         jf: 0,
         k: OFFSET_NR,
     });
+    if open_gets_an_error {
+        insns.push(SockFilter {
+            code: BPF_JMP_JEQ_K,
+            jt: 0,
+            jf: 1,
+            k: libc::SYS_openat as u32,
+        });
+        insns.push(SockFilter {
+            code: BPF_RET_K,
+            jt: 0,
+            jf: 0,
+            k: SECCOMP_RET_ERRNO | libc::EACCES as u32,
+        });
+    }
 
     // 3. Conditional W^X check for mmap(2) and mprotect(2): forbid PROT_EXEC (0x4).
     // Layout:
@@ -372,14 +389,15 @@ mod tests {
     ))]
     #[test]
     fn bpf_jump_offsets_stay_within_program_bounds() {
-        let prog = build_worker_bpf_program();
-        assert!(prog.len() < 128);
-        for (i, insn) in prog.iter().enumerate() {
-            if insn.code == 0x15 || insn.code == 0x45 {
-                let target_t = i + 1 + insn.jt as usize;
-                let target_f = i + 1 + insn.jf as usize;
-                assert!(target_t < prog.len(), "jt out of bounds at {i}");
-                assert!(target_f < prog.len(), "jf out of bounds at {i}");
+        for prog in [false, true].map(build_worker_bpf_program) {
+            assert!(prog.len() < 128);
+            for (i, insn) in prog.iter().enumerate() {
+                if insn.code == 0x15 || insn.code == 0x45 {
+                    let target_t = i + 1 + insn.jt as usize;
+                    let target_f = i + 1 + insn.jf as usize;
+                    assert!(target_t < prog.len(), "jt out of bounds at {i}");
+                    assert!(target_f < prog.len(), "jf out of bounds at {i}");
+                }
             }
         }
     }

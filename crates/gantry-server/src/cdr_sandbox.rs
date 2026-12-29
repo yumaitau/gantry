@@ -1043,6 +1043,18 @@ pub fn run_sandbox_selftest(probe: Option<&str>) -> anyhow::Result<()> {
     gantry_services::cdr::prepare_for_sandbox();
     let map = gantry_services::cdr::sample_map()?;
     apply_worker_rlimits(10, 0)?;
+    // The process that reads text in pictures has rules of its own.
+    if probe.is_some_and(|it| it.trim().eq_ignore_ascii_case("open-for-pictures")) {
+        crate::seccomp::lock_down_all_threads()?;
+        let processors = std::thread::available_parallelism()?;
+        match std::fs::File::open("/etc/passwd") {
+            Err(why) if why.kind() == std::io::ErrorKind::PermissionDenied => {
+                println!("refused, and {processors} processors counted");
+                return Ok(());
+            }
+            other => anyhow::bail!("probe 'open-for-pictures' was NOT refused: {other:?}"),
+        }
+    }
     crate::seccomp::apply_worker_seccomp()?;
 
     // This writes a database, for which SQLite would like to open files.
@@ -1089,7 +1101,7 @@ pub fn run_sandbox_selftest(probe: Option<&str>) -> anyhow::Result<()> {
                 anyhow::bail!("probe 'signal' was NOT killed by seccomp");
             }
             other => anyhow::bail!(
-                "unknown sandbox selftest probe '{other}' (expected open|socket|exec|signal)"
+                "unknown sandbox selftest probe '{other}' (expected open|open-for-pictures|socket|exec|signal)"
             ),
         }
     }

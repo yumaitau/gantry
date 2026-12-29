@@ -257,7 +257,7 @@ GANTRY_MASTER_KEY_FILE=/run/secrets/gantry_master_key`,
           ['`--cdr-worker` (hidden)', '(none)', 'Flag', '`false`', 'Internal: run one CDR job over stdin/stdout and exit.'],
           ['`--parser-worker` (hidden)', '(none)', 'Flag', '`false`', 'Internal: run one parser job over stdin/stdout and exit.'],
           ['`--sandbox-selftest` (hidden)', '(none)', 'Flag', '`false`', 'Check the sandbox and exit (see One-shot modes).'],
-          ['`--sandbox-selftest-probe` (hidden)', '(none)', '`open`, `socket` or `exec`', 'Unset', 'Forbidden action to attempt during the self-test.'],
+          ['`--sandbox-selftest-probe` (hidden)', '(none)', '`open`, `open-for-pictures`, `socket`, `exec` or `signal`', 'Unset', 'Forbidden action to attempt during the self-test.'],
         ]),
         bullets: [
           'On (default): CDR (`gantry --cdr-worker`) and the `Extract`, `BinaryInspector`, `ScriptDocAnalyzer`, `QrCodeReader`, `HiddenTextAnalyzer`, `ModelInspector`, `ProactiveDlp` and `VulnSbom` services (`gantry --parser-worker`) run in child processes of the same binary. On Linux x86_64 and aarch64 the children apply `setrlimit` limits and a seccomp-bpf filter; on other platforms only the resource limits apply. The start-up log field `sandbox_mode` reports which.',

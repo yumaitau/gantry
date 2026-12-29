@@ -49,7 +49,9 @@ Verify these five items before exposing Gantry to users or network traffic:
   gantry --sandbox-selftest --sandbox-selftest-probe=socket
   gantry --sandbox-selftest --sandbox-selftest-probe=exec
   gantry --sandbox-selftest --sandbox-selftest-probe=signal
+  gantry --sandbox-selftest --sandbox-selftest-probe=open-for-pictures  # expect "refused" and exit 0
   ```
+  The process that reads text in pictures can open no files either. It gets an error instead of being stopped, because a library in it looks for the number of processors in a file and goes on without.
 - Run the end-to-end real-world CDR & sandbox verification gauntlet (`scripts/cdr-gauntlet.py`) against a live deployment (and optionally your own real-world document folder via `--corpus-dir`):
   ```bash
   GANTRY_API_KEY="gnt_..." python3 scripts/cdr-gauntlet.py \

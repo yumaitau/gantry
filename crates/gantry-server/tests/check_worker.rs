@@ -175,6 +175,19 @@ async fn a_small_file_that_takes_too_long_is_stopped_and_held() {
     assert!(answer.to_string().contains("TLP:RED"), "{answer}");
 }
 
+/// Its kernel rules answer an attempt to open a file with an error, where the others end the process.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_process_that_reads_pictures_can_open_no_file() {
+    let out = Command::new(env!("CARGO_BIN_EXE_gantry"))
+        .args(["--sandbox-selftest", "--sandbox-selftest-probe"])
+        .arg("open-for-pictures")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stdout.starts_with(b"refused"), "{out:?}");
+}
+
 /// Then the process has threads, which have to start before it gives up its rights.
 #[tokio::test(flavor = "multi_thread")]
 async fn files_are_looked_into_while_text_in_pictures_is_read() {
