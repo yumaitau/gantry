@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-29
+## [0.1.0] - 2026-12-30
 
 The first full release. `0.1.0-rc.1` and `0.1.0-rc.2` came before it, and have serious faults that are fixed here: use neither of them any more.
 

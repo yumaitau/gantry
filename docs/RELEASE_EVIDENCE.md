@@ -1,17 +1,17 @@
 # What was tested for version 0.1.0
 
-On 29 December 2026, by the makers of Gantry, with commit `9dcc95f`. What came after it are documents, and one comment in the code: `git diff 9dcc95f v0.1.0` shows that. Nobody outside has tested it.
+On 29 and 30 December 2026, by the makers of Gantry, with commit `4f45ea7`. What came after it are documents: `git diff 4f45ea7 v0.1.0` shows that. Rows that say so were tested with `9dcc95f`, earlier on 29 December. Nobody outside has tested it.
 
-The tests of the code and the console ran on a Mac, and everything else in a virtual machine with Docker (Ubuntu 24.04, ARM) that was made for this and deleted afterwards. GitHub repeats the rows with a star on Intel/AMD for every push to `main`, also for the commit of the release.
+The proofs and the tests of the console ran on a Mac, and everything else in a virtual machine with Docker (Ubuntu 24.04, ARM) that was made for this and deleted afterwards. GitHub repeats the rows with a star on Intel/AMD for every push to `main`, also for the commit of the release.
 
 | What | How | Result |
 | :--- | :--- | :--- |
-| Code * | Lint, 1,191 tests of the server | Passed |
+| Code * | Lint, 1,208 tests of the server | Passed |
 | Proofs * | The [verified parts](ASSURANCE.md), and the account of what they rely on | Passed |
-| Console | 91 tests in a browser | Passed |
+| Console | 92 tests in a browser | Passed |
 | Sandbox * | Five attempts to break out, in the kernel of Linux | Each was stopped or refused |
 | Install with Docker Compose * | [`compose.sh`](../packaging/test/compose.sh), by the [administrator guide](ADMIN_GUIDE.md#option-a-docker-compose-recommended), and the [example with keys as files](reference/CONFIGURATION.md#23-example-minimal-production-configuration) by hand | Passed. The example was wrong, and is corrected |
-| Install as a Linux service * | [`systemd.sh`](../packaging/test/systemd.sh) on AlmaLinux 10, Debian 12, and Ubuntu 24.04, without a network. With updates that fail half-way | Passed. GitHub tries AlmaLinux only |
+| Install as a Linux service * | [`systemd.sh`](../packaging/test/systemd.sh) on AlmaLinux 10, Debian 12, and Ubuntu 24.04, without a network. With updates that fail half-way | Passed: AlmaLinux with `4f45ea7`, all three with `9dcc95f`. GitHub tries AlmaLinux only |
 | Install on Kubernetes * | [`kubernetes.sh`](../packaging/test/kubernetes.sh) in a cluster made with kind, with the strictest standard for pods: a wrong setting, a rollback, TLS, ingress, backup, and restore | Passed |
 | Without internet * | The [archive](LINUX_AND_OFFLINE.md#without-a-network) made, unpacked, compared with its checksums, and its image loaded | Passed |
 | Everything together * | [`end-to-end.py`](../packaging/test/end-to-end.py), with ClamAV and a mail server | 103 of 103 checks passed |
@@ -28,7 +28,7 @@ The tests of the code and the console ran on a Mac, and everything else in a vir
 - **A full disk:** no new files are taken, people can still sign in, the audit log goes on, and everything works again when there is room.
 - **Logs and metrics:** no passwords, sessions, or keys in the log, and no errors.
 
-By hand: **the power was cut** by ending the virtual machine while files arrived. All 274 files that Gantry had confirmed were there afterwards, and the audit log was whole.
+By hand, with `9dcc95f`: **the power was cut** by ending the virtual machine while files arrived. All 274 files that Gantry had confirmed were there afterwards, and the audit log was whole.
 
 ## Scans
 
@@ -49,9 +49,9 @@ All of it is corrected in this version:
 
 ## Used like its users, and against them
 
-On the evening of 29 December, version `0.1.0-rc.3` ran with ClamAV and a mail server, with made-up data and harmless samples. Everything below was then repeated with the corrected version, `@R1@`.
+On the evening of 29 December, version `0.1.0-rc.3` ran with ClamAV and a mail server, with made-up data and harmless samples. Everything below was then repeated with the corrected version, `4f45ea7`.
 
-**As its users:** a mail administrator with one setting wrong in eight ways, a reviewer with 50 held files and mails, a sender whose urgent file is held, and a security officer who has to show what happened.
+**As its users:** a mail administrator with one setting wrong in eight ways, a reviewer with 50 held files and mails, a sender whose urgent file is held, a security officer who has to show what happened, and somebody who follows the [guide for partners](guides/06-partners-and-shares.md) step by step.
 
 | What went wrong for them | Now |
 | :--- | :--- |
@@ -60,6 +60,7 @@ On the evening of 29 December, version `0.1.0-rc.3` ran with ClamAV and a mail s
 | Held mails were all called `body.txt` | They show their subject, and can be searched by it |
 | An approver found out by an error that only an administrator can release a file | Said before |
 | The audit log could only be exported over the API | A button |
+| A download link to a text file could not be made, and other files reached the partner with a number as their name | They get the name that the file was sent under, or one that you choose |
 
 **Against them:**
 
@@ -72,7 +73,7 @@ On the evening of 29 December, version `0.1.0-rc.3` ran with ClamAV and a mail s
 | Keys that may only read: approve, make accounts and keys, change rules, upload | All | |
 | Names and texts against the browser, the spreadsheet, and the log | Nothing ran, and each entry is one row | Names that read backwards |
 
-The review of these corrections found eight more gaps in them, such as a number behind the 200th letter of a subject. They are corrected too.
+Two reviews of these corrections found 18 more gaps and mistakes in them, in the code and in the documents. Examples: a number behind the 200th letter of a subject was not found, and a mail with the line `begin 2027 with a new roster` was held as a file. They are corrected too.
 
 ## What is not tested
 
