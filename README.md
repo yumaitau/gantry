@@ -218,7 +218,7 @@ GANTRY_PORT=8080 GANTRY_NO_AUTH=true GANTRY_NO_AUTH_ON_NETWORK=true docker compo
 
 The compose health check uses the binary's built-in probe (`/usr/local/bin/gantry --healthcheck`); see [Configuration Reference](docs/reference/CONFIGURATION.md).
 
-Released images are [signed so that you can check them](docs/RELEASES.md).
+Released images are [signed so that you can check them](docs/RELEASES.md). [What was tested for version 0.1.0](docs/RELEASE_EVIDENCE.md), and what was not.
 
 See [docker-compose.yml](docker-compose.yml) for the commented `worker-example` template showing how to attach external containerized analyzers alongside Gantry.
 

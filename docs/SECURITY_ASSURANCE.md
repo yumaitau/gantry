@@ -138,5 +138,6 @@ In the order in which we think it matters:
 | What happens to each kind of file? | [Assurance matrix](ASSURANCE_MATRIX.md) |
 | How is it developed? | [Self-attestation](attestation/README.md) against NIST SP 800-218 and the ISM |
 | How is it built, and where are the boundaries? | [Client pack](client/README.md): design, security design, and threat model, with drawings |
+| What was tested for this version, and what was not? | [Evidence for 0.1.0](RELEASE_EVIDENCE.md) |
 | Does it work here? | [Acceptance test](ACCEPTANCE_TEST.md) |
 | Can I have all of it in one folder? | `./scripts/generate-assurance-bundle.sh --out-dir ./evidence` runs the proofs and tests, and puts the results next to these pages, with hashes. |

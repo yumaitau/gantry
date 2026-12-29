@@ -1,0 +1,60 @@
+# What was tested for version 0.1.0
+
+On 29 December 2026, by the makers of Gantry, with commit `9dcc95f`. What came after it are documents only: `git diff --stat 9dcc95f v0.1.0` shows that. Nobody outside has tested it.
+
+The tests of the code and the console ran on a Mac, and everything else in a virtual machine with Docker (Ubuntu 24.04, ARM) that was made for this and deleted afterwards. GitHub repeats the rows with a star on Intel/AMD for every push to `main`, also for the commit of the release.
+
+| What | How | Result |
+| :--- | :--- | :--- |
+| Code * | Lint, 1,191 tests of the server | Passed |
+| Console | 91 tests in a browser | Passed |
+| Sandbox * | Five attempts to break out, in the kernel of Linux | Each was stopped or refused |
+| Install with Docker Compose * | [`compose.sh`](../packaging/test/compose.sh), by the [administrator guide](ADMIN_GUIDE.md#option-a-docker-compose-recommended), and the [example with keys as files](reference/CONFIGURATION.md#23-example-minimal-production-configuration) by hand | Passed. The example was wrong, and is corrected |
+| Install as a Linux service * | [`systemd.sh`](../packaging/test/systemd.sh) on AlmaLinux 10, Debian 12, and Ubuntu 24.04, without a network. With updates that fail half-way | Passed. GitHub tries AlmaLinux only |
+| Install on Kubernetes * | [`kubernetes.sh`](../packaging/test/kubernetes.sh) in a cluster made with kind, with the strictest standard for pods: a wrong setting, a rollback, TLS, ingress, backup, and restore | Passed |
+| Without internet * | The [archive](LINUX_AND_OFFLINE.md#without-a-network) made, unpacked, compared with its checksums, and its image loaded | Passed |
+| Everything together * | [`end-to-end.py`](../packaging/test/end-to-end.py), with ClamAV and a mail server | 103 of 103 checks passed |
+
+`end-to-end.py` does this:
+
+- **Upgrade from `0.1.0-rc.2` with data,** back to it, and again. Accounts, files, held transfers, results, and the audit log are there each time.
+- **Samples:** all of the [acceptance test](ACCEPTANCE_TEST.md), as transfers and as mails. It also makes sure that the test notices a rule that is too weak.
+- **Roles:** who may see, approve, and change what. Nobody approves their own file.
+- **Mail:** held, approved, and delivered once. Rejected mail goes to nobody.
+- **Outages:** with the mail server away, senders are told to try again, and approved mail is delivered later by itself. With the antivirus away, no file gets out.
+- **The program is killed** while files arrive: every file that it had confirmed is there.
+- **Backup and restore,** and that it does not start with another master key.
+- **A full disk:** no new files are taken, people can still sign in, the audit log goes on, and everything works again when there is room.
+- **Logs and metrics:** no passwords, sessions, or keys in the log, and no errors.
+
+By hand: **the power was cut** by ending the virtual machine while files arrived. All 274 files that Gantry had confirmed were there afterwards, and the audit log was whole.
+
+## Scans
+
+| Scan | Result |
+| :--- | :--- |
+| `cargo audit`, `cargo deny`, `npm audit` | No known vulnerability. Two Rust libraries are not maintained any more, which is [explained](SECURITY_ASSURANCE.md#how-it-is-made) |
+| Trivy, for the image | Nothing for which there is a fix. Debian lists 25 weaknesses in the C library and the library of the compiler that it has not corrected yet. One counts as high (CVE-2026-146838, conversion of character sets), and Gantry does not use that part. Look at them again when you install, because this changes |
+| Gitleaks, for the whole history | Nothing. Seven values in tests that look like secrets are listed in [`.gitleaksignore`](../.gitleaksignore) |
+
+## What these tests, and the reviews before them, found
+
+All of it is corrected in this version:
+
+- Gantry said that it was ready with a full disk, and lost files that were sent for analysis then.
+- The last confirmed files and entries of the audit log could be missing after a power cut.
+- A held mail that was approved shortly before it expired could get lost, and an approval could cover more than the reviewer had seen.
+- Passwords from the guides worked. One guide had steps with which Gantry did not start, and another the wrong order for a backup.
+
+## What is not tested
+
+- **Microsoft 365 and Exchange.** The [steps](EMAIL.md#microsoft-365) follow Microsoft's documentation, and nobody has tried them with a real tenant.
+- **Sign-in with a real identity provider, for this version.** The tests use one of their own.
+- **Passkeys** with a physical security key or a phone. The tests use the virtual ones of the browser.
+- **Kubernetes of a cloud, and OpenShift.** Nobody tried whether the network policies of the chart stop what they should. That also depends on the network plugin of the cluster.
+- **Windows domains** with SMB folders, and Microsoft Defender as the engine under systemd.
+- **Many users at once, and weeks without a break.** Measure with your own files before you depend on it.
+- **Real malware.** The samples are harmless. How much is recognised depends on your antivirus.
+- **A penetration test, a laboratory test of the cleaning, or an IRAP assessment.**
+
+Do the [acceptance test](ACCEPTANCE_TEST.md) on your own server before you let Gantry guard anything.
