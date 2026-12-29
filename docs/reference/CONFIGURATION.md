@@ -1144,7 +1144,7 @@ Compose-only interpolation variables (read by Docker Compose, not by Gantry):
 | :--- | :--- | :--- |
 | `GANTRY_BIND_HOST` | `127.0.0.1` | Host interface for the published port. |
 | `GANTRY_PORT` | `8080` | Host port. |
-| `GANTRY_IMAGE` | `gantry:latest`, built from source | The image, such as `ghcr.io/yumaitau/gantry:0.1.0`. Use `docker compose up --no-build` with it. |
+| `GANTRY_IMAGE` | `gantry:latest`, built from source | The image, such as `ghcr.io/yumaitau/gantry:0.1.1`. Use `docker compose up --no-build` with it. |
 | `GANTRY_MEMORY` | `4g` | The most memory that the container gets. `/tmp` counts. Give a gateway 8 to 16 GiB. |
 | `GANTRY_TMP_SIZE` | `1g` | The most that `/tmp` can hold. |
 

@@ -4,6 +4,8 @@ import { apiRequest } from '../api/client';
 import { formatTimestamp } from '../lib/format';
 
 interface Answer {
+  had_left?: number;
+  /** Only for reviewers, auditors, and administrators. */
   had_left_to?: Array<{ who: string; at: string | null }>;
   links_ended?: number;
 }
@@ -47,8 +49,8 @@ export function TakeBack({ id, onDone }: { id: string; onDone: (transfer: unknow
       className="w-full space-y-2 pt-2"
     >
       <p className="text-xs text-[var(--color-ink-2)]">
-        Nobody can get the file from Gantry any more, and its links end. Copies that somebody already has stay with them. To
-        release it after all, it has to be sent again.
+        Nobody can get the file from Gantry any more, and its links end. Copies that are out already stay: with people, on
+        drives, and in the folders of connectors. To release it after all, it has to be sent again.
       </p>
       <label htmlFor="take-back-why" className="block text-xs font-medium text-[var(--color-ink-2)]">
         Why the release is taken back
@@ -81,12 +83,15 @@ export function TakeBack({ id, onDone }: { id: string; onDone: (transfer: unknow
 
 /** Who got a file before its release was taken back. */
 export function HadLeftTo({ answer }: { answer: unknown }) {
-  const { had_left_to = [], links_ended = 0 } = (answer ?? {}) as Answer;
+  const { had_left = 0, had_left_to = [], links_ended = 0 } = (answer ?? {}) as Answer;
+  let news = 'As far as Gantry knows, nobody had got the file.';
+  if (had_left_to.length > 0) news = 'It had gone to these before. Ask them to delete it:';
+  else if (had_left > 0) news = `It had gone out ${had_left === 1 ? 'once' : `${had_left} times`} before. Ask a reviewer to whom.`;
   return (
     <div role="status" className="text-xs text-[var(--color-ink-2)] space-y-1">
       <p>
         The release is taken back.{links_ended > 0 && ` ${links_ended === 1 ? 'One link has' : `${links_ended} links have`} ended.`}{' '}
-        {had_left_to.length === 0 ? 'Nobody had got the file from Gantry.' : 'These got the file before. Ask them to delete it:'}
+        {news}
       </p>
       {had_left_to.length > 0 && (
         <ul className="list-disc pl-4">

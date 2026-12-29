@@ -188,6 +188,17 @@ impl Datastore {
         Ok(copy_to)
     }
 
+    /// Drives that a transfer was copied to: the import, who made it, and when.
+    pub fn drives_with(&self, transfer: &str) -> StoreResult<Vec<(String, String, String)>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT i.id, i.username, f.copied_at FROM drive_files f JOIN drive_imports i ON i.id = f.import_id
+             WHERE f.transfer_id = ?1 AND f.copied_at IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([transfer], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Note that these files are on another drive now, by their paths and with their hashes.
     pub fn note_drive_copies(&self, import: &str, files: &[(String, String)]) -> StoreResult<()> {
         let mut conn = self.conn()?;

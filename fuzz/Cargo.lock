@@ -1564,7 +1564,7 @@ checksum = "312d2295c7302019c395cfb90dacd00a82a2eabd700429bba9c7a3f38dbbe11b"
 
 [[package]]
 name = "gantry-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1630,7 +1630,7 @@ dependencies = [
 
 [[package]]
 name = "gantry-identify"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "goblin",
  "hex",
@@ -1646,7 +1646,7 @@ dependencies = [
 
 [[package]]
 name = "gantry-markings"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1657,7 +1657,7 @@ dependencies = [
 
 [[package]]
 name = "gantry-models"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "hex",
@@ -1670,7 +1670,7 @@ dependencies = [
 
 [[package]]
 name = "gantry-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1717,13 +1717,14 @@ dependencies = [
  "url",
  "uuid",
  "webauthn-rs",
+ "x509-cert",
  "zeroize",
  "zip",
 ]
 
 [[package]]
 name = "gantry-services"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -1752,6 +1753,7 @@ dependencies = [
  "md-5",
  "ocrs",
  "quick-xml",
+ "rayon",
  "regex",
  "reqwest",
  "rqrr",
@@ -1770,13 +1772,14 @@ dependencies = [
  "tracing",
  "unicode-normalization",
  "unicode-security",
+ "uuid",
  "zip",
  "zstd",
 ]
 
 [[package]]
 name = "gantry-store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "argon2",
  "async-trait",
@@ -1791,6 +1794,7 @@ dependencies = [
  "r2d2_sqlite",
  "rand 0.10.5",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

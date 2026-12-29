@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-30
+
+What a second round of using Gantry like its users, and against them, found in 0.1.0. **Update if you make backups:** a restore of 0.1.0 can send approved mails twice.
+
 ### Upgrade notes
 
 - **Nothing to do for most.** Settings, data, and links stay as they are, and you can go back to 0.1.0.
@@ -17,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Marked files can be shared from the console.** A released transfer has **Share with a partner**, which fills in the form with the file and its marking. Partners see the marking. The rules are those of the API: somebody else has to release the file first. [Guide](docs/guides/06-partners-and-shares.md#share-a-marked-file).
-- **A release can be taken back.** Until now, a file that was approved by mistake stayed available, and nobody could stop that. Reviewers, administrators, and the sender can now end it, with all its links, and see who got the file before. [Guide](docs/guides/05-review-held-files.md#take-back-a-release).
+- **A release can be taken back.** Until now, a file that was approved by mistake stayed available, and nobody could stop that. Reviewers, administrators, and the sender can now end it, with all its links, and reviewers see where the file had gone. [Guide](docs/guides/05-review-held-files.md#take-back-a-release).
 - **Gantry says when a certificate runs out and when malware definitions are old,** on **Status**, by mail, in the log, and in the metrics `gantry_certificate_not_after_seconds` and `gantry_malware_definitions_age_seconds`. `GANTRY_DEFINITIONS_DAYS` is new.
 - **Whoever made a link gets a mail** when a file came through it, and when it ended after wrong passphrases.
 
@@ -25,17 +29,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A new TLS certificate is used within a minute,** without a restart.
 - **A download of a partner that breaks off does not use up the link,** up to three times.
+- **The version tag of ICAP changes with each version,** so that web proxies check their cache again after an update.
 - **Reasons for a refusal stay on the page,** next to the button, and say what to do. Before, they disappeared after a few seconds.
 
 ### Security
 
-- **A record that was changed in the database gets no file out.** At each hand-out, Gantry compares the transfer with the audit log: the file, the markings, and who approved it. [More](docs/LOG_CHECKS.md#the-same-comparison-at-each-hand-out).
+- **A record that was changed in the database gets no file out.** At each hand-out, Gantry compares the transfer with the audit log: the file, the markings, who approved it, and whether it was released at last. [More](docs/LOG_CHECKS.md#the-same-comparison-at-each-hand-out).
 - **A decision and its entry in the audit log are written together.** After a crash at the wrong moment, a release could be there without its entry.
 - **Partners do not learn why a file is held.** The answer of the API told malware from other reasons.
 - **A cleaned copy that is a program, when the file was none, is refused.** Only a process that a file has taken over could make one.
 
 ### Fixed
 
+- **Files from a diode are in the audit log as transfers too,** so that the monthly log check knows them.
 - **After a restore, Gantry sent approved mails again** that still waited in the backup, also in a test restore on another machine. They now wait for a new decision.
 - **A file that was only sent as a transfer could not be shared,** although Gantry asked for just that. It said that the file was not found.
 - **A policy under which files wait cannot be deleted any more.** Nobody could approve these files after that.
@@ -635,5 +641,6 @@ Nobody outside has tested or assessed it yet.
 - **SIEM Output Sinks & TLP 2.0 Classification:** CEF Syslog, Microsoft Sentinel DCE/DCR, Elastic ECS 8.11 (NDJSON / `_bulk`), and generic webhooks; full hierarchical TLP 2.0 lattice (`TLP:CLEAR` through `TLP:RED`) enforced across search, point lookups, WebSockets, workflows, and MCP.
 - **Packaging & CI:** Multi-stage non-root `Dockerfile`, hardened `docker-compose.yml`, and GitHub Actions CI covering frontend build/audit, Rust `fmt`/`clippy`/`test`, `cargo-audit`, and live container smoke tests.
 
-[Unreleased]: https://github.com/jusso-dev/gantry/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/jusso-dev/gantry/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/jusso-dev/gantry/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/jusso-dev/gantry/releases/tag/v0.1.0

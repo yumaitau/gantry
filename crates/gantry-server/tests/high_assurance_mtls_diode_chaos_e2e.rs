@@ -615,6 +615,19 @@ async fn two_node_airgap_udp_fec_diode_with_packet_loss_and_tamper_e2e() {
         "high-side diode ingest failed: {ingest}"
     );
     assert_eq!(ingest["api_response"]["accepted"], true);
+    // What was accepted can be had on this side: its record fits the audit log.
+    let id = ingest["api_response"]["local_transfer_id"]
+        .as_str()
+        .unwrap();
+    let got = client
+        .get(format!(
+            "{high_base}/api/v4/transfer/quarantine/{id}/download"
+        ))
+        .header(header::COOKIE, &high_cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(got.status(), 200, "{}", got.text().await.unwrap());
 
     // 4b. Duplicate sequence replay MUST be rejected 409 Conflict
     let replay_st = client

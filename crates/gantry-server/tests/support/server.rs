@@ -59,22 +59,17 @@ impl Server {
     pub fn put_transfer(&self, item: &gantry_models::TransferQuarantineItem) {
         let db = self.engine.db();
         db.put_quarantine_item(item).unwrap();
-        let sent = json!({ "sha256": item.sha256 });
-        db.append_audit_log(
-            &item.submitter,
-            "transfer.submit",
-            &item.id,
-            "success",
-            sent,
-        )
-        .unwrap();
+        let sent = json!({ "sha256": item.sha256, "clean_sha256": item.clean_sha256 });
+        let status = item.status.as_str();
+        db.append_audit_log(&item.submitter, "transfer.submit", &item.id, status, sent)
+            .unwrap();
         for decision in &item.approvals {
             let what = json!({ "action": decision.action });
             db.append_audit_log(
                 &decision.reviewer,
                 "transfer.review",
                 &item.id,
-                "success",
+                status,
                 what,
             )
             .unwrap();

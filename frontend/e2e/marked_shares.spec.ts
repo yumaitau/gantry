@@ -69,7 +69,7 @@ test('a marked file goes to a partner after somebody else released it', async ({
   await expect(theirs.getByRole('button', { name: 'Take back', exact: true })).toBeDisabled();
   await theirs.getByLabel('Why the release is taken back').fill('An old version of the plan');
   await theirs.getByRole('button', { name: 'Take back', exact: true }).click();
-  await expect(theirs.getByText('The release is taken back. One link has ended.')).toBeVisible();
+  await expect(theirs.getByText('The release is taken back. One link has ended. It had gone to these before.')).toBeVisible();
   await expect(theirs.getByRole('listitem').filter({ hasText: 'Harbour Supplies' })).toBeVisible();
   await expect(theirs.getByText(/took the release back, .*: An old version of the plan/)).toBeVisible();
   await expect(theirs.getByRole('button', { name: 'Share with a partner' })).toHaveCount(0);

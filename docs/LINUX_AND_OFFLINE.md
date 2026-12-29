@@ -75,7 +75,7 @@ Take that file and Cosign itself over another way than the archive. Otherwise so
 ### 2. On the other side
 
 ```bash
-VERSION=0.1.0
+VERSION=0.1.1
 cosign verify-blob --bundle SHA256SUMS.sigstore.json --trusted-root trusted_root.json \
   --certificate-identity "https://github.com/yumaitau/gantry/.github/workflows/release.yml@refs/tags/v$VERSION" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS

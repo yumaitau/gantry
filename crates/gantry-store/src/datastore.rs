@@ -5907,6 +5907,15 @@ impl Datastore {
     /// Atomically revoke all active external shares bound to a quarantined transfer item
     /// (matching either the quarantine item's `sha256`/`clean_sha256` or an uploaded file's `quarantine_id`).
     pub fn revoke_shares_for_quarantine(&self, quarantine_id: &str) -> StoreResult<usize> {
+        self.revoke_shares_of(quarantine_id, true)
+    }
+
+    /// The same. Without `also_same_file`, links stay that share the same file without resting on this transfer.
+    pub fn revoke_shares_of(
+        &self,
+        quarantine_id: &str,
+        also_same_file: bool,
+    ) -> StoreResult<usize> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let q_raw: Option<String> = tx
@@ -5962,7 +5971,8 @@ impl Datastore {
             let matches_direct_qid = share.quarantine_id.as_deref() == Some(quarantine_id);
             // A share that names its own approval stands or falls with that item. Matching by hash is
             // only for shares without one, and not when another approval covers the same file.
-            let matches_sha = share.quarantine_id.is_none()
+            let matches_sha = also_same_file
+                && share.quarantine_id.is_none()
                 && [&share.file_sha256, &share.original_sha256]
                     .into_iter()
                     .flatten()
@@ -7266,14 +7276,26 @@ impl Datastore {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Whether any entry names this file.
-    pub fn is_file_in_audit_log(&self, sha256: &str) -> StoreResult<bool> {
+    /// Whether a file came through a diode and was accepted, by the audit log.
+    pub fn is_accepted_from_diode(&self, sha256: &str) -> StoreResult<bool> {
         let found = self.conn()?.query_row(
-            "SELECT EXISTS (SELECT 1 FROM audit_log WHERE target = ?1 OR instr(detail_json, ?1) > 0)",
+            "SELECT EXISTS (SELECT 1 FROM audit_log WHERE action = 'diode.ingest' AND outcome = 'accepted'
+                AND ?1 IN (detail_json ->> '$.payload_sha256', detail_json ->> '$.clean_sha256'))",
             [sha256.trim().to_ascii_lowercase()],
             |r| r.get(0),
         )?;
         Ok(found)
+    }
+
+    /// Bundles for a diode that a transfer went into: the channel, and when.
+    pub fn diode_bundles_of(&self, transfer: &str) -> StoreResult<Vec<(String, String)>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT target, ts FROM audit_log
+             WHERE action = 'diode.package' AND outcome = 'success' AND detail_json ->> '$.transfer_id' = ?1",
+        )?;
+        let rows = stmt.query_map([transfer], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Call `listener` with every audit log entry from now on, instead of any earlier listener.

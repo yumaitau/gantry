@@ -37,7 +37,9 @@ test('a word that a policy names holds a file', async ({ page }) => {
   await page.getByRole('tab', { name: 'Policies' }).click();
   await page.getByRole('button', { name: `Delete ${name}` }).click();
   await dialog(page).getByRole('button', { name: 'Delete policy' }).click();
-  await expect(page.getByRole('button', { name: `Edit ${name}` })).toHaveCount(0);
+  // Nobody could approve the file without it.
+  await expect(page.getByText('One transfer waits for a reviewer under this policy')).toBeVisible();
+  await expect(page.getByRole('button', { name: `Edit ${name}` })).toHaveCount(1);
 });
 
 test('a policy lets only the chosen kinds of files through', async ({ page }) => {

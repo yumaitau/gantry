@@ -1465,8 +1465,12 @@ pub async fn delete_directional_policy(
     no_connector_uses(&state, &normalized)?;
     let waiting = state.db().transfers_waiting_under(&normalized)?;
     if waiting > 0 {
+        let what = match waiting {
+            1 => "One transfer waits".to_string(),
+            more => format!("{more} transfers wait"),
+        };
         return Err(ApiError::Conflict(format!(
-            "{waiting} transfers wait for a reviewer under this policy, and nobody could approve them without it. Decide about them first"
+            "{what} for a reviewer under this policy, and nobody could approve it without the policy. Decide about it first"
         )));
     }
     let change = Change::new("directional_policy.delete", &normalized, Value::Null)
@@ -2466,27 +2470,33 @@ async fn withdraw_release(
             "This transfer is not released, so there is nothing to take back".to_string(),
         ));
     }
-    let _claim = match &mut item.mail {
-        None => None,
-        Some(mail) => {
-            let is_gone = mail.delivery.as_ref().is_some_and(|it| {
-                matches!(
-                    it.state,
-                    gantry_models::MailDeliveryState::Delivered
-                        | gantry_models::MailDeliveryState::HeldAgain
-                )
-            });
-            let claim = crate::held_mail::Claim::on(&item.id).filter(|_| !is_gone);
-            if claim.is_none() {
-                return Err(ApiError::Conflict(
-                    "The mail has gone to the mail server already, and cannot be taken back. Ask the recipients to delete it"
-                        .to_string(),
-                ));
-            }
-            mail.delivery = None;
-            claim
+    let has_mail = item.mail.is_some();
+    let claim = crate::held_mail::Claim::on(&item.id).filter(|_| has_mail);
+    if has_mail {
+        // It can have been sent since it was read. While this holds the claim, nobody sends it.
+        let now = state.db().get_quarantine_item(&item.id)?;
+        item = now.ok_or_else(|| ApiError::NotFound("The transfer is gone".to_string()))?;
+    }
+    if let Some(mail) = &mut item.mail {
+        let is_gone = mail.delivery.as_ref().is_some_and(|it| {
+            matches!(
+                it.state,
+                gantry_models::MailDeliveryState::Delivered
+                    | gantry_models::MailDeliveryState::HeldAgain
+            )
+        });
+        if is_gone || claim.is_none() {
+            return Err(ApiError::Conflict(
+                "The mail has gone to the mail server already, and cannot be taken back. Ask the recipients to delete it"
+                    .to_string(),
+            ));
         }
-    };
+        mail.delivery = None;
+    }
+    if item.status != QuarantineStatus::ApprovedReleased {
+        return Err(already_decided(&item));
+    }
+    let had_approval = item.approvals.iter().any(|it| it.action == "approve");
     let now = Utc::now();
     let before = item.updated_at;
     item.status = QuarantineStatus::Rejected;
@@ -2499,18 +2509,7 @@ async fn withdraw_release(
         decided_at: now,
         looked_at: None,
     });
-    let mut left: Vec<Value> = state
-        .db()
-        .audit_logs_about(&item.id)?
-        .into_iter()
-        .filter(|it| it.outcome == "success" && HANDED_OUT.contains(&it.action.as_str()))
-        .map(|it| json!({ "who": it.actor, "at": it.ts }))
-        .collect();
-    for share in state.db().shares_for_quarantine(&item.id)? {
-        if share.use_count > 0 && share.mode != ShareMode::WriteOnly {
-            left.push(json!({ "who": share.entity_name, "at": share.last_accessed_at }));
-        }
-    }
+    let left = who_has_it(state, &item)?;
     let detail = json!({
         "filename": item.filename, "sha256": item.sha256, "action": "withdraw",
         "submitter": item.submitter, "justification": justification, "had_left_to": left,
@@ -2527,7 +2526,8 @@ async fn withdraw_release(
             "Somebody else has just changed this transfer. Look at it again".to_string(),
         ));
     }
-    let links = state.db().revoke_shares_for_quarantine(&item.id)?;
+    // Without an approval, others may share the same file for reasons of their own.
+    let links = state.db().revoke_shares_of(&item.id, had_approval)?;
     let event = gantry_core::SinkEvent::from_transfer(
         "transfer_review",
         &item,
@@ -2536,13 +2536,53 @@ async fn withdraw_release(
     );
     state.engine.sinks().enqueue_event(&event);
     let mut answer = for_reviewers(state, &item, &mut HashMap::new());
-    answer["had_left_to"] = json!(left);
+    answer["had_left"] = json!(left.len());
+    // Whoever sent it may not know all of these people and partners.
+    if caller_can_approve(caller) || caller_can_audit(caller) {
+        answer["had_left_to"] = json!(left);
+    }
     answer["links_ended"] = json!(links);
     ok(answer)
 }
 
-/// Entries of the audit log for a file that somebody got.
-const HANDED_OUT: [&str; 1] = ["transfer.download"];
+/// Everybody and everything that got the file of a transfer from Gantry, as far as Gantry knows.
+fn who_has_it(state: &AppState, item: &TransferQuarantineItem) -> ApiResult<Vec<Value>> {
+    let mut left = Vec::new();
+    for entry in state.db().audit_logs_about(&item.id)? {
+        let connector = entry.detail["connector"].as_str();
+        let who = match entry.action.as_str() {
+            "transfer.download" if entry.outcome == "success" => entry.actor.clone(),
+            "transfer.receipt.issue" if entry.detail["bundle"] == true => entry.actor.clone(),
+            "connector.delivery" if entry.outcome == "success" => {
+                format!(
+                    "the folder or server of {}",
+                    connector.unwrap_or("a connector")
+                )
+            }
+            "transfer.submit" if entry.detail["output_file"].is_string() => {
+                format!(
+                    "the folder or server of {}",
+                    connector.unwrap_or("a connector")
+                )
+            }
+            _ => continue,
+        };
+        left.push(json!({ "who": who, "at": entry.ts }));
+    }
+    for (channel, at) in state.db().diode_bundles_of(&item.id)? {
+        left.push(json!({ "who": format!("the diode channel {channel}"), "at": at }));
+    }
+    for (import, who, at) in state.db().drives_with(&item.id)? {
+        left.push(json!({ "who": format!("the drive of import {import} ({who})"), "at": at }));
+    }
+    for share in state.db().shares_for_quarantine(&item.id)? {
+        // Nobody knows how much of a download that broke off has arrived.
+        if (share.use_count > 0 || share.broken_off > 0) && share.mode != ShareMode::WriteOnly {
+            left.push(json!({ "who": share.entity_name, "at": share.last_accessed_at }));
+        }
+    }
+    Ok(left)
+}
 
 /// Why only an administrator can release a transfer, with an urgent override.
 fn refused_to_approvers(
@@ -3729,12 +3769,21 @@ async fn clear_for_outsiders(
         // the last word counts.
         let is_released =
             |it: &TransferQuarantineItem| it.status == QuarantineStatus::ApprovedReleased;
+        // Whoever took back what nobody had approved has only withdrawn their own transfer.
+        let was_only_theirs = |it: &TransferQuarantineItem| {
+            let last = it
+                .approvals
+                .last()
+                .is_some_and(|it| it.action == "withdraw");
+            last && !it.approvals.iter().any(|it| it.action == "approve")
+        };
+        let transfers: Vec<_> = transfers.iter().filter(|it| !was_only_theirs(it)).collect();
         let decisions = transfers.iter().flat_map(|it| &it.approvals);
         let last = decisions
             .filter(|it| ["approve", "reject", "withdraw"].contains(&it.action.as_str()))
             .max_by_key(|it| it.decided_at);
         let is_rejected = last.is_some_and(|it| it.action != "approve");
-        if is_rejected || (!transfers.is_empty() && !transfers.iter().any(is_released)) {
+        if is_rejected || (!transfers.is_empty() && !transfers.iter().any(|it| is_released(it))) {
             return refused(
                 "This file is held or was rejected in transfer review and cannot be shared"
                     .to_string(),
@@ -8362,6 +8411,13 @@ pub async fn ingest_diode_bundle(
         )));
     }
 
+    let _ = state.db().append_audit_log(
+        &item.submitter,
+        "transfer.submit",
+        &item.id,
+        item.status.as_str(),
+        with_arrival(json!({ "diode": channel_id }), &item),
+    );
     let _ = state.db().append_audit_log(
         &admin.username,
         "diode.ingest",

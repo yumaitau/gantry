@@ -325,7 +325,7 @@ def upgrade(world: World, older: str, newer: str) -> Gantry:
     if not expect("the older version starts", old.start(), old.log()[-1500:]):
         raise RuntimeError("nothing to upgrade")
     kept = fill(old)
-    # 0.1.0-rc.2 cannot make backups, so this is the way that every version has.
+    # Copying the folder is the way that every version has.
     docker("stop", old.name)
     docker("volume", "create", f"{RUN}-back")
     docker("run", "--rm", "-v", f"{old.data}:/from:ro", "-v", f"{RUN}-back:/to", HELPER, "cp", "-a", "/from/.", "/to/")

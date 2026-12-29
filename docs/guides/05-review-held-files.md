@@ -91,7 +91,7 @@ For reviewers, administrators, and whoever sent the file, when a release was a m
 
 1. Open the transfer under **Quarantine**. **Released** in the row of filters helps to find it.
 2. Click **Take back the release**, write why, and click **Take back**.
-3. Read who got the file before. Ask them to delete it: Gantry cannot do that.
+3. Read where the file has gone before: to people, links, drives, the folder or server of a connector, or a diode. Ask them to delete it, and delete it there: Gantry cannot do that. If you only sent the file, the page says how often it has gone out, and a reviewer can tell you to whom.
 
 ![A released file, with the buttons Share with a partner and Take back the release](../assets/screenshots/12-released.png)
 

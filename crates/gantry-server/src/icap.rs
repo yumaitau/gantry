@@ -32,8 +32,9 @@ use crate::icap_text::{is_markup, RequestText};
 use crate::look_back::{note_copy, note_passage};
 use crate::policies;
 
-const ICAP_ISTAG: &str = "\"GANTRY-0.1.0\"";
-const ICAP_SERVICE: &str = "Gantry CDR ICAP 0.1.0";
+/// Proxies check what they keep again when this changes.
+const ICAP_ISTAG: &str = concat!("\"GANTRY-", env!("CARGO_PKG_VERSION"), "\"");
+const ICAP_SERVICE: &str = concat!("Gantry CDR ICAP ", env!("CARGO_PKG_VERSION"));
 const ICAP_MAX_CONNECTIONS: usize = 100;
 const MAX_HEADER_BLOCK_BYTES: usize = 64 * 1024;
 const IDLE_READ_TIMEOUT: Duration = Duration::from_secs(60);
@@ -261,7 +262,11 @@ where
                         if !tls_enabled {
                             let mut s = stream;
                             let _ = s.write_all(
-                                b"ICAP/1.0 503 Service Unavailable\r\nISTag: \"GANTRY-0.1.0\"\r\nEncapsulated: null-body=0\r\n\r\n",
+                                concat!(
+                                    "ICAP/1.0 503 Service Unavailable\r\nISTag: \"GANTRY-",
+                                    env!("CARGO_PKG_VERSION"),
+                                    "\"\r\nEncapsulated: null-body=0\r\n\r\n"
+                                ).as_bytes(),
                             ).await;
                         }
                         continue;

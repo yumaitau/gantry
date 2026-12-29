@@ -3,7 +3,7 @@
 Each version is published on [GitHub](https://github.com/yumaitau/gantry/releases) and as a container image for Intel/AMD and ARM Linux.
 
 ```bash
-docker pull ghcr.io/yumaitau/gantry:0.1.0
+docker pull ghcr.io/yumaitau/gantry:0.1.1
 ```
 
 | File | What it is |
@@ -20,7 +20,7 @@ The image has the text recognition models built in and turned on. The installer 
 Releases are signed by the workflow that builds them, using [Sigstore](https://www.sigstore.dev), so there is no key to look after. The signature proves that a file came from the release workflow in this repository, at the tag you name. You need [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3 or later.
 
 ```bash
-VERSION=0.1.0
+VERSION=0.1.1
 SIGNER="https://github.com/yumaitau/gantry/.github/workflows/release.yml@refs/tags/v$VERSION"
 ISSUER="https://token.actions.githubusercontent.com"
 

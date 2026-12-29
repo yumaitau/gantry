@@ -2,7 +2,7 @@
 
 For security architects, assessors, and buyers who have to decide whether Gantry may take files from the internet into a network that matters. This page says what Gantry claims, what the evidence is, how to check it yourself, and where the claim ends.
 
-**Where things stand:** Gantry has not been tested by an outside laboratory or penetration tester. It has no IRAP assessment, no Common Criteria certificate, and no entry in a list of evaluated products. Everything below is the project's own evidence. It is all in this repository, so that you can repeat it instead of believing it. This page is about version 0.1.0, which is not released yet: the release candidates before it lack parts of what is described here. For SECRET and above, the [ISM](https://www.cyber.gov.au/ism) asks for products that ASD has evaluated; Gantry is not one of them.
+**Where things stand:** Gantry has not been tested by an outside laboratory or penetration tester. It has no IRAP assessment, no Common Criteria certificate, and no entry in a list of evaluated products. Everything below is the project's own evidence. It is all in this repository, so that you can repeat it instead of believing it. This page is about version 0.1.1. Earlier versions lack parts of what is described here. For SECRET and above, the [ISM](https://www.cyber.gov.au/ism) asks for products that ASD has evaluated; Gantry is not one of them.
 
 ## The claims
 
@@ -139,6 +139,6 @@ In the order in which we think it matters:
 | What happens to each kind of file? | [Assurance matrix](ASSURANCE_MATRIX.md) |
 | How is it developed? | [Self-attestation](attestation/README.md) against NIST SP 800-218 and the ISM |
 | How is it built, and where are the boundaries? | [Client pack](client/README.md): design, security design, and threat model, with drawings |
-| What was tested for this version, and what was not? | [Evidence for 0.1.0](RELEASE_EVIDENCE.md) |
+| What was tested for this version, and what was not? | [Evidence for 0.1.0 and 0.1.1](RELEASE_EVIDENCE.md) |
 | Does it work here? | [Acceptance test](ACCEPTANCE_TEST.md) |
 | Can I have all of it in one folder? | `./scripts/generate-assurance-bundle.sh --out-dir ./evidence` runs the proofs and tests, and puts the results next to these pages, with hashes. |

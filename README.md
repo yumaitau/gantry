@@ -38,7 +38,7 @@ You should not have to believe us, so each claim comes with something that you c
 | It is developed in a secure way | [Self-attestation](docs/attestation/README.md) against NIST SP 800-218 and the ISM, with what is missing | Each practice links to its evidence |
 | You run what was published | [Signed releases](docs/RELEASES.md) with a list of components | `cosign verify`, also without a network |
 
-These pages describe version 0.1.0, which is not released yet. The release candidates before it do not have all of this.
+These pages describe version 0.1.1. [What changed](CHANGELOG.md) says what is new since 0.1.0.
 
 **What there is not:** no outside penetration test, no IRAP assessment, no Common Criteria certificate, and no test by a laboratory yet. All of the evidence is our own. Some simple reading of files still happens in the server itself. The full sandbox needs Linux. For the most sensitive networks, let Gantry not be the only barrier: [how we would set it up in a DMZ](docs/SECURITY_ASSURANCE.md#in-a-dmz).
 
@@ -199,8 +199,8 @@ GANTRY_ADMIN_PASSWORD="$(cat admin-password)" \
 A release needs only the file `docker-compose.yml`. The username is `admin`, and the password is in the file `.env`, which `docker compose` reads:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/yumaitau/gantry/v0.1.0/docker-compose.yml
-(umask 077; printf 'GANTRY_IMAGE=%s\nGANTRY_ADMIN_PASSWORD=%s\n' ghcr.io/yumaitau/gantry:0.1.0 "$(openssl rand -hex 16)" > .env)
+curl -fsSLO https://raw.githubusercontent.com/yumaitau/gantry/v0.1.1/docker-compose.yml
+(umask 077; printf 'GANTRY_IMAGE=%s\nGANTRY_ADMIN_PASSWORD=%s\n' ghcr.io/yumaitau/gantry:0.1.1 "$(openssl rand -hex 16)" > .env)
 docker compose pull
 docker compose up -d --no-build
 ```
@@ -218,7 +218,7 @@ GANTRY_PORT=8080 GANTRY_NO_AUTH=true GANTRY_NO_AUTH_ON_NETWORK=true docker compo
 
 The compose health check uses the binary's built-in probe (`/usr/local/bin/gantry --healthcheck`); see [Configuration Reference](docs/reference/CONFIGURATION.md).
 
-Released images are [signed so that you can check them](docs/RELEASES.md). [What was tested for version 0.1.0](docs/RELEASE_EVIDENCE.md), and what was not.
+Released images are [signed so that you can check them](docs/RELEASES.md). [What was tested for these versions](docs/RELEASE_EVIDENCE.md), and what was not.
 
 See [docker-compose.yml](docker-compose.yml) for the commented `worker-example` template showing how to attach external containerized analyzers alongside Gantry.
 

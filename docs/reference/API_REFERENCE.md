@@ -5423,7 +5423,7 @@ Preset values that differ from the serde defaults:
 
 **Response:** `{ "deleted": true, "name": "<name>" }`, or 404 if there is none. A built-in one is not deleted but goes back to how it was shipped: `{ "deleted": false, "reset": true, "name": "<name>" }`.
 
-**Errors:** 409 `"Cannot delete directional policy '<name>': still used by connector(s): <list>"`, and `"<n> transfers wait for a reviewer under this policy, …"`.
+**Errors:** 409 `"Cannot delete directional policy '<name>': still used by connector(s): <list>"`, and `"<n> transfers wait for a reviewer under this policy, …"`, or `One transfer waits …`.
 
 **Behaviour notes:**
 - Audit action `directional_policy.delete` or `directional_policy.reset`.
@@ -5726,8 +5726,9 @@ With `"action": "withdraw"`, a transfer that is `approved_released` becomes `rej
 
 | Field | Type | Notes |
 |---|---|---|
-| `had_left_to` | array | Who got the file from Gantry before: `{ who, at }` |
-| `links_ended` | number | How many links were revoked |
+| `had_left` | number | How often the file had gone out before, by a download, a link, a drive, a connector, a diode, or a receipt with the file |
+| `had_left_to` | array | To whom or what: `{ who, at }`. Missing for callers who are no approver, auditor, or effective admin. The audit log has it. |
+| `links_ended` | number | How many links were revoked. Those for the same file that do not rest on this transfer only end if somebody had approved it. |
 
 It is a 409 if the transfer is not released, or if the mail server has taken the mail already.
 
@@ -5755,8 +5756,9 @@ It is a 409 if the transfer is not released, or if the mail server has taken the
   - `"This transfer has expired. It has to be sent again"`
   - `"This transfer is not released, so there is nothing to take back"`
   - `"The mail has gone to the mail server already, and cannot be taken back. …"`
+  - `"Somebody else has just changed this transfer. Look at it again"`
   - `"Reviewer '<u>' has already approved transfer '<id>'; a distinct approver is required to satisfy quorum"`
-  - `"Transfer '<id>' was already reviewed, updated, or expired concurrently"` (compare-and-swap on `status` + `updated_at` failed)
+  - `"Somebody else has just decided about this transfer. Look at it again"`
 - 400:
   - `"Review justification must not be empty"`
   - `"Review action must be one of: approve, reject, remediate"`
@@ -8846,8 +8848,8 @@ The reply is the same whatever the URI. The `opt-body` is not read.
 ```
 ICAP/1.0 200 OK
 Methods: RESPMOD, REQMOD
-Service: Gantry CDR ICAP 0.1.0
-ISTag: "GANTRY-0.1.0"
+Service: Gantry CDR ICAP 0.1.1
+ISTag: "GANTRY-0.1.1"
 Max-Connections: 100
 Options-TTL: 3600
 Allow: 204
@@ -8856,7 +8858,7 @@ Transfer-Complete: *
 Encapsulated: null-body=0
 
 ```
-(`icap.rs:23-25, 361-377`). There are no `Transfer-Preview`, `Transfer-Ignore` or `Date` headers. The `ISTag` value is the constant `"GANTRY-0.1.0"`. It does not change when policies change.
+(`icap.rs:23-25, 361-377`). There are no `Transfer-Preview`, `Transfer-Ignore` or `Date` headers. The `ISTag` value has the version, so that proxies check their cache again after an update. It does not change when policies change.
 
 #### REQMOD / RESPMOD processing order
 
@@ -8906,7 +8908,7 @@ All header values are stripped of CR, LF and control characters. Response bodies
 **Clean, 204 allowed** (`icap.rs:1257-1282`):
 ```
 ICAP/1.0 204 No Modifications Needed
-ISTag: "GANTRY-0.1.0"
+ISTag: "GANTRY-0.1.1"
 X-Gantry-CDR-Outcome: clean
 X-Gantry-CDR-Engine: <engine>
 X-Gantry-CDR-Policy: <policy>
@@ -8929,7 +8931,7 @@ Encapsulated: null-body=0
 - ICAP headers:
   ```
   ICAP/1.0 200 OK
-  ISTag: "GANTRY-0.1.0"
+  ISTag: "GANTRY-0.1.1"
   X-Infection-Found: Type=0; Resolution=2; Threat=Gantry-Policy-Disallowed;
   X-Gantry-CDR-Outcome: disallowed
   X-Gantry-CDR-Engine: <engine>
@@ -8951,7 +8953,7 @@ Encapsulated: null-body=0
 | 9012 | `ICAP-MULTIPART-ENCODING` | Multipart part `Content-Transfer-Encoding` is not `7bit`, `8bit` or `binary` |
 | 9013 | `ICAP-MULTIPART-INVALID` | Bad boundary or malformed multipart body |
 
-**Error replies.** These have no body and are formatted as `ICAP/1.0 <status>\r\nISTag: "GANTRY-0.1.0"\r\nEncapsulated: null-body=0\r\n\r\n` (`icap.rs:1284-1297`):
+**Error replies.** These have no body and are formatted as `ICAP/1.0 <status>\r\nISTag: "GANTRY-0.1.1"\r\nEncapsulated: null-body=0\r\n\r\n` (`icap.rs:1284-1297`):
 
 | Status line | Cause | Connection afterwards |
 | --- | --- | --- |
@@ -9001,7 +9003,7 @@ Content-Length: 4
 Response:
 ```
 ICAP/1.0 200 OK
-ISTag: "GANTRY-0.1.0"
+ISTag: "GANTRY-0.1.1"
 X-Infection-Found: Type=0; Resolution=2; Threat=Gantry-Policy-Disallowed;
 X-Gantry-CDR-Outcome: disallowed
 X-Gantry-CDR-Engine: icap-guard

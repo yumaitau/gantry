@@ -33,7 +33,7 @@ The check keeps what Gantry knew about a transfer when it started. If the record
 
 ## The same comparison at each hand-out
 
-Gantry does not wait for the monthly check with this. Each time that a file is about to leave, by a download, a link for a partner, a connector, a drive, or an approved mail, it compares the record of that transfer with the audit log: the file, the cleaned copy, the markings, and who approved it. If the record says something that the log does not:
+Gantry does not wait for the monthly check with this. Each time that a file is about to leave, by a download, a link for a partner, a connector, a drive, or an approved mail, it compares the record of that transfer with the audit log: the file, the cleaned copy, the markings, who decided what, and whether it was released at last. If the record says something that the log does not:
 
 - Nothing leaves. People read `The record of this transfer does not fit the audit log, so Gantry does not hand the file out.` Partners only read that the file is not available any more.
 - The administrators get a mail, once for each transfer until the next restart. The audit log has `transfer.record_changed` with what is different, and the log of the server an error.

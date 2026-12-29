@@ -175,6 +175,9 @@ impl Log {
     }
 }
 
+/// Written when a mail goes back into the queue after a restore.
+pub(crate) const HELD_AFTER_RESTORE: &str = "smtp.gateway.hold_after_restore";
+
 fn is_decision(entry: &AuditLogEntry) -> bool {
     matches!(
         entry.action.as_str(),
@@ -288,6 +291,17 @@ fn differences(
     if is_released && !is_known {
         problems.push("The audit log does not have this transfer".to_string());
     }
+    // The last entry about its state has to say that it was released.
+    let is_state = |entry: &&&AuditLogEntry| {
+        let action = entry.action.as_str();
+        entry.target == item.id
+            && (ARRIVALS.contains(&action) || is_decision(entry) || action == HELD_AFTER_RESTORE)
+    };
+    if let Some(last) = own.iter().filter(is_state).max_by_key(|entry| entry.id) {
+        if is_released && last.outcome != QuarantineStatus::ApprovedReleased.as_str() {
+            problems.push("By the audit log, it is not released".to_string());
+        }
+    }
     let is_arrival = |entry: &&&AuditLogEntry| ARRIVALS.contains(&entry.action.as_str());
     let arrived = own.iter().filter(is_arrival);
     for entry in arrived {
@@ -296,7 +310,8 @@ fn differences(
             problems.push("The audit log has another file for it than the record".to_string());
         }
         let clean = item.clean_sha256.as_deref().unwrap_or_default();
-        if !entry.detail["clean_sha256"].is_null() && said("clean_sha256") != clean {
+        // It is null if there is no cleaned copy. Older entries do not have it.
+        if entry.detail.get("clean_sha256").is_some() && said("clean_sha256") != clean {
             problems.push("What left is another file than the one in the audit log".to_string());
         }
         for (name, what, now) in [
@@ -319,9 +334,13 @@ fn differences(
     let approvers = item.distinct_approvers();
     for decision in &item.approvals {
         let who = &decision.reviewer;
-        let is_logged = own
-            .iter()
-            .any(|entry| is_decision(entry) && same(&entry.actor, who));
+        let is_logged = own.iter().any(|entry| {
+            is_decision(entry)
+                && same(&entry.actor, who)
+                && entry.detail["action"]
+                    .as_str()
+                    .is_none_or(|it| it == decision.action)
+        });
         if !is_logged {
             problems.push(format!("The audit log does not have the decision of {who}"));
         }
@@ -350,7 +369,12 @@ pub(crate) fn what_was_changed(
 ) -> ApiResult<Vec<String>> {
     let entries = state.db().audit_logs_about(&item.id)?;
     let own: Vec<&AuditLogEntry> = entries.iter().collect();
-    let is_known = !own.is_empty() || state.db().is_file_in_audit_log(&item.sha256)?;
+    let has_state = own
+        .iter()
+        .any(|entry| ARRIVALS.contains(&entry.action.as_str()) || is_decision(entry));
+    // Up to version 0.1.0, what came through a diode was only noted for its channel, with the copy that was accepted.
+    let copy = item.clean_sha256.as_ref().unwrap_or(&item.sha256);
+    let is_known = has_state || state.db().is_accepted_from_diode(copy)?;
     Ok(differences(item, &own, is_known))
 }
 

@@ -85,12 +85,19 @@ pub(crate) fn hold_after_restore(state: &AppState) -> Result<usize> {
             item.status = QuarantineStatus::PendingReview;
             item.updated_at = Utc::now().max(before + chrono::Duration::microseconds(1));
             item.approvals.clear();
+            // An old backup must not leave people without time to decide.
+            let soon = Utc::now() + chrono::Duration::days(7);
+            item.expires_at = item.expires_at.map(|it| it.max(soon));
             item.reason_details.insert(0, AFTER_RESTORE.to_string());
             if let Some(mail) = &mut item.mail {
                 mail.delivery = None;
             }
             let detail = json!({ "backup": made_at });
-            let entry = ("system", "smtp.gateway.hold_after_restore", detail);
+            let entry = (
+                "system",
+                crate::routes::log_checks::HELD_AFTER_RESTORE,
+                detail,
+            );
             let released = QuarantineStatus::ApprovedReleased;
             let changed = (state.db())
                 .decide_about_quarantine_item(&item.id, released, before, &item, entry)?;
@@ -378,7 +385,8 @@ mod tests {
         });
         state.db().put_quarantine_item(&item).unwrap();
         let what = json!({ "action": "approve" });
-        let log = (state.db()).append_audit_log("kim", "transfer.review", id, "success", what);
+        let log =
+            (state.db()).append_audit_log("kim", "transfer.review", id, status.as_str(), what);
         log.unwrap();
     }
 

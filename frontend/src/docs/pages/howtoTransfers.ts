@@ -371,7 +371,7 @@ export const PAGES: DocPage[] = [
         id: 'decide-about-a-transfer',
         heading: 'Decide about a transfer',
         paragraphs: [
-          '**Take back the release** is on a released transfer, for reviewers, administrators, and whoever sent it. It asks why. Nobody can get the file from Gantry after that, its links end, and the page lists who got it before. It is not there for a mail that the mail server has taken already.',
+          '**Take back the release** is on a released transfer, for reviewers, administrators, and whoever sent it. It asks why. Nobody can get the file from Gantry after that, and its links end. The page says where the file had gone before. Copies that are out already stay where they are. It is not there for a mail that the mail server has taken already.',
           'Gantry asks before it records a decision. If it refuses one, the reason stays above the buttons. A decided transfer shows who decided, when, why, and whether they had read the content to the end.',
           '**Look at the content** shows the text of the file as it would leave, with its pictures. Markings, sensitive data, and words that the policy names are highlighted, and a click on one in the list goes to the next place. It also lists security labels, hidden text, text that tells an AI what to do, and what could not be shown. Each look is in the audit log.',
         ],

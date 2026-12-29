@@ -3021,7 +3021,7 @@ async fn cdr_policies_sync_protect_openapi_mcp_and_live_icap_server() {
         "OPTIONS failed: {opt_resp}"
     );
     assert!(opt_resp.contains("Methods: RESPMOD, REQMOD"));
-    assert!(opt_resp.contains("ISTag: \"GANTRY-0.1.0\""));
+    assert!(opt_resp.contains(concat!("ISTag: \"GANTRY-", env!("CARGO_PKG_VERSION"), "\"")));
     assert!(opt_resp.contains("Allow: 204"));
     assert!(opt_resp.contains("Encapsulated: null-body=0"));
 

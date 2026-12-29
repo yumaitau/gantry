@@ -88,12 +88,15 @@ async fn a_release_can_be_taken_back_and_says_who_had_the_file() {
     let reply = &reply["api_response"];
     assert_eq!(reply["status"], "rejected");
     assert_eq!(reply["links_ended"], 1);
-    let who: Vec<_> = reply["had_left_to"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|it| &it["who"])
-        .collect();
+    // The sender does not get to know who else has it. The log does.
+    assert_eq!(
+        (&reply["had_left"], &reply["had_left_to"]),
+        (&json!(2), &Value::Null)
+    );
+    let db = server.engine.db();
+    let (log, _) = db.list_audit_logs(1, 0, Some("transfer.review")).unwrap();
+    let who = log[0].detail["had_left_to"].as_array().unwrap();
+    let who: Vec<_> = who.iter().map(|it| &it["who"]).collect();
     assert_eq!(who, ["alice", "Harbour Supplies"], "{reply}");
 
     assert_eq!(partner().await, 403);
@@ -140,6 +143,13 @@ async fn a_record_that_was_changed_in_the_database_lets_nothing_out() {
     forged.approvals[0].reviewer = "lee".to_string();
     let mut unapproved = good.clone();
     unapproved.approvals.clear();
+    // The log knows this file, but not this transfer.
+    let mut same_file = good.clone();
+    same_file.id = "tx-3".into();
+    same_file.approvals.clear();
+    same_file.reasons.clear();
+    let mut other_copy = good.clone();
+    other_copy.clean_sha256 = Some(held.clone());
     let mut unknown = good.clone();
     (unknown.id, unknown.sha256, unknown.clean_sha256) = ("tx-2".into(), held.clone(), Some(held));
     unknown.approvals.clear();
@@ -148,6 +158,8 @@ async fn a_record_that_was_changed_in_the_database_lets_nothing_out() {
         (&forged, "does not have the decision of lee"),
         (&unapproved, "left with 0 of 1 approvals"),
         (&unknown, "does not have this transfer"),
+        (&same_file, "does not have this transfer"),
+        (&other_copy, "another file"),
     ] {
         db.put_quarantine_item(item).unwrap();
         let path = format!("/api/v4/transfer/quarantine/{}/download", item.id);
@@ -160,9 +172,9 @@ async fn a_record_that_was_changed_in_the_database_lets_nothing_out() {
         .list_audit_logs(9, 0, Some("transfer.record_changed"))
         .unwrap();
     // Once for each transfer.
-    assert_eq!(log.len(), 2);
+    assert_eq!(log.len(), 3);
     assert_eq!(
-        log[1].detail["differences"],
+        log[2].detail["differences"],
         json!(["The audit log does not have the decision of lee"])
     );
     db.put_quarantine_item(&good).unwrap();
@@ -270,11 +282,110 @@ async fn a_policy_stays_as_long_as_files_wait_under_it() {
     assert!(reply["api_error_message"]
         .as_str()
         .unwrap()
-        .starts_with("1 transfers wait"));
+        .starts_with("One transfer waits"));
     item.status = gantry_models::QuarantineStatus::Rejected;
     server.engine.db().put_quarantine_item(&item).unwrap();
     assert_eq!(
         call(&server, &admin, "delete", path, Value::Null).await.0,
+        200
+    );
+}
+
+/// Whatever happened to a transfer last counts, and not what the record says about it.
+#[tokio::test]
+async fn a_transfer_that_was_not_let_go_stays_in_when_its_record_is_changed() {
+    let server = Server::new();
+    let admin = server.person("alice", true);
+    let db = server.engine.db();
+    let sha = store(&server, b"Plan\n").await;
+    let mut good = released(&sha);
+    // Administrators are told once for each transfer, whatever other tests do at the same time.
+    good.id = "tx-9".into();
+    let gets_out = async |id: &str| {
+        let path = format!("/api/v4/transfer/quarantine/{id}/download");
+        call(&server, &admin, "get", &path, Value::Null).await.0 == 200
+    };
+
+    let mut held = good.clone();
+    held.id = "tx-held".into();
+    held.approvals.clear();
+    held.status = gantry_models::QuarantineStatus::PendingReview;
+    server.put_transfer(&held);
+    held.status = gantry_models::QuarantineStatus::ApprovedReleased;
+    held.reasons.clear();
+    db.put_quarantine_item(&held).unwrap();
+    assert!(!gets_out("tx-held").await);
+
+    let mut rejected = good.clone();
+    rejected.id = "tx-rejected".into();
+    rejected.status = gantry_models::QuarantineStatus::Rejected;
+    rejected.approvals[0].action = "reject".into();
+    server.put_transfer(&rejected);
+    rejected.status = gantry_models::QuarantineStatus::ApprovedReleased;
+    rejected.approvals[0].action = "approve".into();
+    db.put_quarantine_item(&rejected).unwrap();
+    assert!(!gets_out("tx-rejected").await);
+
+    server.put_transfer(&good);
+    assert!(gets_out("tx-9").await);
+    let back = json!({ "action": "withdraw", "justification": "Wrong" });
+    let (status, reply) = call(
+        &server,
+        &admin,
+        "post",
+        "/api/v4/transfer/quarantine/tx-9/review",
+        back,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(reply["api_response"]["had_left_to"][0]["who"], "alice");
+    db.put_quarantine_item(&good).unwrap();
+    assert!(!gets_out("tx-9").await);
+
+    // If there was no cleaned copy, there is none later either.
+    let mut as_sent = good.clone();
+    (as_sent.id, as_sent.clean_sha256) = ("tx-raw".into(), None);
+    server.put_transfer(&as_sent);
+    as_sent.clean_sha256 = Some(store(&server, b"Not for you\n").await);
+    db.put_quarantine_item(&as_sent).unwrap();
+    assert!(!gets_out("tx-raw").await);
+}
+
+/// Somebody who takes back a file of their own that was released by itself does not end what others do with it.
+#[tokio::test]
+async fn taking_back_what_nobody_approved_leaves_the_links_of_others() {
+    let server = Server::new();
+    let admin = server.person("alice", true);
+    let sha = store(&server, b"Opening hours\n").await;
+    let now = chrono::Utc::now();
+    let file = json!({ "sha256": sha, "md5": "", "sha1": "", "size": 14, "type": "text/plain",
+        "classification": "TLP:CLEAR", "seen_first": now, "seen_last": now });
+    let db = server.engine.db();
+    db.put_file(&serde_json::from_value(file).unwrap()).unwrap();
+    let share = json!({ "entity_name": "P", "mode": "read_only", "file_sha256": sha, "filename": "hours.txt", "max_uses": 5 });
+    let (status, link) = call(&server, &admin, "post", "/api/v4/shares", share.clone()).await;
+    assert_eq!(status, 200, "{link}");
+    let id = link["api_response"]["share"]["id"].as_str().unwrap();
+
+    let mut own = released(&sha);
+    own.approvals.clear();
+    own.reasons.clear();
+    (own.classification, own.direction) = (
+        "TLP:CLEAR".into(),
+        gantry_models::TransferDirection::Lateral,
+    );
+    server.put_transfer(&own);
+    let back = json!({ "action": "withdraw", "justification": "Not needed" });
+    let (status, reply) = call(&server, &admin, "post", REVIEW, back).await;
+    assert_eq!(
+        (status, &reply["api_response"]["links_ended"]),
+        (200, &json!(0))
+    );
+    assert!(!db.get_external_share_by_id(id).unwrap().unwrap().revoked);
+    assert_eq!(
+        call(&server, &admin, "post", "/api/v4/shares", share)
+            .await
+            .0,
         200
     );
 }
