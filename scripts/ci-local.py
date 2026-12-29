@@ -14,7 +14,8 @@ name with "gantry-ci-local".
 What is different from GitHub:
 - Everything is built for the processor of this computer, also the image. GitHub has Intel/AMD, so on a Mac with Apple
   Silicon, what only goes wrong there is not found. "amd64" in the commands is replaced for this.
-- The jobs "frontend" and "rust" run in Linux containers.
+- The jobs "frontend" and "rust" run in Linux containers. The programs of the tests have line numbers, but nothing else
+  for a debugger, because they would need over 50 GB.
 - The proofs run on this computer itself, with the same version of the tools.
 - Artifacts, caches, and signatures (attestations) belong to GitHub and are left out.
 """
@@ -135,6 +136,8 @@ class Job:
         variables += ["--env=CARGO_TARGET_DIR=/target", "--env=CARGO_HOME=/cargo"]
         # The action that sets Rust up does this on GitHub. Without it, the builds need far more room.
         variables.append("--env=CARGO_INCREMENTAL=0")
+        # With everything for a debugger, the programs of the tests take over 50 GB.
+        variables.append("--env=CARGO_PROFILE_DEV_DEBUG=line-tables-only")
         # Linking the tests takes up to 4 GB each. With too many at once, Linux ends one of them.
         cores, memory = text_of(["docker", "info", "--format", "{{.NCPU}} {{.MemTotal}}"]).split()
         variables.append(f"--env=CARGO_BUILD_JOBS={max(1, min(int(cores), int(memory) // 4_000_000_000))}")
