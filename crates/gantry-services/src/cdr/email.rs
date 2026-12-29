@@ -683,15 +683,27 @@ pub fn collect_mime_leaves(raw: &[u8]) -> Result<Vec<MimeLeaf>, &'static str> {
 pub fn mail_headlines(raw: &[u8]) -> Vec<String> {
     let mut found = Vec::new();
     // Whoever checks an email has read its parts before. One that cannot be read does not get this far.
-    let _ = add_headlines(raw, true, 0, &mut found);
+    let _ = add_headlines(raw, true, 0, None, &mut found);
     found.retain(|it| !it.trim().is_empty());
     found
 }
 
+/// Those of [`mail_headlines`] that cannot be read where they are in the message, because they are encoded or go over
+/// two lines. That the same words are readable in another place does not count.
+pub fn encoded_headlines(raw: &[u8]) -> Vec<String> {
+    let mut found = Vec::new();
+    let _ = add_headlines(raw, true, 0, Some(true), &mut found);
+    found.retain(|it| !it.trim().is_empty());
+    found
+}
+
+/// `only_encoded` leaves out what can be read in `raw` as it is. It holds whether `raw` itself can be read in the
+/// message, and is missing if everything is wanted.
 fn add_headlines(
     raw: &[u8],
     is_message: bool,
     depth: u32,
+    only_encoded: Option<bool>,
     found: &mut Vec<String>,
 ) -> Result<(), &'static str> {
     if depth > MAX_MIME_WALK_DEPTH {
@@ -703,30 +715,39 @@ fn add_headlines(
         parse_body_part(raw)?
     };
     let headers = parsed.headers;
+    let head = &raw[..raw.len().saturating_sub(parsed.body.len())];
+    let head = only_encoded.map(|is_readable| (is_readable, String::from_utf8_lossy(head)));
+    let is_wanted = |shown: &String| match &head {
+        Some((true, head)) => !head.contains(shown.trim()),
+        _ => true,
+    };
     let shown = ["subject", "comments", "keywords", "content-description"];
     let is_shown = |header: &&ParsedHeader| {
         let mut shown = shown.iter();
         shown.any(|name| header.name.eq_ignore_ascii_case(name))
     };
     let shown = headers.iter().filter(is_shown);
-    found.extend(shown.map(|header| decode_encoded_words(&header.value)));
+    let shown = shown.map(|header| decode_encoded_words(&header.value));
+    found.extend(shown.filter(is_wanted));
     let params = |name: &str| {
         let value = find_header(&headers, name).unwrap_or_default();
         parse_mime_header_params_strict(value, false)
     };
     let (ct, ct_params) = params("content-type")?;
     let (_, cd_params) = params("content-disposition")?;
-    found.extend(param_name_candidates(&cd_params, "filename"));
-    found.extend(param_name_candidates(&ct_params, "name"));
+    let mut names = param_name_candidates(&cd_params, "filename");
+    names.extend(param_name_candidates(&ct_params, "name"));
+    found.extend(names.into_iter().filter(is_wanted));
     if ct.starts_with("multipart/") {
         let boundary = get_param(&ct_params, "boundary").ok_or("multipart without a boundary")?;
         for part in split_multipart_body(parsed.body, boundary)?.1 {
-            add_headlines(part, false, depth + 1, found)?;
+            add_headlines(part, false, depth + 1, only_encoded, found)?;
         }
     } else if ct == "message/rfc822" {
         let (cte, _) = params("content-transfer-encoding")?;
         let inner = decode_transfer_encoding(parsed.body, &cte)?;
-        add_headlines(&inner, true, depth + 1, found)?;
+        let only_encoded = only_encoded.map(|is_readable| is_readable && inner == parsed.body);
+        add_headlines(&inner, true, depth + 1, only_encoded, found)?;
     }
     Ok(())
 }

@@ -389,7 +389,7 @@ fn a_form_cannot_send_what_people_enter_to_somebody_else() {
     );
 
     // It counts for a form before it as well, but not in a comment.
-    let late = "<html><body><form action=\"/search\"><input name=\"s\"></form>\
+    let late = "<html><body><form action=\"/search\"><button formaction=\"/go\">Go</button></form>\
                 <base href=\"https://t.example/\"></body></html>";
     let (report, clean) = clean_with(late.as_bytes(), "page.html", &policy);
     let clean = String::from_utf8(clean).unwrap();
@@ -397,10 +397,11 @@ fn a_form_cannot_send_what_people_enter_to_somebody_else() {
         clean.contains("/search") && !clean.contains("<base"),
         "{clean}"
     );
-    assert!(report
+    let form = report
         .sanitisation_items
         .iter()
-        .any(|it| it.code == "HTML-FORM"));
+        .find(|it| it.code == "HTML-FORM");
+    assert_eq!(form.unwrap().instance_count, 2, "{report:?}");
     let quiet = "<html><head><!-- <base href=\"https://t.example/\"> --></head><body>\
                  <form action=\"/search\"><input name=\"s\"></form></body></html>";
     let mut strict = policy.clone();

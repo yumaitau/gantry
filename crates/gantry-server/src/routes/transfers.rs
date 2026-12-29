@@ -2386,36 +2386,6 @@ fn live_direction(
     )
 }
 
-/// The `From` line of a mail without what is only there to be read: names in quotation marks, and comments. Anybody can
-/// write the address of a reviewer there. An address can have quotation marks itself, as in `"carol"@example.org`.
-fn without_quotes(from: &str) -> String {
-    let (mut kept, mut quoted, mut depth) = (String::new(), None::<String>, 0usize);
-    let mut letters = from.chars().peekable();
-    while let Some(c) = letters.next() {
-        let is_escaped = c == '\\';
-        let c = if is_escaped {
-            letters.next().unwrap_or(c)
-        } else {
-            c
-        };
-        match (c, &mut quoted) {
-            ('"', None) if !is_escaped && depth == 0 => quoted = Some(String::new()),
-            ('"', Some(name)) if !is_escaped => {
-                if letters.peek() == Some(&'@') {
-                    kept.push_str(name);
-                }
-                quoted = None;
-            }
-            (_, Some(name)) => name.push(c),
-            ('(', None) if !is_escaped => depth += 1,
-            (')', None) if !is_escaped => depth = depth.saturating_sub(1),
-            _ if depth == 0 => kept.push(c),
-            _ => {}
-        }
-    }
-    kept
-}
-
 /// Why only an administrator can release a transfer, with an urgent override.
 fn refused_to_approvers(
     item: &TransferQuarantineItem,
@@ -2505,10 +2475,12 @@ pub async fn review_quarantine(
             .as_deref()
             .map(str::trim)
             .filter(|it| !it.is_empty());
-        let from = without_quotes(mail.from.as_deref().unwrap_or_default());
-        let mut addresses = from
-            .split(|c: char| c.is_whitespace() || "<>,;:".contains(c))
-            .chain([mail.sender.trim()]);
+        let mut from = mail.from_addresses.clone();
+        if from.is_empty() {
+            // It was held by a version that did not note them.
+            from = crate::smtp_gateway::addresses_of(mail.from.as_deref().unwrap_or_default());
+        }
+        let mut addresses = from.iter().map(String::as_str).chain([mail.sender.trim()]);
         own.is_some_and(|own| addresses.any(|it| own.eq_ignore_ascii_case(it)))
     });
     if is_own_mail {
@@ -8212,22 +8184,6 @@ pub async fn sanitize_structured_payload(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_the_addresses_of_a_sender_count_and_not_what_is_written_next_to_them() {
-        for (from, addresses) in [
-            (r#""bob@x.test" <carol@x.test>"#, " <carol@x.test>"),
-            (r#""a \" bob@x.test" <carol@x.test>"#, " <carol@x.test>"),
-            ("carol@x.test (bob@x.test (and more))", "carol@x.test "),
-            (r#""carol"@x.test"#, "carol@x.test"),
-            (
-                "Carol <carol@x.test>, lee@x.test",
-                "Carol <carol@x.test>, lee@x.test",
-            ),
-        ] {
-            assert_eq!(without_quotes(from), addresses, "{from}");
-        }
-    }
 
     #[test]
     fn every_change_of_the_server_is_another_destination() {

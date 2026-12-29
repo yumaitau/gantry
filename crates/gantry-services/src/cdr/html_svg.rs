@@ -971,8 +971,8 @@ struct PassCounters {
     form_hosts: BTreeSet<String>,
     /// Where the `<base>` of the page leads, if it stays and that is somebody else.
     form_base: Option<String>,
-    /// Whether a form came before with an address that a `<base>` changes.
-    has_relative_form: bool,
+    /// Addresses of forms so far that a `<base>` changes, if one comes.
+    relative_forms: u32,
     /// Comments, bogus declarations and tags rewritten because parsers read them differently.
     ambiguous_cnt: u32,
     bad_charset: Option<String>,
@@ -1494,9 +1494,10 @@ fn sanitize_markup(
                 let href = attrs.find(|attr| xml_local_name(attr.name) == "href");
                 let host = href.and_then(|attr| remote_host(attr.value?));
                 // It also counts for the forms before it, which are written already.
-                let is_for_form = stays && host.is_some() && c.has_relative_form;
+                let is_for_form =
+                    stays && host.is_some() && c.form_base.is_none() && c.relative_forms > 0;
                 if is_for_form {
-                    c.form_cnt = c.form_cnt.saturating_add(1);
+                    c.form_cnt = c.form_cnt.saturating_add(c.relative_forms);
                     c.form_hosts.extend(host.clone());
                 }
                 if stays && !(is_for_form && strip_forms) {
@@ -1623,7 +1624,7 @@ fn sanitize_markup(
             let receiver =
                 form_address.and_then(|value| receiver_of_form(value, c.form_base.as_ref()));
             if receiver.is_none() && form_address.is_some_and(is_relative) {
-                c.has_relative_form = true;
+                c.relative_forms = c.relative_forms.saturating_add(1);
             }
             if let Some(receiver) = receiver {
                 c.form_cnt = c.form_cnt.saturating_add(1);

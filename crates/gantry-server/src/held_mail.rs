@@ -775,6 +775,9 @@ mod tests {
             format!("{HEAD}Subject: =?utf-8?q?Tax_file_number_123=20456=20782?=\r\n{text}"),
             attached("old.eml", number),
             attached(&format!("{number}.eml"), "Minutes"),
+            // Nobody looks into a file without content.
+            with_files(&[("\"Tax file number 123 456 782.txt\"", "text/plain", "")])
+                .replace("New starter", "Tax file number 123 456 782.txt"),
         ] {
             let held = arrive(&state, &message).await;
             assert!(

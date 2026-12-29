@@ -808,6 +808,13 @@ const SHOWN_CHARS: usize = 1000;
 
 /// The first header of a message with this name, as a person reads it.
 fn header_of(raw: &[u8], name: &str) -> Option<String> {
+    let read = without_turns(&decode_encoded_words(raw_header(raw, name)?.trim()));
+    let shown = read.chars().filter(|c| !c.is_control());
+    Some(shown.take(SHOWN_CHARS).collect())
+}
+
+/// A header as it was sent, on one line.
+fn raw_header(raw: &[u8], name: &str) -> Option<String> {
     let head = raw.split(|&b| b == b'\n').map_while(|line| {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         (!line.is_empty()).then(|| String::from_utf8_lossy(line))
@@ -828,13 +835,47 @@ fn header_of(raw: &[u8], name: &str) -> Option<String> {
             }
         }
     }
-    value.map(|it| {
-        let read = without_turns(&decode_encoded_words(it.trim()));
-        read.chars()
-            .filter(|c| !c.is_control())
-            .take(SHOWN_CHARS)
-            .collect()
-    })
+    value
+}
+
+/// The addresses in the `From` line of a mail.
+pub(crate) fn addresses_of(from: &str) -> Vec<String> {
+    let from = without_quotes(from);
+    let words = from.split(|c: char| c.is_whitespace() || "<>,;:".contains(c));
+    words
+        .filter(|it| it.contains('@'))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The `From` line of a mail without what is only there to be read: names in quotation marks, and comments. Anybody can
+/// write the address of a reviewer there. An address can have quotation marks itself, as in `"carol"@example.org`.
+fn without_quotes(from: &str) -> String {
+    let (mut kept, mut quoted, mut depth) = (String::new(), None::<String>, 0usize);
+    let mut letters = from.chars().peekable();
+    while let Some(c) = letters.next() {
+        let is_escaped = c == '\\';
+        let c = if is_escaped {
+            letters.next().unwrap_or(c)
+        } else {
+            c
+        };
+        match (c, &mut quoted) {
+            ('"', None) if !is_escaped && depth == 0 => quoted = Some(String::new()),
+            ('"', Some(name)) if !is_escaped => {
+                if letters.peek() == Some(&'@') {
+                    kept.push_str(name);
+                }
+                quoted = None;
+            }
+            (_, Some(name)) => name.push(c),
+            ('(', None) if !is_escaped => depth += 1,
+            (')', None) if !is_escaped => depth = depth.saturating_sub(1),
+            _ if depth == 0 => kept.push(c),
+            _ => {}
+        }
+    }
+    kept
 }
 
 /// Why a message was held, for whoever sent it. The words that were found, and what a process said that read the file,
@@ -1347,8 +1388,10 @@ pub(crate) async fn process_and_relay_message(
     // People read the subject and the names of files, so sensitive data in them leaves too. It cannot be blacked out
     // there, so what the policy wants blacked out is held.
     let mut headlines = mail_headlines(raw_msg);
-    // The names of its own files are looked at with each file.
-    headlines.retain(|it| !leaves.iter().any(|leaf| leaf.name == *it));
+    // The names of its own files are looked at with each file. Nobody looks at empty ones.
+    let looked_at = leaves.iter().filter(|leaf| !leaf.bytes.is_empty());
+    let looked_at: HashSet<&str> = looked_at.map(|leaf| leaf.name.as_str()).collect();
+    headlines.retain(|it| !looked_at.contains(it.as_str()));
     let wanted = dlp_wanted(&profile, &dlp_policy).filter(|_| !headlines.is_empty());
     if let Some((policy, _)) = wanted {
         let text = headlines.join("\n").into_bytes();
@@ -1818,6 +1861,7 @@ async fn quarantine_smtp_message(
         Some(HeldMail {
             subject: header_of(arrived.message, "subject").map(|it| it.chars().take(200).collect()),
             from: header_of(arrived.message, "from"),
+            from_addresses: addresses_of(&raw_header(arrived.message, "from").unwrap_or_default()),
             sender: sender.to_string(),
             recipients: recipients.to_vec(),
             message_sha256,
@@ -2058,10 +2102,31 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn only_the_addresses_of_a_sender_count_and_not_what_is_written_next_to_them() {
+        for (from, addresses) in [
+            (r#""bob@x.test" <carol@x.test>"#, " <carol@x.test>"),
+            (r#""a \" bob@x.test" <carol@x.test>"#, " <carol@x.test>"),
+            ("carol@x.test (bob@x.test (and more))", "carol@x.test "),
+            (r#""carol"@x.test"#, "carol@x.test"),
+            (
+                "Carol <carol@x.test>, lee@x.test",
+                "Carol <carol@x.test>, lee@x.test",
+            ),
+        ] {
+            assert_eq!(without_quotes(from), addresses, "{from}");
+        }
+    }
+
+    #[test]
     fn a_subject_on_two_lines_reads_as_one() {
         let mail = b"To: b@x.test\r\nSubject: Quarterly\r\n\treport\r\n\r\nSubject: no";
         let subject = header_of(mail, "subject");
         assert_eq!(subject.as_deref(), Some("Quarterly report"));
+        // What is shown is cut, but the address behind a long name still counts.
+        let mail = format!("From: {} <carol@x.test>\r\n\r\nhi", "Carol ".repeat(300));
+        let from = raw_header(mail.as_bytes(), "from").unwrap();
+        assert_eq!(addresses_of(&from), ["carol@x.test"]);
+        assert!(!header_of(mail.as_bytes(), "from").unwrap().contains('@'));
     }
 
     #[tokio::test]

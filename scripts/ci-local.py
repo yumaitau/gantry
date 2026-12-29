@@ -235,7 +235,11 @@ def fresh_clone(commit: str, work: Path) -> Path:
 def clean(work: Path) -> None:
     subprocess.run(["docker", "volume", "rm", "-f", *(f"{NAME}-{name}" for name in VOLUMES)], check=False)
     subprocess.run(["docker", "rmi", "-f", "gantry:ci-smoke", "gantry:ci-install"], capture_output=True, check=False)
-    shutil.rmtree(work, ignore_errors=True)
+    # Only what this script made: somebody can have named a folder with other things in it.
+    for name in ("clone", "logs", "temp"):
+        shutil.rmtree(work / name, ignore_errors=True)
+    if work.is_dir() and not any(work.iterdir()):
+        work.rmdir()
     shutil.rmtree(Path.home() / f".{NAME}", ignore_errors=True)
 
 

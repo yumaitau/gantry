@@ -949,6 +949,9 @@ pub struct HeldMail {
     /// Who wrote it, as the mail itself says. That can be another address than `sender`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// All addresses in there. `from` is cut if it is long.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub from_addresses: Vec<String>,
     /// The part that is held.
     pub part: HeldPart,
     /// Those that were approved before it. A message can have several.

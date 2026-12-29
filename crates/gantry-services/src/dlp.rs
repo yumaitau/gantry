@@ -3352,9 +3352,7 @@ fn scan_headlines(
         }
     } else if is_email(bytes, filename) && !tnef::is_tnef(bytes) {
         // The rest is found where the whole message is read as text.
-        let raw = String::from_utf8_lossy(bytes);
-        let mut encoded = crate::cdr::mail_headlines(bytes);
-        encoded.retain(|it| !raw.contains(it.trim()));
+        let encoded = crate::cdr::encoded_headlines(bytes);
         scan("headers of the email", &encoded.join("\n"));
     }
 }
@@ -5599,5 +5597,18 @@ mod headline_tests {
         let name = "Tax file number 123 456 782.txt";
         let (report, copy) = redact_bytes_dlp(b"hello", "text/plain", name, &policy);
         assert!(report.blocked && copy.is_none(), "{report:?}");
+
+        // An encoded subject stays in the mail, also if the same words are readable in the text.
+        let encoded = "=?utf-8?b?VGF4IGZpbGUgbnVtYmVyIDEyMyA0NTYgNzgy?=";
+        let text = "Tax file number 123 456 782";
+        for (subject, is_blocked) in [(encoded, true), (text, false), ("Hi", false)] {
+            let mail =
+                format!("From: a@x.test\r\nTo: b@x.test\r\nSubject: {subject}\r\n\r\n{text}\r\n");
+            let (report, copy) =
+                redact_bytes_dlp(mail.as_bytes(), "text/plain", "saved.eml", &policy);
+            assert_eq!(report.blocked, is_blocked, "{subject}: {report:?}");
+            let copy = String::from_utf8(copy.unwrap_or_default()).unwrap();
+            assert!(!copy.contains("456") && !copy.contains(encoded), "{copy}");
+        }
     }
 }

@@ -413,6 +413,12 @@ pub async fn save_user(
                             }
                         }
 
+                        // Somebody can have become an approver in the meantime.
+                        if !is_admin && is_new_address && caller_has_explicit_role(u, "approver") {
+                            race_abort_reason = Some("rights");
+                            return Err(StoreError::InvalidKey("concurrent_change".to_string()));
+                        }
+
                         let before = u.clone();
                         // Roles can also end by themselves, at any moment.
                         if state.two_administrators && rights(u) != rights(&existing_snapshot) {
