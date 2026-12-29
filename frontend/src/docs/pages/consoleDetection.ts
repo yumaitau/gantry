@@ -298,7 +298,7 @@ export const PAGES: DocPage[] = [
               cells: [
                 '**Forms that send data away**',
                 '`html_svg.forms`',
-                'Forms in web pages and emails that send what people enter, such as a password, to another place. Sanitise takes the address out. Pages that a browser shows through the web gateway keep it, but not those that it saves as a file',
+                'Forms in web pages and emails that send what people enter, such as a password, to another place. Sanitise takes the address out. A page that comes through the web gateway to be shown in the browser keeps it. A page that the server sends as a file does not',
                 's / s / a',
               ],
             },

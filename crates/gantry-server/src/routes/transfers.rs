@@ -2332,7 +2332,10 @@ fn for_reviewers(
             .or_insert_with(|| policies::directional_policy(state.db(), &item.policy_name).ok());
         policy.as_ref().is_none_or(|policy| {
             let direction = live_direction(state, item, policy);
+            let leaves = item.clean_sha256.as_ref().unwrap_or(&item.sha256);
             refused_to_approvers(item, &direction, policy).is_some()
+                || !news_since(state, item, &[leaves, &item.sha256], None)
+                    .is_ok_and(|news| news.is_none())
         })
     };
     let mut item = json!(item);
@@ -2381,6 +2384,26 @@ fn live_direction(
         quarantine_item_cdr_ok(item),
         quarantine_item_dlp_blocked(item),
     )
+}
+
+/// The `From` line of a mail without what is only there to be read: text in quotation marks, and comments. Anybody can
+/// write the address of a reviewer there.
+fn without_quotes(from: &str) -> String {
+    let (mut kept, mut in_quotes, mut depth) = (String::new(), false, 0usize);
+    let mut letters = from.chars();
+    while let Some(c) = letters.next() {
+        match c {
+            '\\' => {
+                letters.next();
+            }
+            '"' if depth == 0 => in_quotes = !in_quotes,
+            '(' if !in_quotes => depth += 1,
+            ')' if !in_quotes => depth = depth.saturating_sub(1),
+            _ if !in_quotes && depth == 0 => kept.push(c),
+            _ => {}
+        }
+    }
+    kept
 }
 
 /// Why only an administrator can release a transfer, with an urgent override.
@@ -2472,9 +2495,9 @@ pub async fn review_quarantine(
             .as_deref()
             .map(str::trim)
             .filter(|it| !it.is_empty());
-        let from = mail.from.as_deref().unwrap_or_default();
+        let from = without_quotes(mail.from.as_deref().unwrap_or_default());
         let mut addresses = from
-            .split(|c: char| c.is_whitespace() || "<>,;:\"()".contains(c))
+            .split(|c: char| c.is_whitespace() || "<>,;:".contains(c))
             .chain([mail.sender.trim()]);
         own.is_some_and(|own| addresses.any(|it| own.eq_ignore_ascii_case(it)))
     });
@@ -3436,12 +3459,7 @@ fn known_name(
     let transfer = transfers.iter().find(|it| may_go_out(&it.classification));
     let name = match transfer {
         Some(it) => Some(it.filename.clone()),
-        None => {
-            let mut submitted = state.db().names_of_file(sha256)?.into_iter();
-            submitted
-                .find(|(_, marking)| may_go_out(marking))
-                .map(|(name, _)| name)
-        }
+        None => state.db().submitted_name(sha256, unrestricted)?,
     };
     Ok(name.map(|name| sanitize_metadata_filename(&name, "file.bin")))
 }
@@ -3582,7 +3600,11 @@ async fn may_be_a_name(
     profile: &GatekeeperProfile,
 ) -> ApiResult<bool> {
     let marking = state.markings().unrestricted().to_string();
-    // The checks of files look at their names too, so this is one that has nothing in it.
+    // The checks of files look at their names too, so this is one that has nothing in it. What the policy says about
+    // the file itself was looked at before.
+    let mut dir_policy = policies::directional_policy(state.db(), "external-exchange")?;
+    dir_policy.allowed_kinds.clear();
+    dir_policy.require_signature = false;
     let (bytes, filename) = (b"Name of a file\n".to_vec(), format!("{name}.txt"));
     let (_, _, not_opened, report) = inspect_and_decrypt_off_thread(
         state,
@@ -3591,7 +3613,7 @@ async fn may_be_a_name(
         None,
         marking.clone(),
         marking.clone(),
-        policies::directional_policy(state.db(), "external-exchange")?,
+        dir_policy,
     )
     .await?;
     let checked = evaluate_gatekeeper_isolated(
@@ -3611,7 +3633,6 @@ async fn may_be_a_name(
         && not_opened.is_none()
         && report.hold_reasons.is_empty()
         && !report.block_recommended
-        && checked.decision.allowed
         && !is_dlp_blocked(&checked))
 }
 

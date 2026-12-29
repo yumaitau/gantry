@@ -758,8 +758,17 @@ async fn handle_smtp_session(
                         .filter(|c| !c.is_control())
                         .take(180)
                         .collect();
+                    let item = engine.db().get_quarantine_item(&quarantine_id);
+                    let is_rejected = item.is_ok_and(|it| {
+                        it.is_some_and(|it| it.status == QuarantineStatus::Rejected)
+                    });
+                    let next = if is_rejected {
+                        "The policy does not let it through"
+                    } else {
+                        "A reviewer decides"
+                    };
                     let msg = format!(
-                        "550 5.7.1 Message quarantined by Gantry Email Gateway (id={quarantine_id}): {safe_summary}. A reviewer decides; quote the id if you ask\r\n"
+                        "550 5.7.1 Message quarantined by Gantry Email Gateway (id={quarantine_id}): {safe_summary}. {next}; quote the id if you ask\r\n"
                     );
                     stream.write_all(msg.as_bytes()).await?;
                 }
@@ -1340,7 +1349,7 @@ pub(crate) async fn process_and_relay_message(
     let wanted = dlp_wanted(&profile, &dlp_policy).filter(|_| !headlines.is_empty());
     if let Some((policy, _)) = wanted {
         let text = headlines.join("\n").into_bytes();
-        let looked = checks::dlp(text, "text/plain", "headers.txt", &policy, false, None).await;
+        let looked = checks::dlp(text, "text/plain", "", &policy, false, None).await;
         let (found, _) =
             looked.map_err(|why| anyhow::anyhow!("the subject was not looked at: {why}"))?;
         let is_refused =

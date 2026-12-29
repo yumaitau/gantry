@@ -17,6 +17,12 @@ export interface HeldMail {
   };
 }
 
+/** Whether the mail names an address that it did not come from, also in the name in front of it. */
+function namesSomebodyElse(from: string, sender: string): boolean {
+  const addresses = from.toLowerCase().match(/[^\s<>,;:"()]+@[^\s<>,;:"()]+/g) ?? [];
+  return addresses.length === 0 || addresses.some((it) => it !== sender.trim().toLowerCase());
+}
+
 /** Says what approving does to a mail, and what became of it. */
 export function HeldMailNote({
   mail,
@@ -77,7 +83,7 @@ export function HeldMailNote({
       <p>
         From {mail.sender || 'nobody'} to {mail.recipients.join(', ')}
       </p>
-      {mail.from && !(mail.sender && mail.from.toLowerCase().includes(mail.sender.toLowerCase())) && (
+      {mail.from && namesSomebodyElse(mail.from, mail.sender) && (
         <p>The mail itself says that it is from {mail.from}</p>
       )}
       {mail.subject && <p>Subject: {mail.subject}</p>}

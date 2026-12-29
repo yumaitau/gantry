@@ -702,6 +702,22 @@ mod tests {
             mails[0]
         );
         drop(mails);
+        // The text is passed on in UTF-8, and says so.
+        let message = format!(
+            "{HEAD}Content-Type: multipart/mixed; boundary=B\r\n\r\n--B\r\nContent-Type: text/plain; charset=iso-8859-1\r\n\
+             Content-Transfer-Encoding: base64\r\n\
+             Content-Disposition: attachment; filename*=UTF-8''a%E2%80%AEb.txt\r\n\r\nQ2Fm6SwgdHLocyBiaWVuDQo=\r\n--B--\r\n"
+        );
+        let sent = arrive(&state, &message).await;
+        assert!(matches!(sent, MessageOutcome::Forwarded { .. }));
+        let mails = delivered.lock().await;
+        assert!(
+            mails[1].contains("charset=\"utf-8\"")
+                && mails[1].contains("Q2Fmw6ksIHRyw6hzIGJpZW4NCg=="),
+            "{}",
+            mails[1]
+        );
+        drop(mails);
         let message = format!(
             "{HEAD}Content-Type: multipart/mixed; boundary=B\r\n\r\n--B\r\nContent-Type: message/rfc822\r\n\
              Content-Disposition: attachment; filename*=UTF-8''a%E2%80%AElme.eml\r\n\r\n\
@@ -711,11 +727,11 @@ mod tests {
         assert!(matches!(sent, MessageOutcome::Forwarded { .. }));
         let mails = delivered.lock().await;
         assert!(
-            mails[1].contains("almeeml.eml") || mails[1].contains("alme.eml"),
+            mails[2].contains("almeeml.eml") || mails[2].contains("alme.eml"),
             "{}",
-            mails[1]
+            mails[2]
         );
-        assert!(!mails[1].contains("E2%80%AE"), "{}", mails[1]);
+        assert!(!mails[2].contains("E2%80%AE"), "{}", mails[2]);
     }
 
     #[tokio::test]

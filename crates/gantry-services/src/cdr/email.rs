@@ -901,10 +901,27 @@ fn walk_mime(
     if let Some((name, media_type)) = &new_body.renamed {
         let name = sanitize_filename_component(name);
         let media_type = sanitize_header_value(media_type);
+        // It is still the same text, so readers need to know how to read it.
+        let mut kept = String::new();
+        if media_type == ct {
+            for (key, value) in &ct_params {
+                let key = key.to_ascii_lowercase();
+                let value = match key.as_str() {
+                    "charset" if is_utf8_text => "utf-8",
+                    "charset" | "format" | "delsp" => value,
+                    _ => continue,
+                };
+                let value = sanitize_header_value(value).replace(['"', '\\'], "_");
+                kept.push_str(&format!("; {key}=\"{value}\""));
+            }
+            if is_utf8_text && !kept.contains("; charset=") {
+                kept.push_str("; charset=\"utf-8\"");
+            }
+        }
         set_or_replace_header(
             &mut headers,
             "Content-Type",
-            format!("{media_type}{}", name_param("name", &name)),
+            format!("{media_type}{kept}{}", name_param("name", &name)),
         );
         set_or_replace_header(
             &mut headers,

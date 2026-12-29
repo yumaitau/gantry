@@ -259,11 +259,16 @@ async fn icap_blocks_malware_and_failed_scans_unless_the_policy_opts_out() {
     let reply = icap_respmod(&addr, "default", sign_in).await;
     assert!(reply.starts_with("ICAP/1.0 204"), "{reply}");
     let saved = "Content-Type: text/html\r\nContent-Disposition: Attachment; filename=bank.html";
-    let reply = icap_answer(&addr, "default", saved, sign_in).await;
-    assert!(
-        reply.starts_with("ICAP/1.0 200") && !reply.contains("shop.example/in"),
-        "{reply}"
-    );
+    for headers in [
+        saved,
+        "Content-Type: application/octet-stream; name=bank.html",
+    ] {
+        let reply = icap_answer(&addr, "default", headers, sign_in).await;
+        assert!(
+            reply.starts_with("ICAP/1.0 200") && !reply.contains("shop.example/in"),
+            "{headers}: {reply}"
+        );
+    }
 
     let reply = icap_respmod(&addr, "default", &infected).await;
     assert!(reply.contains("ICAP-MALWARE"), "{reply}");

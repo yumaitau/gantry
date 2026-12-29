@@ -638,6 +638,8 @@ function QuarantineQueueTab({
         item.source_domain.toLowerCase().includes(q) ||
         item.target_domain.toLowerCase().includes(q) ||
         item.mail?.subject?.toLowerCase().includes(q) ||
+        item.mail?.from?.toLowerCase().includes(q) ||
+        item.mail?.recipients.some((it) => it.toLowerCase().includes(q)) ||
         item.reasons.some((r) => r.toLowerCase().includes(q))
       );
     });

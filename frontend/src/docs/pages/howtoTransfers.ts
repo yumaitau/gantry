@@ -127,7 +127,7 @@ export const PAGES: DocPage[] = [
         id: 'let-somebody-outside-download-a-file',
         heading: 'Let somebody outside download a file',
         paragraphs: [
-          'You need the role approver or administrator. Do the same, but choose `download a file` or `do both` under **They can**, and enter the **SHA-256 of the file**, which has to be in Gantry. They see the name that it was submitted under, unless you fill in **Name that they see (optional)**.',
+          'You need the role approver or administrator. Do the same, but choose `download a file` or `do both` under **They can**, and enter the **SHA-256 of the file**, which has to be in Gantry. They see the name that a reviewer released, or else the one that it was submitted under. If Gantry knows no name that they may see, it is a number with the ending `.bin`. Fill in **Name that they see (optional)** for another one.',
           'A file with a marking above the lowest one has to go through a transfer to a lower marking or to outside first, which somebody else approved. The share ends when that release does.',
         ],
       },
@@ -669,7 +669,7 @@ export const PAGES: DocPage[] = [
           { title: 'Say Who it is for, and give the share a Title (optional) that they see', body: '' },
           {
             title: 'Under They can, choose send files, download a file, or do both',
-            body: 'For a download, enter the **SHA-256 of the file**, which has to be in Gantry. They see the name that it was submitted under, unless you fill in **Name that they see (optional)**.',
+            body: 'For a download, enter the **SHA-256 of the file**, which has to be in Gantry. They see the name that a reviewer released, or else the one that it was submitted under. If Gantry knows no name that they may see, it is a number with the ending `.bin`. Fill in **Name that they see (optional)** for another one.',
           },
           { title: 'Choose the Gatekeeper profile that checks what they send', body: '' },
           {

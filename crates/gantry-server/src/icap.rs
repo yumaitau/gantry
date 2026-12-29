@@ -685,7 +685,7 @@ async fn handle_mod_request<W: AsyncWriteExt + Unpin>(
     if is_respmod && upload.is_none() {
         policy.html_svg.remote_content = PolicyAction::Allow;
         // People have to be able to sign in on it. A file that they save and open later is another matter.
-        if is_page_to_show(encapsulated.res_hdr.as_deref().unwrap_or_default()) {
+        if is_page_to_show(encapsulated.res_hdr.as_deref().unwrap_or_default(), &body) {
             policy.html_svg.forms = PolicyAction::Allow;
         }
     }
@@ -2566,14 +2566,23 @@ fn extract_http_header(raw_hdr: &[u8], header_name_lower: &str) -> Option<String
 }
 
 /// Whether a browser shows this answer of a web server as a page, and does not save it as a file.
-fn is_page_to_show(res_hdr: &[u8]) -> bool {
+fn is_page_to_show(res_hdr: &[u8], body: &[u8]) -> bool {
     let header = |name| {
         extract_http_header(res_hdr, name)
             .unwrap_or_default()
             .to_ascii_lowercase()
     };
     let kind = header("content-type");
-    let is_page = kind.is_empty() || kind.contains("html");
+    let start = &body[..body.len().min(1024)];
+    let is_page = match kind.split(';').next().unwrap_or_default().trim() {
+        // An archive that is called a page is none.
+        "text/html" | "application/xhtml+xml" => !start.contains(&0),
+        "" => {
+            let start = start.trim_ascii_start().to_ascii_lowercase();
+            start.starts_with(b"<!doctype html") || start.starts_with(b"<html")
+        }
+        _ => false,
+    };
     is_page
         && !header("content-disposition")
             .trim_start()

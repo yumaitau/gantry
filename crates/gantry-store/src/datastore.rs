@@ -2010,21 +2010,27 @@ impl Datastore {
         Ok(out)
     }
 
-    /// The names that a file was submitted under or found with, newest first, each with the marking of its submission.
-    pub fn names_of_file(&self, sha256: &str) -> StoreResult<Vec<(String, String)>> {
+    /// What a file was called in the newest submission that is marked `classification`.
+    pub fn submitted_name(
+        &self,
+        sha256: &str,
+        classification: &str,
+    ) -> StoreResult<Option<String>> {
         let conn = self.conn()?;
-        let mut stmt = conn.prepare(
-            "SELECT sf.name, s.classification
-             FROM submission_files sf
-             INNER JOIN submissions s ON s.sid = sf.sid
-             WHERE sf.sha256 = ?1 AND trim(sf.name) != ''
-             ORDER BY s.created DESC, sf.depth ASC, sf.name ASC
-             LIMIT 200",
-        )?;
-        let rows = stmt.query_map(params![sha256.trim().to_ascii_lowercase()], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let name = conn
+            .query_row(
+                "SELECT sf.name
+                 FROM submission_files sf
+                 INNER JOIN submissions s ON s.sid = sf.sid
+                 WHERE sf.sha256 = ?1 AND trim(sf.name) != ''
+                   AND upper(trim(s.classification)) = upper(?2)
+                 ORDER BY s.created DESC, sf.depth ASC, sf.name ASC
+                 LIMIT 1",
+                params![sha256.trim().to_ascii_lowercase(), classification],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(name)
     }
 
     pub fn get_file_children(&self, sha256: &str) -> StoreResult<Vec<SubmissionFileEdge>> {

@@ -120,6 +120,15 @@ async fn a_partner_gets_the_cleaned_copy_and_nothing_that_has_to_be_held() {
     // Nor can it carry out what the reviewer has not seen.
     let why = share(&server, &admin, &sha, "TLP_RED sources.txt").await;
     assert!(why.unwrap_err().contains("The name cannot go out"));
+    // What the policy asks of files does not count for a name.
+    let mut only_pdf = gantry_models::DirectionalPolicy::preset_external_exchange();
+    only_pdf.allowed_kinds = serde_json::from_value(json!(["pdf"])).unwrap();
+    only_pdf.require_signature = true;
+    db.put_directional_policy(&only_pdf).unwrap();
+    let link = share(&server, &admin, &sha, "prices.md").await.unwrap();
+    assert_eq!(link["share"]["filename"], "prices.md");
+    let policy = gantry_models::DirectionalPolicy::preset_external_exchange();
+    db.put_directional_policy(&policy).unwrap();
     // The policy counts as it is when somebody uses the link.
     let mut policy = gantry_models::DirectionalPolicy::preset_external_exchange();
     policy.allow_lateral = false;

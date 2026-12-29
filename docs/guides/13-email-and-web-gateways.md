@@ -35,7 +35,7 @@ flowchart TD
 | **Delivered unchanged** | The mail went on as it came. |
 | **Delivered, something removed** | The mail went on with cleaned attachments. |
 | **Held** | The mail was refused, and a reviewer decides. The recipient did not get it. |
-| **Errors** | The antivirus or the mail server did not answer. The sender tries again. |
+| **Errors** | Something went wrong. If the antivirus or the mail server did not answer, the sender tries again. If your mail server refused the mail for good, the sender gets an error. **Last problem** says which it was. |
 | **Turned away** | The mail was refused before anybody looked at it, for example because the domain is not yours. Nothing of it is kept. |
 
    Below the numbers, **Last problem** says what the newest one was, such as a name of a mail server that nobody knows. Only administrators see it.

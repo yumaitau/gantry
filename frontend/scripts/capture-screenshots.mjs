@@ -166,11 +166,21 @@ async function post(cookie, address, body) {
 /** Send a mail to the gateway, one line after the other. Its last answer says what became of it. */
 async function sendMail(from, to, subject, text) {
   const socket = net.connect(SMTP_PORT, '127.0.0.1');
-  const answer = () =>
-    new Promise((done, fail) => {
-      socket.once('data', (chunk) => done(chunk.toString()));
-      socket.once('error', fail);
-    });
+  // An answer can come in pieces. Its last line has a space after the number.
+  let came = '';
+  const answer = async () => {
+    for (;;) {
+      const whole = /^(?:\d{3}-.*\r\n)*\d{3}(?: .*)?\r\n/.exec(came)?.[0];
+      if (whole) {
+        came = came.slice(whole.length);
+        return whole;
+      }
+      came += await new Promise((done, fail) => {
+        socket.once('data', (chunk) => done(chunk.toString()));
+        socket.once('error', fail);
+      });
+    }
+  };
   await answer();
   const mail = `From: ${from}\r\nTo: ${to}\r\nSubject: ${subject}\r\nContent-Type: text/plain\r\n\r\n${text}\r\n.\r\n`;
   let last = '';
@@ -222,16 +232,20 @@ async function main() {
   // A mail server that takes everything.
   const mailServer = net.createServer((socket) => {
     let inData = false;
+    let end = '';
     socket.on('error', () => undefined);
     socket.write('220 mail.agency.example ESMTP\r\n');
     socket.on('data', (chunk) => {
       const text = chunk.toString();
       if (inData) {
-        if (!text.endsWith('\r\n.\r\n')) return;
+        // The end can come in two pieces.
+        end = (end + text).slice(-5);
+        if (end !== '\r\n.\r\n') return;
         inData = false;
         socket.write('250 OK\r\n');
       } else if (/^DATA/i.test(text)) {
         inData = true;
+        end = '';
         socket.write('354 Go ahead\r\n');
       } else {
         socket.write(/^QUIT/i.test(text) ? '221 Bye\r\n' : '250 OK\r\n');

@@ -131,6 +131,7 @@ export function AuditLog() {
   const [refreshing, setRefreshing] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const [refused, setRefused] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
@@ -256,6 +257,7 @@ export function AuditLog() {
   /** All entries as one spreadsheet, for whoever has to show what happened. */
   const download = async () => {
     setDownloading(true);
+    setDownloadError(null);
     try {
       const parts: string[] = [];
       let after: number | null = null;
@@ -274,7 +276,7 @@ export function AuditLog() {
       link.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to download the audit log');
+      setDownloadError(`The audit log was not downloaded: ${err instanceof Error ? err.message : 'no answer'}`);
     } finally {
       setDownloading(false);
     }
@@ -359,10 +361,13 @@ export function AuditLog() {
         </div>
       ) : (
         <>
-          {error && (
-            <div role="alert" className="px-4 py-3 text-xs text-[var(--verdict-critical)]">
-              {error}
-            </div>
+          {[error, downloadError].map(
+            (problem, i) =>
+              problem && (
+                <div key={i} role="alert" className="px-4 py-3 text-xs text-[var(--verdict-critical)]">
+                  {problem}
+                </div>
+              )
           )}
           {waiting && newCount > 0 && (
             <button

@@ -56,7 +56,7 @@ On the evening of 29 December, version `0.1.0-rc.3` ran with ClamAV and a mail s
 | What went wrong for them | Now |
 | :--- | :--- |
 | A mail that was turned away left no trace | Counted, with the last problem on **Status**, and each one in the log |
-| A setting with a letter missing was ignored, and one of them made Gantry a relay for everybody | A warning names the setting that was meant. The gateway does not start without its domains |
+| A setting with a letter missing was ignored, and one of them made Gantry a relay for everybody | A warning names the setting that was meant. A gateway that other computers can reach does not start without its domains |
 | Held mails were all called `body.txt` | They show their subject, and can be searched by it |
 | An approver found out by an error that only an administrator can release a file | Said before |
 | The audit log could only be exported over the API | A button |

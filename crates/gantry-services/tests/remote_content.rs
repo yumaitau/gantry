@@ -365,4 +365,32 @@ fn a_form_cannot_send_what_people_enter_to_somebody_else() {
     policy.html_svg.forms = PolicyAction::Allow;
     let (_, kept) = clean_with(page.as_bytes(), "page.html", &policy);
     assert!(String::from_utf8_lossy(&kept).contains("https://t.example/login"));
+
+    // With this, the address of the page is not the one that people see.
+    let page =
+        "<html><head><base href=\"https://t.example/\"></head><body><form action=\"/search\">\
+                <input name=\"s\"></form><form action=\"\"><input name=\"u\"></form></body></html>";
+    let mut policy = CdrPolicy::default();
+    policy.html_svg.remote_content = PolicyAction::Allow;
+    policy.html_svg.external_uris = PolicyAction::Allow;
+    let (report, clean) = clean_with(page.as_bytes(), "page.html", &policy);
+    let clean = String::from_utf8(clean).unwrap();
+    assert!(
+        clean.contains("<base") && !clean.contains("/search"),
+        "{clean}"
+    );
+    let form = report
+        .sanitisation_items
+        .iter()
+        .find(|it| it.code == "HTML-FORM");
+    assert!(
+        form.unwrap().description.contains("(t.example)"),
+        "{report:?}"
+    );
+
+    // What another rule blocks is blocked, also if it is the address of a form.
+    let page = "<html><body><form action=\"ftp://t.example/upload\"><input name=\"s\"></form></body></html>";
+    policy.html_svg.external_uris = PolicyAction::Disallow;
+    let (report, clean) = protect_bytes(page.as_bytes(), "document/html", "page.html", &policy);
+    assert_eq!((report.outcome, clean), (CdrOutcome::Disallowed, None));
 }

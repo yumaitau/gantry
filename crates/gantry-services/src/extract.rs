@@ -1263,6 +1263,9 @@ pub fn holds_encoded_file(text: &str) -> bool {
             may_have_begun = true;
             return false;
         }
+        if line.trim_end() == "end" {
+            may_have_begun = false;
+        }
         (may_have_begun && is_data(line))
             || (line.starts_with("=ybegin ") && line.contains(" size="))
             || line.starts_with("(This file must be converted with BinHex")
@@ -1885,6 +1888,7 @@ mod encoded_file_tests {
             "beginning 644 things",
             "We will\nbegin 2027 with a new roster.\n\nThanks,\nKim\nOFFICIAL: Sensitive\n",
             "begin 500 metres north of the gate\nMEET AT NOON\n",
+            "begin 500 metres north of the gate\nend\n# MAP\n",
             "=ybegin is how yEnc starts",
         ] {
             assert!(!holds_encoded_file(text), "{text}");

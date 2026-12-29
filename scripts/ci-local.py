@@ -156,7 +156,6 @@ class Job:
             shell += ["env", "PATH=/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin", "bash", "-e", "-s"]
             done = subprocess.run(shell, input=command, text=True, stdout=self.log, stderr=subprocess.STDOUT, check=False)
         else:
-            command = re.sub(r"/tmp\b", str(self.temp), command).replace("amd64", self.arch)
             script = self.temp / "step.sh"
             script.write_text(command)
             done = subprocess.run(
@@ -177,13 +176,16 @@ class Job:
         if step.get("name") in COMMANDS:
             return COMMANDS[step["name"]](self, step["run"])
         defaults = self.about.get("defaults", {}).get("run", {})
-        self.run(step["run"], step.get("working-directory", defaults.get("working-directory", ".")))
+        command = step["run"]
+        if not self.container:
+            command = re.sub(r"/tmp\b", str(self.temp), command).replace("amd64", self.arch)
+        self.run(command, step.get("working-directory", defaults.get("working-directory", ".")))
         return None
 
     def everything(self) -> bool:
-        if image := self.image():
-            self.start_container(image)
         try:
+            if image := self.image():
+                self.start_container(image)
             for number, step in enumerate(self.about["steps"], 1):
                 title = step.get("name") or step.get("uses", "").split("@")[0]
                 path, started = self.logs / f"{number:02}.log", time.time()
@@ -244,6 +246,13 @@ def main() -> int:
     options.add_argument("--work", type=Path, default=TOP.parent / f".{NAME}", help="folder for the clone and the logs")
     options.add_argument("--clean", action="store_true", help="remove everything that this script keeps, and stop")
     options = options.parse_args()
+    options.work = options.work.resolve()
+    # The names in Docker are the same whatever the folder is. Nothing deletes this file, so all look at the same one.
+    only_one = (Path.home() / f".{NAME}.lock").open("w")
+    try:
+        fcntl.flock(only_one, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit("another run is not finished yet") from None
     if options.clean:
         clean(options.work)
         return 0
@@ -256,13 +265,7 @@ def main() -> int:
     options.work.mkdir(exist_ok=True)
     # The account of the proofs wants a folder that nobody else can write to, also not to those above it.
     private = Path.home() / f".{NAME}"
-    # The names in Docker are the same whatever the folder is.
     private.mkdir(mode=0o700, exist_ok=True)
-    only_one = (private / "lock").open("w")
-    try:
-        fcntl.flock(only_one, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        raise SystemExit("another run is not finished yet") from None
     clone = fresh_clone(commit, options.work)
     workflow = read_yaml(clone / ".github/workflows/ci.yml")
 

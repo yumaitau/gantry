@@ -798,6 +798,7 @@ const ROUTINE_REMOVALS: &[&str] = &[
     "REMOTE-CONTENT",
     "RTF-META",
     "EML-ENCODING",
+    "HTML-FORM",
     "TXT-ENCODING",
 ];
 

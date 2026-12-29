@@ -400,7 +400,9 @@ async fn nobody_decides_about_a_mail_that_came_from_their_own_address() {
         "classification": "TLP:CLEAR", "target_classification": "TLP:CLEAR", "reasons": ["dlp_violation"],
         "mail": {
             "sender": "Ada@Example.test", "recipients": ["lee@agency.test"], "message_sha256": "cd".repeat(32),
-            "trace": "", "part": part, "from": "\"Carol, Payroll\" <carol@example.test>",
+            "trace": "", "part": part,
+            // Anybody can write the address of a reviewer in front, so that they cannot decide.
+            "from": "\"bob@example.test (\\\"Payroll\\\")\" (bob@example.test) <carol@example.test>",
         },
     }));
     server
