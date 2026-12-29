@@ -743,6 +743,27 @@ async fn handle_mod_request<W: AsyncWriteExt + Unpin>(
         return Ok(());
     }
 
+    // Whoever gets the message could go by the other of two headers.
+    let names = names_for_message(
+        effective_req_hdr.as_deref(),
+        encapsulated.res_hdr.as_deref(),
+        is_respmod,
+        &body,
+    );
+    if let Some(conflict) = names.conflict.filter(|_| !is_respmod) {
+        let report = build_icap_disallowed_report(
+            &policy.name,
+            policy_source,
+            &names.filename,
+            &body,
+            9014,
+            "ICAP-NAME-CONFLICT",
+            conflict.to_string(),
+        );
+        write_disallowed_response(writer, metrics, &report).await?;
+        return Ok(());
+    }
+
     // 7. In REQMOD with `Content-Type: multipart/form-data`, parse the MIME boundary,
     //    run CDR per file part, fail closed if any part is malformed/disallowed/unsupported,
     //    and reassemble the multipart body when any part is sanitised.
@@ -774,12 +795,6 @@ async fn handle_mod_request<W: AsyncWriteExt + Unpin>(
     //    Pass the declared `file_type` when non-generic, or empty string `""` to run lightweight
     //    identification inside `--cdr-worker` (or `spawn_blocking`) without computing unused
     //    cryptographic/ssdeep digests on Tokio async worker threads.
-    let names = names_for_message(
-        effective_req_hdr.as_deref(),
-        encapsulated.res_hdr.as_deref(),
-        is_respmod,
-        &body,
-    );
     let filename = names.filename.clone();
     let file_type_arg = names.file_type.unwrap_or("").to_string();
 
@@ -1006,22 +1021,23 @@ async fn inspect_object(
     cdr_sandbox: bool,
     upload: Option<&UploadRules>,
 ) -> anyhow::Result<Inspected> {
+    let not_to_upload = |reason: String| Inspected {
+        report: build_icap_disallowed_report(
+            &policy.name,
+            policy_source,
+            filename,
+            body,
+            9016,
+            "ICAP-UPLOAD-POLICY",
+            reason,
+        ),
+        output: None,
+        engines: String::new(),
+        contents: Vec::new(),
+    };
     if let Some(rules) = upload {
         if let Some(reason) = rules.violation(engine, metrics, filename, body).await? {
-            return Ok(Inspected {
-                report: build_icap_disallowed_report(
-                    &policy.name,
-                    policy_source,
-                    filename,
-                    body,
-                    9016,
-                    "ICAP-UPLOAD-POLICY",
-                    reason,
-                ),
-                output: None,
-                engines: String::new(),
-                contents: Vec::new(),
-            });
+            return Ok(not_to_upload(reason));
         }
     }
     let disarm = crate::cdr_sandbox::protect_bytes_with_isolation(
@@ -1033,6 +1049,10 @@ async fn inspect_object(
     );
     if !policy.sys.icap_malware_scan {
         let (report, output) = disarm.await?;
+        let copy = output.as_deref();
+        if let Some(why) = refusal_of_copy(engine, metrics, upload, body, copy, filename).await? {
+            return Ok(not_to_upload(why));
+        }
         return Ok(Inspected {
             report,
             output,
@@ -1076,12 +1096,32 @@ async fn inspect_object(
             contents: Vec::new(),
         });
     }
+    let copy = output.as_deref();
+    if let Some(why) = refusal_of_copy(engine, metrics, upload, body, copy, filename).await? {
+        return Ok(not_to_upload(why));
+    }
     Ok(Inspected {
         engines: scan.completed_engines().join(", "),
         report,
         output,
         contents,
     })
+}
+
+/// Why the copy that Gantry wrote may not be uploaded, although the original may: the two can be read in different
+/// ways, and the copy is what leaves.
+async fn refusal_of_copy(
+    engine: &GantryEngine,
+    metrics: &IcapMetrics,
+    upload: Option<&UploadRules>,
+    original: &[u8],
+    copy: Option<&[u8]>,
+    filename: &str,
+) -> anyhow::Result<Option<String>> {
+    match (upload, copy.filter(|copy| *copy != original)) {
+        (Some(rules), Some(copy)) => rules.violation(engine, metrics, filename, copy).await,
+        _ => Ok(None),
+    }
 }
 
 /// Why the malware scan blocks an object, if it does. An object that disarming has already
@@ -1163,8 +1203,11 @@ async fn inspect_text(
         )
         .await?;
         match found.report.outcome {
-            CdrOutcome::Clean => {}
-            CdrOutcome::Sanitised => {
+            // Typed markup is only text. A file has to be the copy that Gantry wrote, which cannot go there.
+            CdrOutcome::Clean
+                if *file_type == "code/html"
+                    || found.output.as_ref().is_none_or(|copy| copy == bytes) => {}
+            CdrOutcome::Clean | CdrOutcome::Sanitised => {
                 let reason = "The request has a file inside its text that would need rebuilding, \
                               which is only possible for files uploaded separately";
                 return Ok(block(9017, "ICAP-FILE-IN-TEXT", reason.to_string()));
@@ -1374,6 +1417,7 @@ async fn handle_reqmod_multipart<W: AsyncWriteExt + Unpin>(
     };
 
     let mut any_sanitised = false;
+    let mut any_rebuilt = false;
     let mut aggregate_sanitisation_items: Vec<CdrReportItem> = Vec::new();
     let mut last_engine = "multipart-cdr".to_string();
     let mut last_result_code = 0u16;
@@ -1496,6 +1540,10 @@ async fn handle_reqmod_multipart<W: AsyncWriteExt + Unpin>(
         files.push((report.clone(), contents, sanitized_opt.clone()));
         match report.outcome {
             CdrOutcome::Clean => {
+                if let Some(rebuilt) = sanitized_opt.filter(|copy| *copy != part.body) {
+                    part.body = rebuilt;
+                    any_rebuilt = true;
+                }
                 last_engine = report.engine;
                 last_result_code = report.result_code;
             }
@@ -1549,17 +1597,21 @@ async fn handle_reqmod_multipart<W: AsyncWriteExt + Unpin>(
     for (report, contents, copy) in &files {
         trip.note(engine, report, contents, copy.as_deref()).await;
     }
-    if any_sanitised {
+    if any_sanitised || any_rebuilt {
         let reassembled = reassemble_multipart_parts(&parts, &boundary);
+        let (outcome, result_code) = match any_sanitised {
+            true => (CdrOutcome::Sanitised, last_result_code.max(48)),
+            false => (CdrOutcome::Clean, last_result_code),
+        };
         let mut agg_report = build_icap_clean_or_sanitised_report(
-            CdrOutcome::Sanitised,
+            outcome,
             &policy.name,
             policy_source,
             &last_engine,
             "multipart-upload",
             body.len(),
             reassembled.len(),
-            last_result_code.max(48),
+            result_code,
             aggregate_sanitisation_items,
         );
         write_cdr_mod_response(
@@ -1653,8 +1705,11 @@ async fn write_cdr_mod_response<W: AsyncWriteExt + Unpin>(
         metrics.emit_cdr_to_sinks(report);
     }
 
+    // Most files are written anew even if nothing had to be taken out. That copy is what goes on: whatever a
+    // program would stumble over in the original, and Gantry does not know, is not in it.
+    let rebuilt = sanitized_opt.filter(|copy| *copy != original_body);
     match report.outcome {
-        CdrOutcome::Clean => {
+        CdrOutcome::Clean if rebuilt.is_none() => {
             metrics.clean_count.fetch_add(1, Ordering::Relaxed);
             if allow_204 {
                 write_204(
@@ -1696,9 +1751,14 @@ async fn write_cdr_mod_response<W: AsyncWriteExt + Unpin>(
                 writer.flush().await?;
             }
         }
-        CdrOutcome::Sanitised => {
-            metrics.sanitised_count.fetch_add(1, Ordering::Relaxed);
-            let rebuilt = sanitized_opt.unwrap_or(original_body);
+        CdrOutcome::Clean | CdrOutcome::Sanitised => {
+            let count = match report.outcome {
+                CdrOutcome::Clean => &metrics.clean_count,
+                _ => &metrics.sanitised_count,
+            };
+            count.fetch_add(1, Ordering::Relaxed);
+            let outcome = outcome_name(report);
+            let rebuilt = rebuilt.unwrap_or(original_body);
             let sanitised_count = report.sanitisation_items.len();
 
             let base_hdr = target_hdr_bytes.unwrap_or_else(|| {
@@ -1713,7 +1773,7 @@ async fn write_cdr_mod_response<W: AsyncWriteExt + Unpin>(
             let icap_hdr = format!(
                 "ICAP/1.0 200 OK\r\n\
                  ISTag: {ICAP_ISTAG}\r\n\
-                 X-Gantry-CDR-Outcome: sanitised\r\n\
+                 X-Gantry-CDR-Outcome: {outcome}\r\n\
                  X-Gantry-CDR-Engine: {}\r\n\
                  X-Gantry-CDR-Policy: {}\r\n\
                  X-Applied-Policy: {applied_policy_hdr}\r\n\
@@ -2512,31 +2572,38 @@ fn is_multipart_form_data(content_type_header: &str) -> bool {
         .eq_ignore_ascii_case("multipart/form-data")
 }
 
+/// The boundary, or nothing if there is none, or more than one: another reader could go by the other one, and see
+/// other parts.
 fn extract_multipart_boundary(content_type_header: &str) -> Option<String> {
+    let mut found = None;
     for param in content_type_header.split(';').skip(1) {
         let Some((k, v)) = param.trim().split_once('=') else {
             continue;
         };
-        if k.trim().eq_ignore_ascii_case("boundary") {
-            let trimmed = v.trim();
-            let unquoted = if let Some(inner) = trimmed.strip_prefix('"') {
-                inner.split('"').next().unwrap_or("")
-            } else {
-                trimmed
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or("")
-                    .trim_matches('\'')
-            };
-            if !unquoted.is_empty()
-                && unquoted.len() <= 70
-                && !unquoted.bytes().any(|b| b < 0x20 || b == 0x7f)
-            {
-                return Some(unquoted.to_string());
-            }
+        let name = k.trim().to_ascii_lowercase();
+        // `boundary*` and `boundary*0` are other ways to write it (RFC 2231).
+        if name.split('*').next() != Some("boundary") {
+            continue;
         }
+        let trimmed = v.trim();
+        let unquoted = if let Some(inner) = trimmed.strip_prefix('"') {
+            inner.split('"').next().unwrap_or("")
+        } else {
+            trimmed
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim_matches('\'')
+        };
+        let is_valid = !unquoted.is_empty()
+            && unquoted.len() <= 70
+            && !unquoted.bytes().any(|b| b < 0x20 || b == 0x7f);
+        if name != "boundary" || !is_valid || found.is_some() {
+            return None;
+        }
+        found = Some(unquoted.to_string());
     }
-    None
+    found
 }
 
 struct MultipartPart {
@@ -2654,6 +2721,13 @@ fn reassemble_multipart_parts(parts: &[MultipartPart], boundary: &str) -> Vec<u8
 /// - Updates `Content-Length` to `new_len`
 /// - Strips `Transfer-Encoding`, `Content-Encoding`, `Content-Range`, `Range`, `If-Range`
 /// - Injects `X-Gantry-CDR-Outcome`, `X-Gantry-CDR-Engine`, `X-Gantry-CDR-Policy`, `X-Gantry-CDR-Sanitised-Count`
+fn outcome_name(report: &CdrAnalysisReport) -> &'static str {
+    match report.outcome {
+        CdrOutcome::Clean => "clean",
+        _ => "sanitised",
+    }
+}
+
 fn rewrite_http_headers(raw_hdr: &[u8], new_len: usize, report: &CdrAnalysisReport) -> Vec<u8> {
     let mut text = String::from_utf8_lossy(raw_hdr).into_owned();
     if was_converted(report) {
@@ -2685,6 +2759,11 @@ fn rewrite_http_headers(raw_hdr: &[u8], new_len: usize, report: &CdrAnalysisRepo
                     | "content-range"
                     | "range"
                     | "if-range"
+                    // Of the content as it was
+                    | "content-md5"
+                    | "digest"
+                    | "content-digest"
+                    | "repr-digest"
                     | "x-gantry-cdr-outcome"
                     | "x-gantry-cdr-engine"
                     | "x-gantry-cdr-policy"
@@ -2700,7 +2779,10 @@ fn rewrite_http_headers(raw_hdr: &[u8], new_len: usize, report: &CdrAnalysisRepo
     }
 
     out.push_str(&format!("Content-Length: {new_len}\r\n"));
-    out.push_str("X-Gantry-CDR-Outcome: sanitised\r\n");
+    out.push_str(&format!(
+        "X-Gantry-CDR-Outcome: {}\r\n",
+        outcome_name(report)
+    ));
     out.push_str(&format!(
         "X-Gantry-CDR-Engine: {}\r\n",
         sanitize_header_value(&report.engine)

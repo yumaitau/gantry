@@ -34,7 +34,7 @@ The service path in the URI (`/respmod`, `/reqmod`) is not used by Gantry: only 
 
 | URI | Method | Behaviour |
 | --- | --- | --- |
-| `icap://<host>:1344/respmod` (or `?policy=strict`) | `RESPMOD` | Inspects & CDR-rebuilds response file bodies. Returns `204 No Modifications Needed` (when `Allow: 204` is sent and file is unmodified clean), `200 OK` with updated `Content-Length` and the **sanitised file bytes** when rebuilt, or `200 OK` with `X-Infection-Found` + encapsulated `HTTP/1.1 403 Forbidden` JSON report when blocked by policy. |
+| `icap://<host>:1344/respmod` (or `?policy=strict`) | `RESPMOD` | Inspects & CDR-rebuilds response file bodies. Returns `204 No Modifications Needed` (when `Allow: 204` is sent, and the file is one that is not written anew, such as plain text), `200 OK` with updated `Content-Length` and the **sanitised file bytes** when rebuilt, or `200 OK` with `X-Infection-Found` + encapsulated `HTTP/1.1 403 Forbidden` JSON report when blocked by policy. |
 | `icap://<host>:1344/reqmod` (or `?policy=strict`) | `REQMOD` | Strips `Range` / `If-Range` headers (prevents byte-range evasion), inspects & CDR-rebuilds uploaded bodies and `multipart/form-data` file parts. |
 | `icap://<host>:1344/respmod` | `OPTIONS` | Advertises `Methods: RESPMOD, REQMOD`, `Allow: 204`, `Preview: 0`, `ISTag`, and `Max-Connections: 100`. |
 
@@ -147,7 +147,8 @@ Pages still lose the scripts written inside them, so sites that depend on those 
 
 ### What happens to uploads
 
-- **Forms and JSON:** Typed text is passed on unchanged once checked. This includes percent-encoded, JSON-escaped and Base64 text. A file inside the text, such as a Base64 document in JSON, is passed on only if it needs no rebuilding.
+- **Forms and JSON:** Typed text is passed on unchanged once checked. This includes percent-encoded, JSON-escaped and Base64 text. A file inside the text, such as a Base64 document in JSON, is refused if the copy that Gantry writes differs from it, because it cannot be replaced there. That is so for nearly every PDF, Office file, and picture: upload those as files.
+- **Rebuilt copies:** PDF, Office files, archives, and pictures are always written anew, and the copy is what goes on. The answer is `200` with `X-Gantry-CDR-Outcome: clean` if nothing had to be taken out. `Content-MD5` and `Digest` are left out, as they are of the original.
 - **Other request types** are blocked if Gantry cannot rebuild them.
 - **Encrypted or otherwise encoded text** cannot be read, so it is not caught.
 
