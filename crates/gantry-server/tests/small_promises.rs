@@ -447,6 +447,10 @@ async fn approvers_read_that_only_an_administrator_can_release_a_file_wherever_t
             "status": "pending_review", "direction": "lateral", "policy_name": "external-exchange",
             "classification": "TLP:CLEAR", "target_classification": "TLP:CLEAR", "reasons": reasons,
             "clean_sha256": "b".repeat(64),
+            "gatekeeper_summary": { "stages": [
+                { "stage": "deep_cdr", "status": "sanitized" },
+                { "stage": "proactive_dlp", "status": "pass" },
+            ] },
         });
         let item = serde_json::from_value(item).unwrap();
         server.engine.db().put_quarantine_item(&item).unwrap();
