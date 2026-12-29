@@ -7,8 +7,9 @@ Runs the steps of .github/workflows/ci.yml on this computer, for one commit, bef
 It reads the workflow of that commit and runs the commands in it, in a fresh clone, so nothing has to be kept in step
 by hand. A step that uses an action needs an entry in ACTIONS below: without one, this script fails.
 
-It needs Docker, Node.js, Rust, pdd-kit, cargo-audit, cargo-deny, trivy, syft, helm, kind, shellcheck, and jq. Docker is
-the one that DOCKER_HOST or the current context names. Everything it makes there has a name with "gantry-ci-local".
+It needs Docker with about 40 GB of room, Node.js, Rust, pdd-kit, cargo-audit, cargo-deny, trivy, syft, helm, kind,
+shellcheck, and jq. Docker is the one that DOCKER_HOST or the current context names. Everything it makes there has a
+name with "gantry-ci-local".
 
 What is different from GitHub:
 - Everything is built for the processor of this computer, also the image. GitHub has Intel/AMD, so on a Mac with Apple
@@ -132,6 +133,8 @@ class Job:
         volumes = [f"--volume={NAME}-{name}:{place}" for name, place in VOLUMES.items()]
         variables = [f"--env={name}={value}" for name, value in self.env.items()]
         variables += ["--env=CARGO_TARGET_DIR=/target", "--env=CARGO_HOME=/cargo"]
+        # The action that sets Rust up does this on GitHub. Without it, the builds need far more room.
+        variables.append("--env=CARGO_INCREMENTAL=0")
         # Linking the tests takes up to 4 GB each. With too many at once, Linux ends one of them.
         cores, memory = text_of(["docker", "info", "--format", "{{.NCPU}} {{.MemTotal}}"]).split()
         variables.append(f"--env=CARGO_BUILD_JOBS={max(1, min(int(cores), int(memory) // 4_000_000_000))}")
