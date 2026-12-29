@@ -123,7 +123,9 @@ pub fn validate_zip_bytes(bytes: &[u8]) -> Result<(), String> {
         return Err("truncated ZIP EOCD comment".to_string());
     }
     let directory = (cd_offset as usize, cd_size as usize);
-    if !others.is_empty() && !are_inside_of_files(bytes, &others, eocd_pos, directory) {
+    let ends_the_file = eocd_pos + ZIP_EOCD_MIN_SIZE + comment_len == bytes.len();
+    let is_one = || ends_the_file && are_inside_of_files(bytes, &others, eocd_pos, directory);
+    if !others.is_empty() && !is_one() {
         return Err(MORE_THAN_ONE_END.to_string());
     }
 

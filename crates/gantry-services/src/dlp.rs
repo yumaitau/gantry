@@ -925,7 +925,18 @@ fn is_phone_or_company_number(prefix_context: &str, text: &str, start: usize, en
     let before = line.trim_end_matches([' ', '-', '.', '(', ')', '0']);
     let country = before.trim_end_matches(|c: char| c.is_ascii_digit());
     let is_phone = country.ends_with('+') && matches!(before.len() - country.len(), 1..=3);
+    // The end of an ABN is mostly an ACN.
+    let first = line.trim_end_matches([' ', '-']);
+    let is_abn = first
+        .len()
+        .checked_sub(2)
+        .and_then(|at| first.get(at..))
+        .is_some_and(|two| {
+            two.bytes().all(|b| b.is_ascii_digit())
+                && au_abn_valid(&format!("{two}{}", digits_of(&text[start..end])))
+        });
     is_phone
+        || is_abn
         || (au_acn_valid(&digits_of(&text[start..end]))
             && has_acn_context(prefix_context, text, start, end))
 }
@@ -5404,6 +5415,10 @@ mod tests {
         let number = format!("{} {} {}", &number[..3], &number[3..6], &number[6..]);
         assert_eq!(found(&format!("Harbour Supplies Pty Ltd, ACN {number}")), 0);
         assert_eq!(found(&format!("See {number}")), 1);
+        // The end of this one passes the check of tax file numbers as well.
+        assert!(au_abn_valid("26004085063") && au_tfn_valid("004085063"));
+        assert_eq!(found("Harbour Supplies Pty Ltd, ABN 26 004 085 063"), 0);
+        assert_eq!(found("No 004 085 063"), 1);
     }
 
     #[test]

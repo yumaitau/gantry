@@ -1138,6 +1138,8 @@ async fn process_and_relay_message(
     }
     let body = replace_mime_leaves(raw_msg, &replacements)
         .map_err(|e| anyhow::anyhow!("failed rebuilding sanitised message: {e}"))?;
+    // A page in another alphabet is written again in UTF-8, also if nothing else changes.
+    any_sanitised |= body != raw_msg;
     let mut rebuilt_msg = format!(
         "{trace}X-Gantry-Gateway: scanned; outcome={}; attachments={attachments_scanned}\r\n",
         if any_sanitised { "sanitised" } else { "clean" }

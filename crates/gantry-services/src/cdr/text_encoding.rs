@@ -166,7 +166,7 @@ fn encoding_of_page(label: &str) -> Option<&'static Encoding> {
 /// whoever calls this passes on the page from here, and says that it is UTF-8.
 pub(crate) fn page_in_utf8(page: &[u8], label: Option<&str>) -> Option<Vec<u8>> {
     static META: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?i)(<meta\b[^>]*?\bcharset\s*=\s*["']?\s*)([a-z0-9_:.+-]+)"#)
+        Regex::new(r#"(?i)(<meta\b[^>]*?\bcharset\s*=\s*["']?\s*|<\?xml\b[^>]*?\bencoding\s*=\s*["'])([a-z0-9_:.+-]+)"#)
             .expect("a valid pattern")
     });
     let label = label.map(str::trim).filter(|label| !label.is_empty());
@@ -178,7 +178,6 @@ pub(crate) fn page_in_utf8(page: &[u8], label: Option<&str>) -> Option<Vec<u8>> 
     };
     let encoding = match label {
         Some(label) => encoding_of_page(label),
-        None if is_utf8 => None,
         None => own(),
     };
     let text = match encoding {
@@ -306,7 +305,7 @@ mod pages {
                 expected.as_bytes(),
                 "{label}"
             );
-            if label != "iso-2022-jp" {
+            {
                 assert_eq!(
                     page_in_utf8(&bytes, None).unwrap(),
                     expected.as_bytes(),
@@ -315,6 +314,9 @@ mod pages {
             }
         }
         // The server converted it, and left the old name in it.
+        let page = "<?xml version='1.0' encoding='gb2312'?><p>x</p>";
+        let page = page_in_utf8(page.as_bytes(), None).unwrap();
+        assert_eq!(page, b"<?xml version='1.0' encoding='utf-8'?><p>x</p>");
         let page = "<meta charset=\"gb2312\"><p>会议</p>";
         let page = page_in_utf8(page.as_bytes(), Some("utf-8")).unwrap();
         assert_eq!(page, "<meta charset=\"utf-8\"><p>会议</p>".as_bytes());
@@ -328,6 +330,7 @@ mod pages {
             (b"+ADw-script+AD4-", Some("utf-7")),
             (b"<p>x</p>", Some("iso-2022-kr")),
             ("<p>é</p>".as_bytes(), Some("us-ascii")),
+            (b"<?xml version='1.0' encoding='utf-8'?><p>x</p>", None),
             (b"<p>x</p>", Some("no-such-thing")),
             (b"<meta charset=utf-7><p>x</p>", Some("utf-8")),
         ] {

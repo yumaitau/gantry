@@ -387,14 +387,13 @@ pub(crate) fn protect_ole2_with_budget(
         if leaf == "encryptedpackage" || leaf == "encryptioninfo" {
             has_encrypted_pkg = true;
         }
-        if leaf == "worddocument" {
-            is_word = true;
-        } else if leaf == "workbook" || leaf == "book" {
-            is_excel = true;
-        } else if leaf == "powerpoint document" {
-            is_ppt = true;
-        } else if leaf.starts_with("__substg1.0_") || leaf.starts_with("__properties_version1.0") {
-            is_msg = true;
+        // What is further down belongs to a file inside of this one.
+        if lower.trim_start_matches('/') == leaf {
+            is_word |= leaf == "worddocument";
+            is_excel |= matches!(leaf, "workbook" | "book");
+            is_ppt |= leaf == "powerpoint document";
+            is_msg |=
+                leaf.starts_with("__substg1.0_") || leaf.starts_with("__properties_version1.0");
         }
 
         if entry.is_storage() {
@@ -440,6 +439,31 @@ pub(crate) fn protect_ole2_with_budget(
     } else {
         Ole2Kind::Generic
     };
+
+    // Which of them a program opens is up to that program.
+    let kinds = [is_msg, is_word, is_excel, is_ppt];
+    if kinds.into_iter().filter(|is_there| *is_there).count() > 1 {
+        collector.record_issue(
+            2011,
+            "OLE2-MALFORMED",
+            "ooxml.structure",
+            safe_name,
+            "The file is a document of more than one program at the same time",
+            "high",
+            ProcessingResultCode::BlockedByCdr,
+        );
+        return fail_ole2(
+            collector,
+            policy,
+            file_type,
+            original_filename,
+            safe_name,
+            kind.mime(),
+            bytes.len(),
+            original_sha256,
+            started,
+        );
+    }
 
     if has_encrypted_pkg {
         collector.record_issue(
@@ -800,7 +824,8 @@ pub(crate) fn protect_ole2_with_budget(
 
         // Excel 4.0 macro sheets and PowerPoint object storages sit inside the main stream, so
         // the storage-name checks above cannot see them.
-        if kind == Ole2Kind::Excel && matches!(lower.as_str(), "/workbook" | "/book") {
+        let leaf = lower.rsplit('/').next().unwrap_or(&lower);
+        if matches!(leaf, "workbook" | "book") {
             if biff_records(&data).any(|(k, _)| k == BIFF_FILEPASS) {
                 collector.record_issue(
                     1011,
@@ -823,7 +848,7 @@ pub(crate) fn protect_ole2_with_budget(
                 );
             }
         }
-        if kind == Ole2Kind::PowerPoint && lower == "/powerpoint document" {
+        if leaf == "powerpoint document" {
             let mut blanked = data.clone();
             let found = blank_ppt_object_storages(&mut blanked);
             if found > 0 {

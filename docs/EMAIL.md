@@ -74,17 +74,17 @@ When Gantry removes something from a message, its DKIM signature does not match 
 | Message | What the sender's server hears | Where it is |
 | :--- | :--- | :--- |
 | Nothing to change | `250` | Delivered as it came |
-| Active content, such as a script or macros | `250` | Delivered, with cleaned attachments |
-| Malware, a marking that is too high, sensitive data, a locked or damaged file, or one that cannot be cleaned | `550`, with a number and the kind of reason | **Held.** The recipient does not get it, and most senders get a notice from their own server |
+| Active content that can be taken out, such as a script in a web page, a link, or a form | `250` | Delivered, with cleaned attachments |
+| Malware, macros, a marking that is too high, sensitive data, a locked or damaged file, or one that cannot be cleaned | `550`, with a number and the kind of reason | **Held.** The recipient does not get it, and most senders get a notice from their own server |
 | The antivirus or your mail server does not answer | `451` | With the sender, whose server tries again for some days. Nothing is lost, and nothing gets in unchecked |
 
-**When a message is held,** reviewers see it under **Transfers**, with the reasons. The part that was the problem is kept, not the whole message, and approving it does not deliver the message. If it was fine, download it there, or ask the sender to send it another way.
+**When a message is held,** reviewers see it under **Transfers**, with the reasons. Gantry keeps the attachment that was the problem, or the whole message if it was the text. **Approving it does not deliver the message yet.** It is kept as it came, uncleaned, so mostly only an administrator can release it for download, with an urgent override, if the policy allows that. Otherwise ask the sender to send it another way.
 
 ### Sensitive data
 
 The profile `email-gateway` refuses messages with card numbers, tax file and Medicare numbers, and keys. ABNs, ACNs, and BSBs are fine: they are on every invoice.
 
-That is meant for mail that leaves. If Gantry stands in front of people who are supposed to get such numbers, such as payroll or a health service, have them reported instead: under **Gatekeeper**, edit the profile `email-gateway`, and choose **Detect** for sensitive data.
+That is meant for mail that leaves. If Gantry stands in front of people who are supposed to get such numbers, such as payroll or a health service, have them reported instead: under **Gatekeeper**, edit the profile `email-gateway`, and set **Sensitive data** to **Report only, even what the policy blocks**.
 
 ## Try it
 
@@ -95,7 +95,7 @@ python3 scripts/acceptance-test.py --smtp gantry.agency.gov.au:2525 \
   --mail-from tester@example.org --mail-to test@agency.gov.au
 ```
 
-It needs no account in Gantry. Look into the mailbox afterwards: four messages have to be there, and the web page in one of them must not have its script any more. Then
+It needs no account in Gantry. Look into the mailbox afterwards: the script says how many messages have to be there, and the web page in one of them must not have its script any more. Then
 
 1. send some real messages with the files that you usually get, and open them,
 2. stop the antivirus and send one: the sender has to get `451`,

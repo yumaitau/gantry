@@ -1603,7 +1603,14 @@ fn run_extract_blocking(data: &[u8], params: &ExtractParams) -> ServiceOutput {
         extract_pdf(pdf, params, &mut state, &mut out);
     }
 
-    if crate::cdr::looks_like_zip(data)
+    // Old Office files keep their theme as a ZIP, and messages what is attached. Both are looked at.
+    let old_office = crate::read_ole2(data, most_extracted());
+    if let Some(streams) = old_office {
+        if gantry_identify::open_zip_validated(data).is_ok() {
+            extract_zip(data, params, &mut state, &mut out);
+        }
+        extract_ole2(streams, params, &mut state, &mut out);
+    } else if crate::cdr::looks_like_zip(data)
         || matches!(ftype, "archive/zip" | "archive/apk" | "archive/jar")
     {
         extract_zip(data, params, &mut state, &mut out);
@@ -1613,8 +1620,6 @@ fn run_extract_blocking(data: &[u8], params: &ExtractParams) -> ServiceOutput {
         extract_7z(data, params, &mut state, &mut out);
     } else if is_tar_buffer(data) || ftype == "archive/tar" {
         extract_tar(data, params, &mut state, &mut out);
-    } else if let Some(streams) = crate::read_ole2(data, most_extracted()) {
-        extract_ole2(streams, params, &mut state, &mut out);
     } else if let Some(objects) = crate::rtf_objects(data) {
         extract_rtf_objects(objects, params, &mut state, &mut out);
     } else if crate::cdr::looks_like_eml(data)

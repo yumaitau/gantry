@@ -799,6 +799,32 @@ const ROUTINE_REMOVALS: &[&str] = &[
     "TXT-ENCODING",
 ];
 
+/// The names of the files in a package, or `None` if it cannot be opened as one.
+fn names_in_package(bytes: &[u8]) -> Option<Vec<String>> {
+    let package = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
+    // A name that cannot be read is not one of Office.
+    let name = |name: Result<std::borrow::Cow<'_, str>, _>| {
+        name.map_or_else(|_| "?".to_string(), Into::into)
+    };
+    Some(package.file_names().map(name).collect())
+}
+
+/// Whether a list of links in a package leads out of it.
+fn has_outside_links(package: &[u8], name: &str) -> bool {
+    use std::io::Read;
+    const MOST: u64 = 1 << 20;
+    let mut text = Vec::new();
+    let read = zip::ZipArchive::new(std::io::Cursor::new(package))
+        .and_then(|mut package| Ok(package.by_name(name)?.take(MOST).read_to_end(&mut text)?));
+    // The rebuilt document can have it in pieces. Then nobody can open it as a package either.
+    read.is_ok_and(|length| {
+        length as u64 == MOST
+            || String::from_utf8_lossy(&text)
+                .to_ascii_lowercase()
+                .contains("targetmode")
+    })
+}
+
 /// A part that Office itself puts into an old document.
 fn is_part_of_office(name: &str) -> bool {
     let (folder, ending) = (name.split('/').next(), name.rsplit('.').next());
@@ -815,14 +841,21 @@ fn holds_more_than_a_theme(document: &[u8]) -> bool {
     if !looks_like_zip(document) {
         return false;
     }
-    let Ok(package) = zip::ZipArchive::new(std::io::Cursor::new(document)) else {
+    let Some(names) = names_in_package(document) else {
         return false;
     };
-    // A name that cannot be read is not one of Office.
-    let has_others = package
-        .file_names()
-        .any(|name| !name.is_ok_and(|name| is_part_of_office(&name)));
-    has_others
+    let is_theme = names.iter().all(|name| {
+        is_part_of_office(name) && !(name.ends_with(".rels") && has_outside_links(document, name))
+    });
+    // A message keeps what is attached to it in one piece, and that was cleaned by itself.
+    let is_attachment = || {
+        let streams = crate::read_ole2(document, document.len()).and_then(Result::ok);
+        let attached = streams.into_iter().flatten();
+        attached
+            .filter(|stream| stream.path.contains("__substg1.0_3701"))
+            .any(|stream| names_in_package(&stream.bytes).as_ref() == Some(&names))
+    };
+    !is_theme && !is_attachment()
 }
 
 /// A PDF or ZIP that starts with something else.
@@ -1798,7 +1831,19 @@ fn clean_with_matching_engine(
     // wrapped in OLE2 fail closed with PasswordProtectedDocument (15).
     // Office 2007 and later put the theme into old documents, as a ZIP. Programs that open them do not care about it.
     let is_named_as_zip = ext_is_ooxml || ext_is_odf || ext_is_epub || ext_is_zip || ft_is_zip;
-    if is_ole2_magic && (!has_zip_sig || !is_named_as_zip) {
+    if is_ole2_magic && has_zip_sig && is_named_as_zip {
+        return reject_polyglot(
+            bytes,
+            file_type,
+            filename,
+            &safe_name,
+            &original_sha256,
+            policy,
+            started,
+            "Rejected cross-format polyglot: an old Office document that is named as an archive or a newer document",
+        );
+    }
+    if is_ole2_magic {
         let (report, copy) = ole2::protect_ole2_with_budget(
             bytes,
             file_type,
@@ -2614,6 +2659,8 @@ struct DisarmedTableRow<'a> {
 /// Links and embedded files are ordinary. Those of attacks, such as remote templates, have heuristics of their own.
 /// All that cleaning takes out, with the points for having a link, stays below the 500 of a malicious file.
 const LINK_OR_OBJECT_REMOVED: i32 = 50;
+/// Not so what a PDF does by itself, such as starting a program.
+const ACTION_REMOVED: i32 = 150;
 
 #[async_trait]
 impl GantryService for CdrSanitizerService {
@@ -2647,7 +2694,7 @@ impl GantryService for CdrSanitizerService {
                     "CDR stripped external relationships, embedded OLE packages, embedded files, metadata, or active frames.",
                     ".*",
                     LINK_OR_OBJECT_REMOVED,
-                    Some(LINK_OR_OBJECT_REMOVED),
+                    Some(ACTION_REMOVED),
                     &["T1221"],
                 ),
                 heuristic_def(
@@ -2870,7 +2917,13 @@ impl GantryService for CdrSanitizerService {
             heuristics.push((
                 "CDR-2",
                 "External Link / OLE / Embedded Object Disarmed",
-                LINK_OR_OBJECT_REMOVED,
+                match ["PDF-ACTION", "PDF-RICHMEDIA", "PDF-POLYGLOT"]
+                    .iter()
+                    .any(|code| cdr2_sigs.contains_key(*code))
+                {
+                    true => ACTION_REMOVED,
+                    false => LINK_OR_OBJECT_REMOVED,
+                },
                 &["T1221"][..],
                 cdr2_sigs,
                 "CDR stripped external relationships, embedded OLE/files, metadata, or active containers.",

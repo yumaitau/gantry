@@ -38,7 +38,20 @@ pub(crate) fn is_in_name_table(path: &str) -> bool {
 /// Whether a stream has only the headers with which an Outlook message arrived. They name parts that are not there, so
 /// it cannot be read as a mail of its own, which does not mean that something is left out.
 pub(crate) fn are_headers_only(stream: &Ole2Stream) -> bool {
-    stream.path.contains("__substg1.0_007D")
+    let name = stream.path.rsplit(['/', '\\']).next().unwrap_or_default();
+    let is_text = |b: &u8| matches!(b, b'\r' | b'\n' | b'\t' | 0x20..=0x7E | 0x80..);
+    let first_line = stream
+        .bytes
+        .split(|b| *b == b'\n')
+        .next()
+        .unwrap_or_default();
+    let field = first_line.split(|b| *b == b':').next().unwrap_or_default();
+    let is_field = |b: &u8| b.is_ascii_alphanumeric() || *b == b'-';
+    name.to_ascii_uppercase().starts_with("__SUBSTG1.0_007D")
+        && stream.bytes.iter().all(is_text)
+        && (2..64).contains(&field.len())
+        && field.len() < first_line.len()
+        && field.iter().all(is_field)
         && crate::cdr::extract_mime_parts(&stream.bytes).is_err()
 }
 

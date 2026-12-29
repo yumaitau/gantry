@@ -45,7 +45,7 @@ const MOST_LOGGED: usize = 300;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Job {
-    Check(Question),
+    Check(Box<Question>),
     Look(Box<look_inside::Asked>),
     Text(Box<safe_text::Asked>),
 }
@@ -200,7 +200,7 @@ pub fn turn_on(seconds: u64) {
     set_worker(Arc::new(|question, file| {
         // How long pictures may take depends on who asks, which only counts until this returns.
         let kind = question.kind();
-        let order = Order::new(Job::Check(question), file.len());
+        let order = Order::new(Job::Check(Box::new(question)), file.len());
         let has_time = picture_text::has_time();
         Box::pin(async move {
             match in_process(order, vec![file], has_time).await? {

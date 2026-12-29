@@ -896,6 +896,19 @@ fn scan_single_byte_xor(data: &[u8], iocs: &mut IocCollector) -> Vec<XorHitRow> 
 /// Nearly every mail and most documents have a link in them, so together with what cleaning takes out it must not make
 /// a file malicious.
 const HAS_AN_ADDRESS: i32 = 25;
+/// For a program or a script, it can be where it gets the rest from.
+const PROGRAM_HAS_AN_ADDRESS: i32 = 150;
+
+fn points_for_address(file_type: &str) -> i32 {
+    let is_page = matches!(
+        file_type,
+        "code/html" | "code/xml" | "code/css" | "code/json"
+    );
+    match file_type.starts_with("executable/") || (file_type.starts_with("code/") && !is_page) {
+        true => PROGRAM_HAS_AN_ADDRESS,
+        false => HAS_AN_ADDRESS,
+    }
+}
 
 #[async_trait]
 impl GantryService for FrankenStringsService {
@@ -919,7 +932,7 @@ impl GantryService for FrankenStringsService {
                     "Extracted strings contain embedded HTTP(S) URLs or routable IPv4 network endpoints.",
                     "*",
                     HAS_AN_ADDRESS,
-                    Some(HAS_AN_ADDRESS),
+                    Some(PROGRAM_HAS_AN_ADDRESS),
                     &["T1071"],
                 ),
                 heuristic_def(
@@ -961,17 +974,19 @@ impl GantryService for FrankenStringsService {
             return Ok(ServiceOutput::default());
         }
 
+        let file_type = req.file_info.file_type.clone();
         let bytes = Arc::clone(&req.file_bytes);
         let can_extract = req.can_extract_more();
-        let output =
-            tokio::task::spawn_blocking(move || analyze_frankenstrings(&bytes, can_extract))
-                .await
-                .map_err(|e| anyhow::anyhow!("FrankenStrings blocking task failed: {e}"))?;
+        let output = tokio::task::spawn_blocking(move || {
+            analyze_frankenstrings(&bytes, &file_type, can_extract)
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("FrankenStrings blocking task failed: {e}"))?;
         Ok(output)
     }
 }
 
-fn analyze_frankenstrings(data: &[u8], can_extract: bool) -> ServiceOutput {
+fn analyze_frankenstrings(data: &[u8], file_type: &str, can_extract: bool) -> ServiceOutput {
     let mut out = ResultBuilder::new();
     let mut iocs = IocCollector::default();
 
@@ -1085,7 +1100,7 @@ fn analyze_frankenstrings(data: &[u8], can_extract: bool) -> ServiceOutput {
             sec = sec.heuristic(section_heuristic(
                 "FS-1",
                 "Embedded URLs / C2 Endpoints",
-                HAS_AN_ADDRESS,
+                points_for_address(file_type),
                 &["T1071"],
                 sigs,
                 "Embedded URLs or routable IPv4 addresses discovered in file strings.",
@@ -1189,7 +1204,7 @@ mod hardening_tests {
         let giant = vec![b'A'; 50_000];
         let extracted = extract_ascii_strings(&giant);
         assert!(extracted.iter().all(|s| s.len() <= MAX_SINGLE_STRING_BYTES));
-        let res = analyze_frankenstrings(&giant, false);
+        let res = analyze_frankenstrings(&giant, "text/plain", false);
         let preview = res
             .sections
             .iter()
@@ -1199,7 +1214,7 @@ mod hardening_tests {
 
         // 4. Binary garbage in -e //// does NOT expand into extracted .ps1 artifact
         let garbage = format!("-e {}", "/".repeat(400));
-        let res_garbage = analyze_frankenstrings(garbage.as_bytes(), true);
+        let res_garbage = analyze_frankenstrings(garbage.as_bytes(), "text/plain", true);
         assert!(res_garbage.extracted.is_empty());
     }
 }

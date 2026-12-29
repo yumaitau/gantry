@@ -137,10 +137,10 @@ All additions saturate at the 32-bit integer limits.
 Important consequences:
 
 - **Evidence is counted once per heuristic that sees it.** The same `/JS` bytes in a PDF can fire a YARA rule, `SCR-1` and a CDR heuristic. Gantry adds all three. Section 13.3 lists common overlaps.
-- **A service can contribute more than one heuristic.** For example `ProactiveDlp` can emit `DLP-1`, `DLP-2` and `DLP-3` on one file (950 in total), and `CdrSanitizer` can emit `CDR-1`, `CDR-2` and `CDR-3` (450 in total).
+- **A service can contribute more than one heuristic.** For example `ProactiveDlp` can emit `DLP-1`, `DLP-2` and `DLP-3` on one file (950 in total), and `CdrSanitizer` can emit `CDR-1`, `CDR-2` and `CDR-3` (up to 550 in total).
 - **Each built-in heuristic fires at most once per result**, except `YARA-1` (once per matching rule), `SB-1` (once for a hash match and once for a file-name match) and `BL-TAG` (once per service result that carried a badlisted tag).
 - **The number of signatures or matches inside a heuristic does not change its score.** Ten embedded URLs score `FS-1` 25, the same as one.
-- **What cleaning takes out, and having links, does not make a file malicious.** `CDR-1`, `CDR-2`, `CDR-3`, and `FS-1` come to 475 together. Newsletters and many documents have all of that.
+- **What cleaning takes out, and having links, does not make a file malicious.** `CDR-1`, `CDR-2`, `CDR-3`, and `FS-1` mostly come to 475 together. Newsletters and many documents have all of that. Two things count more: an address in a program or script (`FS-1` 150), and what a PDF does by itself, such as starting a program (`CDR-2` 150).
 - **Children do not add to parents.** A ZIP's score is what fired on the ZIP itself. If a child scores higher, the submission takes the child's score.
 
 ### 3.2 Per-heuristic verdict labels in the summary
@@ -174,9 +174,9 @@ A PDF has a JavaScript action that runs when it is opened, and links to a web pa
 | `YaraScanner` | `YARA-1` via rule `Suspicious_PDF_JavaScript` | 500 | `/JS` and `/OpenAction` are there, each followed by a value. |
 | `ScriptDocAnalyzer` | `SCR-1` | 350 | The same names, as keys of the document. |
 | `CdrSanitizer` | `CDR-3` | 200 | The script had to be removed. |
-| `CdrSanitizer` | `CDR-1`, `CDR-2` | 200, 50 | So had the action and the link. |
+| `CdrSanitizer` | `CDR-1`, `CDR-2` | 200, 150 | So had the action and the link. |
 | `FrankenStrings` | `FS-1` | 25 | The address of the web page. |
-| **File score** | | **1325** | `highly_malicious`, because 1325 >= 1000. |
+| **File score** | | **1425** | `highly_malicious`, because 1425 >= 1000. |
 
 To tune this:
 
@@ -269,7 +269,7 @@ The heuristic definitions also carry a `filetype` field. It is descriptive only;
 | `BIN-2` | Process Injection API Cluster | BinaryInspector | 500 | 500 | T1055 | each matched API name |
 | `BIN-3` | Persistence / Evasion / Credential Access APIs | BinaryInspector | 250 | 250 | T1622, T1003 | each matched API name |
 | `BIN-4` | Network / C2 APIs | BinaryInspector | 150 | 150 | T1071 | each matched API name |
-| `FS-1` | Embedded URLs / C2 Endpoints | FrankenStrings | 25 | 25 | T1071 | `embedded_url`, `embedded_ip` |
+| `FS-1` | Embedded URLs / C2 Endpoints | FrankenStrings | 25, or 150 in programs and scripts | 150 | T1071 | `embedded_url`, `embedded_ip` |
 | `FS-2` | Obfuscated Base64 / PowerShell Payload Decoded | FrankenStrings | 400 | 400 | T1027 | `base64_decoded` |
 | `FS-3` | XOR-Encoded Suspicious Strings Recovered | FrankenStrings | 500 | 500 | T1140 | `xor_decoded` |
 | `FS-4` | Suspicious Registry Persistence or Credential Path | FrankenStrings | 250 | 250 | T1547 | `persistence_or_cred_path` |
@@ -318,7 +318,7 @@ The heuristic definitions also carry a `filetype` field. It is descriptive only;
 | `MDE-CLOUD-2` | MDE Cloud Suspicious / Unwanted Software | MicrosoftDefenderCloud | 400 | 400 | none | determination label |
 | `MDE-CLOUD-3` | Suspicious/Malicious File Observed in Tenant MDE Fleet | MicrosoftDefenderCloud | 150 | 150 | T1082 | none |
 | `CDR-1` | Macro / Active Content Disarmed | CdrSanitizer | 200 | 200 | T1204.002 | CDR item codes |
-| `CDR-2` | External Link / OLE / Embedded Object Disarmed | CdrSanitizer | 50 | 50 | T1221 | CDR item codes |
+| `CDR-2` | External Link / OLE / Embedded Object Disarmed | CdrSanitizer | 50, or 150 for actions in a PDF | 150 | T1221 | CDR item codes |
 | `CDR-3` | Script / JavaScript Disarmed | CdrSanitizer | 200 | 200 | T1059.007 | CDR item codes |
 | `BL-TAG` | Badlisted IOC Tag Matched (dispatcher, not registered) | any service | +1000 | none | none | `badlist.tag.<entry id>` |
 
@@ -675,7 +675,7 @@ Sources: `crates/gantry-models/src/cdr.rs` (catalogue and policy), `crates/gantr
 1. `CdrSanitizer` runs in the `POST` stage under `CdrPolicy::preset_default()`.
 2. If the outcome is `clean` or `unsupported`, it returns nothing and scores 0.
 3. Otherwise every **sanitisation**, **remedy** and **issue** item is placed in one of three buckets by its `code` (table in 9.3). Items the policy allowed (`allowed_items` / `content_items`) are not scored.
-4. Each non-empty bucket adds its heuristic once: `CDR-1` 200, `CDR-2` 50, `CDR-3` 200. Maximum 450 per file.
+4. Each non-empty bucket adds its heuristic once: `CDR-1` 200, `CDR-2` 50 (150 with an action in a PDF), `CDR-3` 200. Maximum 550 per file.
 5. Items with the level `low` do not score, and neither do the routine removals listed in 9.2, unless they could not be made safe. Other codes that are not explicitly mapped fall through to `CDR-1`.
 6. A sanitised copy is attached as a supplementary file `sanitized_<name>` when the outcome is `sanitised`.
 

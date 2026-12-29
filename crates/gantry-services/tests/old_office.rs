@@ -185,3 +185,123 @@ fn a_received_message_can_be_looked_into() {
         .collect();
     assert_eq!(found, ["DLP-CC-LUHN"]);
 }
+
+fn cleaned(file: &[u8], name: &str) -> (gantry_models::CdrAnalysisReport, Option<Vec<u8>>) {
+    let kind = gantry_identify::identify_bytes_with_name(file, Some(name)).file_type;
+    let policy = gantry_models::CdrPolicy::preset_default();
+    gantry_services::cdr::protect_bytes(file, &kind, name, &policy)
+}
+
+/// The macros of a workbook are found whatever else is in the file, and at whatever place.
+#[test]
+fn a_workbook_with_macros_is_blocked_however_it_is_dressed_up() {
+    let book = |extra: &[(&str, &[u8])], main: &str, is_macro_sheet: bool| {
+        // The start of a workbook, and a sheet that is ordinary or for macros.
+        let sheet = [0, 0, 0, 0, 0, u8::from(is_macro_sheet), 1, 0, b'A'];
+        let records: [(u16, &[u8]); 3] = [
+            (0x0809, &[0, 6, 5, 0, 0, 0, 0, 0]),
+            (0x0085, &sheet),
+            (0x000A, &[]),
+        ];
+        let mut stream = Vec::new();
+        for (kind, content) in records {
+            stream.extend(kind.to_le_bytes());
+            stream.extend((content.len() as u16).to_le_bytes());
+            stream.extend(content);
+        }
+        let mut file = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+        for (name, content) in [(main, stream.as_slice())].iter().chain(extra) {
+            let folder = name.rsplit_once('/').unwrap().0;
+            if !folder.is_empty() {
+                file.create_storage_all(folder).unwrap();
+            }
+            file.create_stream(name)
+                .unwrap()
+                .write_all(content)
+                .unwrap();
+        }
+        file.flush().unwrap();
+        file.into_inner().into_inner()
+    };
+    let (_, copy) = cleaned(&book(&[], "/Workbook", false), "book.xls");
+    assert!(copy.is_some());
+    for (extra, main, name) in [
+        (&[][..], "/Workbook", "book.xls"),
+        (&[("/worddocument", &b"x"[..])], "/Workbook", "book.xls"),
+        (&[("/__substg1.0_0037001E", b"x")], "/Workbook", "book.xls"),
+        (&[("/PowerPoint Document", b"x")], "/Workbook", "book.xls"),
+        (
+            &[("/WordDocument", b"x")],
+            "/Macros2/_1/Workbook",
+            "letter.doc",
+        ),
+    ] {
+        let (report, copy) = cleaned(&book(extra, main, true), name);
+        assert!(copy.is_none(), "{main} {extra:?}: {report:?}");
+    }
+    // Two documents in one, even if there is nothing wrong with either.
+    let two = book(&[("/WordDocument", b"x")], "/Workbook", false);
+    assert_eq!(cleaned(&two, "book.xls").1, None);
+}
+
+/// A message keeps an attached document in one piece, so that the whole also opens as that document.
+#[test]
+fn a_message_with_a_document_attached_is_cleaned_and_looked_into() {
+    let mut document = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    for (name, content) in [
+        (
+            "[Content_Types].xml",
+            r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#,
+        ),
+        (
+            "_rels/.rels",
+            r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#,
+        ),
+        (
+            "word/document.xml",
+            r#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Minutes</w:t></w:r></w:p></w:body></w:document>"#,
+        ),
+    ] {
+        document.start_file(name, options).unwrap();
+        document.write_all(content.as_bytes()).unwrap();
+    }
+    let document = document.finish().unwrap().into_inner();
+    let wide: Vec<u8> = "minutes.docx"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let mut file = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+    file.create_storage("/__attach_version1.0_#00000000")
+        .unwrap();
+    for (name, content) in [
+        ("/__properties_version1.0", &[0u8; 32][..]),
+        ("/__substg1.0_1000001E", b"See the minutes"),
+        ("/__attach_version1.0_#00000000/__substg1.0_3707001F", &wide),
+        (
+            "/__attach_version1.0_#00000000/__substg1.0_37010102",
+            &document,
+        ),
+    ] {
+        file.create_stream(name)
+            .unwrap()
+            .write_all(content)
+            .unwrap();
+    }
+    file.flush().unwrap();
+    let message = file.into_inner().into_inner();
+    let (report, copy) = cleaned(&message, "a.msg");
+    assert!(copy.is_some(), "{report:?}");
+
+    // Something else at that place, which Outlook does not show, is no attachment.
+    let mut file = cfb::CompoundFile::open(Cursor::new(message)).unwrap();
+    file.remove_stream("/__attach_version1.0_#00000000/__substg1.0_37010102")
+        .unwrap();
+    file.create_stream("/__substg1.0_66660102")
+        .unwrap()
+        .write_all(&document)
+        .unwrap();
+    file.flush().unwrap();
+    let (_, copy) = cleaned(&file.into_inner().into_inner(), "a.msg");
+    assert_eq!(copy, None);
+}

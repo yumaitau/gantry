@@ -521,6 +521,7 @@ fn quarantine_item_has_active_hazard(item: &TransferQuarantineItem) -> bool {
             r,
             QuarantineReason::ThreatScoreExceeded
                 | QuarantineReason::CdrDisallowed
+                | QuarantineReason::UnsupportedFileType
                 | QuarantineReason::DlpViolation
                 | QuarantineReason::TypeMismatch
                 | QuarantineReason::CveGateBlocked
