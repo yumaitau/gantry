@@ -96,15 +96,13 @@ When a buyer asks *"If we feed hostile nation-state or ransomware files into Gan
 ### Verifiable Technical Assurances (Enforced Today)
 
 1. **Memory-Safe Language Foundation (Pure Rust):**
-   - Gantry’s HTTP/ICAP servers, file identifier, YARA engine, binary/archive/document parsers, and all 16 native CDR rebuilders are written in memory-safe Rust — eliminating buffer overflows, heap corruption, and use-after-free vulnerabilities that routinely compromise C/C++ AV/CDR gateways.
+   - Gantry’s HTTP/ICAP servers, file identifier, YARA engine, binary/archive/document parsers, and all 16 native CDR rebuilders are written in memory-safe Rust — eliminating buffer overflows, heap corruption, and use-after-free vulnerabilities that routinely compromise C/C++ AV/CDR gateways. The database (SQLite), cryptography, and the unpacking of Zstandard are libraries in C.
 2. **Untrusted Files Are Never Executed:**
    - Gantry performs static analysis and structural reconstruction only. Uploaded files are stored content-addressed under their SHA-256 digest (`0600` file permissions, `0700` shard directories, zero execute bits, zero attacker-controlled filesystem paths).
-3. **Kernel-Enforced Zero-Privilege Parser Sandbox (`--cdr-sandbox`, ON by Default):**
-   - Both **Deep CDR** (`gantry --cdr-worker`) and all **8 untrusted file parsers** (`Extract`, `BinaryInspector`, `ScriptDocAnalyzer`, `QrCodeReader`, `HiddenTextAnalyzer`, `ModelInspector`, `ProactiveDlp`, `VulnSbom` via `gantry --parser-worker`) execute inside short-lived child processes ([cdr_sandbox.rs](../crates/gantry-server/src/cdr_sandbox.rs), [seccomp.rs](../crates/gantry-server/src/seccomp.rs)) with:
-     - **Cleared environment:** Zero secrets, API keys, or tokens inherited from the server.
-     - **OS Resource Caps (`setrlimit`):** `RLIMIT_CORE=0` (no core dumps leaking payloads), `RLIMIT_CPU`, `RLIMIT_NOFILE=64`, and Linux `RLIMIT_AS=512 MiB`, plus concurrency semaphores and parent wall-clock `kill_on_drop`.
-     - **Linux `seccomp-bpf` Syscall Lockdown (`x86_64` & `aarch64`):** Installed *after* reading the payload from `stdin` and closing `stdin`, with `PR_SET_DUMPABLE=0` and `PR_SET_NO_NEW_PRIVS=1`. Any attempt to open a file (`open`/`openat`/`openat2`), open a network socket (`socket`/`connect`), spawn a process or thread (`execve`/`fork`/`clone`), or map executable memory (`mmap`/`mprotect` with `PROT_EXEC`) causes **immediate kernel termination (`SECCOMP_RET_KILL_PROCESS` / `SIGSYS`)**.
-     - **Live self-test proof:** Operators can verify kernel enforcement directly inside any Linux deployment with `gantry --sandbox-selftest` and negative probes (`--sandbox-selftest-probe=open|socket|exec`).
+3. **Files are read in processes without rights (`--cdr-sandbox`, on by default, Linux):**
+   - Cleaning, eight analysis services, and the checks that decide whether a file may go run in short-lived processes with no files, no network, no keys, and little memory. The Linux kernel stops one that tries to open a file or a connection, start a program, or send a signal.
+   - Buyers can [try to break out](ACCEPTANCE_TEST.md#2-try-to-break-out-of-the-sandbox) on their own server.
+   - Say what is left: [some simple reading](ADMIN_GUIDE.md#2-kernel-enforced-parser--cdr-sandboxing-seccomp-bpf--setrlimit-on-by-default) still happens in the server.
 4. **Fail-Closed CDR & Anti-Polyglot Architecture:**
    - Corrupt, encrypted, deeply nested, or unparseable documents and unsupported ICAP/Gatekeeper formats are **blocked (`Disallowed`)**, never passed through as "clean."
    - All 5 image formats undergo full pixel decode + re-encode (baking EXIF orientation upright before stripping polyglots, EXIF/GPS/XMP/ICC payloads, and trailing blobs so portrait smartphone photos never rotate sideways).
@@ -116,13 +114,16 @@ When a buyer asks *"If we feed hostile nation-state or ransomware files into Gan
 6. **Zero-Leakage Classification & Air-Gap Enforcement:**
    - `TLP:RED` / `PROTECTED+` samples are strictly blocked from all outbound cloud reputation/OSV/SIEM-payload exfiltration.
    - Zero external CDN/font dependencies; container runs non-root (`uid 65532`).
-7. **Deep Audit, Automated Tests & Independent Real-World Verification Gauntlet:**
-   - Audited using the full 10-step Cloudflare security audit methodology (358 findings & primitives remediated), backed by a living [THREAT_MODEL.md](../THREAT_MODEL.md) and **222+ automated unit, security hardening, idempotency, and end-to-end API tests**.
-   - Includes a live 29-case verification harness ([scripts/cdr-gauntlet.py](../scripts/cdr-gauntlet.py)) that tests real LibreOffice/openpyxl/Pillow documents, weaponized canaries, fail-closed polyglots, RFC 3507 ICAP, and the full 16-service `seccomp-bpf` triage pipeline — verifying every rebuilt file with **independent third-party tools** (`soffice`, `pdfinfo`, `pdftoppm` visual similarity, `openpyxl`, `Pillow`, `unzip`) plus Pass-2 strict idempotency (`--corpus-dir` supported for customer file corpora).
+7. **Evidence That Buyers Can Repeat:**
+   - [Security assurance](SECURITY_ASSURANCE.md) has each claim with its evidence and its limits, and the [acceptance test](ACCEPTANCE_TEST.md) checks them on the buyer's own server.
+   - More than 1,100 tests of the server and 90 in a browser, 28 fuzzers, eight proved rules, and a [table of what happens to prohibited content](ASSURANCE_MATRIX.md) for each way in.
+   - [scripts/cdr-gauntlet.py](../scripts/cdr-gauntlet.py) cleans the buyer's own files (`--corpus-dir`), and checks the results with independent tools (`soffice`, `pdfinfo`, `pdftoppm`, `openpyxl`, `Pillow`, `unzip`).
 
-### Roadmap for Formal Government Accreditation (Be Transparent With Buyers)
-Engineering assurance gets you into technical evaluation and pilots; formal government procurement also looks for independent external artifacts:
-1. **Continuous Fuzzing (`cargo-fuzz`)** — Automated 24/7 fuzz harnesses targeting every parser and CDR rebuilder with published corpus coverage.
-2. **Independent Penetration Test** — CREST/CHECK-accredited third-party test with a customer-shareable attestation report.
-3. **Signed Releases & Container SBOM** — Cosign-signed container images + CycloneDX release SBOM + Trivy/Grype zero-critical CI gate.
-4. **Australian ISM / IRAP Control Matrix** — Formal mapping of Gantry controls against ASD Essential Eight, PSPF, and ISM requirements, followed by an IRAP assessment for PROTECTED deployments.
+### What Is Missing (Be Transparent With Buyers)
+Signed releases, the list of components, and the [ISM matrix](ISM_CONTROLS_MATRIX.md) exist. These do not, and most need somebody from outside:
+1. **An independent penetration test** by an accredited tester, with a report that customers may see.
+2. **An IRAP assessment** of a system with Gantry in it, for PROTECTED.
+3. **A test of the cleaning** by a laboratory.
+4. **Fuzzing all the time.** The fuzzers are run by hand now.
+
+Never say that Gantry is certified, accredited, or "FIPS validated".

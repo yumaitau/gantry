@@ -18,12 +18,12 @@ letting Gantry grade its own homework):
 
 Usage:
   GANTRY_USER=admin GANTRY_PASSWORD=... python3 scripts/cdr-gauntlet.py \
-      --url https://homelab.tail073805.ts.net:8495 \
-      --icap-host homelab.tail073805.ts.net --icap-port 1344
+      --url https://gantry.example.org \
+      --icap-host gantry.example.org --icap-port 1344
 
   # Also test your own folder of real PDFs / Office docs / images:
   GANTRY_API_KEY=gnt_... python3 scripts/cdr-gauntlet.py \
-      --url https://homelab.tail073805.ts.net:8495 \
+      --url https://gantry.example.org \
       --corpus-dir ~/Documents/test-files
 """
 
@@ -778,7 +778,7 @@ def verify_live_parser_pipeline(client: GantryClient) -> CaseResult:
     if missing:
         errs.append(f"Missing sandboxed services in results: {missing}")
 
-    # Clean up test submission so homelab DB stays tidy
+    # Clean up test submission so that the database stays tidy
     client.request_json("DELETE", f"/api/v4/submission/{sid}/")
 
     return CaseResult(

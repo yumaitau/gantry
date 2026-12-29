@@ -1,6 +1,6 @@
 # Gantry Threat Model & Security Posture
 
-> **Scope:** Full-repository STRIDE threat model covering all 7 Rust workspace crates (`gantry-markings`, `gantry-models`, `gantry-identify`, `gantry-store`, `gantry-core`, `gantry-services`, `gantry-server`), the embedded React 19 security console (`frontend/`), RFC 3507 ICAP gateway (`:1344`), built-in 17-tool MCP JSON-RPC 2.0 server, SIEM output sinks, and container packaging (`Dockerfile`, `docker-compose.yml`).
+> **Scope:** Full-repository STRIDE threat model covering all 7 Rust workspace crates (`gantry-markings`, `gantry-models`, `gantry-identify`, `gantry-store`, `gantry-core`, `gantry-services`, `gantry-server`), the embedded React 19 security console (`frontend/`), RFC 3507 ICAP gateway (`:1344`), built-in 24-tool MCP JSON-RPC 2.0 server, SIEM output sinks, and container packaging (`Dockerfile`, `docker-compose.yml`).
 >
 > **Last Reviewed:** 2026-12-18 (Commit series following P0 Deep CDR Hardening)
 >
@@ -111,17 +111,14 @@ All **Critical** and **High** findings identified during the repository-wide thr
 
 ---
 
-## 3. Residual Risks & Recommended Next Improvements
-
-For production/enterprise deployments, consider prioritizing these follow-up hardening & product enhancements:
+## 3. Residual Risks
 
 1. **What still reads files in the main process:** cleaning, most analysis services, and all checks that decide whether a file may go run in processes without rights (`--cdr-worker`, `--parser-worker`, `--check-worker`). The server itself still reads the type and hashes of a file, YARA rules, the services `Characterize`, `FrankenStrings`, and `SafelistBadlist`, the parts of a mail and how they are put together again, archives in a hunt, structured data that is checked against a schema, and the frames of ICAP, SMTP, and diode bundles, with limits on size and work. The processes share a user with the server, and have no Landlock rules or network namespace of their own. A process that a file took over can hide what is in that file, or give back a copy that is not clean.
-2. **Encrypted Session Tokens & Indexed `api_keys` Table:** Hash `sessions.token` with SHA-256 in SQLite (matching API keys) and normalize `api_keys` into an indexed table with debounced `last_used` updates to eliminate full-user scans and write amplification on high-throughput Bearer API traffic.
-3. **Immutable Security Audit Log & Prometheus `/metrics` + `/readyz`:** Add an append-only `audit_log` table (logins, failures, API key lifecycle, policy edits, `TLP:RED` downloads), split `/readyz` (SQLite + filestore probe) from `/healthz`, expose Prometheus metrics, and add `--log-format json`.
-4. **Role-Aware Frontend Guards, ErrorBoundary & Air-Gap Font Bundling:** Add `<AdminRoute>` guards, a React `ErrorBoundary`, self-service password change on `AccountPage`, custom confirmation modals replacing `window.confirm`, and bundled `@fontsource/geist` fonts so air-gapped SOCs make zero external font requests.
-5. **SQLite-Native Classification Indexing:** Store precomputed `access_lvl` columns so paginated Lucene searches under enforced classification execute `COUNT(*)` and `LIMIT/OFFSET` inside SQLite rather than scanning all rows in Rust.
-6. **True Password-Protected (`infected`) / CaRT Sample Downloads:** Implement ZipCrypto/AES encryption or CaRT wrapping for analyst malware sample downloads (`encoding=zip` / `encoding=cart`).
-7. **Supply-Chain Hardening in CI:** Replace deprecated `serde_yaml` (`RUSTSEC-2024-0320`) with `serde_yml`, pin Docker base images and GitHub Actions by immutable SHA digests, and add `cargo-audit`, `npm audit`, and `trivy` gates to `.github/workflows/ci.yml`.
-8. **Pre-Compiled YARA Engine with Aho-Corasick:** Cache compiled YARA rulesets and regex automatons per signature revision instead of reparsing on each file.
-9. **Persisted SIEM Sink Configurations:** Persist UI/API-created SIEM sinks in SQLite (with encrypted secret fields or vault references) so configurations survive server restarts.
-10. **Graceful Task Tracking on Shutdown:** Use `tokio_util::task::TaskTracker` across ICAP connections and in-flight submissions, and reconcile stale `Submitted` rows on startup.
+2. **Everything on one server:** somebody who takes over the server process has the files, the keys in its memory, and the rules. Use a separate machine, and another barrier behind it for the most sensitive networks.
+3. **Slow files:** each check is limited in time and memory, but several files that use all of both make others wait, or be held.
+4. **The end of the audit log:** deleting the last entries does not break the chain. Send the entries to another server.
+5. **What a person hides on purpose:** a message in the noise of a picture, or text in letters that a font draws as others, is not found.
+6. **Build tools:** GitHub Actions are pinned to a commit, but the base images in the `Dockerfile` only to a version. `chrono` and `unsafe-libyaml` are not maintained any more, and have no known vulnerability.
+7. **No outside review:** see [Security assurance](SECURITY_ASSURANCE.md#what-is-missing).
+
+What the first version of this page recommended besides has been done: hashed session tokens, an audit log that cannot be changed through the database, metrics and `/readyz`, an index for classifications, fonts without an outside server, downloads of samples in locked archives, stored SIEM connections, and pinned actions with checks of libraries in CI.

@@ -24,8 +24,28 @@
 
 > **Gantry is free, open-source software** licensed under the [Apache License 2.0](LICENSE). Every feature in this repository can be used in production at no cost, with no licence keys, node limits or paid feature tiers. [Yuma IT](https://yumait.com.au) maintains the project and offers **optional** commercial support; see [Open source & licensing](docs/OPEN_SOURCE.md).
 
+## Can it be trusted with files from the internet?
+
+You should not have to believe us, so each claim comes with something that you can run. [Security assurance](docs/SECURITY_ASSURANCE.md) has all of them, and where each one ends.
+
+| Claim | Evidence | Check it |
+| :--- | :--- | :--- |
+| Prohibited files are stopped, whichever way they come | [Ten kinds of content through nine ways in](docs/ASSURANCE_MATRIX.md), in a table that a test makes | [`acceptance-test.py`](docs/ACCEPTANCE_TEST.md#3-send-samples-through-it) sends 14 harmless samples through your own server |
+| A file that attacks its reader gets nowhere | Files are cleaned, unpacked, and checked in processes without files, network, or keys, which the Linux kernel stops if they try | `gantry --sandbox-selftest`, and [attempts to break out](docs/ACCEPTANCE_TEST.md#2-try-to-break-out-of-the-sandbox) |
+| The rules that decide are right for every input | [Eight of them are proved](docs/ASSURANCE.md) in the code that ships, such as that nobody can approve what they sent | CI proves them again for each change |
+| If a check cannot be done, the file is held | More than 1,100 tests, among them with the antivirus gone and files cut off | [Take your antivirus away](docs/ACCEPTANCE_TEST.md#5-take-the-antivirus-away) and look |
+| It does what the ISM asks of a gateway | [85 controls](docs/ISM_CONTROLS_MATRIX.md): 37 met, 22 with a setting, 18 partly, 8 not | A script compares the list with the data of ASD |
+| You run what was published | [Signed releases](docs/RELEASES.md) with a list of components | `cosign verify`, also without a network |
+
+**What there is not:** no outside penetration test, no IRAP assessment, no Common Criteria certificate, and no test by a laboratory yet. All of the evidence is our own. Some simple reading of files still happens in the server itself. The full sandbox needs Linux. For the most sensitive networks, let Gantry not be the only barrier: [how we would set it up in a DMZ](docs/SECURITY_ASSURANCE.md#in-a-dmz).
+
+Found a weakness? [Tell us in private](SECURITY.md).
+
+---
+
 ## Documentation & Guides
 
+- [**Security Assurance**](docs/SECURITY_ASSURANCE.md) and [**Acceptance Test**](docs/ACCEPTANCE_TEST.md) — What Gantry claims, the evidence and its limits, and how to check it on your own server before it guards anything.
 - **Public Knowledge Centre ([`gantry.yumait.au/docs`](https://gantry.yumait.au/docs)) & Built-in Offline Docs (`/docs`):** Searchable OPSWAT-style enterprise documentation hub (also embedded inside every Gantry deployment for offline/air-gapped use) covering architecture, quick start, Deep CDR, cross-domain governance, backup & DR, integrations, API reference, and troubleshooting.
 - [**Open Source & Licensing**](docs/OPEN_SOURCE.md) — What the Apache-2.0 licence lets you do, what is free (everything), what optional Yuma IT support covers, and how to contribute.
 - [**Complete Reference Manual**](docs/reference/README.md) — Exhaustive reference: every configuration option and environment variable, every API endpoint, every page of the console, and how detection scores and verdicts are calculated.
@@ -217,7 +237,7 @@ cd frontend && npm run dev
 | `--log-format` | `GANTRY_LOG_FORMAT` | `pretty` | Log output format (`pretty` or `json` for structured SIEM/log ingestion) |
 | `--icap-bind` | `GANTRY_ICAP_BIND` | *(disabled)* | Optional RFC 3507 ICAP CDR TCP bind address (e.g. `0.0.0.0:1344`) |
 | `--icap-policy` | `GANTRY_ICAP_POLICY` | `default` | Default CDR policy applied to ICAP requests without `?policy=` |
-| `--cdr-sandbox` | `GANTRY_CDR_SANDBOX` | `true` | Isolate CDR document parsing & reconstruction in an OS-rlimit child process (`gantry --cdr-worker`) |
+| `--cdr-sandbox` | `GANTRY_CDR_SANDBOX` | `true` | Clean, unpack, decrypt, and check files in processes of their own, without files, network, or keys. The kernel enforces it on Linux |
 | `--metrics-public` | `GANTRY_METRICS_PUBLIC` | `false` | Allow unauthenticated Prometheus `/metrics` scraping (default: admin-only) |
 | `--cors-origins` | `GANTRY_CORS_ORIGINS` | *(same-origin)* | Optional comma-separated allowed CORS origins |
 | `--service-api-key` | `GANTRY_SERVICE_API_KEY` | *(admin only)* | Dedicated shared secret for external `/api/v1/service/*` workers |

@@ -9,7 +9,9 @@
 #   4. Live Isolated Binary (`--cdr-worker` sandbox, `--sandbox-selftest`, AES-256-GCM
 #      at-rest encryption, live RFC 3507 ICAP, live RFC 5321 SMTP relay, Structured Data
 #      Guard, MCP JSON-RPC 2.0, and offline CLI `--verify-audit-log`)
-#   5. Optional Playwright Browser UI E2E (`--with-ui`)
+#   5. What happens to each kind of prohibited content for each way in (ASSURANCE_MATRIX.md), and the process
+#      that looks into files: what it does with files that take too much, and what the server does with false answers
+#   6. Optional Playwright Browser UI E2E (`--with-ui`)
 #
 # Usage:
 #   ./scripts/run-assurance-suite.sh [--strict] [--with-ui] [--skip-verus] [--report-json PATH]
@@ -54,6 +56,8 @@ GATE_VERUS="skipped"
 GATE_CDR="pending"
 GATE_FUZZ="pending"
 GATE_TRANSFERS="pending"
+GATE_MATRIX="pending"
+GATE_LOCKED_PROCESS="pending"
 GATE_SANDBOX_GATEWAYS="pending"
 GATE_MTLS_DIODE_CHAOS="pending"
 GATE_UI="skipped"
@@ -74,9 +78,9 @@ if [[ "$SKIP_VERUS" == "true" ]]; then
     echo "ERROR: --skip-verus cannot be combined with --strict" >&2
     exit 1
   fi
-  echo "[1/5] Verus Formal Verification Trust Gate: SKIPPED (--skip-verus)"
+  echo "[1/7] Verus Formal Verification Trust Gate: SKIPPED (--skip-verus)"
 else
-  echo "[1/5] Running Verus Formal Verification Trust Gate (4 crates)..."
+  echo "[1/7] Running Verus Formal Verification Trust Gate (4 crates)..."
   for crate in crates/gantry-markings crates/gantry-models crates/gantry-store crates/gantry-core; do
     echo "  -> Verifying $crate"
     node .github/pdd-kit/trust-gate.mjs verus --crate "$crate"
@@ -123,6 +127,18 @@ cargo test -p gantry-server --test high_assurance_mtls_diode_chaos_e2e -- --noca
 GATE_MTLS_DIODE_CHAOS="passed"
 
 # ----------------------------------------------------------------------------
+# Prohibited content for each way in, and the process that looks into files
+# ----------------------------------------------------------------------------
+echo "[+] Sending each kind of prohibited content through each way in..."
+cargo test -p gantry-server --test assurance_matrix -- --nocapture
+GATE_MATRIX="passed"
+
+echo "[+] Files that take too much, and false answers from the process that reads them..."
+cargo test -p gantry-server --test check_worker -- --nocapture --test-threads 1
+cargo test -p gantry-core --test hostile_answers -- --nocapture
+GATE_LOCKED_PROCESS="passed"
+
+# ----------------------------------------------------------------------------
 # 7. Optional Playwright Browser UI E2E
 # ----------------------------------------------------------------------------
 if [[ "$WITH_UI" == "true" ]]; then
@@ -162,7 +178,7 @@ if [[ "$WITH_UI" == "true" ]]; then
   trap - EXIT
   GATE_UI="passed"
 else
-  echo "[5/5] Playwright Browser UI E2E: SKIPPED (pass --with-ui to run)"
+  echo "[7/7] Playwright Browser UI E2E: SKIPPED (pass --with-ui to run)"
 fi
 
 FINISHED_UTC="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
@@ -181,6 +197,8 @@ if [[ -n "$REPORT_JSON" ]]; then
     "cdr_100_file_corpus": "$GATE_CDR",
     "cdr_adversarial_mutation_fuzz": "$GATE_FUZZ",
     "transfers_100_file_l2h_h2l_sod_quorum": "$GATE_TRANSFERS",
+    "prohibited_content_each_way_in": "$GATE_MATRIX",
+    "locked_process_and_false_answers": "$GATE_LOCKED_PROCESS",
     "live_sandbox_icap_smtp_structured_mcp": "$GATE_SANDBOX_GATEWAYS",
     "mtls_icaps_two_node_diode_chaos": "$GATE_MTLS_DIODE_CHAOS",
     "playwright_browser_ui": "$GATE_UI"
