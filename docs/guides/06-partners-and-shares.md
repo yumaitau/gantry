@@ -33,13 +33,13 @@ At the end of this guide, somebody outside your organisation can send you a file
 ### Share a file with a partner
 
 9. **Put the file into Gantry.** Open **Triage → Submit**, and submit it with the lowest marking, if that is its right marking. When the result is there, click the copy button next to **SHA-256**. [Guide 09](09-investigate-a-file.md) shows this page.
-10. **Make the link.** Go to **Transfers → External shares**. Set **They can** to `download a file`, and paste the number into **SHA-256 of the file**. Fill in the other fields as above.
+10. **Make the link.** Go to **Transfers → External shares**. Set **They can** to `download a file`, and paste the number into **SHA-256 of the file**. In **Name that they see (optional)**, you can give the file another name for the partner. Without one, it keeps the name that it was submitted under. Fill in the other fields as above.
 11. **Click Create share.** Gantry checks the file first. If the check finds nothing that has to be held, you get the link. The partner gets the cleaned copy.
 12. **If Gantry refuses,** read the message. It normally asks you to send the file as a transfer:
     - Send it under **Send a file** with the policy `external-exchange`.
     - A reviewer decides about it.
     - After the release, **another person** makes the share. Whoever sent the file cannot do it.
-13. **Tell the partner the real name of the file.** The download can have a long number as its name, with the ending `.bin`.
+13. **Check the name of the file in the list.** This is what the partner sees. If it says too much, revoke the share and make a new one with another name.
 
 ### What your partner does
 

@@ -221,6 +221,8 @@ struct HtmlSvgPolicyInput {
     xml_entities: Option<PolicyAction>,
     #[serde(default)]
     remote_content: Option<PolicyAction>,
+    #[serde(default)]
+    forms: Option<PolicyAction>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -415,6 +417,7 @@ fn merge_policy_input(
             external_uris: h.external_uris.unwrap_or(base.html_svg.external_uris),
             xml_entities: h.xml_entities.unwrap_or(base.html_svg.xml_entities),
             remote_content: h.remote_content.unwrap_or(base.html_svg.remote_content),
+            forms: h.forms.unwrap_or(base.html_svg.forms),
         },
         None => base.html_svg,
     };

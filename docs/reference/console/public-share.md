@@ -22,7 +22,7 @@ Access rules enforced by the server (`crates/gantry-server/src/routes/transfers.
    - loading: spinner and **Checking share link…**;
    - unavailable: **Share link unavailable** and a reason;
    - the share details:
-     - heading: the entity name, with a mode chip (`write only`, `read only` or `read write`);
+     - heading: the entity name, and next to it what the link is for (`You can send files`, `You can download a file`, or `You can send and download files`);
      - `Folder: <label>` if a folder label is set;
      - `Expires <timestamp>` and `Uses remaining: <n>` (or `Unlimited`);
      - **Passphrase** field (only if the share has one);

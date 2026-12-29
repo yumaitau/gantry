@@ -198,6 +198,7 @@ Nobody outside has tested or assessed it yet.
 
 ### Security
 
+- **Forms in mails and web pages cannot send a password to somebody else any more.** Attached pages with a false sign-in are among the most common attacks, and only their scripts were taken out. The address of the form goes now. Pages that a browser loads through the web gateway keep it. The rule is **Forms that send data away** in a cleaning policy, and is on in existing ones too.
 - **Pieces of a split mail (`message/partial`) are held.** Each piece looked harmless, and the mail program of the reader could put them together again.
 - **Text with a file written out as uuencode, yEnc, or BinHex is held.** Some mail programs offer such a file as an attachment, and neither the antivirus nor cleaning saw one.
 - **Sensitive data in the subject of a mail and in the names of its files is found,** as it is in the text.
@@ -355,6 +356,7 @@ Nobody outside has tested or assessed it yet.
 ### Fixed
 
 - **It can be seen why a mail did not arrive.** A mail that the gateway turned away left no trace. **Status** now counts them and says what the last problem was, and the log has each one.
+- **Partners get files under their real name.** A download link from the console led to a file with a long number as its name, and a link to a text file could not be made at all. The form now also has **Name that they see (optional)**, and the list of shares shows the name. The page for partners says in plain words what they can do.
 - **Held mails show their subject,** in the list, in the search, and next to the content. All of them were called `body.txt` before.
 - **Approvers read before they click that only an administrator can release a file,** and messages about it are in plain words. People whose file is held read what happens next.
 - **Mail with a drawing in its page is delivered.** A page that begins without `<html>` and has an SVG logo was held as a file with a wrong name.

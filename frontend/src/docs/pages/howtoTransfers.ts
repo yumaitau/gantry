@@ -127,7 +127,7 @@ export const PAGES: DocPage[] = [
         id: 'let-somebody-outside-download-a-file',
         heading: 'Let somebody outside download a file',
         paragraphs: [
-          'You need the role approver or administrator. Do the same, but choose `download a file` or `do both` under **They can**, and enter the **SHA-256 of the file**, which has to be in Gantry.',
+          'You need the role approver or administrator. Do the same, but choose `download a file` or `do both` under **They can**, and enter the **SHA-256 of the file**, which has to be in Gantry. They see the name that it was submitted under, unless you fill in **Name that they see (optional)**.',
           'A file with a marking above the lowest one has to go through a transfer to a lower marking or to outside first, which somebody else approved. The share ends when that release does.',
         ],
       },
@@ -334,7 +334,7 @@ export const PAGES: DocPage[] = [
         id: 'quarantine',
         heading: 'Quarantine',
         paragraphs: [
-          'The list has those that wait for a decision first, then the newest. **All**, **Pending review**, **Released**, **Rejected**, **Remediated**, and **Expired** narrow it, and so does the text field (name, submitter, domain, ID, or reason). Both only look at the transfers that are loaded. **Load older transfers** gets more.',
+          'The list has those that wait for a decision first, then the newest. **All**, **Pending review**, **Released**, **Rejected**, **Remediated**, and **Expired** narrow it, and so does the text field (name, subject, submitter, domain, ID, or reason). Both only look at the transfers that are loaded. **Load older transfers** gets more.',
           'Each entry says from where to where the file goes, its marking, who sent it, and, while it waits, why it is held and when it expires. Released ones have **Download**.',
           'A click shows the transfer on the right, or below on a narrow screen: the submitter, direction, domains, marking, policy, profile, ID, SHA-256, purpose, how long it is kept, and **Why it is held**.',
           'Only administrators see which word of the policy a file matched.',
@@ -397,6 +397,24 @@ export const PAGES: DocPage[] = [
             body: '**Approve and release**. If the policy needs more people, this records your approval, and the file is released when all have approved. The panel says who has. **Mark remediated**, if it was solved in another way. The file is not released, and the copy that is held is deleted. **Reject**. The file is not released, and the copy that is held is deleted.',
           },
         ],
+      },
+      {
+        id: 'held-mail',
+        heading: 'Held mail',
+        paragraphs: [
+          'If the mail gateway runs, a held mail is a transfer like others. In the list, its subject stands below the name of the part that was the problem: an attachment, `body.txt` or `body.html` for the text, or `message.eml` for the whole mail. The search field finds the subject and the addresses too.',
+          '**Part of a mail** says who sent it, to whom it goes, and the subject. If the mail itself names another sender than the one that it came from, both are shown.',
+          'If you approve it, Gantry checks the whole mail again and sends it to all recipients. The approval covers only the problems that are listed: if anything else is found, the mail is held again, with a link to it. You cannot decide about a mail that came from your own address. After 30 days, a held mail expires.',
+        ],
+        table: {
+          headers: ['What it says after the approval', 'What to do'],
+          rows: [
+            { cells: ['**The mail was delivered**', 'Tell the sender, who has heard that it was refused. If your mail server refused some of the recipients, they are named.'] },
+            { cells: ['**Another part of it has to be decided too**', 'Click the link, and decide about that'] },
+            { cells: ['**Gantry tries again for up to five days**', 'Your mail server or the antivirus does not answer. Tell an administrator.'] },
+            { cells: ['**Gantry does not try again**', 'The mail server refused it, or the rules do not allow it any more. Ask the sender for another way.'] },
+          ],
+        },
       },
       {
         id: 'when-an-approval-is-refused',
@@ -651,7 +669,7 @@ export const PAGES: DocPage[] = [
           { title: 'Say Who it is for, and give the share a Title (optional) that they see', body: '' },
           {
             title: 'Under They can, choose send files, download a file, or do both',
-            body: 'For a download, enter the **SHA-256 of the file**, which has to be in Gantry.',
+            body: 'For a download, enter the **SHA-256 of the file**, which has to be in Gantry. They see the name that it was submitted under, unless you fill in **Name that they see (optional)**.',
           },
           { title: 'Choose the Gatekeeper profile that checks what they send', body: '' },
           {
@@ -771,7 +789,7 @@ export const PAGES: DocPage[] = [
           'Theme toggle (top right), then the Gantry logo with "Gantry / File exchange".',
           'Loading: spinner and "Checking share link…".',
           'Unavailable: "Share link unavailable" and a reason.',
-          'Share details: entity name with a mode chip (`write only`, `read only`, `read write`); `Folder: <label>`; `Expires <timestamp>` and `Uses remaining: <n>` (or `Unlimited`); Passphrase field (only if set); error box after a failed action; Available file with Download (read-only and read-write); Choose file and Upload file (write-only and read-write); the receipt after an upload.',
+          'Share details: entity name and what the link is for (`You can send files`, `You can download a file`, `You can send and download files`); `Folder: <label>`; `Expires <timestamp>` and `Uses remaining: <n>` (or `Unlimited`); Passphrase field (only if set); error box after a failed action; Available file with Download (read-only and read-write); Choose file and Upload file (write-only and read-write); the receipt after an upload.',
         ],
       },
       {

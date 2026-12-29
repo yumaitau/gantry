@@ -37,7 +37,7 @@ With an API key, administration also needs the `E` permission, and a share for d
 
 ## Quarantine
 
-The list has those that wait for a decision first, then the newest. **All**, **Pending review**, **Released**, **Rejected**, **Remediated**, and **Expired** narrow it, and so does the text field (name, submitter, domain, ID, or reason). Both only look at the transfers that are loaded. **Load older transfers** gets more.
+The list has those that wait for a decision first, then the newest. **All**, **Pending review**, **Released**, **Rejected**, **Remediated**, and **Expired** narrow it, and so does the text field (name, subject, submitter, domain, ID, or reason). Both only look at the transfers that are loaded. **Load older transfers** gets more.
 
 Each entry says from where to where the file goes, its marking, who sent it, and, while it waits, why it is held and when it expires. Released ones have **Download**.
 
@@ -74,8 +74,9 @@ Only administrators see which word of the policy a file matched.
 1. Select a transfer that is **Pending review**. If you sent it, it says "You sent this file, so somebody else has to approve it.", and there are no buttons. If you are not a reviewer, it says "Only an approver or an administrator can decide."
 2. Read what leaves if you approve. It is the cleaned copy, with its new name if that changes, or the file as it was sent.
 3. Click **Look at the content** and read to the end. Some policies ask for this before you approve. Next to the button it then says "You read it to the end."
-4. Enter a **Reason for your decision**. It is required.
-5. Make your decision:
+4. If it says "Only an administrator can release this one", you can still reject it, or ask an administrator.
+5. Enter a **Reason for your decision**. It is required.
+6. Make your decision:
    - **Approve and release**. If the policy needs more people, this records your approval, and the file is released when all have approved. The panel says who has.
    - **Mark remediated**, if it was solved in another way. The file is not released, and the copy that is held is deleted.
    - **Reject**. The file is not released, and the copy that is held is deleted.
@@ -93,6 +94,7 @@ Gantry asks before it records a decision. A decided transfer shows who decided, 
 | `Separation of duties violation: …` | You submitted or sponsored it. Administrators are no exception. |
 | `Directional policy '<name>' no longer exists; transfer cannot be approved` | The policy was deleted |
 | `Policy '<name>' prohibits high-to-low release; …` | The policy does not let files go down. No override helps. |
+| `… this mail was sent from your own address` | Somebody else has to decide about it |
 | `RMS-encrypted files cannot be inspected by the gateway …` | Remove the protection and send the file again |
 | `The policy does not allow this to go. …`, `Something was found that cleaning does not take away. …` | Only an administrator can release it, with **Urgent override** |
 | `Reviewer '<name>' has already approved transfer '<id>'; …` | Somebody else has to approve too |
@@ -100,6 +102,26 @@ Gantry asks before it records a decision. A decided transfer shows who decided, 
 | `Transfer '<id>' has expired and cannot be reviewed` | Send the file again |
 
 A download can be refused later for similar reasons: the transfer expired, or its policy was deleted or no longer allows it.
+
+## Held mail
+
+For approvers and administrators, if the [mail gateway](../../EMAIL.md) runs. A held mail is a transfer like others, with a few differences.
+
+- **In the list,** its subject stands below the name. The name is that of the part that was the problem: an attachment, `body.txt` or `body.html` for the text, or `message.eml` for the whole mail. The search field finds the subject and the addresses too.
+- **Part of a mail** says who sent it, to whom it goes, and the subject. If the mail itself names another sender than the one that it came from, both are shown. That is common for newsletters, and also a sign of a false mail.
+- **If you approve it,** Gantry checks the whole mail again and sends it to all recipients. The approval covers only the problems that are listed.
+- **You cannot decide about a mail that came from your own address.**
+- **You have 30 days.** Then it expires, and has to be sent again.
+
+| What it says after the approval | Meaning | What to do |
+| --- | --- | --- |
+| **The mail is being sent.** | It takes a few seconds | Wait |
+| **The mail was delivered** | Your mail server took it. If it refused some of the recipients, their addresses are named. | Tell the sender, who has heard that it was refused |
+| **The mail was not delivered yet. Another part of it has to be decided too** | Something else was found | Click the link, and decide about that |
+| **The mail was not delivered yet.** …**Gantry tries again for up to five days.** | Your mail server or the antivirus does not answer | Tell an administrator |
+| **The mail was not delivered, and Gantry does not try again.** | The mail server refused it, or the rules do not allow it any more | Ask the sender for another way, such as a [share](#external-shares) |
+
+[Guide 13](../../guides/13-email-and-web-gateways.md#deal-with-a-held-mail) goes through it step by step.
 
 ## Send a file
 
@@ -125,7 +147,7 @@ The outcome is next to the form.
 | Outcome | Meaning |
 | --- | --- |
 | **Released** | It passed. **Download cleaned file** has the result if the file was changed. |
-| **Held for review** | Somebody has to decide. **Open transfer** shows it in **Quarantine**. |
+| **Held for review** | Somebody has to decide. **Open transfer** shows it in **Quarantine**. If it is urgent, give a reviewer the ID that is shown. |
 | **Blocked** | It was refused, and is stored as rejected |
 
 Below it are the threat score, how much sensitive data was found, whether the file was cleaned, and what each of the **Checks** said.
@@ -202,7 +224,7 @@ Directions, the highest classification, and more approvals also count for transf
 ### Let somebody send or download files
 
 1. Say **Who it is for**, and give the share a **Title (optional)** that they see.
-2. Under **They can**, choose `send files`, `download a file`, or `do both`. For a download, enter the **SHA-256 of the file**, which has to be in Gantry.
+2. Under **They can**, choose `send files`, `download a file`, or `do both`. For a download, enter the **SHA-256 of the file**, which has to be in Gantry. **Name that they see (optional)** is the name of the file for them. It cannot change what kind of file it is.
 3. Choose the **Gatekeeper profile** that checks what they send.
 4. Set **Hours until it expires** (24 at first, at most 8,760) and **How often it can be used** (1 at first).
 5. A **Passphrase (optional)** is a good idea. Send it another way than the link. After 10 wrong ones, the link is revoked.
@@ -213,7 +235,9 @@ What people send is a transfer under the `external-exchange` policy, with whoeve
 
 **A file goes through the same checks as a transfer before it can be shared:** malware, cleaning, sensitive data, and markings in its text. People get the cleaned copy if there is one. If something is found, Gantry refuses to share the file and says why. Then send it as a transfer with the policy `external-exchange`. Once a reviewer has released it, somebody other than the sender and the sponsor can share it. Approvals of moves inside of the organisation do not count. Links from before 29 December 2026 follow the same rules when somebody uses them for the first time, and end if the file must not go out; the audit log has `share.check` then. If that check cannot be completed, partners are asked to try again in a few minutes, and the audit log says what the problem is. If the file, the original of a cleaned copy, or a file inside of it becomes known as malicious later, by the badlist or by a scan, nobody can download it any more, and [Look back](look-back.md) says who got it.
 
-A file that is marked higher than the lowest marking can only be shared once it was released through a transfer to a lower marking or to outside, which somebody else approved. The share then ends with that release at the latest. The form in the console sends no marking and no file name yet, so share such files, and files that partners should get under their name, through the [API](../API_REFERENCE.md).
+A file that is marked higher than the lowest marking can only be shared once it was released through a transfer to a lower marking or to outside, which somebody else approved. The share then ends with that release at the latest. The form in the console sends no marking yet, so share such files through the [API](../API_REFERENCE.md).
+
+**The name of the file.** If you give none, people see the name that a reviewer released. Without a release, it is the name from the newest transfer or submission of this file that is not marked higher than the share. If there is none, it is the SHA-256 with the ending `.bin`. The list shows the name.
 
 [External share recipient page](public-share.md) describes what the other side sees.
 

@@ -21,7 +21,7 @@ interface PublicShareMeta {
   filename: string | null;
   expires_at: string;
   has_passphrase: boolean;
-    remaining_uses: number | null;
+  remaining_uses: number | null;
   max_file_size: number;
 }
 
@@ -40,6 +40,12 @@ interface PublicUploadReceipt {
     blocked_reasons?: string[];
   };
 }
+
+const WHAT_THEY_CAN: Record<PublicShareMeta['mode'], string> = {
+  write_only: 'You can send files',
+  read_only: 'You can download a file',
+  read_write: 'You can send and download files',
+};
 
 /** What the server calls the file. The page does not know the name of one with a passphrase before. */
 function nameOfDownload(response: Response): string | undefined {
@@ -254,9 +260,7 @@ export function PublicSharePage() {
                   <h1 className="text-[17px] font-semibold tracking-[-0.015em] text-[var(--color-ink)]">
                     {meta.entity_name}
                   </h1>
-                  <span className="text-xs text-[var(--color-muted)] font-mono">
-                    {meta.mode.replace('_', ' ')}
-                  </span>
+                  <span className="text-xs text-[var(--color-muted)] text-right">{WHAT_THEY_CAN[meta.mode]}</span>
                 </div>
                 {meta.folder_label && (
                   <p className="text-xs text-[var(--color-ink-2)]">

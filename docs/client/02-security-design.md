@@ -61,7 +61,7 @@ Some simple reading is still done by the server: the kind of a file, its hashes,
 
 ## Cleaning
 
-Cleaning does not look for something bad. It writes a new file from the parts that it knows, and leaves everything else out: scripts, macros, embedded programs, links, forms, hidden data, and whatever does not belong to the format. A file that cannot be written again is held. What exactly is taken out is set in a cleaning policy, and listed in the receipt.
+Cleaning does not look for something bad. It writes a new file from the parts that it knows, and leaves everything else out: scripts, macros, embedded programs, links in documents, forms that send data away, hidden data, and whatever does not belong to the format. [What happens to each kind of file](../FILE_KINDS.md) has the list. A file that cannot be written again is held. What exactly is taken out is set in a cleaning policy, and listed in the receipt.
 
 ## Malware engines
 

@@ -296,6 +296,14 @@ export const PAGES: DocPage[] = [
             },
             {
               cells: [
+                '**Forms that send data away**',
+                '`html_svg.forms`',
+                'Forms in web pages and emails that send what people enter, such as a password, to another place. Sanitise takes the address out. Pages that a browser loads through the web gateway keep it',
+                's / s / a',
+              ],
+            },
+            {
+              cells: [
                 '**XML entities**',
                 '`html_svg.xml_entities`',
                 'Definitions that can read files of the server, or grow until it runs out of memory',

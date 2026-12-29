@@ -63,7 +63,7 @@ Auditors and administrators. An auditor is the better choice, because nobody can
 | `lookback` | Files that turned out to be malicious after they went out |
 
 17. **Click a row for its details.** For a changed setting, you see the value before and after. Entries in red were refused or failed.
-18. **Load older entries** goes further back.
+18. **Load older entries** goes further back. **Download CSV** saves all entries as a table, for example to show who let a file through: the row `transfer.review` has the name of the file, who decided, and why.
 
 ### Check that nobody changed the log
 

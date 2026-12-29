@@ -140,6 +140,14 @@ helm install gantry packaging/helm/gantry -n gantry --set existingSecret=gantry 
         ],
       },
       {
+        id: 'disk-and-settings',
+        heading: 'A full disk, and settings that do nothing',
+        paragraphs: [
+          'Gantry warns the administrators when less than a tenth of the disk is free, or less than 10 GiB on a large one: on **Status**, in the log, in `/readyz` and `/metrics`, and by mail. With less than 50 MiB it takes no more files, and mail that has to be held waits with its sender. People can still sign in. Make the disk larger, or delete old submissions and backups; Gantry goes on by itself. Never delete anything in the data folder by hand.',
+          'If a setting does nothing, look at the first lines of the log. Gantry names variables that are one or two letters from a real one, such as `GANTRY_SMTP_ALLOWED_DOMAIN`.',
+        ],
+      },
+      {
         id: 'backups',
         heading: 'Backups and recovery',
         paragraphs: [

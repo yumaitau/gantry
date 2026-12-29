@@ -206,6 +206,40 @@ async fn a_file_that_became_known_as_malicious_cannot_be_downloaded_any_more() {
     }
 }
 
+#[tokio::test]
+async fn without_a_name_partners_see_the_one_it_was_submitted_under() {
+    let server = Server::new();
+    let admin = server.person("alice", true);
+    let sha = store(&server, "Our prices for March\n").await;
+    let submitted = |sid: &str, name: &str, marking: &str, day: u32| {
+        let submission = json!({
+            "sid": sid, "classification": marking, "file_count": 1,
+            "files": [{ "sha256": sha, "name": name, "size": 21 }],
+            "times": { "submitted": format!("2026-12-{day:02}T00:00:00Z") },
+        });
+        let submission = serde_json::from_value(submission).unwrap();
+        server.engine.db().put_submission(&submission).unwrap();
+        let edge =
+            json!({ "sid": sid, "sha256": sha, "parent_sha256": "", "name": name, "depth": 0 });
+        let edge = serde_json::from_value(edge).unwrap();
+        server
+            .engine
+            .db()
+            .upsert_submission_file_edge(&edge)
+            .unwrap();
+    };
+    submitted("old", "old.txt", "TLP:CLEAR", 1);
+    submitted("new", "for partners/prices.txt", "TLP:CLEAR", 2);
+    // Partners do not learn what it was called where it was marked higher.
+    submitted("secret", "Raid on Harbour Supplies.txt", "TLP:RED", 3);
+
+    let link = share(&server, &admin, &sha, "").await.unwrap();
+    assert_eq!(link["share"]["filename"], "prices.txt");
+    assert_eq!(download(&server, &link).await.0, 200);
+    let link = share(&server, &admin, &sha, "list.txt").await.unwrap();
+    assert_eq!(link["share"]["filename"], "list.txt");
+}
+
 /// A link as an older version made it: to the file as it was, and nobody had checked it.
 async fn old_link(server: &Server, who: &str, sha: &str, name: &str) -> Value {
     let harmless = store(server, "Nothing\n").await;

@@ -681,9 +681,10 @@ async fn handle_mod_request<W: AsyncWriteExt + Unpin>(
         _ => None,
     };
 
-    // A browser loads this page from the internet right now, and its pictures with it.
+    // A browser loads this page from the internet right now, and its pictures with it. Its forms have to work.
     if is_respmod && upload.is_none() {
         policy.html_svg.remote_content = PolicyAction::Allow;
+        policy.html_svg.forms = PolicyAction::Allow;
     }
 
     let trip = WebTrip::new(engine, parsed, effective_req_hdr.as_deref(), !is_respmod);

@@ -20,6 +20,7 @@ const OUT_DIR = process.env.GANTRY_SHOT_DIR || path.join(REPO_ROOT, 'docs', 'ass
 
 const PORT = Number(process.env.GANTRY_SHOT_PORT || 18197);
 const ICAP_PORT = Number(process.env.GANTRY_SHOT_ICAP_PORT || 11347);
+const SMTP_PORT = Number(process.env.GANTRY_SHOT_SMTP_PORT || 12527);
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 const ADMIN_PASS = 'gantry-demo-screenshots-2026';
 
@@ -162,6 +163,26 @@ async function post(cookie, address, body) {
   return (await res.json()).api_response;
 }
 
+/** Send a mail to the gateway, one line after the other. Its last answer says what became of it. */
+async function sendMail(from, to, subject, text) {
+  const socket = net.connect(SMTP_PORT, '127.0.0.1');
+  const answer = () =>
+    new Promise((done, fail) => {
+      socket.once('data', (chunk) => done(chunk.toString()));
+      socket.once('error', fail);
+    });
+  await answer();
+  const mail = `From: ${from}\r\nTo: ${to}\r\nSubject: ${subject}\r\nContent-Type: text/plain\r\n\r\n${text}\r\n.\r\n`;
+  let last = '';
+  for (const line of ['HELO partner.example\r\n', `MAIL FROM:<${from}>\r\n`, `RCPT TO:<${to}>\r\n`, 'DATA\r\n', mail]) {
+    socket.write(line);
+    last = await answer();
+    if (/^[45]/.test(last)) break;
+  }
+  socket.end();
+  return last;
+}
+
 async function submitFile(cookie, filename, buffer, metadata) {
   const fd = new FormData();
   fd.append('bin', new Blob([buffer]), filename);
@@ -198,6 +219,27 @@ async function main() {
   const logs = net.createServer((socket) => socket.on('error', () => undefined).resume());
   await new Promise((done) => logs.listen(0, '127.0.0.1', done));
 
+  // A mail server that takes everything.
+  const mailServer = net.createServer((socket) => {
+    let inData = false;
+    socket.on('error', () => undefined);
+    socket.write('220 mail.agency.example ESMTP\r\n');
+    socket.on('data', (chunk) => {
+      const text = chunk.toString();
+      if (inData) {
+        if (!text.endsWith('\r\n.\r\n')) return;
+        inData = false;
+        socket.write('250 OK\r\n');
+      } else if (/^DATA/i.test(text)) {
+        inData = true;
+        socket.write('354 Go ahead\r\n');
+      } else {
+        socket.write(/^QUIT/i.test(text) ? '221 Bye\r\n' : '250 OK\r\n');
+      }
+    });
+  });
+  await new Promise((done) => mailServer.listen(0, '127.0.0.1', done));
+
   const srv = spawn(
     bin,
     [
@@ -211,6 +253,12 @@ async function main() {
       `127.0.0.1:${ICAP_PORT}`,
       '--icap-upload-policy',
       'external-exchange',
+      '--smtp-bind',
+      `127.0.0.1:${SMTP_PORT}`,
+      '--smtp-upstream',
+      `127.0.0.1:${mailServer.address().port}`,
+      '--smtp-allowed-domains',
+      'agency.example',
     ],
     { stdio: 'ignore' }
   );
@@ -345,6 +393,20 @@ async function main() {
       await post(analystCookie, '/api/v4/transfer/submit', fd);
     }
 
+    // Mails: three that arrive, two that are held, and one for a domain that is not ours
+    const pay = 'payroll@agency.example';
+    for (const [subject, text] of [
+      ['Agenda for Thursday', 'See you at 10.'],
+      ['Re: Agenda for Thursday', 'Thank you.'],
+      ['Quote 4711', 'Please find our prices below.'],
+    ]) {
+      const said = await sendMail('jo@partner.example', pay, subject, text);
+      if (!said.startsWith('250')) throw new Error(`A mail was not taken: ${said}`);
+    }
+    await sendMail('hr@partner.example', pay, 'Bank details for July', 'Card 4111 1111 1111 1111');
+    await sendMail('sam@partner.example', pay, 'New starter: Alex Lee', 'Tax file number: 123 456 782');
+    await sendMail('sam@partner.example', 'payroll@agency.exmaple', 'Leave form', 'Hello');
+
     // Seed an external dropbox share
     await post(adminCookie, '/api/v4/shares', {
         entity_name: 'APRA Regulated Entity — BankCo Pty Ltd',
@@ -460,10 +522,26 @@ async function main() {
     await page.screenshot({ path: path.join(OUT_DIR, '09-transfers.png') });
     console.log('Captured 09-transfers.png');
 
+    // 10 - Mail gateway
+    await page.goto(`${BASE_URL}/status?tab=connections`, { waitUntil: 'networkidle' });
+    const gateway = page.locator('section[aria-labelledby="mail-gateway"]');
+    await gateway.getByText('Last problem').waitFor();
+    await gateway.screenshot({ path: path.join(OUT_DIR, '10-mail-gateway.png') });
+    console.log('Captured 10-mail-gateway.png');
+
+    // 11 - A held mail
+    await page.goto(`${BASE_URL}/transfers`, { waitUntil: 'networkidle' });
+    await page.getByText('New starter: Alex Lee').first().click();
+    await page.getByText('Part of a mail').waitFor();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: path.join(OUT_DIR, '11-held-mail.png') });
+    console.log('Captured 11-held-mail.png');
+
     await browser.close();
   } finally {
     srv.kill('SIGTERM');
     logs.close();
+    mailServer.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 }

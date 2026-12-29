@@ -34,8 +34,13 @@ flowchart TD
 | --- | --- |
 | **Delivered unchanged** | The mail went on as it came. |
 | **Delivered, something removed** | The mail went on with cleaned attachments. |
-| **Held** | The mail was refused. The recipient did not get it. |
-| **Errors** | Something did not work. Look at the log of the server if this number grows. |
+| **Held** | The mail was refused, and a reviewer decides. The recipient did not get it. |
+| **Errors** | The antivirus or the mail server did not answer. The sender tries again. |
+| **Turned away** | The mail was refused before anybody looked at it, for example because the domain is not yours. Nothing of it is kept. |
+
+   Below the numbers, **Last problem** says what the newest one was, such as a name of a mail server that nobody knows. Only administrators see it.
+
+![The mail gateway on the tab Connections, with its numbers and the last problem](../assets/screenshots/10-mail-gateway.png)
 
 3. **Read Web gateway (ICAP).** The first line should say that uploads must satisfy a transfer policy. If it is red, **marked files can leave over the web**. Ask for the setting `--icap-upload-policy`.
 4. **Look at its numbers.** **Cleaned** and **Blocked** are normal. **Not scanned** means that an antivirus engine did not answer, and that Gantry blocked those files.
@@ -43,14 +48,14 @@ flowchart TD
 
 ![The tab Connections, with the address and the numbers of the web gateway](../assets/screenshots/06-siem-status.png)
 
-The picture shows only the web gateway. The part **Mail gateway** is there when that gateway runs.
+The picture shows the web gateway. The part **Mail gateway** is below it when that gateway runs.
 
 ### Deal with a held mail
 
 When somebody says "my mail did not arrive", start here.
 
 6. **Ask for the number.** The sender normally got a notice from their own mail server. It has an ID that starts with `tx-`, and a short reason.
-7. **Open Clean & transfer → Transfers.** On the tab **Quarantine**, type the ID, or the address of the sender, into the field above the list. If you do not find it, click **Load older transfers**.
+7. **Open Clean & transfer → Transfers.** On the tab **Quarantine**, type the ID, the subject, or the address of the sender, into the field above the list. If you do not find it, click **Load older transfers**.
 8. **Read Why it is held.** Gantry keeps the part that was the problem, such as one attachment. If the whole mail was the problem, the name is `message.eml`.
 9. **Look at the content.** Click **Look at the content**, as in [Guide 05](05-review-held-files.md).
 10. **Decide what is right:**
@@ -61,7 +66,9 @@ When somebody says "my mail did not arrive", start here.
 | The file has a mistake that the sender can correct, such as a password or a wrong marking | Click **Mark remediated**, and ask the sender to send a new mail. |
 | The mail is fine, and the recipient needs it | Go on with the next step. |
 
-11. **Read Part of a mail.** It says who sent the mail, and to whom it goes. If you approve, Gantry checks the whole mail again and sends it on. Your approval covers only the problems that are listed. If anything else is found, the mail is held again. You have 30 days to decide.
+![A held mail, with the reason, the sender, the recipient, and the subject](../assets/screenshots/11-held-mail.png)
+
+11. **Read Part of a mail.** It says who sent the mail, to whom it goes, and the subject. If it says that the mail itself names another sender, be careful: ask that person by phone. If you approve, Gantry checks the whole mail again and sends it on. Your approval covers only the problems that are listed. If anything else is found, the mail is held again. You have 30 days to decide.
 12. **Approve it.** If the problem is still in the file, such as a tax file number, only an administrator can do that, with **Urgent override**. Be sure that it is safe: if the reason is that the file cannot be cleaned, it goes as it came. A few seconds later, the page says one of these:
 
 | What it says | What it means |

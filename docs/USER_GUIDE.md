@@ -219,7 +219,7 @@ If the file is locked, its password goes under **More options**.
 | Outcome | What it means |
 | --- | --- |
 | **Released** | It passed. **Download cleaned file** has the result if the file was changed. |
-| **Held for review** | Somebody else has to decide. **Open transfer** shows why. |
+| **Held for review** | Somebody else has to decide. **Open transfer** shows why. If it is urgent, give a reviewer the ID that is shown. |
 | **Blocked** | It was refused. **Checks** says why. |
 
 ### 6.2 Approve a file
@@ -233,6 +233,10 @@ If the file is locked, its password goes under **More options**.
 5. Choose **Approve and release**, **Mark remediated** (it was solved in another way), or **Reject**. In the last two cases, the file that is held is deleted.
 
 If the policy asks for more than one approval, the file is released when enough people have approved.
+
+**Held mails** are in the same list, with their subject. If you approve one, Gantry checks it again and sends it to its recipients. The page then says whether it arrived. See [Held mail](reference/console/transfers.md#held-mail).
+
+[What happens to each kind of file](FILE_KINDS.md) says what is taken out of a file, and what is held.
 
 **Urgent override** is for administrators and emergencies. It releases a file although checks failed, if the policy allows that, and flags the audit log for a security officer.
 

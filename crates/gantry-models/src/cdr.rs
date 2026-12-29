@@ -277,6 +277,13 @@ const CDR_CATALOGUE: &[CdrCatalogueEntry] = &[
         risk_level: "medium",
         description: "Pictures, sound, or maps loaded from the internet when the file is opened",
     },
+    CdrCatalogueEntry {
+        id: 3011,
+        code: "HTML-FORM",
+        category: "html_svg.forms",
+        risk_level: "high",
+        description: "Form in a page or an email that sends what people enter to somebody else",
+    },
     // Image (4001..=4019)
     CdrCatalogueEntry {
         id: 4001,
@@ -972,6 +979,9 @@ pub struct HtmlSvgPolicyRules {
     /// soon as somebody opens it, which tells its sender who does, when, and where.
     #[serde(default = "default_sanitise")]
     pub remote_content: PolicyAction,
+    /// Forms of a page or a mail that send what people enter, such as a password, to another place.
+    #[serde(default = "default_sanitise")]
+    pub forms: PolicyAction,
 }
 
 impl Default for HtmlSvgPolicyRules {
@@ -983,6 +993,7 @@ impl Default for HtmlSvgPolicyRules {
             external_uris: PolicyAction::Sanitise,
             xml_entities: PolicyAction::Sanitise,
             remote_content: PolicyAction::Sanitise,
+            forms: PolicyAction::Sanitise,
         }
     }
 }
@@ -1251,6 +1262,7 @@ impl CdrPolicy {
                 external_uris: PolicyAction::Sanitise,
                 xml_entities: PolicyAction::Disallow,
                 remote_content: PolicyAction::Sanitise,
+                forms: PolicyAction::Sanitise,
             },
             image: ImagePolicyRules {
                 metadata: PolicyAction::Sanitise,
@@ -1330,6 +1342,7 @@ impl CdrPolicy {
                 external_uris: PolicyAction::Sanitise,
                 xml_entities: PolicyAction::Sanitise,
                 remote_content: PolicyAction::Allow,
+                forms: PolicyAction::Allow,
             },
             image: ImagePolicyRules {
                 metadata: PolicyAction::Allow,

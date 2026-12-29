@@ -83,6 +83,7 @@ The last column has the settings that the policies come with: `default` / `stric
 | **Event handlers** | `html_svg.event_handlers` | Code that runs on a click, or as soon as the page loads | s / s / s |
 | **Unsafe addresses** | `html_svg.external_uris` | Links that run code, and whatever changes where the other links of a page lead | s / s / s |
 | **Content from the internet** | `html_svg.remote_content` | Pictures, sound, and maps that load when somebody opens the file, which tells its sender who does. Also in emails, e-books, Markdown, and KML maps | s / s / a |
+| **Forms that send data away** | `html_svg.forms` | Forms in web pages and emails that send what people enter, such as a password, to another place. Sanitise takes the address out. Pages that a browser loads through the web gateway keep it | s / s / a |
 | **XML entities** | `html_svg.xml_entities` | Definitions that can read files of the server, or grow until it runs out of memory | s / d / s |
 
 ### Pictures
@@ -158,7 +159,7 @@ Every kind of finding has a number and a code that never change, such as `#1001`
 | --- | --- |
 | 1001 to 1013 | PDF |
 | 2001 to 2017 | Office |
-| 3001 to 3005 | HTML and SVG |
+| 3001 to 3011 | HTML and SVG |
 | 4001 to 4004 | Pictures |
 | 5001 to 5006 | Archives |
 | 6001 to 6013 | Email, CSV, RTF, OpenDocument, and watermarks |

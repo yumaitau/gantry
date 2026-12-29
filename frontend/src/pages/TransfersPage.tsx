@@ -173,6 +173,8 @@ interface ExternalShare {
   mode: ShareMode;
   profile_name: string;
   file_sha256: string | null;
+  /** What people see as the name of the file that they can download. */
+  filename: string | null;
   use_count: number;
   max_uses: number | null;
   has_passphrase: boolean;
@@ -414,6 +416,7 @@ function normalizeExternalShare(raw: unknown): ExternalShare {
     mode,
     profile_name: asString(o.profile_name, asString(o.gatekeeper_profile, 'default')),
     file_sha256: asNullableString(o.file_sha256),
+    filename: asNullableString(o.filename),
     use_count: asNumber(o.use_count, 0),
     max_uses: maxUses,
     has_passphrase: asBoolean(o.has_passphrase, false),
@@ -884,7 +887,7 @@ function QuarantineQueueTab({
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             aria-label="Filter transfers"
-            placeholder="Name, submitter, or domain"
+            placeholder="Name, subject, or sender"
             className="g-input h-8 text-xs"
           />
           <button
@@ -2109,6 +2112,7 @@ function ExternalSharesTab({
   const [mode, setMode] = useState<ShareMode>('write_only');
   const [gatekeeperProfile, setGatekeeperProfile] = useState('default');
   const [fileSha256, setFileSha256] = useState('');
+  const [fileName, setFileName] = useState('');
   const [expiresInHours, setExpiresInHours] = useState('24');
   const [maxUses, setMaxUses] = useState('1');
   const [passphrase, setPassphrase] = useState('');
@@ -2133,11 +2137,11 @@ function ExternalSharesTab({
   const handleCreateShare = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!entityName.trim()) {
-      toast.error('Enter an external entity name (e.g. "ACME Regulated Entity").');
+      toast.error('Say who it is for.');
       return;
     }
     if (mode === 'read_only' && !fileSha256.trim()) {
-      toast.error('Read-only Download Shares require a target file SHA-256.');
+      toast.error('Enter the SHA-256 of the file that they can download.');
       return;
     }
 
@@ -2159,6 +2163,7 @@ function ExternalSharesTab({
       };
       if (fileSha256.trim()) {
         payload.file_sha256 = fileSha256.trim();
+        if (fileName.trim()) payload.filename = fileName.trim();
       }
       if (passphrase.trim()) {
         payload.passphrase = passphrase.trim();
@@ -2197,6 +2202,7 @@ function ExternalSharesTab({
       setEntityName('');
       setFolderLabel('');
       setFileSha256('');
+      setFileName('');
       setPassphrase('');
       await onRefreshShares();
     } catch (err) {
@@ -2400,6 +2406,17 @@ function ExternalSharesTab({
                 />
               </Field>
             )}
+            {(mode === 'read_only' || mode === 'read_write') && (
+              <Field label="Name that they see (optional)">
+                <input
+                  type="text"
+                  value={fileName}
+                  onChange={(e) => setFileName(e.target.value)}
+                  placeholder="The name it was submitted under"
+                  className="g-input text-xs"
+                />
+              </Field>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Field label="Hours until it expires">
@@ -2559,6 +2576,7 @@ function ExternalSharesTab({
 
                         <div className="flex flex-wrap items-center gap-x-5 gap-y-0.5 text-xs text-[var(--color-muted)]">
                           <span className="text-[var(--color-ink-2)]">{modeLabel}</span>
+                          {share.filename && <span className="break-all">{share.filename}</span>}
                           <span className="tabular-nums">
                             Used {share.use_count}
                             {share.max_uses !== null && ` of ${share.max_uses}`} times

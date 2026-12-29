@@ -2010,6 +2010,23 @@ impl Datastore {
         Ok(out)
     }
 
+    /// The names that a file was submitted under or found with, newest first, each with the marking of its submission.
+    pub fn names_of_file(&self, sha256: &str) -> StoreResult<Vec<(String, String)>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT sf.name, s.classification
+             FROM submission_files sf
+             INNER JOIN submissions s ON s.sid = sf.sid
+             WHERE sf.sha256 = ?1 AND trim(sf.name) != ''
+             ORDER BY s.created DESC, sf.depth ASC, sf.name ASC
+             LIMIT 200",
+        )?;
+        let rows = stmt.query_map(params![sha256.trim().to_ascii_lowercase()], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     pub fn get_file_children(&self, sha256: &str) -> StoreResult<Vec<SubmissionFileEdge>> {
         let conn = self.conn()?;
         let sha_lower = sha256.to_ascii_lowercase();

@@ -299,6 +299,8 @@ Gantry is organized as a **7-crate Cargo workspace** plus a **Vite 8 + React 19 
 ### Further Documentation
 
 - [**User & Analyst Guide**](docs/USER_GUIDE.md) — Plain-English step-by-step operator guide covering Clean File, Submit, Alerts, Gatekeeper, Cross-Domain Transfers, External Dropboxes, and Search.
+- [**What Happens to Each Kind of File**](docs/FILE_KINDS.md) — What stays, what goes, and what is held, for documents, pictures, mails, archives, and others, with the limits.
+- [**Email**](docs/EMAIL.md) — Gantry in front of Exchange, Postfix, or Microsoft 365, what happens to each message, held mail, and what to do if one did not arrive.
 - [**Administrator & Deployment Guide**](docs/ADMIN_GUIDE.md) — Production security checklist, deployment, RBAC/SoD, MFA/SSO, policies, ICAP, SIEM sinks, backups, and troubleshooting.
 - [**Enterprise & Government Readiness Audit**](docs/ENTERPRISE_READINESS_AUDIT.md) — What is missing and what is in place for government and enterprise use, checked against the code.
 - [**Security Policy**](SECURITY.md) — Supported versions, private vulnerability reporting, PoC sample handling, and response timelines.

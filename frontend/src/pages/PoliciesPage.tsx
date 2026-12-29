@@ -193,6 +193,11 @@ const HTML_SVG_RULES: Array<RuleDefinition<keyof HtmlSvgPolicy>> = [
     description: 'Pictures, sound, and maps that load when somebody opens the file, which tells its sender who does. Also in emails, e-books, Markdown, and KML maps.',
   },
   {
+    key: 'forms',
+    label: 'Forms that send data away',
+    description: 'Forms in web pages and emails that send what people enter, such as a password, to another place. Sanitise takes the address out. Pages that a browser loads through the web gateway keep it.',
+  },
+  {
     key: 'xml_entities',
     label: 'XML entities',
     description: 'Definitions that can read files of the server, or grow until it runs out of memory.',

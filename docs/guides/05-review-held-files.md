@@ -58,7 +58,7 @@ The page says, for example, `Needs 2 approvals from different people.` and who h
 
 ### Who can release a file
 
-If a file has several reasons, the strictest one counts. "Only an administrator" means with **Urgent override**, and only if the policy allows it.
+The page says `Only an administrator can release this one` if you cannot. If a file has several reasons, the strictest one counts. "Only an administrator" means with **Urgent override**, and only if the policy allows it.
 
 | Reason | Who can release it |
 | --- | --- |
@@ -107,7 +107,7 @@ The record then says **Released with an urgent override**. The audit log is flag
 | `Some of the file could not be shown.` | Read **Not shown here**. If you cannot judge the file, do not approve it. |
 | Your approval needs a second factor | Set it up under **Account**, then sign out and sign in again. |
 
-**A held mail is different.** If you approve it, Gantry sends the whole mail on to its recipients. The page says to whom, and later whether it arrived. See [Guide 13](13-email-and-web-gateways.md).
+**A held mail is different.** Its subject is in the list. If you approve it, Gantry sends the whole mail on to its recipients. The page says to whom, and later whether it arrived. See [Guide 13](13-email-and-web-gateways.md).
 
 ## Next
 

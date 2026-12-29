@@ -721,6 +721,7 @@ export interface HtmlSvgPolicy {
   event_handlers: PolicyAction;
   external_uris: PolicyAction;
   remote_content: PolicyAction;
+  forms: PolicyAction;
   xml_entities: PolicyAction;
 }
 

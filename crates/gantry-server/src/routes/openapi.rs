@@ -1656,6 +1656,7 @@ fn component_schemas() -> Value {
                         "event_handlers": { "$ref": "#/components/schemas/PolicyAction" },
                         "external_uris": { "$ref": "#/components/schemas/PolicyAction" },
                         "remote_content": { "$ref": "#/components/schemas/PolicyAction" },
+                        "forms": { "$ref": "#/components/schemas/PolicyAction" },
                         "xml_entities": { "$ref": "#/components/schemas/PolicyAction" }
                     }
                 },

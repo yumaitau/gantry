@@ -3417,6 +3417,31 @@ enum Clearance {
     Refused(Refusal),
 }
 
+/// What the file is called in its transfers, or else in its submissions, newest first. Names from those that are
+/// marked higher than `classification` stay inside.
+fn known_name(
+    state: &AppState,
+    sha256: &str,
+    transfers: &[TransferQuarantineItem],
+    classification: &str,
+) -> ApiResult<Option<String>> {
+    let may_go_out = |marking: &str| {
+        let dominates = state.markings().document_dominates(classification, marking);
+        !marking.trim().is_empty() && dominates.unwrap_or(false)
+    };
+    let transfer = transfers.iter().find(|it| may_go_out(&it.classification));
+    let name = match transfer {
+        Some(it) => Some(it.filename.clone()),
+        None => {
+            let mut submitted = state.db().names_of_file(sha256)?.into_iter();
+            submitted
+                .find(|(_, marking)| may_go_out(marking))
+                .map(|(name, _)| name)
+        }
+    };
+    Ok(name.map(|name| sanitize_metadata_filename(&name, "file.bin")))
+}
+
 /// Decides whether outsiders may get a file, for new links and for those from before files were checked.
 async fn clear_for_outsiders(
     state: &AppState,
@@ -3478,11 +3503,15 @@ async fn clear_for_outsiders(
             became_malicious = Some(reason);
             continue;
         }
-        let filename = asked.filename.map(|name| name_of_copy(name, rel));
+        // Without another name, it is the one that the reviewer has seen.
+        let filename = match asked.filename {
+            Some(name) => name_of_copy(name, rel),
+            None => sanitize_metadata_filename(rel.released_filename(), "file.bin"),
+        };
         return Ok(Clearance::Given(Cleared {
             original_sha256: (!sha256.eq_ignore_ascii_case(&rel.sha256))
                 .then(|| rel.sha256.clone()),
-            filename: filename.unwrap_or_else(|| format!("{sha256}.bin")),
+            filename,
             sha256,
             quarantine_id: Some(rel.id.clone()),
             expires_at: rel.expires_at,
@@ -3503,8 +3532,10 @@ async fn clear_for_outsiders(
         });
     }
 
-    let known = transfers.first().map(|it| it.filename.as_str());
-    let name = asked.filename.or(known).map(str::to_string);
+    let name = match asked.filename {
+        Some(name) => Some(name.to_string()),
+        None => known_name(state, asked.sha256, &transfers, asked.classification)?,
+    };
     let name = name.unwrap_or_else(|| format!("{}.bin", asked.sha256));
     let checked = check_before_sharing(state, asked.sha256, &name, asked.profile).await?;
     if !checked.reasons.is_empty() {

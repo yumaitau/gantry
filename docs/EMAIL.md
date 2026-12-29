@@ -44,39 +44,89 @@ Let the server or filter that gets your mail from the internet send it to Gantry
 
 ### Microsoft 365
 
-Nobody has tried this with a real tenant yet: test it with a domain of its own first. It follows [Microsoft's instructions](https://learn.microsoft.com/en-us/exchange/mail-flow-best-practices/manage-mail-flow-using-third-party-cloud) for a service in front of Microsoft 365.
+**Nobody has tried this with a real tenant yet.** It follows Microsoft's instructions for [a service in front of Microsoft 365](https://learn.microsoft.com/en-us/exchange/mail-flow-best-practices/manage-mail-flow-using-third-party-cloud) and for [enhanced filtering](https://learn.microsoft.com/en-us/exchange/mail-flow-best-practices/use-connectors-to-configure-mail-flow/enhanced-filtering-for-connectors), as they were in December 2026. Try it with a domain of its own first.
 
-1. **Send mail to Microsoft 365.** `GANTRY_SMTP_UPSTREAM` is the name that the admin centre shows as the MX of your domain, such as `agency-gov-au.mail.protection.outlook.com:25`. Leave `GANTRY_SMTP_UPSTREAM_CA` out.
-2. **Let Microsoft 365 take mail only from Gantry.** Otherwise anybody can go around it. Gantry shows no certificate to the server that it sends to, so use its public address:
+```mermaid
+flowchart LR
+  A[Senders on the internet] -->|MX record| B[Gantry]
+  B -->|encrypted, port 25| C[Microsoft 365<br/>filters as usual]
+  C --> D[Mailboxes]
+  A -. refused by the connector .-> C
+```
+
+**You need** the role Exchange Administrator, [Exchange Online PowerShell](https://learn.microsoft.com/en-us/powershell/exchange/connect-to-exchange-online-powershell), a fixed public address for Gantry, and port 25 open in both directions. Many cloud providers block port 25 to the outside until you ask.
+
+1. **Write down how it is now:** the MX record of the domain, and `Get-InboundConnector | Format-List`. You need both to go back. Set the time to live of the MX record to 5 minutes, a day before.
+2. **Let Gantry send to Microsoft 365.** The name is the one that the admin centre shows as the MX of your domain:
+
+   ```bash
+   GANTRY_SMTP_UPSTREAM=agency-gov-au.mail.protection.outlook.com:25
+   GANTRY_SMTP_UPSTREAM_TLS=true          # Microsoft's certificate is from a public authority: no GANTRY_SMTP_UPSTREAM_CA
+   GANTRY_SMTP_ALLOWED_DOMAINS=agency.gov.au
+   ```
+
+3. **Try it before anything changes.** Send the [samples](#try-it) to Gantry. The harmless ones have to be in the mailbox, or in its junk folder.
+4. **Show Microsoft's filter who really sent a mail.** Otherwise it takes Gantry for the sender of everything, and good mail ends up as spam. Begin with a few people. This counts only for mails of which all recipients are in the list:
 
    ```powershell
    New-InboundConnector -Name "Only through Gantry" -ConnectorType Partner -SenderDomains * `
-     -RestrictDomainsToIPAddresses $true -SenderIpAddresses <public address of Gantry>
+     -SenderIpAddresses <public address of Gantry> -RequireTls $true
+   Set-InboundConnector -Identity "Only through Gantry" -EFSkipLastIP $true -EFUsers "lee@agency.gov.au","kim@agency.gov.au"
    ```
 
-3. **Show Microsoft's filter who really sent it.** Otherwise it takes Gantry for the sender of everything, and good mail ends up as spam:
+   If a spam filter stands in front of Gantry, name the public addresses of both instead: `-EFSkipLastIP $false -EFSkipIPs <address>,<address>`.
+5. **Take away old exceptions.** A mail flow rule that lets mail pass the spam filter (SCL -1) would turn Microsoft's filter off for everything that comes through Gantry.
+6. **Point the MX record** at Gantry, or at the spam filter in front of it. The SPF record stays as it is, as long as your own mail still leaves through Microsoft 365.
+7. **Check it.** Send a mail from outside. Its headers have `X-Gantry-Gateway`, and `X-MS-Exchange-ExternalOriginalInternetSender` with the address of the real sender. If the second is missing, step 4 does not work.
+8. **Close the way around Gantry,** when all mail comes through it. Until then, anybody can still send to Microsoft 365 directly:
 
    ```powershell
-   Set-InboundConnector -Identity "Only through Gantry" -EFSkipLastIP $true
+   Set-InboundConnector -Identity "Only through Gantry" -RestrictDomainsToIPAddresses $true
+   Set-InboundConnector -Identity "Only through Gantry" -EFUsers $null      # for everybody
    ```
 
-   If a spam filter stands in front of Gantry, name the addresses of both with `-EFSkipIPs` instead. Try it with a few people first (`-EFUsers`).
-4. **Point the MX record** at Gantry, or at the spam filter in front of it.
+   Then try the way around, from a computer that is not Gantry. It has to be refused.
 
-When Gantry removes something from a message, its DKIM signature does not match any more. Step 3 is what helps Microsoft 365 with that. A message in which nothing has to change arrives as it was, with its signature.
+**To go back,** first run `Set-InboundConnector -Identity "Only through Gantry" -Enabled $false`, and then set the MX record to its old value. In the other order, Microsoft 365 refuses mail in between.
+
+| What you see | Likely reason |
+| :--- | :--- |
+| Good mail is in the junk folder | Step 4 or 5. Look for the header of step 7. |
+| Mail from one sender is still quarantined after Gantry cleaned it | Its DKIM signature does not match any more, and Gantry does not add an ARC seal. Allow the sender in the [spoof report](https://learn.microsoft.com/en-us/defender-office-365/tenant-allow-block-list-email-spoof-configure) of Microsoft 365. |
+| Gantry says `Could not ask the mail server` | Port 25 to the outside is blocked, or the name in step 2 is wrong |
+| Senders get `550 5.7.51` from Microsoft | They still use the old MX record. That ends when its time to live is over. |
+
+A message in which nothing has to change arrives as it was, with its signature.
 
 **Do not send mail from Microsoft 365 to Gantry and back.** [Microsoft advises against it](https://learn.microsoft.com/en-us/defender-office-365/mdo-integrate-security-service#integration-via-in-and-out-mail-routing): what comes back counts as new mail from an unknown sender.
+
+### Mail that leaves
+
+Gantry can also check what your people send, for example for tax file numbers. Use a second Gantry for that, or one that gets only outgoing mail: the settings count for all mail of a gateway. Let your mail server send to it as its smart host, set `GANTRY_SMTP_UPSTREAM` to the server that sends to the internet, `GANTRY_SMTP_ALLOWED_DOMAINS=*`, and `GANTRY_SMTP_CLASSIFICATION` to the highest marking that may leave. **Let nobody but your mail server connect,** or it is an open relay.
 
 ## What happens to a message
 
 | Message | What the sender's server hears | Where it is |
 | :--- | :--- | :--- |
 | Nothing to change | `250` | Delivered as it came |
-| Active content that can be taken out, such as a script in a web page, a link, or a form | `250` | Delivered, with cleaned attachments |
+| Active content that can be taken out, such as a script in a web page, a picture that tells the sender who opened the mail, or a form that sends a password to somebody. Links in the text of a mail stay, those in attached PDF and Office files go: [what happens to each kind of file](FILE_KINDS.md) | `250` | Delivered, with cleaned attachments |
 | Malware, macros, a marking that is too high, sensitive data, a locked or damaged file, or one that cannot be cleaned | `550`, with a number and the kind of reason | **Held.** The recipient does not get it, and most senders get a notice from their own server |
 | The antivirus or your mail server does not answer | `451` | With the sender, whose server tries again for some days. Nothing is lost, and nothing gets in unchecked |
 
 **When a message is held,** reviewers see it under **Transfers**, with the reasons. What they see is the attachment that was the problem, or the text.
+
+A held mail goes this way:
+
+```mermaid
+stateDiagram-v2
+  [*] --> Held: Gantry refuses the mail, and the sender is told
+  Held --> Rejected: a reviewer rejects it
+  Held --> Expired: nobody decides for 30 days
+  Held --> Waiting: approved, and checked again
+  Waiting --> Delivered: your mail server took it
+  Waiting --> Held: something else was found
+  Waiting --> Failed: refused, or no answer for 5 days
+```
 
 **If they approve it, Gantry sends the mail on** to everybody it was for. The whole mail is checked again first. An approval covers only the problems that were listed, for exactly that part. If anything else is found, in that part or in another one, the mail is held again, and the transfer has a link to what has to be decided next. Text that is there twice, as plain text and as a page, is approved once if both have the same numbers and words in them. If your mail server does not answer, Gantry tries again for up to five days. The transfer and the audit log (`smtp.gateway.release`) say what became of it.
 

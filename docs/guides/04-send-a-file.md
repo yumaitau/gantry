@@ -56,7 +56,7 @@ flowchart TD
 
 ## What "held" means
 
-Held does not mean that you did something wrong. It means that a rule asks for a person. The file stays in Gantry, and nobody at the other side gets it. **You cannot approve it yourself**, also if you are an administrator.
+Held does not mean that you did something wrong. The page shows the ID of the transfer: give it to a reviewer if it is urgent. It means that a rule asks for a person. The file stays in Gantry, and nobody at the other side gets it. **You cannot approve it yourself**, also if you are an administrator.
 
 **Why it is held** gives the reason. These are common ones:
 

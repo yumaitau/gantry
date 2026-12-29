@@ -4898,6 +4898,7 @@ There are 43 switches. Preset values:
 | `html_svg.external_uris` | sanitise | sanitise | sanitise |
 | `html_svg.xml_entities` | sanitise | disallow | sanitise |
 | `html_svg.remote_content` | sanitise | sanitise | allow |
+| `html_svg.forms` | sanitise | sanitise | allow |
 | `image.metadata` | sanitise | sanitise | allow |
 | `image.trailing_data` | sanitise | disallow | sanitise |
 | `image.qr_codes` | allow | sanitise | allow |
@@ -5031,6 +5032,7 @@ Reserved ranges: 1001–1029 PDF; 2001–2029 OOXML; 3001–3019 HTML/SVG; 4001�
 | 3004 | HTML-URI | html_svg.external_uris | high |
 | 3005 | SVG-XXE | html_svg.xml_entities | high |
 | 3010 | REMOTE-CONTENT | html_svg.remote_content | medium |
+| 3011 | HTML-FORM | html_svg.forms | high |
 | 4001 | IMG-METADATA | image.metadata | medium |
 | 4002 | IMG-TRAILING | image.trailing_data | high |
 | 4003 | IMG-REENCODE | image.structure | low |
@@ -5831,7 +5833,7 @@ The blob served is `clean_sha256` if present, otherwise the original `sha256`. T
 | `classification` | string | no | unrestricted level | Normalised and clearance-checked. |
 | `profile_name` | string | no | `default` | Lowercased. Must resolve to a Gatekeeper profile. |
 | `file_sha256` | string | required for `read_only` | — | 64 hex characters, case-insensitive. See the rules below. |
-| `filename` | string | no | `<sha256>.bin` when a file is attached | Sanitised: basename, control characters removed, at most 255 bytes. |
+| `filename` | string | no | The name that a reviewer released, or else the one from the newest transfer or submission of the file that the share's `classification` dominates, or else `<sha256>.bin` | What people see. Sanitised: basename, control characters removed, at most 255 bytes. The kind of file cannot be changed with it. |
 | `max_uses` | u32 | no | unlimited | `0` is treated as unlimited. |
 | `expires_in_hours` | u32 | no | `72` | Clamped to 1..8760. Capped further at the backing release's `expires_at`. |
 | `retention_days` | u32 | no | — | Clamped to 1..3650. |

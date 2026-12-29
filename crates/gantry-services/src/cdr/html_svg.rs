@@ -413,6 +413,22 @@ fn remote_address_in_style(value: &str) -> Option<String> {
 }
 
 /// For the report on a cleaned file.
+/// Where a form sends what people enter into it, if that is not the page itself.
+fn sent_to(tag: &str, attribute: &str, value: &str) -> Option<String> {
+    let is_address = match xml_local_name(attribute).as_str() {
+        "action" => tag == "form",
+        "formaction" => matches!(tag, "button" | "input"),
+        _ => false,
+    };
+    if !is_address {
+        return None;
+    }
+    let is_mail = normalize_uri_for_scheme_check(value).starts_with("mailto:");
+    is_mail
+        .then(|| "an email address".to_string())
+        .or_else(|| remote_host(value))
+}
+
 pub(super) fn describe_remote(hosts: &BTreeSet<String>) -> String {
     const MOST: usize = 5;
     let mut shown: Vec<&str> = hosts.iter().take(MOST).map(String::as_str).collect();
@@ -941,6 +957,9 @@ struct PassCounters {
     /// What loads from the internet by itself, and from where.
     remote_cnt: u32,
     remote_hosts: BTreeSet<String>,
+    /// Forms that send what is entered to somebody else, and to whom.
+    form_cnt: u32,
+    form_hosts: BTreeSet<String>,
     /// Comments, bogus declarations and tags rewritten because parsers read them differently.
     ambiguous_cnt: u32,
     bad_charset: Option<String>,
@@ -1054,6 +1073,7 @@ fn sanitize_markup(
     let strip_events = policy.html_svg.event_handlers == PolicyAction::Sanitise;
     let strip_uris = policy.html_svg.external_uris == PolicyAction::Sanitise;
     let strip_remote = policy.html_svg.remote_content == PolicyAction::Sanitise;
+    let strip_forms = policy.html_svg.forms == PolicyAction::Sanitise;
 
     while i < bytes.len() {
         let Some(rel_lt) = src[i..].find('<') else {
@@ -1565,6 +1585,21 @@ fn sanitize_markup(
                 c.remote_cnt = c.remote_cnt.saturating_add(1);
                 c.remote_hosts.insert(host);
                 if strip_remote {
+                    if attr.sep_start > cursor {
+                        out.push_str(&src[cursor..attr.sep_start]);
+                    }
+                    cursor = attr.end;
+                    continue;
+                }
+            }
+
+            let receiver = attr
+                .value
+                .and_then(|value| sent_to(&tag.local_name, attr.name, value));
+            if let Some(receiver) = receiver {
+                c.form_cnt = c.form_cnt.saturating_add(1);
+                c.form_hosts.insert(receiver);
+                if strip_forms {
                     if attr.sep_start > cursor {
                         out.push_str(&src[cursor..attr.sep_start]);
                     }
@@ -2267,6 +2302,31 @@ pub(crate) fn protect_html_svg(
                     describe_remote(&counts.remote_hosts),
                     "medium",
                     counts.remote_cnt,
+                );
+            }
+        }
+
+        if counts.form_cnt > 0 {
+            let act = policy.html_svg.forms;
+            if act == PolicyAction::Sanitise || record_non_sanitise {
+                let hosts: Vec<&str> = counts
+                    .form_hosts
+                    .iter()
+                    .take(5)
+                    .map(String::as_str)
+                    .collect();
+                let _ = collector.apply_count(
+                    act,
+                    3011,
+                    "HTML-FORM",
+                    "html_svg.forms",
+                    "markup",
+                    format!(
+                        "Form(s) that send what people enter to somebody else ({})",
+                        hosts.join(", ")
+                    ),
+                    "high",
+                    counts.form_cnt,
                 );
             }
         }

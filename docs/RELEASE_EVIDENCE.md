@@ -47,10 +47,37 @@ All of it is corrected in this version:
 - A held mail that was approved shortly before it expired could get lost, and an approval could cover more than the reviewer had seen.
 - Passwords from the guides worked. One guide had steps with which Gantry did not start, and another the wrong order for a backup.
 
+## Used like its users, and against them
+
+On the evening of 29 December, version `0.1.0-rc.3` ran with ClamAV and a mail server, with made-up data and harmless samples. Everything below was then repeated with the corrected version, `@R1@`.
+
+**As its users:** a mail administrator with one setting wrong in eight ways, a reviewer with 50 held files and mails, a sender whose urgent file is held, and a security officer who has to show what happened.
+
+| What went wrong for them | Now |
+| :--- | :--- |
+| A mail that was turned away left no trace | Counted, with the last problem on **Status**, and each one in the log |
+| A setting with a letter missing was ignored, and one of them made Gantry a relay for everybody | A warning names the setting that was meant. The gateway does not start without its domains |
+| Held mails were all called `body.txt` | They show their subject, and can be searched by it |
+| An approver found out by an error that only an administrator can release a file | Said before |
+| The audit log could only be exported over the API | A button |
+
+**Against them:**
+
+| Tried | Held | Corrected |
+| :--- | :--- | :--- |
+| Mail that programs understand differently: doubled and broken headers, boundaries, encodings, hidden text before and after the parts, files that are two types at once | 20 of 22 | Pieces of a split mail. Files written out as text (uuencode, yEnc, BinHex) |
+| Sensitive data next to the text | Markings in subjects and names | Numbers in subjects, names, and headers, in mails and in files |
+| Archives: 400 MB in a small ZIP, 60 deep, two lists of names that differ, 3,000 parts, 120 levels of a mail | All | |
+| An insider: approve their own file, also by a name in other letters, swap a file after approval, approve twice, see files of others | All | A held mail from their own address |
+| Keys that may only read: approve, make accounts and keys, change rules, upload | All | |
+| Names and texts against the browser, the spreadsheet, and the log | Nothing ran, and each entry is one row | Names that read backwards |
+
+The review of these corrections found eight more gaps in them, such as a number behind the 200th letter of a subject. They are corrected too.
+
 ## What is not tested
 
 - **Microsoft 365 and Exchange.** The [steps](EMAIL.md#microsoft-365) follow Microsoft's documentation, and nobody has tried them with a real tenant.
-- **Sign-in with a real identity provider, for this version.** The tests use one of their own.
+- **Identity providers other than Microsoft Entra ID.** Somebody signed in with it on `0.1.0-rc.3`, and sign-in has not changed since. The tests use a provider of their own.
 - **Passkeys** with a physical security key or a phone. The tests use the virtual ones of the browser.
 - **Kubernetes of a cloud, and OpenShift.** Nobody tried whether the network policies of the chart stop what they should. That also depends on the network plugin of the cluster.
 - **Windows domains** with SMB folders, and Microsoft Defender as the engine under systemd.
