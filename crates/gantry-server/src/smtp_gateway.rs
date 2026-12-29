@@ -10,7 +10,7 @@
 //!   caveat, dirty word, un-decryptable archive) are quarantined in Gantry's SQLite transfer
 //!   queue, recorded in the tamper-evident audit chain, and rejected with `550 5.7.1` (fail closed).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,16 +22,18 @@ use chrono::Utc;
 use gantry_core::checks::{self, About};
 use gantry_core::{
     evaluate_gatekeeper_with_cdr, ContentInspectionReport, DecryptOutcome, GantryEngine,
-    MailServer, MailStream, ReleaseScan, ReleaseScanRequest, ScanScope, SmtpClient, SmtpRefusal,
+    GatekeeperEvalOutput, MailServer, MailStream, ReleaseScan, ReleaseScanRequest, ScanScope,
+    SmtpClient, SmtpRefusal,
 };
 use gantry_models::{
-    CveSeverityGate, DirectionalPolicy, DlpGateMode, GatekeeperAction, GatekeeperProfile, HeldMail,
-    Passage, QuarantineReason, QuarantineStatus, TransferDirection, TransferQuarantineItem,
+    CdrPolicy, CveSeverityGate, DirectionalPolicy, DlpGateMode, GatekeeperAction,
+    GatekeeperProfile, HeldMail, HeldPart, Passage, QuarantineReason, QuarantineStatus,
+    TransferDirection, TransferQuarantineItem,
 };
 use gantry_services::cdr::{
     collect_mime_leaves, replace_mime_leaves, without_signatures, LeafReplacement,
 };
-use gantry_services::DlpPolicy;
+use gantry_services::{dlp::mask_sensitive_value, DlpPolicy};
 use gantry_store::asked_from::{asked_from, Origin};
 use gantry_store::{BlobStore, Storage};
 use serde::{Deserialize, Serialize};
@@ -65,6 +67,11 @@ const SMTP_IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const MAX_IDLE_COMMANDS: usize = 300;
 /// A message that passed through this many mail servers is going in circles (RFC 5321, 6.3).
 const MAX_HOPS: usize = 50;
+/// After this long, nobody expects a mail any more, and it is not kept.
+const DAYS_TO_DECIDE: i64 = 30;
+
+const MALWARE: &str = "malware";
+const UNREADABLE: &str = "unreadable";
 
 /// Encryption of incoming mail (STARTTLS).
 #[derive(Clone)]
@@ -362,7 +369,7 @@ fn hops(message: &[u8]) -> usize {
         .count()
 }
 
-fn recipient_allowed(config: &SmtpGatewayConfig, addr: &str) -> bool {
+pub(crate) fn recipient_allowed(config: &SmtpGatewayConfig, addr: &str) -> bool {
     config.allowed_recipient_domains.is_empty()
         || addr.rsplit_once('@').is_some_and(|(_, domain)| {
             config
@@ -649,6 +656,7 @@ async fn handle_smtp_session(
                 Ok(MessageOutcome::Forwarded {
                     sanitised,
                     attachments_scanned,
+                    ..
                 }) => {
                     metrics.messages_forwarded.fetch_add(1, Ordering::Relaxed);
                     if sanitised {
@@ -725,6 +733,9 @@ pub(crate) struct CannotBeSent(pub String);
 
 pub(crate) enum MessageOutcome {
     Forwarded {
+        /// The recipients that the mail server refuses. Only an approved mail goes to the others then, because
+        /// there is no sender who waits for the answer.
+        refused: Vec<String>,
         sanitised: bool,
         attachments_scanned: usize,
     },
@@ -754,25 +765,156 @@ async fn scan_part(
         .await
 }
 
-/// Everything in the text of a mail that can hold it, except for malware. `None` if that is not known.
-async fn found_in_text(
-    text: &[u8],
-    content_type: &str,
-    report: &ContentInspectionReport,
-    policy: &DlpPolicy,
-) -> Option<HashSet<String>> {
-    if report.is_unread {
-        return None;
-    }
-    let (kind, name) = match content_type {
-        "text/html" => ("code/html", "body.html"),
-        _ => ("text/plain", "body.txt"),
+/// What reviewers accepted for exactly this part.
+fn accepted_for<'a>(part: &HeldPart, approved: &'a [HeldPart]) -> BTreeSet<&'a str> {
+    let is_it = |it: &&HeldPart| {
+        (&it.sha256, &it.name, &it.content_type, it.is_text)
+            == (&part.sha256, &part.name, &part.content_type, part.is_text)
     };
-    let looked = checks::dlp(text.to_vec(), kind, name, policy, false, None).await;
-    let (sensitive, _) = looked.ok()?;
-    let sensitive = sensitive.findings.into_iter();
-    let sensitive = sensitive.map(|it| format!("{} {}", it.rule_id, it.masked_match));
-    Some(sensitive.chain(report.hold_reasons.clone()).collect())
+    let problems = approved.iter().filter(is_it).flat_map(|it| &it.problems);
+    problems.map(String::as_str).collect()
+}
+
+fn content_problems(report: &ContentInspectionReport) -> Vec<String> {
+    let reasons = report.hold_reasons.iter();
+    reasons.map(|why| format!("content: {why}")).collect()
+}
+
+/// Why the Gatekeeper refuses a part, with each piece of sensitive data.
+fn gatekeeper_problems(eval: &GatekeeperEvalOutput) -> Vec<String> {
+    if eval.decision.allowed {
+        return Vec::new();
+    }
+    let (mut reasons, mut details) = (Vec::new(), Vec::new());
+    gatekeeper_reasons(eval, &mut reasons, &mut details);
+    if reasons.is_empty() {
+        reasons.push(QuarantineReason::CdrDisallowed);
+    }
+    let checks = reasons.iter().map(check_of);
+    let findings = eval.dlp_report.iter().flat_map(|it| &it.findings);
+    let data = findings.map(|it| format!("data: {} {}", it.rule_id, it.masked_match));
+    checks.chain(data).collect()
+}
+
+fn check_of(reason: &QuarantineReason) -> String {
+    format!("check: {}", reason.as_str())
+}
+
+/// Whether a problem is about words or numbers, and not about malware or a file that cannot be cleaned. Data that is
+/// masked completely does not count, because nobody can tell whether it is the same.
+fn is_in_text(problem: &str) -> bool {
+    problem.starts_with("content: ")
+        || (problem.starts_with("data: ") && !problem.contains("[REDACTED"))
+        || problem == check_of(&QuarantineReason::DlpViolation)
+}
+
+/// The text of a mail as people see it.
+struct Shown {
+    /// Only its letters and digits.
+    text: String,
+    /// Long numbers, and words that can be a key or a password.
+    numbers: Vec<String>,
+}
+
+impl Shown {
+    fn of(text: &[u8], part: &HeldPart) -> Self {
+        let source = String::from_utf8_lossy(text);
+        let displayed = match part.content_type.as_str() {
+            "text/plain" => None,
+            _ => gantry_services::displayed_text(&source),
+        };
+        let shown = displayed.as_deref().unwrap_or(&source);
+        let mut numbers: Vec<String> = numbers_in(shown).map(digits_of).collect();
+        // One that people do not see can look like one that they saw, because only a part of it is told.
+        let masks: HashSet<&str> = (part.problems.iter())
+            .filter_map(|it| it.strip_prefix("data: ")?.split_once(' '))
+            .map(|(_, masked)| masked)
+            .collect();
+        let hidden = numbers_in(&source).filter(|it| masks.contains(&*mask_sensitive_value(it)));
+        numbers.extend(hidden.map(digits_of));
+        let words = shown.split_whitespace().map(letters_of);
+        let has_digit = |word: &str| word.contains(|c: char| c.is_ascii_digit());
+        numbers.extend(words.filter(|it| it.len() >= 16 || (it.len() >= 8 && has_digit(it))));
+        Self {
+            text: letters_of(shown),
+            numbers,
+        }
+    }
+}
+
+fn numbers_in(text: &str) -> impl Iterator<Item = &str> {
+    let in_number = |c: char| c.is_ascii_digit() || matches!(c, ' ' | '-' | '.' | '\u{a0}');
+    text.split(move |c| !in_number(c))
+        .filter(|run| run.chars().filter(char::is_ascii_digit).count() >= 6)
+}
+
+fn digits_of(text: &str) -> String {
+    text.chars().filter(char::is_ascii_digit).collect()
+}
+
+fn letters_of(text: &str) -> String {
+    text.chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// Whether every number in `new` was also in a text that somebody approved. Findings show only a part of a number, so
+/// two of them can look the same.
+fn holds_numbers_of(known: &str, new: &Shown) -> bool {
+    new.numbers
+        .iter()
+        .all(|number| known.contains(number.as_str()))
+}
+
+/// Clean a part and look at it, by the rules of `profile`. What the malware scan says is not in it.
+async fn look_at_part(
+    bytes: &[u8],
+    about: About,
+    (name, threat_score, target_cls): (&str, i32, &str),
+    profile: GatekeeperProfile,
+    (cdr_policy, dlp_policy): (&CdrPolicy, &DlpPolicy),
+    opened: &ContentInspectionReport,
+    cdr_sandbox: bool,
+) -> Result<(GatekeeperEvalOutput, ContentInspectionReport)> {
+    let gk_eval = if cdr_sandbox {
+        evaluate_gatekeeper_with_cdr(
+            bytes,
+            name,
+            threat_score,
+            target_cls,
+            &profile,
+            cdr_policy,
+            dlp_policy,
+            move |cdr_bytes, file_type, fname, policy| async move {
+                protect_bytes_with_isolation(cdr_bytes, file_type, fname, policy, true).await
+            },
+        )
+        .await
+    } else {
+        let (bytes, name, target_cls) = (bytes.to_vec(), name.to_string(), target_cls.to_string());
+        let (cdr_policy, dlp_policy) = (cdr_policy.clone(), dlp_policy.clone());
+        tokio::task::spawn_blocking(move || {
+            gantry_core::evaluate_gatekeeper(
+                &bytes,
+                &name,
+                threat_score,
+                &target_cls,
+                &profile,
+                &cdr_policy,
+                &dlp_policy,
+            )
+        })
+        .await
+        .context("SMTP attachment Gatekeeper task failed")?
+    };
+    // That says nothing about the message, so the sender tries again.
+    if gk_eval.was_busy() || gk_eval.cdr_report.as_ref().is_some_and(was_busy) {
+        bail!("all processes that clean files were busy");
+    }
+    let rebuilt = gk_eval.output_bytes.clone();
+    let report = match rebuilt.filter(|rebuilt| rebuilt != bytes) {
+        Some(rebuilt) => checks::rebuilt(rebuilt, about, opened.clone()).await?,
+        None => opened.clone(),
+    };
+    Ok((gk_eval, report))
 }
 
 /// Why a scanned part stops the message, or `None` if it may continue.
@@ -811,9 +953,9 @@ pub(crate) struct Arrived<'a> {
     /// The line about its arrival, for its headers.
     pub trace: &'a str,
     pub message: &'a [u8],
-    /// The hashes of parts that reviewers approved although they were held. They are cleaned as far as that is
-    /// possible, and go. All other parts are checked as always.
-    pub approved: &'a [String],
+    /// What reviewers approved although it was held. Whatever was not wrong with it then holds it again, as it does
+    /// any other part.
+    pub approved: &'a [HeldPart],
 }
 
 pub(crate) async fn process_and_relay_message(
@@ -828,9 +970,13 @@ pub(crate) async fn process_and_relay_message(
         message: raw_msg,
         approved,
     } = *arrived;
-    let is_approved = |sha256: &str| approved.iter().any(|it| it == sha256);
-    let is_message_approved =
-        !approved.is_empty() && is_approved(&hex::encode(Sha256::digest(raw_msg)));
+    let whole = HeldPart {
+        sha256: hex::encode(Sha256::digest(raw_msg)),
+        name: "message.eml".to_string(),
+        content_type: "message/rfc822".to_string(),
+        ..HeldPart::default()
+    };
+    let for_whole: BTreeSet<&str> = accepted_for(&whole, approved);
     let storage = engine.storage();
     // An unknown policy is an error, not a reason to fall back to a different one.
     let mut dir_policy = storage
@@ -887,7 +1033,12 @@ pub(crate) async fn process_and_relay_message(
         .as_deref()
         .and_then(|m| storage.markings.normalize_classification(m, true).ok())
         .unwrap_or_else(|| storage.markings.unrestricted().to_string());
-    if !is_message_approved && (!eml_report.hold_reasons.is_empty() || eml_report.block_recommended)
+    let is_known = |report: &ContentInspectionReport| {
+        let problems = content_problems(report);
+        !report.block_recommended && problems.iter().all(|it| for_whole.contains(it.as_str()))
+    };
+    if (!eml_report.hold_reasons.is_empty() || eml_report.block_recommended)
+        && !is_known(&eml_report)
     {
         let mut reasons = Vec::new();
         let mut details = Vec::new();
@@ -899,7 +1050,10 @@ pub(crate) async fn process_and_relay_message(
         let qid = quarantine_smtp_message(
             storage,
             arrived,
-            "message.eml",
+            HeldPart {
+                problems: content_problems(&eml_report),
+                ..whole.clone()
+            },
             raw_msg,
             &dir_policy,
             &profile,
@@ -921,14 +1075,17 @@ pub(crate) async fn process_and_relay_message(
     // 2. Compare the message with its signature, and then take that out: it does not fit a cleaned
     //    message. After this, the parts need no signatures of their own.
     let signatures = checks::integrity(raw_msg.to_vec(), about("message.eml", &dir_policy)).await?;
-    if !is_message_approved && !signatures.hold_reasons.is_empty() {
+    if !signatures.hold_reasons.is_empty() && !is_known(&signatures) {
         let (mut reasons, mut details) = (Vec::new(), Vec::new());
         apply_content_reasons(&mut reasons, &mut details, None, &signatures);
         let summary = for_the_sender(&reasons);
         let qid = quarantine_smtp_message(
             storage,
             arrived,
-            "message.eml",
+            HeldPart {
+                problems: content_problems(&signatures),
+                ..whole.clone()
+            },
             raw_msg,
             &dir_policy,
             &profile,
@@ -961,7 +1118,7 @@ pub(crate) async fn process_and_relay_message(
         .context("MIME parser task failed")?
     {
         Ok(leaves) => leaves,
-        Err(err) if is_message_approved => {
+        Err(err) if for_whole.contains(UNREADABLE) => {
             bail!(CannotBeSent(format!("the message cannot be read: {err}")))
         }
         Err(err) => {
@@ -969,7 +1126,10 @@ pub(crate) async fn process_and_relay_message(
             let qid = quarantine_smtp_message(
                 storage,
                 arrived,
-                "message.eml",
+                HeldPart {
+                    problems: vec![UNREADABLE.to_string()],
+                    ..whole.clone()
+                },
                 received,
                 &dir_policy,
                 &profile,
@@ -998,7 +1158,8 @@ pub(crate) async fn process_and_relay_message(
     let mut cleaned: HashMap<(String, String), String> = HashMap::new();
     // What was scanned, and the locked attachments that it came in.
     let mut locked: Vec<(String, String)> = Vec::new();
-    let mut approved_texts: Vec<HashSet<String>> = Vec::new();
+    // What was accepted in each text that somebody approved, and its letters and digits.
+    let mut approved_texts: Vec<(BTreeSet<&str>, String)> = Vec::new();
     for (idx, leaf) in leaves.into_iter().enumerate() {
         if leaf.bytes.is_empty() {
             continue;
@@ -1014,9 +1175,6 @@ pub(crate) async fn process_and_relay_message(
         }
         let att_name = leaf.name.clone();
         let att_bytes = leaf.bytes.clone();
-        // Whoever approved the message has read its text.
-        let mut is_part_approved = (is_message_approved && leaf.is_body_text)
-            || (!approved.is_empty() && is_approved(&hex::encode(Sha256::digest(&att_bytes))));
         if !leaf.is_body_text {
             attachments_scanned += 1;
         }
@@ -1033,26 +1191,7 @@ pub(crate) async fn process_and_relay_message(
             DecryptOutcome::FailedClosed { reason, .. } => (att_bytes.clone(), Some(reason)),
             _ => (opened.file.unwrap_or_else(|| att_bytes.clone()), None),
         };
-        let mut att_report = opened.report;
-        if leaf.is_body_text && (is_part_approved || !approved_texts.is_empty()) {
-            let found = found_in_text(&eff_bytes, &leaf.content_type, &att_report, &dlp_policy);
-            if let Some(found) = found.await {
-                // Most mails say the same twice, as plain text and as a page. Nobody has to approve that twice, but
-                // what is only in the second one is new.
-                is_part_approved |= approved_texts.iter().any(|known| found.is_subset(known));
-                if is_part_approved {
-                    approved_texts.push(found);
-                }
-            }
-        }
-        if is_part_approved {
-            // Somebody has decided about what was found. It is cleaned if it can be.
-            leaf_profile.dlp_mode = DlpGateMode::Detect;
-            leaf_profile.max_threat_score = i32::MAX;
-            leaf_profile.block_on_type_mismatch = false;
-            leaf_profile.cve_gate = CveSeverityGate::None;
-        }
-
+        let opened_report = opened.report;
         // Mail clients open every part, so message text is scanned too. A locked attachment holds the
         // message below, and scanning it would find nothing.
         let sha = hex::encode(Sha256::digest(&eff_bytes));
@@ -1080,64 +1219,91 @@ pub(crate) async fn process_and_relay_message(
         let threat = scan_verdict(&scan, &att_name, &profile);
         let threat_score = scan.score;
 
-        let cdr_sandbox = config.cdr_sandbox;
-        let mut gk_eval = if cdr_sandbox {
-            evaluate_gatekeeper_with_cdr(
+        let look = |profile: GatekeeperProfile| {
+            look_at_part(
                 &eff_bytes,
-                &att_name,
-                threat_score,
-                &target_cls,
-                &leaf_profile,
-                &cdr_policy,
-                &dlp_policy,
-                move |cdr_bytes, file_type, fname, policy| async move {
-                    protect_bytes_with_isolation(cdr_bytes, file_type, fname, policy, true).await
-                },
+                about(&att_name, &dir_policy),
+                (&att_name, threat_score, &target_cls),
+                profile,
+                (&cdr_policy, &dlp_policy),
+                &opened_report,
+                config.cdr_sandbox,
             )
-            .await
-        } else {
-            let gk_bytes = eff_bytes.clone();
-            let gk_name = att_name.clone();
-            let gk_cls = target_cls.clone();
-            let gk_prof = leaf_profile.clone();
-            let gk_cdr = cdr_policy.clone();
-            let gk_dlp = dlp_policy.clone();
-            tokio::task::spawn_blocking(move || {
-                gantry_core::evaluate_gatekeeper(
-                    &gk_bytes,
-                    &gk_name,
-                    threat_score,
-                    &gk_cls,
-                    &gk_prof,
-                    &gk_cdr,
-                    &gk_dlp,
-                )
-            })
-            .await
-            .context("SMTP attachment Gatekeeper task failed")?
         };
+        let (mut gk_eval, mut att_report) = look(leaf_profile.clone()).await?;
+        let mut part = HeldPart {
+            sha256: hex::encode(Sha256::digest(&att_bytes)),
+            name: att_name.clone(),
+            content_type: leaf.content_type.clone(),
+            is_text: leaf.is_body_text,
+            problems: Vec::new(),
+        };
+        let own = [
+            (dec_err.is_some(), "locked"),
+            (leaf.conflicting_names, "names"),
+            (scan.known_malware, MALWARE),
+            (scan.hold_reason.is_some(), "not scanned"),
+            (threat.is_some(), "threat"),
+        ];
+        let own = own.into_iter().filter(|(is_there, _)| *is_there);
+        part.problems = own.map(|(_, name)| name.to_string()).collect();
+        part.problems.extend(content_problems(&att_report));
+        part.problems.extend(gatekeeper_problems(&gk_eval));
 
-        // That says nothing about the message, so the sender tries again.
-        if gk_eval.was_busy() || gk_eval.cdr_report.as_ref().is_some_and(was_busy) {
-            bail!("all processes that clean files were busy");
+        let mut blocked =
+            !part.problems.is_empty() || att_report.block_recommended || !gk_eval.decision.allowed;
+        if blocked && !approved.is_empty() && !att_report.block_recommended {
+            // Nobody can have seen what could not be read.
+            let is_read = part.is_text && !att_report.is_unread;
+            let shown = is_read.then(|| Shown::of(&eff_bytes, &part));
+            let mut accepted = accepted_for(&part, approved);
+            if let Some(shown) = &shown {
+                // Most mails say the same twice, as plain text and as a page. Nobody has to approve that twice.
+                let known = approved_texts
+                    .iter()
+                    .filter(|(_, known)| holds_numbers_of(known, shown));
+                accepted.extend(
+                    known
+                        .flat_map(|(problems, _)| problems)
+                        .filter(|it| is_in_text(it)),
+                );
+                // What was wrong with the text as a whole was wrong with this too.
+                accepted.extend(for_whole.iter().filter(|it| is_in_text(it)));
+            }
+            let is_accepted =
+                |problems: &[String]| problems.iter().all(|it| accepted.contains(it.as_str()));
+            blocked = !is_accepted(&part.problems);
+            if !blocked && !gk_eval.decision.allowed {
+                // Nobody asks for these again, but it is cleaned if it can be.
+                let has = |reason: QuarantineReason| accepted.contains(check_of(&reason).as_str());
+                if has(QuarantineReason::DlpViolation) {
+                    leaf_profile.dlp_mode = DlpGateMode::Off;
+                }
+                if has(QuarantineReason::ThreatScoreExceeded) {
+                    leaf_profile.max_threat_score = i32::MAX;
+                }
+                if has(QuarantineReason::TypeMismatch) {
+                    leaf_profile.block_on_type_mismatch = false;
+                }
+                if has(QuarantineReason::CveGateBlocked) {
+                    leaf_profile.cve_gate = CveSeverityGate::None;
+                }
+                (gk_eval, att_report) = look(leaf_profile).await?;
+                for problem in content_problems(&att_report)
+                    .into_iter()
+                    .chain(gatekeeper_problems(&gk_eval))
+                {
+                    if !part.problems.contains(&problem) {
+                        part.problems.push(problem);
+                    }
+                }
+                blocked = !is_accepted(&part.problems);
+            }
+            if let Some(shown) = shown.filter(|_| !blocked) {
+                approved_texts.push((accepted, shown.text));
+            }
         }
         scan.enforce(&mut gk_eval.decision);
-        if let Some(rebuilt) = gk_eval
-            .output_bytes
-            .clone()
-            .filter(|rebuilt| *rebuilt != eff_bytes)
-        {
-            att_report =
-                checks::rebuilt(rebuilt, about(&att_name, &dir_policy), att_report).await?;
-        }
-
-        let blocked = !is_part_approved
-            && (dec_err.is_some()
-                || leaf.conflicting_names
-                || threat.is_some()
-                || !att_report.hold_reasons.is_empty()
-                || att_report.block_recommended
-                || !gk_eval.decision.allowed);
 
         if blocked {
             let mut reasons = Vec::new();
@@ -1167,7 +1333,7 @@ pub(crate) async fn process_and_relay_message(
             let qid = quarantine_smtp_message(
                 storage,
                 arrived,
-                &att_name,
+                part,
                 &att_bytes,
                 &dir_policy,
                 &profile,
@@ -1254,7 +1420,10 @@ pub(crate) async fn process_and_relay_message(
         let qid = quarantine_smtp_message(
             storage,
             arrived,
-            "message.eml",
+            HeldPart {
+                problems: vec![MALWARE.to_string()],
+                ..whole.clone()
+            },
             received,
             &dir_policy,
             &profile,
@@ -1275,7 +1444,18 @@ pub(crate) async fn process_and_relay_message(
             summary,
         });
     }
-    forward_smtp_message(upstream, sender, recipients, &rebuilt_msg).await?;
+    let refused = forward_smtp_message(
+        upstream,
+        sender,
+        recipients,
+        &rebuilt_msg,
+        !approved.is_empty(),
+    )
+    .await?;
+    let recipients: Vec<String> = (recipients.iter())
+        .filter(|it| !refused.contains(it))
+        .cloned()
+        .collect();
 
     for (sha, name, scan) in &scanned {
         // The text of the mail itself is no file.
@@ -1318,6 +1498,7 @@ pub(crate) async fn process_and_relay_message(
     );
 
     Ok(MessageOutcome::Forwarded {
+        refused,
         sanitised: any_sanitised,
         attachments_scanned,
     })
@@ -1327,7 +1508,7 @@ pub(crate) async fn process_and_relay_message(
 async fn quarantine_smtp_message(
     storage: &Storage,
     arrived: &Arrived<'_>,
-    filename: &str,
+    part: HeldPart,
     bytes: &[u8],
     dir_policy: &DirectionalPolicy,
     profile: &GatekeeperProfile,
@@ -1343,6 +1524,7 @@ async fn quarantine_smtp_message(
     let sha = hex::encode(Sha256::digest(bytes));
     storage.filestore.put(&sha, bytes).await?;
     // The whole message is kept as long as somebody can still let it go.
+    let filename = part.name.clone();
     let mail = if block_recommended {
         None
     } else {
@@ -1356,6 +1538,7 @@ async fn quarantine_smtp_message(
             recipients: recipients.to_vec(),
             message_sha256,
             trace: arrived.trace.to_string(),
+            part,
             approved: arrived.approved.to_vec(),
             delivery: None,
         })
@@ -1364,7 +1547,7 @@ async fn quarantine_smtp_message(
     let qid = format!("tx-{}", &Uuid::new_v4().simple().to_string()[..16]);
     let item = TransferQuarantineItem {
         id: qid.clone(),
-        filename: filename.to_string(),
+        filename,
         clean_filename: None,
         sha256: sha,
         clean_sha256: None,
@@ -1393,7 +1576,9 @@ async fn quarantine_smtp_message(
         urgent_justification: None,
         callback_url: None,
         retention_purpose: Some("SMTP Email Gateway Quarantine".to_string()),
-        expires_at: None,
+        expires_at: mail
+            .is_some()
+            .then(|| now + chrono::Duration::days(DAYS_TO_DECIDE)),
         created_at: now,
         updated_at: now,
         required_approvals: dir_policy
@@ -1424,15 +1609,25 @@ async fn forward_smtp_message(
     sender: &str,
     recipients: &[String],
     message: &[u8],
-) -> Result<()> {
+    without_refused: bool,
+) -> Result<Vec<String>> {
     let mut upstream = server.connect().await?;
     upstream.sender(sender).await?;
+    let mut refused = Vec::new();
     for recipient in recipients {
-        upstream.recipient(recipient).await?;
+        let Err(err) = upstream.recipient(recipient).await else {
+            continue;
+        };
+        let is_final = (err.downcast_ref::<SmtpRefusal>()).is_some_and(SmtpRefusal::is_final);
+        // Somebody has to get it.
+        if !without_refused || !is_final || refused.len() + 1 == recipients.len() {
+            return Err(err);
+        }
+        refused.push(recipient.clone());
     }
     upstream.message(message).await?;
     upstream.quit().await;
-    Ok(())
+    Ok(refused)
 }
 
 /// Ask the mail server whether it takes mail for `recipient`, keeping the conversation open in
@@ -2034,7 +2229,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn listed(sha256: &str) -> gantry_models::BadlistEntry {
+    pub(crate) fn listed(sha256: &str) -> gantry_models::BadlistEntry {
         let now = Utc::now();
         serde_json::from_value(json!({
             "id": sha256, "type": "file", "classification": "TLP:CLEAR", "enabled": true,

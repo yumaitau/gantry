@@ -61,8 +61,8 @@ When somebody says "my mail did not arrive", start here.
 | The file has a mistake that the sender can correct, such as a password or a wrong marking | Click **Mark remediated**, and ask the sender to send a new mail. |
 | The mail is fine, and the recipient needs it | Go on with the next step. |
 
-11. **Read Part of a mail.** It says who sent the mail, and to whom it goes. If you approve, Gantry sends the whole mail on. The part that was held is cleaned if that is possible, and the rest is checked again.
-12. **Approve it.** If the problem is still in the file, such as a tax file number, only an administrator can do that, with **Urgent override**. Be sure that it is safe: a file that cannot be cleaned goes as it came. A few seconds later, the page says one of these:
+11. **Read Part of a mail.** It says who sent the mail, and to whom it goes. If you approve, Gantry checks the whole mail again and sends it on. Your approval covers only the problems that are listed. If anything else is found, the mail is held again. You have 30 days to decide.
+12. **Approve it.** If the problem is still in the file, such as a tax file number, only an administrator can do that, with **Urgent override**. Be sure that it is safe: if the reason is that the file cannot be cleaned, it goes as it came. A few seconds later, the page says one of these:
 
 | What it says | What it means |
 | --- | --- |

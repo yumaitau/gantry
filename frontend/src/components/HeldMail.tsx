@@ -7,7 +7,7 @@ export interface HeldMail {
   /** Missing until somebody approved it. */
   delivery?: {
     state: 'delivered' | 'held_again' | 'waiting' | 'failed';
-    /** Why not, or the ID of the transfer that has to be decided next. */
+    /** Why not, who did not get it, or the ID of the transfer that has to be decided next. */
     detail?: string;
     tries: number;
     at: string;
@@ -29,13 +29,17 @@ export function HeldMailNote({
   if (status === 'pending_review') {
     news = (
       <p>
-        If you approve this part, Gantry sends the mail on. This part is cleaned if that is possible, and everything
-        else in the mail is checked again.
+        If you approve this part, Gantry checks the mail again and sends it on. Your approval covers only the problems
+        listed here. If anything else is found, the mail is held again.
       </p>
     );
   } else if (status === 'approved_released') {
     if (delivery?.state === 'delivered') {
-      news = <p>The mail was delivered, {formatTimestamp(delivery.at)}.</p>;
+      news = (
+        <p>
+          The mail was delivered, {formatTimestamp(delivery.at)}.{delivery.detail && ` ${delivery.detail}.`}
+        </p>
+      );
     } else if (delivery?.state === 'held_again') {
       const next = delivery.detail ?? '';
       news = (
@@ -55,7 +59,7 @@ export function HeldMailNote({
     } else {
       news = (
         <p>
-          {delivery
+          {delivery?.detail
             ? `The mail was not delivered yet. ${delivery.detail}. Gantry tries again for up to five days.`
             : 'The mail is being sent.'}
         </p>

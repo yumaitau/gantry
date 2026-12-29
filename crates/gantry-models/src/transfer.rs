@@ -943,12 +943,25 @@ pub struct HeldMail {
     /// The line about its arrival, for its headers.
     #[serde(default)]
     pub trace: String,
-    /// The parts that were approved before this one, by the hash of what was held. A message can have several.
+    /// The part that is held.
+    pub part: HeldPart,
+    /// Those that were approved before it. A message can have several.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub approved: Vec<String>,
+    pub approved: Vec<HeldPart>,
     /// What became of it after the approval.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<MailDelivery>,
+}
+
+/// A part of a mail, and what was wrong with it. An approval is for exactly that, and for nothing else.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldPart {
+    pub sha256: String,
+    pub name: String,
+    pub content_type: String,
+    /// It is shown as the text of the mail, and is no file.
+    pub is_text: bool,
+    pub problems: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

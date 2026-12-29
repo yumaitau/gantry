@@ -1,7 +1,7 @@
 //! Sends a mail to its recipients after a reviewer has approved the part of it that was held.
 //!
-//! The message goes through the gateway once more, so everything else in it is checked and cleaned as always. If
-//! another part has to be held too, the reviewer decides about that next.
+//! The message goes through the gateway once more, and an approval covers only what was wrong with that part when it
+//! was held. Whatever else is found holds the message again, and the reviewer decides about that next.
 
 use std::collections::HashSet;
 use std::sync::{LazyLock, Mutex};
@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use chrono::{DateTime, Utc};
+use futures::StreamExt as _;
 use gantry_core::smtp_client::SmtpRefusal;
 use gantry_models::{HeldMail, MailDelivery, MailDeliveryState, TransferQuarantineItem};
 use gantry_store::BlobStore as _;
@@ -16,10 +17,14 @@ use serde_json::json;
 use tokio::sync::watch;
 use tracing::warn;
 
-use crate::smtp_gateway::{process_and_relay_message, Arrived, CannotBeSent, MessageOutcome};
+use crate::error::ApiError;
+use crate::smtp_gateway::{
+    process_and_relay_message, recipient_allowed, Arrived, CannotBeSent, MessageOutcome,
+};
 use crate::state::AppState;
 
 const TICK: Duration = Duration::from_secs(60);
+const AT_ONCE: usize = 4;
 /// Mail servers give up after about this long too.
 const LONGEST: chrono::Duration = chrono::Duration::days(5);
 
@@ -75,16 +80,20 @@ pub(crate) async fn deliver_due(state: &AppState, now: DateTime<Utc>) {
         Ok(waiting) => waiting,
         Err(err) => return warn!(error = %err, "could not look for approved mail"),
     };
-    for item in waiting {
+    let due = waiting.into_iter().filter(|item| {
         let last = item.mail.as_ref().and_then(|mail| mail.delivery.as_ref());
-        let is_due = last.is_none_or(|last| {
+        last.is_none_or(|last| {
             let minutes = 1i64 << last.tries.min(6);
             now >= last.at + chrono::Duration::minutes(minutes)
-        });
-        if is_due {
-            deliver(state, &item.id).await;
-        }
-    }
+        })
+    });
+    // One that takes minutes does not stop the others.
+    futures::stream::iter(due)
+        .for_each_concurrent(
+            AT_ONCE,
+            |item| async move { deliver(state, &item.id).await },
+        )
+        .await;
 }
 
 async fn deliver(state: &AppState, id: &str) {
@@ -104,8 +113,24 @@ async fn deliver(state: &AppState, id: &str) {
         return;
     }
     let tries = mail.delivery.as_ref().map_or(0, |it| it.tries) + 1;
+    // If this cannot be written, what becomes of the mail cannot be written either, and it would go again and again.
+    let begun = MailDelivery {
+        state: MailDeliveryState::Waiting,
+        detail: None,
+        tries,
+        at: Utc::now(),
+    };
+    if let Err(err) = note(state, id, &begun) {
+        return warn!(transfer_id = id, error = %err, "an approved mail waits, because nothing can be written");
+    }
     let (delivery, detail) = match send(state, &item, &mail).await {
-        Ok(MessageOutcome::Forwarded { .. }) => (MailDeliveryState::Delivered, None),
+        Ok(MessageOutcome::Forwarded { refused, .. }) if refused.is_empty() => {
+            (MailDeliveryState::Delivered, None)
+        }
+        Ok(MessageOutcome::Forwarded { refused, .. }) => {
+            let detail = format!("The mail server refused it for {}", refused.join(", "));
+            (MailDeliveryState::Delivered, Some(detail))
+        }
         Ok(MessageOutcome::Quarantined { quarantine_id, .. }) => {
             (MailDeliveryState::HeldAgain, Some(quarantine_id))
         }
@@ -148,23 +173,30 @@ async fn deliver(state: &AppState, id: &str) {
         said,
         json!({ "recipients": mail.recipients, "tries": tries, "detail": detail }),
     );
-    // Sending can take minutes, and the item can have changed meanwhile.
-    let Ok(Some(mut item)) = state.db().get_quarantine_item(id) else {
-        return;
+    let done = MailDelivery {
+        state: delivery,
+        detail,
+        tries,
+        at: Utc::now(),
     };
-    // `updated_at` stays, because the time for trying again counts from the approval.
-    item.mail = Some(HeldMail {
-        delivery: Some(MailDelivery {
-            state: delivery,
-            detail,
-            tries,
-            at: Utc::now(),
-        }),
-        ..mail
-    });
-    if let Err(err) = state.db().put_quarantine_item(&item) {
+    // Nobody else sends it until this is written.
+    while let Err(err) = note(state, id, &done) {
         warn!(transfer_id = id, error = %err, "could not note what became of an approved mail");
+        tokio::time::sleep(Duration::from_secs(10)).await;
     }
+}
+
+/// `updated_at` stays, because the time for trying again counts from the approval.
+fn note(state: &AppState, id: &str, delivery: &MailDelivery) -> Result<()> {
+    // Sending can take minutes, and the item can have changed meanwhile.
+    let Some(mut item) = state.db().get_quarantine_item(id)? else {
+        return Ok(());
+    };
+    if let Some(mail) = &mut item.mail {
+        mail.delivery = Some(delivery.clone());
+        state.db().put_quarantine_item(&item)?;
+    }
+    Ok(())
 }
 
 async fn send(
@@ -175,20 +207,32 @@ async fn send(
     let config = state
         .mail_gateway()
         .context("the mail gateway is not turned on")?;
-    // The policy can have changed since, and so can what is known about the file.
+    // The policy can have changed since, and so can what is known about the file. Whether that can be looked up has to
+    // be known first, because the check refuses in both cases.
+    state.db().get_directional_policy(&item.policy_name)?;
     let who = "smtp-gateway";
     crate::routes::transfers::authorise_release_blob(state, item)
         .and_then(|sha256| {
             crate::routes::transfers::refuse_if_malicious_since(state, item, &sha256, who)
         })
-        .map_err(|err| CannotBeSent(err.to_string()))?;
+        .map_err(|err| match err {
+            ApiError::Forbidden(_) => {
+                warn!(transfer_id = item.id, error = %err, "an approved mail may not go any more");
+                anyhow::Error::new(CannotBeSent("The policy does not allow it any more".into()))
+            }
+            err => anyhow::anyhow!("the release cannot be checked: {err}"),
+        })?;
+    if !(mail.recipients.iter()).all(|it| recipient_allowed(config, it)) {
+        let why = "Gantry does not accept mail for one of the recipients any more";
+        return Err(CannotBeSent(why.to_string()).into());
+    }
     let message = state
         .filestore()
         .get(&mail.message_sha256)
         .await?
         .ok_or_else(|| CannotBeSent("The message is not stored any more".to_string()))?;
     let mut approved = mail.approved.clone();
-    approved.push(item.sha256.clone());
+    approved.push(mail.part.clone());
     let arrived = Arrived {
         sender: &mail.sender,
         recipients: &mail.recipients,
@@ -378,5 +422,161 @@ mod tests {
         assert_eq!(outcome(&back, &rejected.id), None);
         let sent = outcome(&back, &held.id).unwrap();
         assert_eq!((sent.state, sent.tries), (MailDeliveryState::Delivered, 2));
+    }
+
+    /// A mail with files, as (name, type, content).
+    fn with_files(files: &[(&str, &str, &str)]) -> String {
+        let parts = files.iter().map(|(name, kind, content)| {
+            format!(
+                "--B\r\nContent-Type: {kind}\r\nContent-Disposition: attachment; filename={name}\r\n\
+                 Content-Transfer-Encoding: base64\r\n\r\n{}\r\n",
+                STANDARD.encode(content)
+            )
+        });
+        let parts: String = parts.collect();
+        format!("{HEAD}Content-Type: multipart/mixed; boundary=B\r\n\r\n{parts}--B--\r\n")
+    }
+
+    /// Approve what is held, and return what is held next.
+    async fn approve(state: &AppState, id: &str) -> TransferQuarantineItem {
+        decide(state, id, QuarantineStatus::ApprovedReleased);
+        deliver(state, id).await;
+        let sent = outcome(state, id).unwrap();
+        assert_eq!(sent.state, MailDeliveryState::HeldAgain, "{sent:?}");
+        get(state, &sent.detail.unwrap())
+    }
+
+    const CARD: &str = "name,card\r\nLee,4111 1111 1111 1111\r\n";
+
+    #[tokio::test]
+    async fn an_approval_is_for_one_file_and_not_for_a_copy_with_another_name() {
+        let (upstream, delivered) = start_mock_upstream_exchange().await;
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path(), &upstream);
+        let message = with_files(&[("a.csv", "text/csv", CARD), ("b.csv", "text/csv", CARD)]);
+        let first = hold(&state, &message).await;
+        assert_eq!(first.filename, "a.csv");
+        let second = approve(&state, &first.id).await;
+        assert_eq!(second.filename, "b.csv");
+        assert!(delivered.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_file_that_cannot_be_cleaned_needs_an_approval_for_that_too() {
+        let (upstream, delivered) = start_mock_upstream_exchange().await;
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path(), &upstream);
+        let broken = format!("%PDF-1.4\n{CARD}");
+        let message = with_files(&[("a.pdf", "application/pdf", &broken)]);
+        let mut held = hold(&state, &message).await;
+        let first = held.mail.clone().unwrap().part.problems;
+        assert!(first.iter().any(|it| it.starts_with("data: ")), "{first:?}");
+        if !first.contains(&"check: cdr_disallowed".to_string()) {
+            held = approve(&state, &held.id).await;
+            let next = held.mail.clone().unwrap().part.problems;
+            assert!(next.len() > first.len(), "{next:?}");
+        }
+        assert!(delivered.lock().await.is_empty());
+        decide(&state, &held.id, QuarantineStatus::ApprovedReleased);
+        deliver(&state, &held.id).await;
+        let mails = delivered.lock().await;
+        assert_eq!(mails.len(), 1, "{:?}", outcome(&state, &held.id));
+        assert!(mails[0].contains(&STANDARD.encode(&broken)));
+    }
+
+    #[tokio::test]
+    async fn a_file_that_became_known_as_malware_after_its_approval_is_held_again() {
+        let (upstream, delivered) = start_mock_upstream_exchange().await;
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path(), &upstream);
+        let other = CARD.replace("Lee", "Kim");
+        let message = with_files(&[("a.csv", "text/csv", CARD), ("b.csv", "text/csv", &other)]);
+        let first = hold(&state, &message).await;
+        let second = approve(&state, &first.id).await;
+        assert_eq!(second.filename, "b.csv");
+        let listed = crate::smtp_gateway::tests::listed(&first.sha256);
+        state.db().put_badlist(&listed).unwrap();
+        let again = approve(&state, &second.id).await;
+        assert_eq!(again.filename, "a.csv");
+        assert!(delivered.lock().await.is_empty());
+    }
+
+    /// Of a number that is found, only the ends are told, and they can be the same.
+    #[tokio::test]
+    async fn another_number_with_the_same_ends_is_not_approved_with_the_text() {
+        let (upstream, delivered) = start_mock_upstream_exchange().await;
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path(), &upstream);
+        for page in [
+            "<p>Tax file number: 129 999 082</p>",
+            "<p>Tax file number: 123 456 782</p><p style=\"display:none\">Tax file number: 129 999 082</p>",
+        ] {
+            let message = format!(
+                "{HEAD}Content-Type: multipart/alternative; boundary=B\r\n\r\n--B\r\n\
+                 Content-Type: text/plain\r\n\r\nTax file number: 123 456 782\r\n--B\r\n\
+                 Content-Type: text/html\r\n\r\n{page}\r\n--B--\r\n"
+            );
+            let text = hold(&state, &message).await;
+            let next = approve(&state, &text.id).await;
+            assert_eq!(next.mail.unwrap().part.content_type, "text/html");
+        }
+        assert!(delivered.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn who_may_get_it_is_checked_again_and_one_refusal_does_not_stop_the_others() {
+        let (upstream, delivered) = start_mock_upstream_exchange().await;
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path(), &upstream);
+        let text =
+            format!("{HEAD}Content-Type: text/plain\r\n\r\nTax file number: 123 456 782\r\n");
+        let change = |id: &str, change: &dyn Fn(&mut TransferQuarantineItem)| {
+            decide(&state, id, QuarantineStatus::ApprovedReleased);
+            let mut item = get(&state, id);
+            change(&mut item);
+            state.db().put_quarantine_item(&item).unwrap();
+        };
+
+        let held = hold(&state, &text).await;
+        change(&held.id, &|it| {
+            it.mail
+                .as_mut()
+                .unwrap()
+                .recipients
+                .push("gone@y.test".into());
+        });
+        deliver(&state, &held.id).await;
+        let sent = outcome(&state, &held.id).unwrap();
+        assert_eq!(sent.state, MailDeliveryState::Delivered, "{sent:?}");
+        assert!(sent.detail.unwrap().contains("gone@y.test"));
+        assert_eq!(delivered.lock().await.len(), 1);
+
+        let late = hold(&state, &text.replace("starter", "leaver")).await;
+        assert!(late.expires_at.unwrap() > Utc::now() + chrono::Duration::days(29));
+        change(&late.id, &|it| it.expires_at = Some(Utc::now()));
+        deliver(&state, &late.id).await;
+        assert_eq!(
+            outcome(&state, &late.id).unwrap().state,
+            MailDeliveryState::Failed
+        );
+
+        let away = hold(&state, &text.replace("starter", "mover")).await;
+        change(&away.id, &|_| ());
+        let mut strict = state.clone();
+        let config = SmtpGatewayConfig {
+            allowed_recipient_domains: vec!["z.test".into()],
+            ..state.mail_gateway().unwrap().clone()
+        };
+        strict = strict.with_smtp_gateway(
+            "127.0.0.1:0".into(),
+            config,
+            Arc::new(SmtpGatewayMetrics::new()),
+        );
+        deliver(&strict, &away.id).await;
+        assert_eq!(
+            outcome(&state, &away.id).unwrap().state,
+            MailDeliveryState::Failed
+        );
+        assert_eq!(delivered.lock().await.len(), 1);
     }
 }

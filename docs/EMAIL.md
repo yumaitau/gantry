@@ -76,9 +76,12 @@ When Gantry removes something from a message, its DKIM signature does not match 
 
 **When a message is held,** reviewers see it under **Transfers**, with the reasons. What they see is the attachment that was the problem, or the text.
 
-**If they approve it, Gantry sends the mail on** to everybody it was for. That part is cleaned if that is possible, and everything else in the mail is checked again. If another part has to be held too, it has to be approved as well: the transfer has a link to it. Text that is there twice, as plain text and as a page, is approved once if both have the same in them. If your mail server does not answer, Gantry tries again for up to five days. The transfer and the audit log (`smtp.gateway.release`) say what became of it.
+**If they approve it, Gantry sends the mail on** to everybody it was for. The whole mail is checked again first. An approval covers only the problems that were listed, for exactly that part. If anything else is found, in that part or in another one, the mail is held again, and the transfer has a link to what has to be decided next. Text that is there twice, as plain text and as a page, is approved once if both have the same numbers and words in them. If your mail server does not answer, Gantry tries again for up to five days. The transfer and the audit log (`smtp.gateway.release`) say what became of it.
 
 - A part with a problem that is still in it, such as a tax file number or a marking that is too high, can only be approved by an administrator, with **Urgent override**, if the policy allows that.
+- **A part is cleaned if that is possible.** If it is not, the mail is held for that too, and goes as it came only if somebody approves that as well.
+- **There are 30 days to decide.** After that the mail expires, and has to be sent again.
+- If your mail server refuses one of several recipients for good, the others still get the mail, and the transfer names who did not.
 - **The sender has already heard that the mail was refused.** They may send it again another way, so that it arrives twice.
 - Mails that were held before version 0.1.0 cannot be sent on. Download the part, or ask for the mail again.
 

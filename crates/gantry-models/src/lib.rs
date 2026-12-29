@@ -83,7 +83,7 @@ pub use submission::{
 pub use transfer::{
     check_separation_of_duties, hmac_sha256_hex, is_zip_slip_path_bytes, user_can_approve,
     user_can_audit, user_has_role, ApprovalDecision, ConnectorKind, DirectionalEvalResult,
-    DirectionalPolicy, DirectoryConfig, ExternalShare, FileKind, HeldMail, MailDelivery,
+    DirectionalPolicy, DirectoryConfig, ExternalShare, FileKind, HeldMail, HeldPart, MailDelivery,
     MailDeliveryState, MfaStatusResponse, MftEndpointConfig, QuarantineReason, QuarantineStatus,
     ShareMode, ShareUploadedFile, SsoProviderConfig, TransferConnector, TransferDirection,
     TransferQuarantineItem, MAX_REQUIRED_APPROVALS, ROLE_ADMIN, ROLE_APPROVER, ROLE_AUDITOR,

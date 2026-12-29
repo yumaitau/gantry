@@ -45,7 +45,7 @@ test('reviewers see whose mail it is, and what became of it', async ({ page }) =
   const open = (id: string) => page.getByText(`${id}.txt`).first().click();
   await open('tx-waits');
   await expect(page.getByText('From sam@partner.example to pay@agency.example, lee@agency.example')).toBeVisible();
-  await expect(page.getByText('If you approve this part, Gantry sends the mail on.')).toBeVisible();
+  await expect(page.getByText('If you approve this part, Gantry checks the mail again and sends it on.')).toBeVisible();
   for (const [id, news] of [
     ['tx-sent', 'The mail was delivered, '],
     ['tx-later', 'The mail server or a check does not answer. Gantry tries again for up to five days.'],
@@ -57,5 +57,5 @@ test('reviewers see whose mail it is, and what became of it', async ({ page }) =
   }
   await open('tx-again');
   await page.getByRole('button', { name: 'open tx-waits' }).click();
-  await expect(page.getByText('If you approve this part, Gantry sends the mail on.')).toBeVisible();
+  await expect(page.getByText('If you approve this part, Gantry checks the mail again and sends it on.')).toBeVisible();
 });

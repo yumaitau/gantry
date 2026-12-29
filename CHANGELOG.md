@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **An approved mail reaches its recipients.** Until now, approving a held mail only let somebody download the part that was the problem. Gantry now sends the whole mail on, checks everything else in it again, and tries for up to five days if the mail server does not answer.
+- **An approved mail reaches its recipients.** Until now, approving a held mail only let somebody download the part that was the problem. Gantry now checks the whole mail again and sends it on, and tries for up to five days if the mail server does not answer. An approval covers only the problems that were listed: anything else holds the mail again. There are 30 days to decide.
 - **A complete set of documents:** [walkthroughs](docs/guides/00-about-the-walkthroughs.md) by role, a [deployment guide](docs/admin/deployment-guide.md) with a drawing for each way to install Gantry, [operating procedures](docs/admin/operating-procedures.md), and a [client pack](docs/client/README.md) with high-level design, security design, and threat model, also as Word files.
 - **[Self-attestation](docs/attestation/README.md)** of how Gantry is developed, against NIST SP 800-218 and the ISM's guidelines for software development, with evidence and with what is missing.
 - **[A guide for email](docs/EMAIL.md):** how to put Gantry in front of Exchange, Microsoft 365, or another mail server, and what happens to each message.
