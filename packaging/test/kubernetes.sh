@@ -101,7 +101,7 @@ keys: { existingSecret: gantry-keys }
 icap: { enabled: true }
 smtp: { enabled: true }
 ingress: { enabled: true, tlsSecret: gantry-tls }
-settings: { GANTRY_SMTP_UPSTREAM: "mail:25", GANTRY_API_RATE_LIMIT_RPM: 1000000 }
+settings: { GANTRY_SMTP_UPSTREAM: "mail:25", GANTRY_SMTP_ALLOWED_DOMAINS: agency.example, GANTRY_API_RATE_LIMIT_RPM: 1000000 }
 YAML
 h install gantry "$chart" -f "$work/values.yaml" --wait --timeout 3m > /dev/null
 use https --cacert "$work/tls.crt"

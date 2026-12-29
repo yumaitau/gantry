@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Loader2, Lock, RefreshCw, Search } from 'lucide-react';
-import { ApiError, systemApi } from '../api/client';
+import { ChevronDown, ChevronRight, Download, Loader2, Lock, RefreshCw, Search } from 'lucide-react';
+import { ApiError, apiRequest, systemApi } from '../api/client';
 import type { AuditLogEntry } from '../api/types';
 import { formatRelativeTime, formatTimestamp, inWords } from '../lib/format';
 
@@ -129,6 +129,7 @@ export function AuditLog() {
   const [filter, setFilter] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refused, setRefused] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -252,6 +253,33 @@ export function AuditLog() {
       return next;
     });
 
+  /** All entries as one spreadsheet, for whoever has to show what happened. */
+  const download = async () => {
+    setDownloading(true);
+    try {
+      const parts: string[] = [];
+      let after: number | null = null;
+      do {
+        const page: { payload: string; next_after_id: number | null } = await apiRequest(
+          `/api/v4/system/audit/export?format=csv${after === null ? '' : `&after_id=${after}`}`
+        );
+        // Each part starts with the names of the columns.
+        parts.push(parts.length ? page.payload.slice(page.payload.indexOf('\n') + 1) : page.payload);
+        after = page.next_after_id;
+      } while (after !== null);
+      const url = URL.createObjectURL(new Blob(parts, { type: 'text/csv' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `gantry-audit-log-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to download the audit log');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   const isAll = entries.length >= total;
   const about = filter ? ` with actions starting "${filter}"` : '';
   const newCount = waiting ? waiting.total - total : 0;
@@ -292,6 +320,19 @@ export function AuditLog() {
                 aria-label="Show actions starting with"
               />
             </form>
+            <button
+              type="button"
+              onClick={() => void download()}
+              disabled={downloading}
+              className="g-btn-secondary h-7 px-2.5 text-[11px]"
+            >
+              {downloading ? (
+                <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.75} />
+              ) : (
+                <Download className="w-3 h-3" strokeWidth={1.75} />
+              )}
+              Download CSV
+            </button>
             <button
               type="button"
               onClick={() => void refresh()}

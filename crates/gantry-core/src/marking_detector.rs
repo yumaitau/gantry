@@ -32,11 +32,11 @@ use gantry_services::security_labels::{self, Category, SecurityLabel};
 use gantry_services::tnef;
 use gantry_services::xml_text::decode_xml_part;
 use gantry_services::{
-    decode_encoded_words, displayed_text, extract_mime_parts, holds_encrypted_text,
-    message_in_invisible_characters, pdf_shown_text, picture_text, preceded_document, qr_codes,
-    read_ole2, rtf_objects, streams_without_text, strings_of_instructions, unpack_compressed,
-    wide_runs, wide_runs_in_noise, with_plain_letters, without_invisible_characters, MimePartKind,
-    Packed, Preceded,
+    decode_encoded_words, displayed_text, extract_mime_parts, holds_encoded_file,
+    holds_encrypted_text, message_in_invisible_characters, pdf_shown_text, picture_text,
+    preceded_document, qr_codes, read_ole2, rtf_objects, streams_without_text,
+    strings_of_instructions, unpack_compressed, wide_runs, wide_runs_in_noise, with_plain_letters,
+    without_invisible_characters, MimePartKind, Packed, Preceded,
 };
 use quick_xml::events::Event;
 use quick_xml::Reader;
@@ -1141,6 +1141,11 @@ fn push_raw_text(
             "'{filename}' could not be read for marking inspection: it holds an encrypted message"
         ));
     }
+    if holds_encoded_file(&text) {
+        warnings.push(format!(
+            "'{filename}' could not be read for marking inspection: it holds a file written out as text (uuencode, yEnc, or BinHex)"
+        ));
+    }
     if !text.trim().is_empty() {
         let source = if depth == 0 {
             "body".to_string()
@@ -1509,6 +1514,11 @@ fn extract_eml_segments(
                     if holds_encrypted_text(&text) {
                         warnings.push(format!(
                             "Email '{filename}' could not be read for marking inspection: it holds an encrypted message"
+                        ));
+                    }
+                    if holds_encoded_file(&text) {
+                        warnings.push(format!(
+                            "Email '{filename}' could not be read for marking inspection: its text holds a file written out as text (uuencode, yEnc, or BinHex)"
                         ));
                     }
                     extract_data_uris(

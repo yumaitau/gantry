@@ -34,8 +34,8 @@ use gantry_services::cdr::{
     collect_mime_leaves, replace_mime_leaves, without_signatures, LeafReplacement,
 };
 use gantry_services::{
-    dlp::mask_sensitive_value, message_in_invisible_characters, with_plain_letters,
-    without_invisible_characters, DlpPolicy,
+    cdr::without_turns, decode_encoded_words, dlp::mask_sensitive_value,
+    message_in_invisible_characters, with_plain_letters, without_invisible_characters, DlpPolicy,
 };
 use gantry_store::asked_from::{asked_from, Origin};
 use gantry_store::{BlobStore, Storage};
@@ -134,7 +134,17 @@ pub struct SmtpGatewayMetrics {
     pub messages_forwarded: AtomicU64,
     pub messages_sanitised: AtomicU64,
     pub messages_quarantined: AtomicU64,
+    /// Turned away before they were looked at, such as for a recipient that is not allowed.
+    pub messages_refused: AtomicU64,
     pub errors_total: AtomicU64,
+    last_problem: Mutex<Option<GatewayProblem>>,
+}
+
+/// The newest thing that kept a mail from arriving, other than that it was held.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GatewayProblem {
+    pub at: chrono::DateTime<Utc>,
+    pub what: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -150,7 +160,10 @@ pub struct SmtpGatewayStatus {
     pub messages_forwarded: u64,
     pub messages_sanitised: u64,
     pub messages_quarantined: u64,
+    pub messages_refused: u64,
     pub errors_total: u64,
+    /// Administrators only, because it names addresses.
+    pub last_problem: Option<GatewayProblem>,
 }
 
 impl SmtpGatewayMetrics {
@@ -177,8 +190,36 @@ impl SmtpGatewayMetrics {
             messages_forwarded: self.messages_forwarded.load(Ordering::Relaxed),
             messages_sanitised: self.messages_sanitised.load(Ordering::Relaxed),
             messages_quarantined: self.messages_quarantined.load(Ordering::Relaxed),
+            messages_refused: self.messages_refused.load(Ordering::Relaxed),
             errors_total: self.errors_total.load(Ordering::Relaxed),
+            last_problem: (self.last_problem.lock())
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
         }
+    }
+
+    fn note(&self, what: String) {
+        let what = what.chars().filter(|c| !c.is_control()).take(300).collect();
+        let mut last = self
+            .last_problem
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        *last = Some(GatewayProblem {
+            at: Utc::now(),
+            what,
+        });
+    }
+
+    /// A mail, or a recipient of one, was turned away. Nothing is stored about it, so say it here.
+    fn refused(&self, peer: IpAddr, sender: &str, why: &str) {
+        self.messages_refused.fetch_add(1, Ordering::Relaxed);
+        let sender: String = sender
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(254)
+            .collect();
+        warn!(peer = %peer, sender, why, "mail refused");
+        self.note(format!("Refused mail from {sender} ({peer}): {why}"));
     }
 }
 
@@ -377,6 +418,7 @@ fn hops(message: &[u8]) -> usize {
 
 pub(crate) fn recipient_allowed(config: &SmtpGatewayConfig, addr: &str) -> bool {
     config.allowed_recipient_domains.is_empty()
+        || config.allowed_recipient_domains.iter().any(|d| d == "*")
         || addr.rsplit_once('@').is_some_and(|(_, domain)| {
             config
                 .allowed_recipient_domains
@@ -495,6 +537,8 @@ async fn handle_smtp_session(
             } else if announced_size(&upper)
                 .is_some_and(|size| size > MAX_SMTP_MESSAGE_BYTES as u64)
             {
+                let sender = extract_envelope_addr(&trimmed[10..]);
+                metrics.refused(peer, &sender, "the message is larger than 25 MiB");
                 // Before the sender transfers all of it for nothing.
                 stream
                     .write_all(b"552 5.3.4 Message exceeds the maximum size\r\n")
@@ -508,6 +552,8 @@ async fn handle_smtp_session(
             let reply: &[u8] = if rcpt_to.len() >= MAX_SMTP_RECIPIENTS {
                 b"452 4.5.3 Too many recipients\r\n"
             } else if !recipient_allowed(&config, &addr) {
+                let why = format!("{addr} is not in a domain of GANTRY_SMTP_ALLOWED_DOMAINS");
+                metrics.refused(peer, mail_from.as_deref().unwrap_or_default(), &why);
                 b"550 5.7.1 Relaying to this recipient domain is not permitted\r\n"
             } else if let Some(sender) = &mail_from {
                 let answer = match &config.upstream {
@@ -527,6 +573,9 @@ async fn handle_smtp_session(
                             b"550 5.7.1 The mail server does not accept mail from this sender\r\n"
                         }
                         Some(refusal) if refusal.is_final() => {
+                            let why =
+                                format!("the mail server does not accept {addr}: {}", refusal.text);
+                            metrics.refused(peer, sender, &why);
                             b"550 5.1.1 The mail server does not accept mail for this recipient\r\n"
                         }
                         _ => {
@@ -535,6 +584,9 @@ async fn handle_smtp_session(
                                 "could not check a recipient with the mail server"
                             );
                             metrics.errors_total.fetch_add(1, Ordering::Relaxed);
+                            metrics.note(format!(
+                                "Could not ask the mail server about {addr}: {err:#}"
+                            ));
                             b"451 4.4.1 The mail server cannot take mail for this recipient now\r\n"
                         }
                     },
@@ -595,6 +647,8 @@ async fn handle_smtp_session(
                     .any(|two| two[0] == b'\r' && two[1] != b'\n');
                 if has_bare_cr {
                     metrics.errors_total.fetch_add(1, Ordering::Relaxed);
+                    let why = "a line ends with CR alone, which is not allowed";
+                    metrics.refused(peer, mail_from.as_deref().unwrap_or_default(), why);
                     stream
                         .write_all(b"550 5.5.2 Bare <CR> is not permitted in message data\r\n")
                         .await?;
@@ -605,6 +659,8 @@ async fn handle_smtp_session(
                 // smuggling forges a second message. RFC 5321 forbids it, so end the session.
                 if !data_line.ends_with(b"\r\n") {
                     metrics.errors_total.fetch_add(1, Ordering::Relaxed);
+                    let why = "a line ends with LF alone, which is not allowed";
+                    metrics.refused(peer, mail_from.as_deref().unwrap_or_default(), why);
                     stream
                         .write_all(b"550 5.5.2 Bare <LF> is not permitted in message data\r\n")
                         .await?;
@@ -626,6 +682,7 @@ async fn handle_smtp_session(
 
             if oversized {
                 metrics.errors_total.fetch_add(1, Ordering::Relaxed);
+                metrics.refused(peer, &sender, "the message is larger than 25 MiB");
                 stream
                     .write_all(b"552 5.3.4 Message exceeds maximum permitted size\r\n")
                     .await?;
@@ -685,13 +742,16 @@ async fn handle_smtp_session(
                         .take(180)
                         .collect();
                     let msg = format!(
-                        "550 5.7.1 Message quarantined by Gantry Email Gateway (id={quarantine_id}): {safe_summary}\r\n"
+                        "550 5.7.1 Message quarantined by Gantry Email Gateway (id={quarantine_id}): {safe_summary}. A reviewer decides; quote the id if you ask\r\n"
                     );
                     stream.write_all(msg.as_bytes()).await?;
                 }
                 Err(err) => {
                     metrics.errors_total.fetch_add(1, Ordering::Relaxed);
                     warn!(error = format!("{err:#}"), "SMTP gateway processing error");
+                    metrics.note(format!(
+                        "A mail from {sender} could not be processed: {err:#}"
+                    ));
                     // Pass a permanent upstream refusal on as permanent, so the sender gets a
                     // bounce now instead of retrying for days.
                     let reply: &[u8] = match err.downcast_ref::<SmtpRefusal>() {
@@ -717,12 +777,42 @@ async fn handle_smtp_session(
     }
 }
 
+/// A header of a message, as a person reads it.
+fn header_of(raw: &[u8], name: &str) -> Option<String> {
+    let head = raw.split(|&b| b == b'\n').map_while(|line| {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        (!line.is_empty()).then(|| String::from_utf8_lossy(line))
+    });
+    let mut value: Option<String> = None;
+    for line in head {
+        match &mut value {
+            Some(found) if line.starts_with([' ', '\t']) => found.push_str(&line),
+            Some(_) => break,
+            None => {
+                let (key, rest) = line.split_once(':').unwrap_or_default();
+                if key.eq_ignore_ascii_case(name) {
+                    value = Some(rest.to_string());
+                }
+            }
+        }
+    }
+    value.map(|it| {
+        let read = without_turns(&decode_encoded_words(it.trim()));
+        read.chars().filter(|c| !c.is_control()).take(200).collect()
+    })
+}
+
 /// Why a message was held, for whoever sent it. The words that were found, and what a process said that read the file,
 /// are for the people who can see the transfer.
 fn for_the_sender(reasons: &[QuarantineReason]) -> String {
     let mut all: Vec<String> = Vec::new();
     for reason in reasons {
-        let reason = reason.as_str().replace('_', " ");
+        let reason = match reason {
+            QuarantineReason::DlpViolation => "sensitive data".to_string(),
+            QuarantineReason::CdrDisallowed => "could not be cleaned".to_string(),
+            QuarantineReason::ThreatScoreExceeded => "may be malicious".to_string(),
+            other => other.as_str().replace('_', " "),
+        };
         if !all.contains(&reason) {
             all.push(reason);
         }
@@ -1219,6 +1309,58 @@ pub(crate) async fn process_and_relay_message(
             });
         }
     };
+    let subject = header_of(received, "subject").unwrap_or_default();
+    // People read the subject and the names of files, so sensitive data in them leaves too.
+    let headline: Vec<&str> = std::iter::once(subject.as_str())
+        .chain(
+            leaves
+                .iter()
+                .filter(|it| !it.is_body_text)
+                .map(|it| it.name.as_str()),
+        )
+        .filter(|it| !it.trim().is_empty())
+        .collect();
+    if profile.dlp_mode != DlpGateMode::Off && dlp_policy.enabled && !headline.is_empty() {
+        let text = headline.join("\n").into_bytes();
+        let looked = checks::dlp(text, "text/plain", "headers.txt", &dlp_policy, false, None).await;
+        let (found, _) =
+            looked.map_err(|why| anyhow::anyhow!("the subject was not looked at: {why}"))?;
+        let blocks =
+            found.blocked || (profile.dlp_mode == DlpGateMode::Block && found.total_matches > 0);
+        let problems: Vec<String> = (found.findings.iter())
+            .map(|it| format!("headline: {} {}", it.rule_id, it.masked_match))
+            .collect();
+        if blocks && !problems.iter().all(|it| for_whole.contains(it.as_str())) {
+            let summary = for_the_sender(&[QuarantineReason::DlpViolation]);
+            let detail = format!(
+                "The subject or the name of a file holds sensitive data that policy '{}' does not allow: {} found",
+                dlp_policy.name, found.total_matches
+            );
+            let qid = quarantine_smtp_message(
+                storage,
+                arrived,
+                HeldPart {
+                    problems,
+                    ..whole.clone()
+                },
+                received,
+                &dir_policy,
+                &profile,
+                &message_cls,
+                &target_cls,
+                &eml_report,
+                vec![QuarantineReason::DlpViolation],
+                vec![detail],
+                false,
+                Value::Null,
+            )
+            .await?;
+            return Ok(MessageOutcome::Quarantined {
+                quarantine_id: qid,
+                summary,
+            });
+        }
+    }
     let mut attachments_scanned = 0usize;
     let mut any_sanitised = had_signature;
     let mut replacements: std::collections::BTreeMap<usize, LeafReplacement> =
@@ -1582,8 +1724,13 @@ pub(crate) async fn process_and_relay_message(
         &format!("smtp:{sender}"),
         "smtp.gateway.forward",
         &recipients.join(","),
-        if any_sanitised { "sanitised" } else { "clean" },
+        match (approved.is_empty(), any_sanitised) {
+            (false, _) => "approved",
+            (true, true) => "sanitised",
+            (true, false) => "clean",
+        },
         json!({
+            "message_id": header_of(received, "message-id"),
             "sender": sender,
             "recipients": recipients,
             "attachments_scanned": attachments_scanned,
@@ -1627,7 +1774,8 @@ async fn quarantine_smtp_message(
     let sha = hex::encode(Sha256::digest(bytes));
     storage.filestore.put(&sha, bytes).await?;
     // The whole message is kept as long as somebody can still let it go.
-    let filename = part.name.clone();
+    let filename = without_turns(&part.name);
+    let reason_details: Vec<String> = reason_details.iter().map(|it| without_turns(it)).collect();
     let mail = if block_recommended {
         None
     } else {
@@ -1637,6 +1785,7 @@ async fn quarantine_smtp_message(
             .put(&message_sha256, arrived.message)
             .await?;
         Some(HeldMail {
+            subject: header_of(arrived.message, "subject"),
             sender: sender.to_string(),
             recipients: recipients.to_vec(),
             message_sha256,
@@ -1701,7 +1850,10 @@ async fn quarantine_smtp_message(
         "smtp.gateway.quarantine",
         &qid,
         item.status.as_str(),
-        with_arrival(json!({ "recipients": recipients }), &item),
+        with_arrival(
+            json!({ "recipients": recipients, "message_id": header_of(arrived.message, "message-id") }),
+            &item,
+        ),
     );
     Ok(qid)
 }
@@ -2044,7 +2196,7 @@ pub(crate) mod tests {
 
         let reply = send("Tax file number: 123 456 782").await;
         assert!(reply.starts_with("550 "), "{reply}");
-        assert!(reply.contains("dlp violation"), "{reply}");
+        assert!(reply.contains("sensitive data"), "{reply}");
         assert_eq!(delivered.lock().await.len(), 1);
         let held = test_engine(dir.path())
             .storage()

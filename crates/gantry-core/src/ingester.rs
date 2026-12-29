@@ -594,6 +594,7 @@ impl GantryEngine {
                 });
             }
 
+            let raw_name = gantry_services::cdr::without_turns(&raw_name);
             let filename = if raw_name.trim().is_empty() {
                 "unnamed.bin".to_string()
             } else {

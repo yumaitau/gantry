@@ -82,7 +82,7 @@ GANTRY_ICAP_UPLOAD_POLICY=<your policy>
 # Only with the mail gateway:
 GANTRY_SMTP_BIND=0.0.0.0:2525
 GANTRY_SMTP_UPSTREAM=mail.internal:25
-GANTRY_SMTP_ALLOWED_DOMAINS=agency.gov.au     # without it, Gantry passes on mail to anybody
+GANTRY_SMTP_ALLOWED_DOMAINS=agency.gov.au     # Gantry does not start without it
 GANTRY_SMTP_POLICY=<your policy>
 ```
 

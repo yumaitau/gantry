@@ -359,3 +359,59 @@ async fn sign_ins_that_somebody_began_do_not_keep_others_out() {
     let left: Result<Vec<String>, _> = left.query_map([], |row| row.get(0)).unwrap().collect();
     assert_eq!(left.unwrap(), ["state-3", "state-4"]);
 }
+
+/// Without its domains, the mail gateway would pass on mail from anybody to anybody.
+#[test]
+fn a_mail_gateway_that_others_reach_does_not_relay_to_every_domain_by_accident() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gantry"))
+        .args([
+            "--bind",
+            "127.0.0.1:0",
+            "--smtp-bind",
+            "0.0.0.0:0",
+            "--smtp-upstream",
+            "mail:25",
+        ])
+        .arg("--data-dir")
+        .arg(dir.path())
+        .env_remove("GANTRY_SMTP_ALLOWED_DOMAINS")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{said}");
+    assert!(said.contains("GANTRY_SMTP_ALLOWED_DOMAINS"), "{said}");
+}
+
+/// A held mail names an address and not an account.
+#[tokio::test]
+async fn nobody_decides_about_a_mail_that_came_from_their_own_address() {
+    let server = Server::new();
+    let (ada, bob) = (server.person("ada", true), server.person("bob", true));
+    let part = serde_json::json!({
+        "sha256": "ab".repeat(32), "name": "body.txt", "content_type": "text/plain", "is_text": true,
+        "problems": ["check: dlp_violation"],
+    });
+    let held = serde_json::from_value(serde_json::json!({
+        "id": "tx-1", "filename": "body.txt", "sha256": "ab".repeat(32), "submitter": "smtp:Ada@example.test",
+        "status": "pending_review", "direction": "external_ingress", "policy_name": "external-exchange",
+        "classification": "TLP:CLEAR", "target_classification": "TLP:CLEAR", "reasons": ["dlp_violation"],
+        "mail": {
+            "sender": "Ada@Example.test", "recipients": ["lee@agency.test"], "message_sha256": "cd".repeat(32),
+            "trace": "", "part": part,
+        },
+    }));
+    server
+        .engine
+        .db()
+        .put_quarantine_item(&held.unwrap())
+        .unwrap();
+    let review = "/api/v4/transfer/quarantine/tx-1/review";
+    let decision =
+        serde_json::json!({ "action": "approve", "justification": "x", "urgent_override": true });
+    let (status, said) = server.call(&ada, "post", review, &decision).await;
+    assert_eq!(status, 403, "{said}");
+    assert!(said.contains("your own address"), "{said}");
+    let (status, said) = server.call(&bob, "post", review, &decision).await;
+    assert_eq!(status, 200, "{said}");
+}

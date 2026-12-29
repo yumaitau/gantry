@@ -1139,6 +1139,9 @@ export interface SmtpStatus {
   messages_sanitised: number;
   messages_quarantined: number;
   errors_total: number;
+  messages_refused: number;
+  /** Administrators only. */
+  last_problem: { at: string; what: string } | null;
 }
 
 export interface IcapStatus {

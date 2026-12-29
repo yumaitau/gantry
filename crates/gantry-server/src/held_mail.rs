@@ -651,4 +651,83 @@ mod tests {
         assert!(is_accepted("malware", &accepted) && is_accepted("threat: 400", &accepted));
         assert!(!is_accepted("threat: 900", &accepted) && !is_accepted("locked", &accepted));
     }
+
+    /// What happens to a message that arrives for the first time.
+    async fn arrive(state: &AppState, message: &str) -> MessageOutcome {
+        let arrived = Arrived {
+            sender: "a@x.test",
+            recipients: &["b@y.test".to_string()],
+            trace: "Received: from x.test\r\n",
+            message: message.as_bytes(),
+            approved: &[],
+        };
+        let config = state.mail_gateway().unwrap();
+        process_and_relay_message(&state.engine, config, &arrived)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_piece_of_a_split_mail_and_a_file_written_as_text_are_held() {
+        let (upstream, delivered) = start_mock_upstream_exchange().await;
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path(), &upstream);
+        for message in [
+            format!("{HEAD}Content-Type: message/partial; id=\"a@b\"; number=1; total=2\r\n\r\nPGh0bWw+\r\n"),
+            format!("{HEAD}Content-Type: text/plain\r\n\r\nSee below.\r\nbegin 644 a.exe\r\n#35H,\r\n`\r\nend\r\n"),
+            format!("{HEAD}Content-Type: text/plain\r\n\r\n=ybegin line=128 size=4 name=a.exe\r\nxxxx\r\n=yend size=4\r\n"),
+        ] {
+            let held = arrive(&state, &message).await;
+            assert!(matches!(held, MessageOutcome::Quarantined { .. }), "{message}");
+        }
+        assert!(delivered.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_name_that_reads_backwards_is_not_passed_on() {
+        let (upstream, delivered) = start_mock_upstream_exchange().await;
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path(), &upstream);
+        let message = format!(
+            "{HEAD}Content-Type: multipart/mixed; boundary=B\r\n\r\n--B\r\nContent-Type: text/plain\r\n\
+             Content-Disposition: attachment; filename*=UTF-8''invoice%E2%80%AEfdp.txt\r\n\r\nwords\r\n--B--\r\n"
+        );
+        let sent = arrive(&state, &message).await;
+        assert!(matches!(sent, MessageOutcome::Forwarded { .. }));
+        let mails = delivered.lock().await;
+        assert!(mails[0].contains("invoicefdp.txt"), "{}", mails[0]);
+        assert!(
+            !mails[0].contains("E2%80%AE") && !mails[0].contains('\u{202E}'),
+            "{}",
+            mails[0]
+        );
+    }
+
+    #[tokio::test]
+    async fn sensitive_data_in_the_subject_or_a_name_holds_the_mail_until_somebody_approves() {
+        let (upstream, delivered) = start_mock_upstream_exchange().await;
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path(), &upstream);
+        let subject = format!(
+            "{}Content-Type: text/plain\r\n\r\nhello\r\n",
+            HEAD.replace("New starter", "Tax file number 123 456 782")
+        );
+        let held = hold(&state, &subject).await;
+        assert_eq!(held.filename, "message.eml");
+        assert_eq!(
+            held.mail.as_ref().unwrap().subject.as_deref(),
+            Some("Tax file number 123 456 782")
+        );
+        decide(&state, &held.id, QuarantineStatus::ApprovedReleased);
+        deliver(&state, &held.id).await;
+        assert_eq!(
+            outcome(&state, &held.id).unwrap().state,
+            MailDeliveryState::Delivered
+        );
+        assert_eq!(delivered.lock().await.len(), 1);
+
+        let name = with_files(&[("Tax file number 123 456 782.txt", "text/plain", "hello")]);
+        let held = arrive(&state, &name).await;
+        assert!(matches!(held, MessageOutcome::Quarantined { .. }));
+    }
 }

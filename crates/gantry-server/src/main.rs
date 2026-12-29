@@ -742,11 +742,11 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
             .map(|d| d.trim().trim_start_matches('@').to_string())
             .filter(|d| !d.is_empty())
             .collect();
-        if allowed_recipient_domains.is_empty() && !bind_addr_is_loopback(smtp_bind) {
-            warn!(
-                "SMTP gateway will relay to ANY recipient domain; set GANTRY_SMTP_ALLOWED_DOMAINS unless only trusted hosts can reach it"
-            );
-        }
+        anyhow::ensure!(
+            !allowed_recipient_domains.is_empty() || bind_addr_is_loopback(smtp_bind),
+            "GANTRY_SMTP_ALLOWED_DOMAINS is not set, so the mail gateway on {smtp_bind} would pass on mail to anybody. \
+             Name your domains, such as agency.gov.au, or set it to * if Gantry has to pass on mail to every domain"
+        );
         let smtp_listener = TcpListener::bind(smtp_bind)
             .await
             .with_context(|| format!("failed to bind SMTP Email Gateway on {smtp_bind}"))?;
@@ -817,6 +817,10 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
 
     let trusted_proxies = TrustedProxies::parse(cfg.trusted_proxies.as_deref().unwrap_or(""))
         .context("invalid --trusted-proxies")?;
+
+    for (name, meant) in gantry_server::config::misspelt_settings(std::env::vars_os()) {
+        warn!("{name} is not a setting of Gantry, and is ignored. Did you mean {meant}?");
+    }
 
     let notice = cfg.sign_in_notice.as_deref().unwrap_or_default();
     anyhow::ensure!(

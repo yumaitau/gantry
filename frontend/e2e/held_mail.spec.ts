@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 const ADMIN_USER = process.env.GANTRY_E2E_USER || 'admin';
 const ADMIN_PASS = process.env.GANTRY_E2E_PASS || 'e2e-test-password-123';
 
-const mail = { sender: 'sam@partner.example', recipients: ['pay@agency.example', 'lee@agency.example'] };
+const mail = { sender: 'sam@partner.example', recipients: ['pay@agency.example', 'lee@agency.example'], subject: 'Invoice for May' };
 const at = '2026-12-29T04:00:00Z';
 const item = (id: string, status: string, delivery?: object) => ({
   id,
@@ -44,6 +44,7 @@ test('reviewers see whose mail it is, and what became of it', async ({ page }) =
 
   const open = (id: string) => page.getByText(`${id}.txt`).first().click();
   await open('tx-waits');
+  await expect(page.getByText('Subject: Invoice for May')).toBeVisible();
   await expect(page.getByText('From sam@partner.example to pay@agency.example, lee@agency.example')).toBeVisible();
   await expect(page.getByText('If you approve this part, Gantry checks the mail again and sends it on.')).toBeVisible();
   for (const [id, news] of [

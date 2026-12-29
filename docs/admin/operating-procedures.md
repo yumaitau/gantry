@@ -40,6 +40,7 @@ It sees a problem at night, and also if Gantry itself does not run any more. `/r
 | `increase(gantry_audit_write_failures_total[10m]) > 0` | Entries are missing from the audit log, and files are not released | The disk, and the log of Gantry |
 | `time() - gantry_backup_last_success_timestamp_seconds > 172800` | No good backup for two days | **Status** says why |
 | `increase(gantry_smtp_messages_total{result="error"}[15m]) > 5` | The antivirus or the mail server does not answer | [The antivirus](#5-antivirus-does-not-answer), and the mail server |
+| `increase(gantry_smtp_messages_total{result="refused"}[15m]) > 20` | Many mails are turned away unread: a setting is wrong, or somebody tries to use Gantry as a relay | **Last problem** under **Status → Connections** |
 | `gantry_smtp_messages_total` does not grow for an hour of a working day | No mail arrives here any more | The way from your filter to Gantry |
 | `increase(gantry_siem_sink_events_total{status="dropped"}[1h]) > 0` | The SIEM lacks events | **Status → Connections** |
 | Many processes that read files are stopped (`9006`, in the SIEM) | A damaged file sent again and again, or an attack | [Gantry may be attacked](#9-gantry-itself-may-be-attacked) |

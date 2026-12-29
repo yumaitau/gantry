@@ -943,6 +943,9 @@ pub struct HeldMail {
     /// The line about its arrival, for its headers.
     #[serde(default)]
     pub trace: String,
+    /// The subject, to tell held mails apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
     /// The part that is held.
     pub part: HeldPart,
     /// Those that were approved before it. A message can have several.

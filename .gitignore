@@ -10,4 +10,4 @@ data/
 frontend/test-results/
 frontend/playwright-report/
 benchmarks/
-scripts/__pycache__/
+__pycache__/

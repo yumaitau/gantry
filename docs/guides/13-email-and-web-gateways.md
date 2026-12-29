@@ -99,6 +99,7 @@ The sender has already heard that the mail was refused. Tell them that it arrive
 | What you see | What to do |
 | --- | --- |
 | **Mail gateway** is not on the page | It is not running. Check the server setting `GANTRY_SMTP_BIND`, and the log of the server. |
+| A mail did not arrive, and is not under **Transfers** | [Follow these steps](../EMAIL.md#a-mail-did-not-arrive). |
 | Mail is late, but not held | The antivirus or your mail server did not answer. The sender's server tries again by itself. Repair the engine or the server. |
 | Nearly every mail with a marking is held | `GANTRY_SMTP_CLASSIFICATION` is missing or too low. |
 | **Not scanned** grows on the web gateway | The antivirus does not answer. Look at **Health**. |

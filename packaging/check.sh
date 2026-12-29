@@ -28,6 +28,7 @@ refuses 'use keys.existingSecret' --set existingSecret=s --set settings.GANTRY_E
 refuses 'has a password in it' --set existingSecret=s --set settings.GANTRY_OUTBOUND_PROXY=http://me:pw@proxy:8080
 refuses 'the chart sets this itself' --set existingSecret=s --set settings.GANTRY_DATA_DIR=/elsewhere
 refuses 'needs settings.GANTRY_SMTP_UPSTREAM' --set existingSecret=s --set smtp.enabled=true
+refuses 'needs settings.GANTRY_SMTP_ALLOWED_DOMAINS' --set existingSecret=s --set smtp.enabled=true --set settings.GANTRY_SMTP_UPSTREAM=mail:25
 refuses 'needs publicUrl' --set existingSecret=s --set ingress.enabled=true
 refuses 'accessModes' --set existingSecret=s --set 'persistence.accessModes={ReadWriteMany}'
 refuses 'replicas' --set existingSecret=s --set replicas=2

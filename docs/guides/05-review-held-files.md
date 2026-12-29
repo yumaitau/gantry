@@ -67,7 +67,7 @@ If a file has several reasons, the strictest one counts. "Only an administrator"
 | **Could not be cleaned**, **Locked with a password** | Only an administrator, because there is no cleaned copy |
 | **Unknown kind of file** | Only an administrator, if the policy asks for cleaned files. The three policies that come with Gantry do. |
 | **Has sensitive data** | Only an administrator, if the policy asks for files without it |
-| **Direction not allowed**, **The marking does not fit**, **The Purview label does not fit**, **Has a word on the list**, **Has a caveat that is not allowed**, **A kind of file that is not allowed** | Only an administrator |
+| **Not allowed by the policy**, **The marking does not fit**, **The Purview label does not fit**, **Has a word on the list**, **Has a caveat that is not allowed**, **A kind of file that is not allowed** | Only an administrator |
 | **The signature does not match the file**, **No signature that the policy trusts**, **Does not match its checksum**, **Data does not fit its schema**, **Could not be looked into** | Only an administrator |
 | **Protected by rights management** | Nobody. The sender has to remove the protection. |
 | The policy does not let files go down | Nobody |
@@ -96,10 +96,11 @@ The record then says **Released with an urgent override**. The audit log is flag
 | What you see | What to do |
 | --- | --- |
 | `You sent this file, so somebody else has to approve it.` | Ask another approver. |
+| `… this mail was sent from your own address` | The mail came from your address. Ask another approver. |
 | `Only an approver or an administrator can decide.` | Your account has no such role. Ask an administrator. |
 | `The policy asks reviewers to look at the content of the file before they approve it` | Click **Look at the content**, and scroll to the end. |
-| `Cannot approve transfer with unresolved security or content-policy hazards …` | An approver cannot release this file. Reject it, or ask an administrator. |
-| `Transfer violates current directional policy …` | The same. Somebody may have changed the policy since the file was sent. |
+| `Something was found that cleaning does not take away. …` | An approver cannot release this file. Reject it, or ask an administrator. |
+| `The policy does not allow this to go. …` | The same. Somebody may have changed the policy since the file was sent. |
 | `Policy '<name>' prohibits high-to-low release; …` | This policy never lets files go down. Reject the file. |
 | `This file is known as malicious, and its scan did not say so. …` | Reject it. Tell your SOC. |
 | `Reviewer '<name>' has already approved transfer …` | You approved it before. Another person has to approve now. |

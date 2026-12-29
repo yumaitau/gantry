@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""
+Runs the steps of .github/workflows/ci.yml on this computer, for one commit, before it is pushed.
+
+    scripts/ci-local.py [<commit>] [--job <name>]... [--work <folder>] [--clean]
+
+It reads the workflow of that commit and runs the commands in it, in a fresh clone, so nothing has to be kept in step
+by hand. A step that uses an action needs an entry in ACTIONS below: without one, this script fails.
+
+It needs Docker, Node.js, Rust, pdd-kit, cargo-audit, cargo-deny, trivy, syft, helm, kind, shellcheck, and jq. Docker is
+the one that DOCKER_HOST or the current context names. Everything it makes there has a name with "gantry-ci-local".
+
+What is different from GitHub:
+- The jobs "frontend" and "rust" run in Linux containers, but on the processor of this computer. GitHub has Intel/AMD.
+- The proofs run on this computer itself, with the same version of the tools.
+- Artifacts, caches, and signatures (attestations) belong to GitHub and are left out.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+TOP = Path(__file__).resolve().parent.parent
+NAME = "gantry-ci-local"
+VOLUMES = {"source": "/src", "target": "/target", "cargo": "/cargo"}
+
+
+def text_of(command: list[str], **more) -> str:
+    return subprocess.run(command, check=True, capture_output=True, text=True, **more).stdout.strip()
+
+
+def read_yaml(path: Path) -> dict:
+    try:
+        import yaml
+
+        return yaml.safe_load(path.read_text())
+    except ImportError:
+        # macOS has no YAML for Python, but it has Ruby.
+        program = "puts JSON.generate(YAML.load(STDIN.read))"
+        return json.loads(text_of(["ruby", "-ryaml", "-rjson", "-e", program], input=path.read_text()))
+
+
+def nothing(why: str):
+    return lambda job, options: why
+
+
+def right_pdd_kit(job: "Job", command: str) -> str | None:
+    """The tools are installed already. Another version could judge differently."""
+    wanted = re.search(r"--version (\S+)", command)
+    found = text_of(["pdd-kit", "--version"]).split()[-1]
+    if not wanted or found != wanted[1]:
+        raise SystemExit(f"pdd-kit is {found}, and the workflow has {wanted and wanted[1]}")
+    return f"pdd-kit {found} is here already"
+
+
+def build_image(job: "Job", options: dict) -> None:
+    job.run(f"docker build -q -f '{options.get('file', './Dockerfile')}' -t '{options['tags']}' '{options['context']}'")
+
+
+def scan_image(job: "Job", options: dict) -> None:
+    unfixed = "--ignore-unfixed" if options.get("ignore-unfixed") else ""
+    job.run(
+        f"docker save '{options['image-ref']}' -o '{job.temp}/image.tar'\n"
+        f"trivy image --quiet --input '{job.temp}/image.tar' --format {options['format']} {unfixed} "
+        f"--exit-code {options['exit-code']} --severity {options['severity']}"
+    )
+
+
+def list_components(job: "Job", options: dict) -> None:
+    job.run(
+        f"docker save '{options['image']}' -o '{job.temp}/image.tar'\n"
+        f"syft scan -q 'docker-archive:{job.temp}/image.tar' -o '{options['format']}={options['output-file']}'"
+    )
+
+
+# What each action is here: a reason to leave it out, or something that does the same.
+ACTIONS = {
+    "actions/checkout": nothing("every job uses the fresh clone"),
+    "actions/setup-node": nothing("the container has this version; the proofs use the Node.js of this computer"),
+    "actions/upload-artifact": nothing("belongs to GitHub; the jobs share the clone"),
+    "actions/download-artifact": nothing("belongs to GitHub; the jobs share the clone"),
+    "actions/attest-build-provenance": nothing("belongs to GitHub"),
+    "Swatinem/rust-cache": nothing("a volume keeps what was built"),
+    "dtolnay/rust-toolchain": nothing("the container has the newest stable version"),
+    "taiki-e/install-action": nothing("the tools are installed on this computer"),
+    "docker/setup-buildx-action": nothing("Docker has it"),
+    "docker/build-push-action": build_image,
+    "aquasecurity/trivy-action": scan_image,
+    "anchore/sbom-action": list_components,
+}
+# Commands that install something for good on the machine of GitHub.
+COMMANDS = {"Install PDD Kit CLI (pinned)": right_pdd_kit}
+
+
+class Failed(Exception):
+    pass
+
+
+class Job:
+    def __init__(self, name: str, about: dict, clone: Path, work: Path, env: dict[str, str], arch: str):
+        self.name, self.about, self.clone, self.arch = name, about, clone, arch
+        self.logs, self.temp = work / "logs" / name, work / "temp" / name
+        self.env, self.container, self.log = env, None, None
+        for folder in (self.logs, self.temp):
+            shutil.rmtree(folder, ignore_errors=True)
+            folder.mkdir(parents=True)
+
+    def image(self) -> str | None:
+        if self.name == "rust":
+            return "rust:bookworm"
+        if self.name == "frontend":
+            [node] = [it["with"]["node-version"] for it in self.about["steps"] if "setup-node" in it.get("uses", "")]
+            return f"node:{node}-bookworm"
+        return None
+
+    def start_container(self, image: str) -> None:
+        self.container = f"{NAME}-{self.name}"
+        subprocess.run(["docker", "rm", "-f", self.container], capture_output=True, check=False)
+        subprocess.run(["docker", "pull", "-q", image], capture_output=True, check=False)
+        volumes = [f"--volume={NAME}-{name}:{place}" for name, place in VOLUMES.items()]
+        variables = [f"--env={name}={value}" for name, value in self.env.items()]
+        variables += ["--env=CARGO_TARGET_DIR=/target", "--env=CARGO_HOME=/cargo"]
+        text_of(["docker", "run", "-d", "--init", "--name", self.container, *volumes, *variables, image, "sleep", "infinity"])
+        # As on GitHub, the commands do not run as root.
+        prepare = (
+            "id runner 2>/dev/null || useradd -m runner; chown runner /src /target /cargo; chown -R runner /src;"
+            "! command -v rustup > /dev/null || rustup component add rustfmt clippy"
+        )
+        text_of(["docker", "exec", self.container, "bash", "-c", prepare])
+
+    def run(self, command: str, folder: str = ".") -> None:
+        # GitHub runs commands this way, without "pipefail".
+        if self.container:
+            shell = ["docker", "exec", "-i", "-u", "runner", "-w", f"/src/{folder}", self.container]
+            shell += ["env", "PATH=/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin", "bash", "-e", "-s"]
+            done = subprocess.run(shell, input=command, text=True, stdout=self.log, stderr=subprocess.STDOUT, check=False)
+        else:
+            command = re.sub(r"/tmp\b", str(self.temp), command).replace("amd64", self.arch)
+            script = self.temp / "step.sh"
+            script.write_text(command)
+            done = subprocess.run(
+                ["bash", "-e", str(script)], cwd=self.clone / folder, env={**os.environ, **self.env},
+                stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT, check=False)
+        if done.returncode != 0:
+            raise Failed(f"exit {done.returncode}")
+
+    def step(self, step: dict) -> str | None:
+        """Does it, or says why not."""
+        if "if" in step:
+            return f"only on GitHub: {step['if']}"
+        if "uses" in step:
+            action = step["uses"].split("@")[0]
+            if action not in ACTIONS:
+                raise Failed(f"scripts/ci-local.py does not know {action}. Say in ACTIONS what it is here")
+            return ACTIONS[action](self, step.get("with", {}))
+        if step.get("name") in COMMANDS:
+            return COMMANDS[step["name"]](self, step["run"])
+        defaults = self.about.get("defaults", {}).get("run", {})
+        self.run(step["run"], step.get("working-directory", defaults.get("working-directory", ".")))
+        return None
+
+    def everything(self) -> bool:
+        if image := self.image():
+            self.start_container(image)
+        try:
+            for number, step in enumerate(self.about["steps"], 1):
+                title = step.get("name") or step.get("uses", "").split("@")[0]
+                path, started = self.logs / f"{number:02}.log", time.time()
+                with path.open("w") as self.log:
+                    try:
+                        why_not = self.step(step)
+                    except (Failed, SystemExit, subprocess.CalledProcessError, OSError) as error:
+                        self.log.flush()
+                        end = "\n".join(path.read_text(errors="replace").splitlines()[-40:])
+                        say(f"FAILED   {self.name}: {title}: {error}\n{end}\n         all of it: {path}")
+                        return False
+                took = f"{time.time() - started:.0f} s"
+                say(f"left out {self.name}: {title} ({why_not})" if why_not else f"passed   {self.name}: {title}, {took}")
+            return True
+        finally:
+            if self.container:
+                subprocess.run(["docker", "rm", "-f", self.container], capture_output=True, check=False)
+
+
+speaking = threading.Lock()
+
+
+def say(text: str) -> None:
+    with speaking:
+        print(text, flush=True)
+
+
+def fresh_clone(commit: str, work: Path) -> Path:
+    clone = work / "clone"
+    shutil.rmtree(clone, ignore_errors=True)
+    text_of(["git", "clone", "-q", "--no-checkout", str(TOP), str(clone)])
+    text_of(["git", "checkout", "-q", "--detach", commit], cwd=clone)
+    # The containers have their own copy: Docker may run in a virtual machine that does not see this folder.
+    subprocess.run(["docker", "volume", "rm", "-f", f"{NAME}-source"], capture_output=True, check=False)
+    pack = subprocess.Popen(["tar", "-C", str(clone), "-cf", "-", "."], stdout=subprocess.PIPE, env={**os.environ, "COPYFILE_DISABLE": "1"})
+    unpack = ["docker", "run", "--rm", "-i", f"--volume={NAME}-source:/src", "rust:bookworm", "tar", "-C", "/src", "-xf", "-"]
+    text_of(unpack, stdin=pack.stdout)
+    if pack.wait() != 0:
+        raise SystemExit("the clone could not be copied")
+    return clone
+
+
+def clean(work: Path) -> None:
+    subprocess.run(["docker", "volume", "rm", "-f", *(f"{NAME}-{name}" for name in VOLUMES)], check=False)
+    subprocess.run(["docker", "rmi", "-f", "gantry:ci-smoke", "gantry:ci-install"], capture_output=True, check=False)
+    shutil.rmtree(work, ignore_errors=True)
+    shutil.rmtree(Path.home() / f".{NAME}", ignore_errors=True)
+
+
+def main() -> int:
+    options = argparse.ArgumentParser(description=(__doc__ or "").strip().split("\n")[0])
+    options.add_argument("commit", nargs="?", default="HEAD")
+    options.add_argument("--job", action="append", help="only this one, without those that it needs")
+    options.add_argument("--work", type=Path, default=TOP.parent / f".{NAME}", help="folder for the clone and the logs")
+    options.add_argument("--clean", action="store_true", help="remove everything that this script keeps, and stop")
+    options = options.parse_args()
+    if options.clean:
+        clean(options.work)
+        return 0
+
+    commit = text_of(["git", "rev-parse", "--verify", f"{options.commit}^{{commit}}"], cwd=TOP)
+    if text_of(["git", "status", "--porcelain"], cwd=TOP):
+        say("What is not committed is not tested.")
+    arch = text_of(["docker", "version", "--format", "{{.Server.Arch}}"])
+    say(f"{commit}, Linux on {arch}, started {time.strftime('%H:%M')}")
+    clone = fresh_clone(commit, options.work)
+    workflow = read_yaml(clone / ".github/workflows/ci.yml")
+
+    # The account of the proofs wants a folder that nobody else can write to, also not to those above it.
+    private = Path.home() / f".{NAME}"
+    private.mkdir(mode=0o700, exist_ok=True)
+    env = {name: str(value) for name, value in workflow.get("env", {}).items()}
+    jobs = workflow["jobs"]
+    wanted = options.job or list(jobs)
+    if unknown := [name for name in wanted if name not in jobs]:
+        raise SystemExit(f"the workflow has no job {', '.join(unknown)}")
+
+    results: dict[str, bool] = {}
+    ended = {name: threading.Event() for name in wanted}
+
+    def work_on(name: str) -> None:
+        try:
+            needs = jobs[name].get("needs", [])
+            needs = [it for it in ([needs] if isinstance(needs, str) else needs) if it in ended]
+            for other in needs:
+                ended[other].wait()
+            if not all(results[other] for other in needs):
+                say(f"left out {name}: it needs {', '.join(it for it in needs if not results[it])}")
+                results[name] = False
+                return
+            target = private / name
+            target.mkdir(mode=0o700, exist_ok=True)
+            job = Job(name, jobs[name], clone, options.work, {**env, "CARGO_TARGET_DIR": str(target)}, arch)
+            results[name] = job.everything()
+        finally:
+            results.setdefault(name, False)
+            ended[name].set()
+
+    threads = [threading.Thread(target=work_on, args=(name,)) for name in wanted]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    failed = [name for name in wanted if not results[name]]
+    say(f"{commit}: " + (f"FAILED: {', '.join(failed)}" if failed else f"passed: {', '.join(wanted)}") + f", {time.strftime('%H:%M')}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -424,6 +424,46 @@ impl ServerConfig {
     }
 }
 
+/// Variables that look like a setting of Gantry with a mistake in its name, and which one.
+pub fn misspelt_settings(
+    variables: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> Vec<(String, String)> {
+    let command = <ServerConfig as clap::CommandFactory>::command();
+    let known: Vec<String> = command
+        .get_arguments()
+        .filter_map(|it| Some(it.get_env()?.to_string_lossy().into_owned()))
+        .collect();
+    variables
+        .into_iter()
+        .filter_map(|(name, _)| {
+            let name = name.into_string().ok()?;
+            if !name.starts_with("GANTRY_") || known.contains(&name) {
+                return None;
+            }
+            let near = known.iter().find(|it| is_near(&name, it))?;
+            Some((name, near.clone()))
+        })
+        .collect()
+}
+
+/// Whether two names differ by one or two letters that are missing, extra, or wrong.
+fn is_near(one: &str, other: &str) -> bool {
+    if one.len().abs_diff(other.len()) > 2 {
+        return false;
+    }
+    let other = other.as_bytes();
+    let mut row: Vec<usize> = (0..=other.len()).collect();
+    for (i, a) in one.bytes().enumerate() {
+        let mut before = std::mem::replace(&mut row[0], i + 1);
+        for (j, b) in other.iter().enumerate() {
+            let change = before + usize::from(a != *b);
+            before = row[j + 1];
+            row[j + 1] = change.min(row[j] + 1).min(row[j + 1] + 1);
+        }
+    }
+    row[other.len()] <= 2
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,5 +490,32 @@ mod tests {
     fn a_mistyped_log_format_is_an_error() {
         assert!(read(&["--log-format", "JSON"]).is_ok());
         assert!(read(&["--log-format=jsno"]).unwrap_err().contains("pretty"));
+    }
+
+    #[test]
+    fn a_setting_with_a_mistake_in_its_name_is_noticed() {
+        let variables = [
+            "GANTRY_SMTP_ALLOWED_DOMAIN",
+            "GANTRY_SMTP_UPSTEAM",
+            "GANTRY_DATA_DIR",
+            "GANTRY_OIDC_CLIENT_SECRET",
+            "GANTRY_MY_PARTNER_TOKEN",
+            "PATH",
+        ]
+        .map(|it| (it.into(), "x".into()));
+        let found = misspelt_settings(variables);
+        assert_eq!(
+            found,
+            [
+                (
+                    "GANTRY_SMTP_ALLOWED_DOMAIN".to_string(),
+                    "GANTRY_SMTP_ALLOWED_DOMAINS".to_string()
+                ),
+                (
+                    "GANTRY_SMTP_UPSTEAM".to_string(),
+                    "GANTRY_SMTP_UPSTREAM".to_string()
+                ),
+            ]
+        );
     }
 }

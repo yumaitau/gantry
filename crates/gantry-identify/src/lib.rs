@@ -588,6 +588,14 @@ mod tests {
     }
 
     #[test]
+    fn a_piece_of_a_page_with_a_drawing_in_it_is_a_page() {
+        let piece = b"<p>Our news.</p><svg width=\"10\"><circle r=\"4\"/></svg>";
+        assert_eq!(identify_bytes(piece).file_type, "code/html");
+        let drawing = b"<!-- logo --><svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
+        assert_eq!(identify_bytes(drawing).file_type, "image/svg");
+    }
+
+    #[test]
     fn identifies_svg_padded_html_and_utf16_payloads() {
         // SVG classification (root <svg>, with XML prolog + embedded <script>, and .svg tiebreaker)
         let svg_direct = b"<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"alert(1)\"></svg>";

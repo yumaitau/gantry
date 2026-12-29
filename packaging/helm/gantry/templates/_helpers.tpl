@@ -95,6 +95,9 @@ GANTRY_BACKUP_KEEP: {{ .Values.backup.keep | int | quote }}
 {{- if and .Values.smtp.enabled (not (hasKey .Values.settings "GANTRY_SMTP_UPSTREAM")) -}}
 {{- fail "smtp.enabled needs settings.GANTRY_SMTP_UPSTREAM, the mail server that gets the checked mail" -}}
 {{- end -}}
+{{- if and .Values.smtp.enabled (not (hasKey .Values.settings "GANTRY_SMTP_ALLOWED_DOMAINS")) -}}
+{{- fail "smtp.enabled needs settings.GANTRY_SMTP_ALLOWED_DOMAINS, your mail domains such as agency.gov.au. Without them Gantry would pass on mail to anybody" -}}
+{{- end -}}
 {{- if and .Values.ingress.enabled (not .Values.publicUrl) -}}
 {{- fail "ingress.enabled needs publicUrl, such as https://gantry.agency.gov.au" -}}
 {{- end -}}

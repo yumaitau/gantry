@@ -24,6 +24,8 @@ Nobody outside has tested or assessed it yet.
 
 ### Upgrade notes
 
+- **The mail gateway needs `GANTRY_SMTP_ALLOWED_DOMAINS`** if other computers can reach it, and Gantry does not start without it. Before, it passed on mail to anybody and only wrote a warning. Name your domains, or set `*` for a gateway for mail that leaves.
+- **Gantry warns about settings with a mistake in their name,** which it ignored without a word before.
 - **From `0.1.0-rc.1` and `0.1.0-rc.2`: copy the data folder first.** These versions cannot make a backup. [The steps](docs/admin/deployment-guide.md#update-and-go-back).
 - **`docker-compose.yml` now limits the container:** 4 GiB of memory, a file system that cannot be written to except for `/data` and `/tmp`, and 500 MB of logs. Set `GANTRY_MEMORY` higher for a gateway.
 - **A new installation that others can reach does not start with an example password from the guides, or one that is easy to guess.** The same goes for `GANTRY_SERVICE_API_KEY` and `GANTRY_CALLBACK_SECRET` with an example from the guides, also in installations that exist. Make new ones with `openssl rand -hex 32`.
@@ -61,6 +63,7 @@ Nobody outside has tested or assessed it yet.
 
 ### Added
 
+- **The audit log can be downloaded** as a table for a spreadsheet, under **Status → Audit log**.
 - **Gantry warns before the disk is full,** on **Status**, on `/readyz`, in the metrics (`gantry_disk_free_bytes`), in the log, and by mail to the administrators. With less than 50 MiB free it takes no more files, and mail that has to be held waits with its sender. Before, it said `ready` until nothing worked any more. Now people can still sign in and make room, and the audit log goes on.
 - **An approved mail reaches its recipients.** Until now, approving a held mail only let somebody download the part that was the problem. Gantry now checks the whole mail again and sends it on, and tries for up to five days if the mail server does not answer. An approval covers only the problems that were listed: anything else holds the mail again. There are 30 days to decide.
 - **A complete set of documents:** [walkthroughs](docs/guides/00-about-the-walkthroughs.md) by role, a [deployment guide](docs/admin/deployment-guide.md) with a drawing for each way to install Gantry, [operating procedures](docs/admin/operating-procedures.md), and a [client pack](docs/client/README.md) with high-level design, security design, and threat model, also as Word files.
@@ -195,6 +198,11 @@ Nobody outside has tested or assessed it yet.
 
 ### Security
 
+- **Pieces of a split mail (`message/partial`) are held.** Each piece looked harmless, and the mail program of the reader could put them together again.
+- **Text with a file written out as uuencode, yEnc, or BinHex is held.** Some mail programs offer such a file as an attachment, and neither the antivirus nor cleaning saw one.
+- **Sensitive data in the subject of a mail and in the names of its files is found,** as it is in the text.
+- **Names that read backwards are turned the right way round:** `invoice[U+202E]fdp.exe` was shown to reviewers as a PDF, and passed on in mails.
+- **Nobody decides about a mail that came from their own address.** For files that was so already.
 - **Files are looked into in a process of its own, without rights and with little memory and time.** Before, only cleaning and the analysis services worked like that. Now it also goes for opening files with a password, for markings, words, signatures, checksums, sensitive data, packages, and text in pictures, and for what a reviewer sees of a file. If a file fills the memory or takes too long, that process is stopped, the file is held, and the server goes on. `GANTRY_CHECK_SECONDS` sets the time.
 - **A file that waited for a reviewer goes only to where its connector delivered when it came in.** If the connector was changed since, or turned off, the file is not delivered, and the audit log says why. SFTP and SMB servers get the file from the memory of Gantry, and not from the output folder, where somebody could have replaced it.
 - **Share links of files that a reviewer released follow the policy as it is now,** as all other ways out do, and not as it was when they were made. Such a file keeps the extension that the reviewer saw. The audit log has the name and the hash of what is shared.
@@ -345,6 +353,12 @@ Nobody outside has tested or assessed it yet.
 - Upgraded `rusqlite` (`0.43`), `lopdf` (`0.48`), `quick-xml` (`0.42`), and `zip` (`9.10`) to remediate 10 RustSec advisories.
 
 ### Fixed
+
+- **It can be seen why a mail did not arrive.** A mail that the gateway turned away left no trace. **Status** now counts them and says what the last problem was, and the log has each one.
+- **Held mails show their subject,** in the list, in the search, and next to the content. All of them were called `body.txt` before.
+- **Approvers read before they click that only an administrator can release a file,** and messages about it are in plain words. People whose file is held read what happens next.
+- **Mail with a drawing in its page is delivered.** A page that begins without `<html>` and has an SVG logo was held as a file with a wrong name.
+- **An approved mail is in the audit log as approved,** and not as clean. Entries about reviews name the file, and entries about mail its Message-ID.
 - **What Gantry has confirmed is still there after a power cut.** The last transfers and entries of the audit log could be missing before, because the database did not wait until they were on the disk.
 - **An upload for analysis is refused if the file cannot be stored.** On a full disk, Gantry took it, and lost the file.
 - **The mail gateway counts it as an error if the mail server does not answer** when a sender names a recipient, so that monitoring sees it.

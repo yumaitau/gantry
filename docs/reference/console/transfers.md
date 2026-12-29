@@ -53,7 +53,7 @@ A click shows the transfer on the right, or below on a narrow screen: the submit
 | Unknown kind of file | `unsupported_file_type` |
 | Not what its name says | `type_mismatch` |
 | Has a known vulnerability | `cve_gate_blocked` |
-| Direction not allowed | `directional_blocked` |
+| Not allowed by the policy | `directional_blocked` |
 | Needs approval | `manual_hold` |
 | The marking does not fit | `marking_mismatch` |
 | The Purview label does not fit | `mip_label_mismatch` |
@@ -94,7 +94,7 @@ Gantry asks before it records a decision. A decided transfer shows who decided, 
 | `Directional policy '<name>' no longer exists; transfer cannot be approved` | The policy was deleted |
 | `Policy '<name>' prohibits high-to-low release; …` | The policy does not let files go down. No override helps. |
 | `RMS-encrypted files cannot be inspected by the gateway …` | Remove the protection and send the file again |
-| `Transfer violates current directional policy …`, `Cannot approve transfer with unresolved security or content-policy hazards …` | Only an administrator can release it, with **Urgent override** |
+| `The policy does not allow this to go. …`, `Something was found that cleaning does not take away. …` | Only an administrator can release it, with **Urgent override** |
 | `Reviewer '<name>' has already approved transfer '<id>'; …` | Somebody else has to approve too |
 | `Reviewing transfers needs multi-factor authentication (GANTRY_REQUIRE_MFA)…` | Sign in with a second factor. See [Account](account.md#two-factor-authentication). |
 | `Transfer '<id>' has expired and cannot be reviewed` | Send the file again |

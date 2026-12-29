@@ -509,6 +509,8 @@ pub fn table_text(bytes: &[u8]) -> Option<String> {
     shapefile::table_text(bytes).or_else(|| crate::sqlite::texts(bytes))
 }
 
+pub use file_name::without_turns;
+
 pub(crate) fn sanitize_filename_component(filename: &str) -> String {
     file_name::safe_name(filename, "file.bin")
 }

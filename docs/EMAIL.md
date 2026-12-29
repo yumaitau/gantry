@@ -18,7 +18,7 @@ Gantry can stand in front of your mail system. Every message goes through it: at
 ```bash
 GANTRY_SMTP_BIND=0.0.0.0:2525                 # senders connect here; lead port 25 to it
 GANTRY_SMTP_UPSTREAM=mail.agency.gov.au:25    # where mail goes afterwards
-GANTRY_SMTP_ALLOWED_DOMAINS=agency.gov.au     # yours; without it, Gantry passes on mail to anybody
+GANTRY_SMTP_ALLOWED_DOMAINS=agency.gov.au     # yours; Gantry does not start without it
 GANTRY_SMTP_CLASSIFICATION="OFFICIAL: Sensitive"  # the highest marking that your mail system may have
 
 GANTRY_SMTP_UPSTREAM_TLS=true                 # pass mail on only encrypted
@@ -30,6 +30,8 @@ GANTRY_CLAMD_ADDR=clamav.internal:3310
 GANTRY_CLAMAV_FAIL_CLOSED=true
 ```
 
+- **`GANTRY_SMTP_ALLOWED_DOMAINS` is needed.** Use `*` only if Gantry has to pass on mail to every domain, for mail that leaves, and then let only your mail server connect.
+- **Check the names of the settings.** Gantry warns in its log about a name that is one or two letters from a real one.
 - **Do not forget `GANTRY_SMTP_CLASSIFICATION`.** Without it, everything marked higher than the lowest level is held, which includes `OFFICIAL: Sensitive`.
 - **Let only your spam filter or mail server connect** to the port, in the firewall. The gateway has no passwords.
 - If all mail comes from one address, such as that of your spam filter, set `GANTRY_SMTP_CONNECTIONS_EACH=0`. Otherwise it may have only 20 connections at once.
@@ -91,6 +93,15 @@ The profile `email-gateway` refuses messages with card numbers, tax file and Med
 
 That is meant for mail that leaves. If Gantry stands in front of people who are supposed to get such numbers, such as payroll or a health service, have them reported instead: under **Gatekeeper**, edit the profile `email-gateway`, and set **Sensitive data** to **Report only, even what the policy blocks**.
 
+## A mail did not arrive
+
+1. **Ask the sender for the error message.** It says whether Gantry held the mail (with an ID), refused it, or asked to try again.
+2. **Held:** find the ID, or the subject, under **Transfers**. A reviewer decides.
+3. **Refused, or try again:** open **System → Status → Connections**. Under **Mail gateway**, **Turned away** and **Last problem** say what the newest one was, such as a domain that is not yours, or a mail server or antivirus that does not answer. The log has every one (`mail refused`, or `SMTP gateway processing error`).
+4. **Nothing at all:** the mail never reached Gantry. Look at the server in front of it.
+
+Gantry keeps nothing of a mail that it refused.
+
 ## Try it
 
 [`scripts/acceptance-test.py`](../scripts/acceptance-test.py) sends its harmless samples as mails:
@@ -110,7 +121,7 @@ Let a few people use it for a week or two before you turn it on for everybody, a
 
 ## Limits
 
-- Messages of up to 25 MiB, 100 recipients, and 64 connections at once.
+- Messages of up to 25 MiB, which is about 18 MB of attachments, because attachments grow by a third inside a mail. 100 recipients, and 64 connections at once.
 - One Gantry is one server. While it is down, senders keep their mail and try again.
 - Mail that is encrypted from end to end (S/MIME, PGP) cannot be checked, and is held.
 - No SMTPS on port 465, and no sign-in for senders.

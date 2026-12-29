@@ -350,7 +350,7 @@ export const PAGES: DocPage[] = [
             { cells: ['Unknown kind of file', '`unsupported_file_type`'] },
             { cells: ['Not what its name says', '`type_mismatch`'] },
             { cells: ['Has a known vulnerability', '`cve_gate_blocked`'] },
-            { cells: ['Direction not allowed', '`directional_blocked`'] },
+            { cells: ['Not allowed by the policy', '`directional_blocked`'] },
             { cells: ['Needs approval', '`manual_hold`'] },
             { cells: ['The marking does not fit', '`marking_mismatch`'] },
             { cells: ['The Purview label does not fit', '`mip_label_mismatch`'] },
@@ -433,7 +433,7 @@ export const PAGES: DocPage[] = [
             },
             {
               cells: [
-                '`Transfer violates current directional policy …`, `Cannot approve transfer with unresolved security or content-policy hazards …`',
+                '`The policy does not allow this to go. …`, `Something was found that cleaning does not take away. …`',
                 'Only an administrator can release it, with **Urgent override**',
               ],
             },

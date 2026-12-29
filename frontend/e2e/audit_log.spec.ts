@@ -65,3 +65,26 @@ test('the audit log says what changed, and reaches back to the first entry', asy
   await section.getByLabel('Show actions starting with').fill('nothing');
   await expect(section.getByText('No entries with actions starting "nothing".')).toBeVisible();
 });
+
+test('the whole audit log can be downloaded, also if it comes in parts', async ({ page }) => {
+  await page.route('**/api/v4/system/audit/export?*', async (route) => {
+    const after = new URL(route.request().url()).searchParams.get('after_id');
+    const payload = after ? 'id,actor\n2,kim\n' : 'id,actor\n1,boss\n';
+    await route.fulfill({
+      json: { api_status_code: 200, api_response: { payload, next_after_id: after ? null : 1 } },
+    });
+  });
+  await page.goto('/login');
+  await page.locator('#login-username').fill(ADMIN_USER);
+  await page.locator('#login-password').fill(ADMIN_PASS);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page).not.toHaveURL(/\/login$/);
+  await page.goto('/status?tab=audit');
+  const waiting = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download CSV' }).click();
+  const file = await waiting;
+  expect(file.suggestedFilename()).toMatch(/^gantry-audit-log-.*\.csv$/);
+  const parts: Buffer[] = [];
+  for await (const part of await file.createReadStream()) parts.push(part as Buffer);
+  expect(Buffer.concat(parts).toString()).toBe('id,actor\n1,boss\n2,kim\n');
+});

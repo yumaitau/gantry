@@ -705,12 +705,13 @@ export function StatusPage() {
               </p>
             </div>
           </div>
-          <dl className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--color-rule)]">
+          <dl className="grid grid-cols-2 sm:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-[var(--color-rule)]">
             {[
               ['Delivered unchanged', smtp.messages_forwarded - smtp.messages_sanitised, ''],
               ['Delivered, something removed', smtp.messages_sanitised, 'text-[var(--color-teal)]'],
               ['Held', smtp.messages_quarantined, 'text-[var(--verdict-suspicious)]'],
               ['Errors', smtp.errors_total, 'text-[var(--verdict-critical)]'],
+              ['Turned away', smtp.messages_refused, 'text-[var(--verdict-suspicious)]'],
             ].map(([label, count, tone]) => (
               <div key={label} className="px-4 py-3">
                 <dt className="text-[11px] font-medium text-[var(--color-muted)]">{label}</dt>
@@ -724,6 +725,12 @@ export function StatusPage() {
               </div>
             ))}
           </dl>
+          {smtp.last_problem && (
+            <p className="px-4 py-3 border-t border-[var(--color-rule)] text-xs text-[var(--color-ink-2)] break-words">
+              <span className="font-medium text-[var(--color-ink)]">Last problem, {formatTimestamp(smtp.last_problem.at)}: </span>
+              {smtp.last_problem.what}
+            </p>
+          )}
         </section>
       )}
 

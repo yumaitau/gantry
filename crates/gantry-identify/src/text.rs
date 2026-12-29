@@ -552,6 +552,16 @@ pub fn identify_text(data: &[u8], filename: Option<&str>) -> TypeMatch {
     }
 
     let after_prolog = skip_leading_xml_prolog(markup_trimmed);
+    // Mail programs send pieces of pages, and a logo in one does not make it a drawing.
+    let is_piece_of_page = [
+        "<p", "<div", "<table", "<span", "<h1", "<h2", "<h3", "<ul", "<ol", "<center", "<font",
+        "<br", "<a", "<b", "<img",
+    ]
+    .iter()
+    .any(|tag| starts_with_tag_ci(after_prolog, tag));
+    if is_piece_of_page {
+        return TypeMatch::new("code/html", "text/html", "HTML document text");
+    }
     let is_svg_doc = starts_with_ascii_ci(markup_trimmed, "<!doctype svg")
         || starts_with_tag_ci(after_prolog, "<svg")
         || r.svg_strong.is_match(markup_trimmed)

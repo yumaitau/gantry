@@ -26,7 +26,7 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { classificationChoices } from '../lib/classification';
 import { bytesToSize, formatRelativeTime, formatTimestamp, inWords, truncateHash } from '../lib/format';
-import { holdReasons, STAGE_NAMES } from '../lib/holdReasons';
+import { holdReasons, STAGE_NAMES, needsAdministrator } from '../lib/holdReasons';
 import { hasRole } from '../lib/roles';
 import { sendFile } from '../lib/sendFile';
 import { RunningChecks } from '../components/RunningChecks';
@@ -631,6 +631,7 @@ function QuarantineQueueTab({
         item.submitter.toLowerCase().includes(q) ||
         item.source_domain.toLowerCase().includes(q) ||
         item.target_domain.toLowerCase().includes(q) ||
+        item.mail?.subject?.toLowerCase().includes(q) ||
         item.reasons.some((r) => r.toLowerCase().includes(q))
       );
     });
@@ -954,6 +955,11 @@ function QuarantineQueueTab({
                             <span className="font-medium text-[var(--verdict-critical)]">Urgent</span>
                           )}
                         </div>
+                        {item.mail && (
+                          <div className="text-[var(--color-ink)] [overflow-wrap:anywhere]">
+                            {item.mail.subject || 'No subject'}
+                          </div>
+                        )}
                         <div className="flex flex-wrap gap-x-5 gap-y-0.5">
                           <span>
                             {item.source_domain} → {item.target_domain}
@@ -1196,6 +1202,12 @@ function QuarantineQueueTab({
                       {selectedItem.approvals.length > 0
                         ? `So far: ${selectedItem.approvals.map((a) => a.reviewer).join(', ')}.`
                         : 'None so far.'}
+                    </p>
+                  )}
+
+                  {!user?.is_admin && needsAdministrator(selectedItem.reasons, selectedItem.is_cleaned) && (
+                    <p className="text-xs text-[var(--color-ink-2)]">
+                      Only an administrator can release this one, and only if the policy allows it. You can reject it.
                     </p>
                   )}
 
@@ -2017,6 +2029,13 @@ function DirectionalTransferTab({
                     {holdReasons(outcome.reasons)}
                   </p>
                 </div>
+              )}
+
+              {outcome.outcome === 'quarantined' && (
+                <p className="text-xs text-[var(--color-ink-2)]">
+                  Somebody else has to decide whether it goes. Nothing is sent until then. You see the decision under
+                  Quarantine. If it is urgent, give a reviewer the transfer's ID: {outcome.quarantine_id}
+                </p>
               )}
 
               {/* Stage Breakdown */}

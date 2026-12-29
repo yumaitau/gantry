@@ -133,6 +133,8 @@ fn sanitize_metadata_filename(raw: &str, default_name: &str) -> String {
         .chars()
         .filter(|c| !c.is_control())
         .collect::<String>();
+    // Reviewers have to read the name as it is, not turned around.
+    let base = gantry_services::cdr::without_turns(&base);
     let trimmed = base.trim();
     if trimmed.is_empty() {
         return default_name.to_string();
@@ -2398,6 +2400,27 @@ pub async fn review_quarantine(
                 .to_string(),
         ));
     }
+    // A held mail names its sender by address, which is not the name of an account.
+    let is_own_mail = item.mail.as_ref().is_some_and(|mail| {
+        let own = user
+            .email
+            .as_deref()
+            .map(str::trim)
+            .filter(|it| !it.is_empty());
+        own.is_some_and(|own| own.eq_ignore_ascii_case(mail.sender.trim()))
+    });
+    if is_own_mail {
+        let _ = state.db().append_audit_log(
+            &user.username,
+            "transfer.sod_blocked",
+            &item.id,
+            "denied",
+            json!({ "submitter": item.submitter, "reviewer": user.username, "action": req.action }),
+        );
+        return Err(ApiError::Forbidden(
+            "Separation of duties violation: this mail was sent from your own address".to_string(),
+        ));
+    }
     // Council M1: Also enforce Separation of Duties against the sponsoring internal user who
     // created the external share dropbox or ran the watched-folder connector.
     if let Some(ref sponsor) = item.sponsor {
@@ -2517,7 +2540,7 @@ pub async fn review_quarantine(
                 && !effective_override
             {
                 return Err(ApiError::Forbidden(
-                    "Transfer violates current directional policy and cannot be approved without an administrator urgent_override permitted by policy"
+                    "The policy does not allow this to go. Only an administrator can release it, with Urgent override, if the policy allows that"
                         .to_string(),
                 ));
             }
@@ -2533,7 +2556,7 @@ pub async fn review_quarantine(
                 && !effective_override
             {
                 return Err(ApiError::Forbidden(
-                    "Cannot approve transfer with unresolved security or content-policy hazards without a permitted administrator urgent_override"
+                    "Something was found that cleaning does not take away. Only an administrator can release it, with Urgent override, if the policy allows that"
                         .to_string(),
                 ));
             }
@@ -2651,6 +2674,9 @@ pub async fn review_quarantine(
         &item.id,
         item.status.as_str(),
         json!({
+            // So that the entry says by itself what was let go.
+            "filename": item.filename,
+            "sha256": item.sha256,
             "action": action,
             "submitter": item.submitter,
             "justification": justification,

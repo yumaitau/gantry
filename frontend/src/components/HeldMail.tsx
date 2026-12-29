@@ -4,6 +4,7 @@ import { formatTimestamp } from '../lib/format';
 export interface HeldMail {
   sender: string;
   recipients: string[];
+  subject?: string;
   /** Missing until somebody approved it. */
   delivery?: {
     state: 'delivered' | 'held_again' | 'waiting' | 'failed';
@@ -74,6 +75,7 @@ export function HeldMailNote({
       <p>
         From {mail.sender || 'nobody'} to {mail.recipients.join(', ')}
       </p>
+      {mail.subject && <p>Subject: {mail.subject}</p>}
       <div role="status">{news}</div>
     </div>
   );

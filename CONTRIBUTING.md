@@ -289,7 +289,19 @@ Common scopes include `cdr`, `core`, `server`, `store`, `services`, `markings`, 
 
 ## Running Tests & Quality Checks
 
-Run the exact same checks executed by [.github/workflows/ci.yml](.github/workflows/ci.yml) before opening a pull request:
+One script runs every step of [.github/workflows/ci.yml](.github/workflows/ci.yml) for a commit, in a fresh clone. It reads the workflow, so it cannot fall behind:
+
+```bash
+scripts/ci-local.py              # everything, for HEAD. --job rust runs one job
+```
+
+Its first lines say what it needs and what is different from GitHub. The way to `main`:
+
+1. Run it for the exact commit. The browser tests in `frontend/e2e` are not in the workflow: run them too if you changed the console.
+2. Push a branch, open a pull request, and wait until all checks on GitHub have passed.
+3. Move `main` to that same commit, without a merge commit, and only while no run on `main` is going.
+
+If a check fails on GitHub that passed here, add what was missing to the script. The single checks are:
 
 ### Frontend Checks
 

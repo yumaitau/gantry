@@ -1229,6 +1229,37 @@ pub fn unpack_compressed(data: &[u8], name: &str, max_bytes: usize) -> Option<Un
     is_tar_buffer(data).then(|| unpack_tar(data, max_bytes))
 }
 
+/// Whether text holds a file that is written out as letters, which mail programs offer as an attachment: uuencode,
+/// yEnc, or BinHex. Scanners and cleaning would see only text.
+pub fn holds_encoded_file(text: &str) -> bool {
+    // A line of uuencode has no small letters. How long it is says nothing: many programs leave out spaces at its end.
+    let is_uu_line = |line: &str| {
+        line.starts_with(|c: char| ('!'..='M').contains(&c))
+            && line.len() <= 63
+            && line.bytes().all(|c| (b' '..=b'`').contains(&c))
+    };
+    let is_begin = |line: &str| {
+        let mut words = line.split_ascii_whitespace();
+        line.starts_with("begin ")
+            && words.nth(1).is_some_and(|mode| {
+                (3..=4).contains(&mode.len()) && mode.bytes().all(|c| (b'0'..=b'7').contains(&c))
+            })
+            && words.next().is_some()
+    };
+    let mut was_begin = false;
+    text.lines().any(|line| {
+        let line = line.trim_end_matches('\r');
+        if was_begin && line.trim().is_empty() {
+            return false;
+        }
+        let found = (was_begin && is_uu_line(line))
+            || (line.starts_with("=ybegin ") && line.contains(" size="))
+            || line.starts_with("(This file must be converted with BinHex");
+        was_begin = is_begin(line);
+        found
+    })
+}
+
 /// Whether text holds an encrypted message, as mail programs write one into the body of an email.
 /// Text that only mentions one, such as a guide, does not count.
 pub fn holds_encrypted_text(text: &str) -> bool {
@@ -1818,4 +1849,30 @@ fn run_extract_blocking(data: &[u8], params: &ExtractParams) -> ServiceOutput {
     }
 
     out.build()
+}
+
+#[cfg(test)]
+mod encoded_file_tests {
+    use super::holds_encoded_file;
+
+    #[test]
+    fn a_file_written_as_letters_is_noticed_and_words_about_one_are_not() {
+        for text in [
+            "begin 644 a.txt\r\n#86)C\r\n`\r\nend\r\n",
+            // Without the spaces at the end of the line, and with an empty one before it.
+            "Hi\n\nbegin 0755  setup.exe\n\nM35I0  (    $    __\\  +@\n",
+            "=ybegin line=128 size=68 name=a.com\r\n",
+            "(This file must be converted with BinHex 4.0)\r\n:#(4PE\r\n",
+        ] {
+            assert!(holds_encoded_file(text), "{text}");
+        }
+        for text in [
+            "Type begin 644 to start.",
+            "begin 644 the meeting\nand then lunch",
+            "We begin at 9.\n> begin 644 a.txt\n> #86)C",
+            "=ybegin is how yEnc starts",
+        ] {
+            assert!(!holds_encoded_file(text), "{text}");
+        }
+    }
 }

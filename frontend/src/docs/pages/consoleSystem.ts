@@ -949,7 +949,7 @@ export const PAGES: DocPage[] = [
         id: 'mail-gateway',
         heading: 'Mail gateway',
         paragraphs: [
-          'Only there if the gateway runs (`--smtp-bind`). It says where mail goes, whether it arrives and leaves encrypted, and how many messages were delivered unchanged, delivered with something removed, and held since the last start.',
+          'Only there if the gateway runs (`--smtp-bind`). It says where mail goes, whether it arrives and leaves encrypted, and how many messages were delivered unchanged, delivered with something removed, held, and turned away since the last start. **Last problem** says why the newest mail did not arrive, if it was not held. Only administrators see that.',
         ],
       },
       {
@@ -1091,6 +1091,7 @@ export const PAGES: DocPage[] = [
         ],
         bullets: [
           'Type the start of an action to find it, such as `auth` for everything about signing in, or `user.update`.',
+          '**Download CSV** saves all entries as a table, for whoever has to show what happened.',
           'Click a row for its details: the exact time with the time zone, the number of the entry, and what else was recorded. For a changed setting, it has each field with its value before and after. That a secret changed is shown, but not what it was.',
           'What was refused or went wrong is red.',
           '**Load older entries** goes further back. Entries that are written in the meantime wait behind **Show … new entries**, so that rows stay in place while you read.',

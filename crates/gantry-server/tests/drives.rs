@@ -188,7 +188,7 @@ async fn the_list_for_another_drive_has_what_was_released_and_nothing_else() {
     });
     let (_, reply) = call(&server, &bea, "post", &review, decision).await;
     assert!(
-        reply.to_string().contains("content-policy hazards"),
+        reply.to_string().contains("cleaning does not take away"),
         "{reply}"
     );
     let decision = json!({ "action": "reject", "justification": "names a project" });

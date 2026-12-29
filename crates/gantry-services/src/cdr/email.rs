@@ -741,6 +741,11 @@ fn walk_mime(
         false,
     )?;
 
+    // The reader's program joins the pieces, so no piece can be checked for what the whole is.
+    if ct == "message/partial" {
+        return Err("it is one piece of a message that was split up, which cannot be checked");
+    }
+
     if ct.starts_with("multipart/") {
         let boundary = get_param(&ct_params, "boundary").ok_or("multipart without a boundary")?;
         let (preamble, parts) = split_multipart_body(parsed.body, boundary)?;
@@ -813,7 +818,17 @@ fn walk_mime(
         conflicting_names: names.len() > 1,
         bytes,
     };
-    let Some(new_body) = visit(leaf).or(converted.map(LeafReplacement::from)) else {
+    // A name that shows as another one is written again as it reads, also if nothing else changes.
+    let turned =
+        has_turned_name(&ct_params, &cd_params).then(|| (leaf.name.clone(), leaf.bytes.clone()));
+    let mut new_body = visit(leaf).or(converted.map(LeafReplacement::from));
+    if let Some((name, bytes)) = turned {
+        let replacement = new_body.get_or_insert_with(|| LeafReplacement::from(bytes));
+        if replacement.renamed.is_none() {
+            replacement.renamed = Some((name, ct.clone()));
+        }
+    }
+    let Some(new_body) = new_body else {
         return Ok(None);
     };
     if is_utf8_text {

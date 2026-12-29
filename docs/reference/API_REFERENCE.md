@@ -5283,7 +5283,7 @@ Preset values that differ from the serde defaults:
 |---|---|---|---|
 | `id` | string | required | Format `tx-` followed by 16 lowercase hex characters. |
 | `filename` | string | required | Sanitised: basename only, control characters removed, capped at 255 bytes. |
-| `mail` | object | absent | The mail that a held part belongs to: `{ sender, recipients[], message_sha256, trace, part, approved[], delivery? }`. `part` is what is held, and `approved` what was approved before it, each as `{ sha256, name, content_type, is_text, problems[] }`. See [Held messages](#held-messages). |
+| `mail` | object | absent | The mail that a held part belongs to: `{ sender, recipients[], message_sha256, trace, part, approved[], subject?, delivery? }`. `part` is what is held, and `approved` what was approved before it, each as `{ sha256, name, content_type, is_text, problems[] }`. See [Held messages](#held-messages). |
 | `clean_filename` | string | absent | The name of the file that leaves, if cleaning made another kind of file of it: `plan.docm` becomes `plan.docx`. Downloads, share links, receipts, and connectors use it. |
 | `sha256` | string | required | SHA-256 of the original submitted bytes. |
 | `clean_sha256` | string \| null | `null` | SHA-256 of the CDR output, or of the decrypted plaintext when the file was decrypted. |
@@ -5716,8 +5716,9 @@ When the end was sent, the reviewer counts as having looked at this file. If the
   - `"Policy '<p>' prohibits high-to-low release; this unidirectional block cannot be approved"`
   - `"Policy '<p>' does not permit urgent_override"`
   - `"This file is known as malicious, and its scan did not say so. …"`
-  - `"Transfer violates current directional policy and cannot be approved without an administrator urgent_override permitted by policy"`
-  - `"Cannot approve transfer with unresolved security or content-policy hazards without a permitted administrator urgent_override"`
+  - `"The policy does not allow this to go. Only an administrator can release it, with Urgent override, if the policy allows that"`
+  - `"Something was found that cleaning does not take away. Only an administrator can release it, with Urgent override, if the policy allows that"`
+  - `"Separation of duties violation: this mail was sent from your own address"`
 - 404: `"Transfer '<id>' not found"`
 - 409:
   - `"Transfer '<id>' is in status '<status>' and cannot be reviewed"`
@@ -7334,7 +7335,7 @@ curl -fsS -o /dev/null -w '%{http_code}\n' https://gantry.example/readyz
 | `gantry_records_total` | gauge | `collection` = `submissions`, `files`, `results`, `errors`, `alerts`, `workflows`, `services`, `heuristics`, `signatures`, `badlist`, `safelist`, `users`, `sessions`, `ontologies` | Row counts per table |
 | `gantry_icap_requests_total` | counter | none | ICAP requests handled |
 | `gantry_icap_outcomes_total` | counter | `outcome` = `clean`, `sanitised`, `disallowed`, `error` | ICAP outcomes |
-| `gantry_smtp_messages_total` | counter | `result` = `unchanged`, `sanitised`, `quarantined`, `error` | Only if the mail gateway runs |
+| `gantry_smtp_messages_total` | counter | `result` = `unchanged`, `sanitised`, `quarantined`, `refused`, `error` | Only if the mail gateway runs. `refused` were turned away unread, for example for a domain that is not yours |
 | `gantry_siem_sink_events_total` | counter | `sink_id`, `kind`, `status` = `sent`, `error`, `dropped`, `withheld` | Per configured sink. Label values have `\` and `"` escaped. |
 | `gantry_mde_local_configured` | gauge | none | `1` if `GANTRY_MDE_LOCAL_CMD` is set |
 | `gantry_mde_local_healthy` | gauge | none | `1` if the local Defender health probe passed (probe result cached 30 s) |
@@ -7396,7 +7397,7 @@ curl -fsS https://gantry.example/metrics
 #### `GET /api/v4/system/smtp`
 **Auth:** `AuthUser`.
 **Purpose:** Whether the mail gateway runs, and what became of the mail since the last start.
-**Response:** `{ enabled, bind, upstream, tls, upstream_tls, messages_total, messages_forwarded, messages_sanitised, messages_quarantined, errors_total }`. `tls` is `required`, `offered`, or `off` and says whether senders encrypt; `upstream_tls` says whether mail is only passed on encrypted. `messages_sanitised` counts those of the forwarded messages that had something removed.
+**Response:** `{ enabled, bind, upstream, tls, upstream_tls, messages_total, messages_forwarded, messages_sanitised, messages_quarantined, messages_refused, errors_total, last_problem }`. `last_problem` is the newest thing that kept a mail from arriving, as `{ at, what }`, or `null`; only administrators get it. `tls` is `required`, `offered`, or `off` and says whether senders encrypt; `upstream_tls` says whether mail is only passed on encrypted. `messages_sanitised` counts those of the forwarded messages that had something removed.
 
 #### `GET /api/v4/system/icap`
 **Auth:** `AuthUser`.

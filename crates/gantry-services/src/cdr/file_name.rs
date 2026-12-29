@@ -326,6 +326,11 @@ pub(crate) fn turns_text(c: char) -> bool {
     matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
+/// `name` without the characters that would show it in another order than it is read.
+pub fn without_turns(name: &str) -> String {
+    name.chars().filter(|c| !turns_text(*c)).collect()
+}
+
 fn is_unseen(c: char) -> bool {
     c.is_control()
         || matches!(

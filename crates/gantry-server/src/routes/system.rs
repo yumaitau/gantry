@@ -355,6 +355,7 @@ pub async fn prometheus_metrics(
             ),
             ("sanitised", smtp.messages_sanitised),
             ("quarantined", smtp.messages_quarantined),
+            ("refused", smtp.messages_refused),
             ("error", smtp.errors_total),
         ] {
             out.push_str(&format!(
@@ -857,9 +858,13 @@ pub async fn system_icap(
 /// `GET /api/v4/system/smtp`
 pub async fn system_smtp(
     State(state): State<AppState>,
-    AuthUser(_user): AuthUser,
+    caller: CallerAuth,
 ) -> ApiResult<ApiJson<SmtpGatewayStatus>> {
-    ok(state.smtp_status())
+    let mut status = state.smtp_status();
+    if !caller.is_effective_admin() {
+        status.last_problem = None;
+    }
+    ok(status)
 }
 
 /// `GET /api/v4/system/classification`
