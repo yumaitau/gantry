@@ -13,7 +13,7 @@ default = []
 fips = ["aws-lc-rs/fips"]
 
 [dependencies]
-vstd = "=0.0.0-2026-11-29-0413"
+vstd = "=0.0.0-2026-12-20-0236"
 gantry-models = { workspace = true }
 gantry-markings = { workspace = true }
 

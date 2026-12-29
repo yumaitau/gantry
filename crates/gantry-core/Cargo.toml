@@ -14,7 +14,7 @@ smb2.workspace = true
 # For the host names in known_hosts, which OpenSSH writes as HMAC with SHA-1.
 hmac.workspace = true
 sha1.workspace = true
-vstd = "=0.0.0-2026-11-29-0413"
+vstd = "=0.0.0-2026-12-20-0236"
 gantry-models = { workspace = true }
 gantry-markings = { workspace = true }
 gantry-identify = { workspace = true }

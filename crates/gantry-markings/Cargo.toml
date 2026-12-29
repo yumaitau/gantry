@@ -8,7 +8,7 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-vstd = "=0.0.0-2026-11-29-0413"
+vstd = "=0.0.0-2026-12-20-0236"
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml_ng.workspace = true
