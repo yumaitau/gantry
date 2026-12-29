@@ -234,7 +234,7 @@ def clean(work: Path) -> None:
 def main() -> int:
     options = argparse.ArgumentParser(description=(__doc__ or "").strip().split("\n")[0])
     options.add_argument("commit", nargs="?", default="HEAD")
-    options.add_argument("--job", action="append", help="only this one, without those that it needs")
+    options.add_argument("--job", action="append", help="only this one, without those that it needs (rust needs frontend)")
     options.add_argument("--work", type=Path, default=TOP.parent / f".{NAME}", help="folder for the clone and the logs")
     options.add_argument("--clean", action="store_true", help="remove everything that this script keeps, and stop")
     options = options.parse_args()
