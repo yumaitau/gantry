@@ -868,7 +868,7 @@ The password hash is never serialised.
 | Name | Type | Required | Default (on create) | Notes |
 |---|---|---|---|---|
 | `name` | string | No | username | |
-| `email` | string | No | null | A blank value sets null |
+| `email` | string | No | null | A blank value sets null. Approvers who are not administrators cannot change their own: 403 |
 | `password` | string | **Yes on create** | — | At most 1024 bytes. An empty string means "no change". |
 | `current_password` | string | Required for non-administrator password changes | — | At most 1024 bytes. Verified whenever supplied alongside `password`, including by administrators. |
 | `classification` | string | No | Unrestricted marking | Administrator only. Normalised with auto-select markings suppressed. |

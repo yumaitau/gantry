@@ -43,6 +43,7 @@ Click the pencil. **New password (optional)** can stay empty.
 
 - **Reset**, next to **Two-factor authentication**, is for somebody who lost their device. Check first that it is really them who is asking. They are signed out, their API keys are deleted, and they can sign in with only their password until they set it up again.
 - Untick **Account is active** to keep somebody out. Their files and history stay. When they try to sign in, Gantry says that the username or password is wrong.
+- People who approve transfers cannot change their own email address. Gantry uses it so that nobody decides about their own mail.
 - Your own account only has the name and email here, so that nobody locks themselves out. Change your password on [Account](account.md).
 
 If a change takes something away or sets a password, Gantry asks first (**Save and sign out**): they are signed out everywhere, their API keys are deleted, their share links stop working, and workflows that they made are turned off.

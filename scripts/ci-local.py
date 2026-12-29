@@ -246,7 +246,7 @@ def main() -> int:
     options.add_argument("--work", type=Path, default=TOP.parent / f".{NAME}", help="folder for the clone and the logs")
     options.add_argument("--clean", action="store_true", help="remove everything that this script keeps, and stop")
     options = options.parse_args()
-    options.work = options.work.resolve()
+    options.work = Path(os.path.abspath(options.work))
     # The names in Docker are the same whatever the folder is. Nothing deletes this file, so all look at the same one.
     only_one = (Path.home() / f".{NAME}.lock").open("w")
     try:

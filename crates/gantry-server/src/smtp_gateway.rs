@@ -815,7 +815,10 @@ fn header_of(raw: &[u8], name: &str) -> Option<String> {
     let mut value: Option<String> = None;
     for line in head {
         match &mut value {
-            Some(found) if line.starts_with([' ', '\t']) => found.push_str(&line),
+            Some(found) if line.starts_with([' ', '\t']) => {
+                found.push(' ');
+                found.push_str(line.trim_start());
+            }
             Some(_) => break,
             None => {
                 let (key, rest) = line.split_once(':').unwrap_or_default();
@@ -2052,6 +2055,13 @@ pub(crate) mod tests {
         let (_code, reply) = read_smtp_reply(&mut reader).await.unwrap();
         let _ = w.write_all(b"QUIT\r\n").await;
         reply
+    }
+
+    #[test]
+    fn a_subject_on_two_lines_reads_as_one() {
+        let mail = b"To: b@x.test\r\nSubject: Quarterly\r\n\treport\r\n\r\nSubject: no";
+        let subject = header_of(mail, "subject");
+        assert_eq!(subject.as_deref(), Some("Quarterly report"));
     }
 
     #[tokio::test]

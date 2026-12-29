@@ -771,7 +771,7 @@ fn build_download_response(bytes: Vec<u8>, filename: &str) -> Response {
 /// As many as the decryption tries for one file.
 const MAX_POLICY_PASSWORDS: usize = 32;
 
-fn caller_has_explicit_role(user: &User, role: &str) -> bool {
+pub(crate) fn caller_has_explicit_role(user: &User, role: &str) -> bool {
     user.roles.iter().any(|r| r.eq_ignore_ascii_case(role))
 }
 
@@ -2386,20 +2386,30 @@ fn live_direction(
     )
 }
 
-/// The `From` line of a mail without what is only there to be read: text in quotation marks, and comments. Anybody can
-/// write the address of a reviewer there.
+/// The `From` line of a mail without what is only there to be read: names in quotation marks, and comments. Anybody can
+/// write the address of a reviewer there. An address can have quotation marks itself, as in `"carol"@example.org`.
 fn without_quotes(from: &str) -> String {
-    let (mut kept, mut in_quotes, mut depth) = (String::new(), false, 0usize);
-    let mut letters = from.chars();
+    let (mut kept, mut quoted, mut depth) = (String::new(), None::<String>, 0usize);
+    let mut letters = from.chars().peekable();
     while let Some(c) = letters.next() {
-        match c {
-            '\\' => {
-                letters.next();
+        let is_escaped = c == '\\';
+        let c = if is_escaped {
+            letters.next().unwrap_or(c)
+        } else {
+            c
+        };
+        match (c, &mut quoted) {
+            ('"', None) if !is_escaped && depth == 0 => quoted = Some(String::new()),
+            ('"', Some(name)) if !is_escaped => {
+                if letters.peek() == Some(&'@') {
+                    kept.push_str(name);
+                }
+                quoted = None;
             }
-            '"' if depth == 0 => in_quotes = !in_quotes,
-            '(' if !in_quotes => depth += 1,
-            ')' if !in_quotes => depth = depth.saturating_sub(1),
-            _ if !in_quotes && depth == 0 => kept.push(c),
+            (_, Some(name)) => name.push(c),
+            ('(', None) if !is_escaped => depth += 1,
+            (')', None) if !is_escaped => depth = depth.saturating_sub(1),
+            _ if depth == 0 => kept.push(c),
             _ => {}
         }
     }
@@ -8202,6 +8212,22 @@ pub async fn sanitize_structured_payload(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_addresses_of_a_sender_count_and_not_what_is_written_next_to_them() {
+        for (from, addresses) in [
+            (r#""bob@x.test" <carol@x.test>"#, " <carol@x.test>"),
+            (r#""a \" bob@x.test" <carol@x.test>"#, " <carol@x.test>"),
+            ("carol@x.test (bob@x.test (and more))", "carol@x.test "),
+            (r#""carol"@x.test"#, "carol@x.test"),
+            (
+                "Carol <carol@x.test>, lee@x.test",
+                "Carol <carol@x.test>, lee@x.test",
+            ),
+        ] {
+            assert_eq!(without_quotes(from), addresses, "{from}");
+        }
+    }
 
     #[test]
     fn every_change_of_the_server_is_another_destination() {

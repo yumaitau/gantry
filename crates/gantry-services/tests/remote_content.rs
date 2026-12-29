@@ -388,6 +388,28 @@ fn a_form_cannot_send_what_people_enter_to_somebody_else() {
         "{report:?}"
     );
 
+    // It counts for a form before it as well, but not in a comment.
+    let late = "<html><body><form action=\"/search\"><input name=\"s\"></form>\
+                <base href=\"https://t.example/\"></body></html>";
+    let (report, clean) = clean_with(late.as_bytes(), "page.html", &policy);
+    let clean = String::from_utf8(clean).unwrap();
+    assert!(
+        clean.contains("/search") && !clean.contains("<base"),
+        "{clean}"
+    );
+    assert!(report
+        .sanitisation_items
+        .iter()
+        .any(|it| it.code == "HTML-FORM"));
+    let quiet = "<html><head><!-- <base href=\"https://t.example/\"> --></head><body>\
+                 <form action=\"/search\"><input name=\"s\"></form></body></html>";
+    let mut strict = policy.clone();
+    strict.html_svg.forms = PolicyAction::Disallow;
+    let (report, _) = clean_with(quiet.as_bytes(), "page.html", &strict);
+    assert_eq!(report.outcome, CdrOutcome::Clean, "{report:?}");
+    let (report, clean) = protect_bytes(late.as_bytes(), "document/html", "page.html", &strict);
+    assert_eq!((report.outcome, clean), (CdrOutcome::Disallowed, None));
+
     // What another rule blocks is blocked, also if it is the address of a form.
     let page = "<html><body><form action=\"ftp://t.example/upload\"><input name=\"s\"></form></body></html>";
     policy.html_svg.external_uris = PolicyAction::Disallow;

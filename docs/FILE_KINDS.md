@@ -47,6 +47,6 @@ A scan with hundreds of pages can take minutes. **Send it in the console** under
 
 1. Open the transfer, or [clean the file](reference/console/clean-file.md) again under **Clean file**. The report lists everything that was taken out, with a code.
 2. Find the code or the rule in the [cleaning policies](reference/console/policies.md). An administrator can allow it, for one profile only, after they have thought about what else that lets through.
-3. If the recipient needs the original, for example with its signature, the policy has to allow what was taken out, and the file has to be sent again. Once there is a cleaned copy, an approval releases that one. Only a file that Gantry could not clean can leave as it was sent: an administrator approves it with **Urgent override**, if the policy allows that.
+3. If the recipient needs what was taken out, the policy has to allow it, and the file has to be sent again. A signature never stays: [Signed files](SIGNED_FILES.md#what-receivers-get) says what receivers can check instead. Once there is a cleaned copy, an approval releases that one. Only a file that Gantry could not clean can leave as it was sent: an administrator approves it with **Urgent override**, if the policy allows that.
 
 If a file that looks harmless is held as damaged, save it again with the program that made it, and send the new one.

@@ -14,6 +14,7 @@ use crate::auth::{extract_session_cookie, AdminUser, CallerAuth};
 use crate::error::{ApiError, ApiResult};
 use crate::request::Json;
 use crate::response::{ok, ApiJson};
+use crate::routes::transfers::caller_has_explicit_role;
 use crate::state::{AppState, SecondFactorFor};
 use crate::two_administrators::{agreed, forget_those_of, Change};
 use crate::unused_accounts::{has_roles, roles_end_at};
@@ -222,6 +223,22 @@ pub async fn save_user(
 
     if let Some(existing_snapshot) = existing {
         // --- Existing user update (atomic transaction after Argon2id work) ---
+        // Nobody decides about a mail from their own address, so approvers cannot give themselves another one.
+        let address = existing_snapshot.email.as_deref().unwrap_or_default();
+        let is_new_address = req.email.as_deref().is_some_and(|it| it.trim() != address);
+        if is_new_address && !is_admin && caller_has_explicit_role(&existing_snapshot, "approver") {
+            let _ = state.db().append_audit_log(
+                &caller.user.username,
+                "user.update",
+                uname,
+                "denied",
+                json!({ "reason": "approvers cannot change their own email address" }),
+            );
+            return Err(ApiError::Forbidden(
+                "People who approve transfers cannot change their own email address. Ask an administrator"
+                    .to_string(),
+            ));
+        }
         let mut new_password_hash: Option<String> = None;
         let mut expected_prev_password_hash: Option<String> = None;
 

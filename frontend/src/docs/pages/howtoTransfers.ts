@@ -404,7 +404,7 @@ export const PAGES: DocPage[] = [
         paragraphs: [
           'If the mail gateway runs, a held mail is a transfer like others. In the list, its subject stands below the name of the part that was the problem: an attachment, `body.txt` or `body.html` for the text, or `message.eml` for the whole mail. The search field finds the subject and the addresses too.',
           '**Part of a mail** says who sent it, to whom it goes, and the subject. If the mail itself names another sender than the one that it came from, both are shown.',
-          'If you approve it, Gantry checks the whole mail again and sends it to all recipients. The approval covers only the problems that are listed: if anything else is found, the mail is held again, with a link to it. You cannot decide about a mail that came from your own address. After 30 days, a held mail expires.',
+          'If you approve it, Gantry checks the whole mail again and sends it to all recipients. The approval covers only the problems that are listed: if anything else is found, the mail is held again, with a link to it. You cannot decide about a mail that came from your own address, which is the one in your account. After 30 days, a held mail expires.',
         ],
         table: {
           headers: ['What it says after the approval', 'What to do'],

@@ -412,41 +412,29 @@ fn remote_address_in_style(value: &str) -> Option<String> {
     })
 }
 
-/// The host that a `<base>` puts in front of every address without one.
-fn base_elsewhere(text: &str) -> Option<String> {
-    text.match_indices('<')
-        .filter(|(at, _)| {
-            let name = text.as_bytes().get(at + 1..at + 5);
-            name.is_some_and(|name| name.eq_ignore_ascii_case(b"base"))
-        })
-        .filter_map(|(at, _)| parse_start_tag(text, at))
-        .filter(|tag| tag.local_name == "base")
-        .find_map(|tag| {
-            let mut attrs = tag.attrs.iter();
-            let href = attrs.find(|attr| xml_local_name(attr.name) == "href")?;
-            remote_host(href.value?)
-        })
-}
-
-/// Where a form sends what people enter into it, if that is not the page itself. `base` is the host for addresses
-/// without one.
-fn sent_to(tag: &str, attribute: &str, value: &str, base: Option<&String>) -> Option<String> {
-    let is_address = match xml_local_name(attribute).as_str() {
+/// Whether an attribute says where a form sends what people enter into it.
+fn is_form_address(tag: &str, attribute: &str) -> bool {
+    match xml_local_name(attribute).as_str() {
         "action" => tag == "form",
         "formaction" => matches!(tag, "button" | "input"),
         _ => false,
-    };
-    if !is_address {
-        return None;
     }
+}
+
+/// Whether a `<base>` decides where an address leads.
+fn is_relative(value: &str) -> bool {
     let address = normalize_uri_for_scheme_check(value);
-    if address.starts_with("mailto:") {
-        return Some("an email address".to_string());
-    }
     let end_of_scheme = address.find([':', '/', '\\', '?', '#']);
     let has_scheme = end_of_scheme.is_some_and(|at| address[at..].starts_with(':'));
-    let of_base = base.filter(|_| !address.is_empty() && !has_scheme);
-    remote_host(value).or_else(|| of_base.cloned())
+    !address.is_empty() && !has_scheme && remote_host(value).is_none()
+}
+
+/// Who gets what people enter into a form, if that is not the page itself. `base` is the host for relative addresses.
+fn receiver_of_form(value: &str, base: Option<&String>) -> Option<String> {
+    if normalize_uri_for_scheme_check(value).starts_with("mailto:") {
+        return Some("an email address".to_string());
+    }
+    remote_host(value).or_else(|| base.filter(|_| is_relative(value)).cloned())
 }
 
 /// For the report on a cleaned file.
@@ -981,8 +969,10 @@ struct PassCounters {
     /// Forms that send what is entered to somebody else, and to whom.
     form_cnt: u32,
     form_hosts: BTreeSet<String>,
-    /// Where the `<base>` of the page leads, if it stays.
+    /// Where the `<base>` of the page leads, if it stays and that is somebody else.
     form_base: Option<String>,
+    /// Whether a form came before with an address that a `<base>` changes.
+    has_relative_form: bool,
     /// Comments, bogus declarations and tags rewritten because parsers read them differently.
     ambiguous_cnt: u32,
     bad_charset: Option<String>,
@@ -1097,9 +1087,6 @@ fn sanitize_markup(
     let strip_uris = policy.html_svg.external_uris == PolicyAction::Sanitise;
     let strip_remote = policy.html_svg.remote_content == PolicyAction::Sanitise;
     let strip_forms = policy.html_svg.forms == PolicyAction::Sanitise;
-    if c.form_base.is_none() && !strip_uris && !strip_remote {
-        c.form_base = base_elsewhere(src);
-    }
 
     while i < bytes.len() {
         let Some(rel_lt) = src[i..].find('<') else {
@@ -1502,8 +1489,19 @@ fn sanitize_markup(
             "base" => {
                 c.base_cnt = c.base_cnt.saturating_add(1);
                 // It would make an address on the internet of every other one.
-                if !strip_uris && !strip_remote {
+                let stays = !strip_uris && !strip_remote;
+                let mut attrs = tag.attrs.iter();
+                let href = attrs.find(|attr| xml_local_name(attr.name) == "href");
+                let host = href.and_then(|attr| remote_host(attr.value?));
+                // It also counts for the forms before it, which are written already.
+                let is_for_form = stays && host.is_some() && c.has_relative_form;
+                if is_for_form {
+                    c.form_cnt = c.form_cnt.saturating_add(1);
+                    c.form_hosts.extend(host.clone());
+                }
+                if stays && !(is_for_form && strip_forms) {
                     out.push_str(&src[lt..tag.end]);
+                    c.form_base = c.form_base.take().or(host);
                 }
                 i = tag.end;
                 continue;
@@ -1619,9 +1617,14 @@ fn sanitize_markup(
                 }
             }
 
-            let receiver = attr
+            let form_address = attr
                 .value
-                .and_then(|value| sent_to(&tag.local_name, attr.name, value, c.form_base.as_ref()));
+                .filter(|_| is_form_address(&tag.local_name, attr.name));
+            let receiver =
+                form_address.and_then(|value| receiver_of_form(value, c.form_base.as_ref()));
+            if receiver.is_none() && form_address.is_some_and(is_relative) {
+                c.has_relative_form = true;
+            }
             if let Some(receiver) = receiver {
                 c.form_cnt = c.form_cnt.saturating_add(1);
                 c.form_hosts.insert(receiver);

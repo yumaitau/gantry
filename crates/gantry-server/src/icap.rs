@@ -2576,7 +2576,10 @@ fn is_page_to_show(res_hdr: &[u8], body: &[u8]) -> bool {
     let start = &body[..body.len().min(1024)];
     let is_page = match kind.split(';').next().unwrap_or_default().trim() {
         // An archive that is called a page is none.
-        "text/html" | "application/xhtml+xml" => !start.contains(&0),
+        "text/html" | "application/xhtml+xml" => {
+            let is_utf16 = [[0xFF, 0xFE], [0xFE, 0xFF], [b'<', 0], [0, b'<']];
+            !start.contains(&0) || is_utf16.iter().any(|it| start.starts_with(it))
+        }
         "" => {
             let start = start.trim_ascii_start().to_ascii_lowercase();
             start.starts_with(b"<!doctype html") || start.starts_with(b"<html")

@@ -25,6 +25,7 @@ Nobody outside has tested or assessed it yet.
 ### Upgrade notes
 
 - **The mail gateway needs `GANTRY_SMTP_ALLOWED_DOMAINS`** if other computers can reach it, and Gantry does not start without it. Before, it passed on mail to anybody and only wrote a warning. Name your domains, or set `*` for a gateway for mail that leaves.
+- **People who approve transfers cannot change their own email address any more.** Administrators do it for them under **Users**. Give every approver an address there: Gantry uses it so that nobody decides about a mail that they sent.
 - **Gantry warns about settings with a mistake in their name,** which it ignored without a word before.
 - **From `0.1.0-rc.1` and `0.1.0-rc.2`: copy the data folder first.** These versions cannot make a backup. [The steps](docs/admin/deployment-guide.md#update-and-go-back).
 - **`docker-compose.yml` now limits the container:** 4 GiB of memory, a file system that cannot be written to except for `/data` and `/tmp`, and 500 MB of logs. Set `GANTRY_MEMORY` higher for a gateway.

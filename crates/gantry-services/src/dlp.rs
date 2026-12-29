@@ -3320,7 +3320,14 @@ fn scan_headlines(
     collector: &mut FindingCollector,
 ) {
     let mut scan = |place: &str, text: &str| {
-        let (spans, _) = scan_text_spans(text, "", policy, custom_rules);
+        let (spans, cap_hit) = scan_text_spans(text, "", policy, custom_rules);
+        if cap_hit {
+            collector.record_inspection_failure(
+                place,
+                "DLP span match cap exceeded in names and headers",
+                policy.is_enforcing(),
+            );
+        }
         collector.record_spans(place, &spans);
         // Names often have these in the place of spaces.
         let spaced = text.replace(['_', '+'], " ");
@@ -4835,6 +4842,17 @@ mod tests {
             let report = scan_bytes_dlp(&legacy_file(embedded), "", "a.doc", &policy);
             assert!(report.total_matches > 0, "{report:?}");
         }
+    }
+
+    #[test]
+    fn names_with_more_findings_than_are_counted_are_not_passed_on() {
+        let key = concat!("AKIA", "IOSFODNN7EXAMPLE");
+        let names = vec![key; 9_000].join("\n");
+        let mut collector = FindingCollector::new("test");
+        let mut policy = DlpPolicy::preset_redact();
+        policy.secrets_action = DlpAction::Detect;
+        scan_headlines(b"", "text/plain", &names, &policy, &[], &mut collector);
+        assert!(collector.truncated && collector.blocked);
     }
 
     #[test]

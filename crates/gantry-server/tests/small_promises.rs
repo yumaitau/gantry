@@ -418,6 +418,26 @@ async fn nobody_decides_about_a_mail_that_came_from_their_own_address() {
         assert_eq!(status, 403, "{said}");
         assert!(said.contains("your own address"), "{said}");
     }
+    // Approvers who are no administrators cannot get around it with another address.
+    let dora = server.person("dora", false);
+    let approver = serde_json::json!({ "roles": ["user", "approver"] });
+    let (status, said) = server
+        .call(&bob, "post", "/api/v4/user/dora", &approver)
+        .await;
+    assert_eq!(status, 200, "{said}");
+    for address in ["else@example.test", ""] {
+        let change = serde_json::json!({ "email": address });
+        let (status, said) = server
+            .call(&dora, "post", "/api/v4/user/dora", &change)
+            .await;
+        assert_eq!(status, 403, "{said}");
+        assert!(said.contains("Ask an administrator"), "{said}");
+    }
+    let change = serde_json::json!({ "email": "dora@agency.test" });
+    let (status, said) = server
+        .call(&bob, "post", "/api/v4/user/dora", &change)
+        .await;
+    assert_eq!(status, 200, "{said}");
     // The list says before what the decision would say afterwards.
     let (_, list) = server
         .call(

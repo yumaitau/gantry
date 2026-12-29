@@ -110,7 +110,7 @@ For approvers and administrators, if the [mail gateway](../../EMAIL.md) runs. A 
 - **In the list,** its subject stands below the name. The name is that of the part that was the problem: an attachment, `body.txt` or `body.html` for the text, or `message.eml` for the whole mail. The search field also finds the subject, and the addresses of the sender and the recipients.
 - **Part of a mail** says who sent it, to whom it goes, and the subject. If the mail itself names another sender than the one that it came from, both are shown. That is common for newsletters, and also a sign of a false mail.
 - **If you approve it,** Gantry checks the whole mail again and sends it to all recipients. The approval covers only the problems that are listed.
-- **You cannot decide about a mail that came from your own address.**
+- **You cannot decide about a mail that came from your own address.** Gantry compares it with the email address of your account, so give every approver one. Approvers cannot change it themselves; an administrator does that under [Users](users.md).
 - **You have 30 days.** Then it expires, and has to be sent again.
 
 | What it says after the approval | Meaning | What to do |
