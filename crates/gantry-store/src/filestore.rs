@@ -385,6 +385,7 @@ pub struct LocalFileStore {
 #[derive(Debug)]
 pub(crate) struct Room(std::sync::Arc<AtomicU64>, u64);
 
+// TRUSTED: gives back the bytes that one write had reserved, once, on drop; never touched by the verified filestore-key and audit-chain predicates.
 impl Drop for Room {
     fn drop(&mut self) {
         self.0.fetch_sub(self.1, Ordering::SeqCst);

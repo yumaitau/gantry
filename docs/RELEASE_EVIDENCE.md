@@ -1,12 +1,13 @@
 # What was tested for version 0.1.0
 
-On 29 December 2026, by the makers of Gantry, with commit `9dcc95f`. What came after it are documents only: `git diff --stat 9dcc95f v0.1.0` shows that. Nobody outside has tested it.
+On 29 December 2026, by the makers of Gantry, with commit `9dcc95f`. What came after it are documents, and one comment in the code: `git diff 9dcc95f v0.1.0` shows that. Nobody outside has tested it.
 
 The tests of the code and the console ran on a Mac, and everything else in a virtual machine with Docker (Ubuntu 24.04, ARM) that was made for this and deleted afterwards. GitHub repeats the rows with a star on Intel/AMD for every push to `main`, also for the commit of the release.
 
 | What | How | Result |
 | :--- | :--- | :--- |
 | Code * | Lint, 1,191 tests of the server | Passed |
+| Proofs * | The [verified parts](ASSURANCE.md), and the account of what they rely on | Passed |
 | Console | 91 tests in a browser | Passed |
 | Sandbox * | Five attempts to break out, in the kernel of Linux | Each was stopped or refused |
 | Install with Docker Compose * | [`compose.sh`](../packaging/test/compose.sh), by the [administrator guide](ADMIN_GUIDE.md#option-a-docker-compose-recommended), and the [example with keys as files](reference/CONFIGURATION.md#23-example-minimal-production-configuration) by hand | Passed. The example was wrong, and is corrected |
