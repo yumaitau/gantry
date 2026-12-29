@@ -33,7 +33,10 @@ use gantry_models::{
 use gantry_services::cdr::{
     collect_mime_leaves, replace_mime_leaves, without_signatures, LeafReplacement,
 };
-use gantry_services::{dlp::mask_sensitive_value, DlpPolicy};
+use gantry_services::{
+    dlp::mask_sensitive_value, message_in_invisible_characters, with_plain_letters,
+    without_invisible_characters, DlpPolicy,
+};
 use gantry_store::asked_from::{asked_from, Origin};
 use gantry_store::{BlobStore, Storage};
 use serde::{Deserialize, Serialize};
@@ -72,6 +75,9 @@ const DAYS_TO_DECIDE: i64 = 30;
 
 const MALWARE: &str = "malware";
 const UNREADABLE: &str = "unreadable";
+/// It goes as it came, if it goes.
+const NOT_CLEANED: &str = "not cleaned";
+const THREAT: &str = "threat: ";
 
 /// Encryption of incoming mail (STARTTLS).
 #[derive(Clone)]
@@ -775,9 +781,38 @@ fn accepted_for<'a>(part: &HeldPart, approved: &'a [HeldPart]) -> BTreeSet<&'a s
     problems.map(String::as_str).collect()
 }
 
+/// Whether somebody accepted `problem`. A file that got more points since is a new problem.
+pub(crate) fn is_accepted(problem: &str, accepted: &BTreeSet<&str>) -> bool {
+    let points = |it: &str| it.strip_prefix(THREAT)?.parse::<i32>().ok();
+    accepted.contains(problem)
+        || points(problem).is_some_and(|new| {
+            let known = accepted.iter().filter_map(|it| points(it));
+            known.max().is_some_and(|known| new <= known)
+        })
+}
+
 fn content_problems(report: &ContentInspectionReport) -> Vec<String> {
     let reasons = report.hold_reasons.iter();
-    reasons.map(|why| format!("content: {why}")).collect()
+    let reasons = reasons.map(|why| format!("content: {why}"));
+    // The reasons do not say which words were found.
+    let words = report
+        .dirty_word_hits
+        .iter()
+        .chain(&report.blocked_caveat_hits);
+    let words = words.map(|it| format!("content: {} {}", it.kind, it.term.to_lowercase()));
+    reasons.chain(words).collect()
+}
+
+fn has_failed(eval: &GatekeeperEvalOutput, stage: &str) -> bool {
+    let mut stages = eval.decision.stages.iter();
+    stages.any(|it| it.stage == stage && is_failure(&it.status))
+}
+
+fn is_failure(status: &str) -> bool {
+    !matches!(
+        status,
+        "pass" | "skipped" | "warn" | "sanitized" | "redacted"
+    )
 }
 
 /// Why the Gatekeeper refuses a part, with each piece of sensitive data.
@@ -787,13 +822,22 @@ fn gatekeeper_problems(eval: &GatekeeperEvalOutput) -> Vec<String> {
     }
     let (mut reasons, mut details) = (Vec::new(), Vec::new());
     gatekeeper_reasons(eval, &mut reasons, &mut details);
-    if reasons.is_empty() {
-        reasons.push(QuarantineReason::CdrDisallowed);
-    }
     let checks = reasons.iter().map(check_of);
+    let stages = eval
+        .decision
+        .stages
+        .iter()
+        .filter(|it| is_failure(&it.status));
+    let stages = stages.map(|it| format!("check: {} {}", it.stage, it.status));
+    let not_cleaned = has_failed(eval, "deep_cdr").then(|| NOT_CLEANED.to_string());
+    let checks: Vec<String> = checks.chain(stages).chain(not_cleaned).collect();
+    let checks = match checks.is_empty() {
+        true => vec![check_of(&QuarantineReason::CdrDisallowed)],
+        false => checks,
+    };
     let findings = eval.dlp_report.iter().flat_map(|it| &it.findings);
     let data = findings.map(|it| format!("data: {} {}", it.rule_id, it.masked_match));
-    checks.chain(data).collect()
+    checks.into_iter().chain(data).collect()
 }
 
 fn check_of(reason: &QuarantineReason) -> String {
@@ -806,44 +850,68 @@ fn is_in_text(problem: &str) -> bool {
     problem.starts_with("content: ")
         || (problem.starts_with("data: ") && !problem.contains("[REDACTED"))
         || problem == check_of(&QuarantineReason::DlpViolation)
+        || problem == "check: proactive_dlp blocked"
+        || problem == "check: proactive_dlp quarantined"
 }
 
 /// The text of a mail as people see it.
 struct Shown {
     /// Only its letters and digits.
     text: String,
-    /// Long numbers, and words that can be a key or a password.
+    /// Long numbers, words that can be a key or a password, and all that was found.
     numbers: Vec<String>,
+    /// Whether everything that was found is in `numbers`.
+    is_clear: bool,
 }
 
 impl Shown {
+    /// The search for sensitive data reads a text in several ways, so this has to do the same.
     fn of(text: &[u8], part: &HeldPart) -> Self {
         let source = String::from_utf8_lossy(text);
+        let says_more = message_in_invisible_characters(&source).is_some()
+            || gantry_services::qr_codes::said_in(&source).is_some();
+        let source = without_invisible_characters(&source).unwrap_or_else(|| source.to_string());
         let displayed = match part.content_type.as_str() {
             "text/plain" => None,
             _ => gantry_services::displayed_text(&source),
         };
-        let shown = displayed.as_deref().unwrap_or(&source);
-        let mut numbers: Vec<String> = numbers_in(shown).map(digits_of).collect();
-        // One that people do not see can look like one that they saw, because only a part of it is told.
-        let masks: HashSet<&str> = (part.problems.iter())
-            .filter_map(|it| it.strip_prefix("data: ")?.split_once(' '))
-            .map(|(_, masked)| masked)
-            .collect();
-        let hidden = numbers_in(&source).filter(|it| masks.contains(&*mask_sensitive_value(it)));
-        numbers.extend(hidden.map(digits_of));
+        let plain = |text: &str| with_plain_letters(text).unwrap_or_else(|| text.to_string());
+        let shown = plain(displayed.as_deref().unwrap_or(&source));
+        let source = plain(&source);
+
+        let mut numbers: Vec<String> = numbers_in(&shown).map(digits_of).collect();
         let words = shown.split_whitespace().map(letters_of);
         let has_digit = |word: &str| word.contains(|c: char| c.is_ascii_digit());
         numbers.extend(words.filter(|it| it.len() >= 16 || (it.len() >= 8 && has_digit(it))));
+
+        // Of what is found only the ends are told, and something else can have the same ones.
+        let mut told: HashMap<&str, bool> = (part.problems.iter())
+            .filter_map(|it| it.strip_prefix("data: ")?.split_once(' '))
+            .map(|(_, masked)| (masked, false))
+            .collect();
+        if !told.is_empty() {
+            for text in [&shown, &source] {
+                for one in numbers_in(text).chain(text.split_whitespace()) {
+                    for one in [one, one.trim_matches(|c: char| !c.is_alphanumeric())] {
+                        if let Some(is_there) = told.get_mut(&*mask_sensitive_value(one)) {
+                            *is_there = true;
+                            numbers.push(letters_of(one));
+                        }
+                    }
+                }
+            }
+        }
         Self {
-            text: letters_of(shown),
+            text: letters_of(&shown),
             numbers,
+            is_clear: !says_more && told.values().all(|is_there| *is_there),
         }
     }
 }
 
 fn numbers_in(text: &str) -> impl Iterator<Item = &str> {
-    let in_number = |c: char| c.is_ascii_digit() || matches!(c, ' ' | '-' | '.' | '\u{a0}');
+    let in_number =
+        |c: char| c.is_ascii_digit() || matches!(c, ' ' | '-' | '.' | '+' | '(' | ')' | '\u{a0}');
     text.split(move |c| !in_number(c))
         .filter(|run| run.chars().filter(char::is_ascii_digit).count() >= 6)
 }
@@ -859,9 +927,11 @@ fn letters_of(text: &str) -> String {
 /// Whether every number in `new` was also in a text that somebody approved. Findings show only a part of a number, so
 /// two of them can look the same.
 fn holds_numbers_of(known: &str, new: &Shown) -> bool {
-    new.numbers
-        .iter()
-        .all(|number| known.contains(number.as_str()))
+    new.is_clear
+        && new
+            .numbers
+            .iter()
+            .all(|number| known.contains(number.as_str()))
 }
 
 /// Clean a part and look at it, by the rules of `profile`. What the malware scan says is not in it.
@@ -1195,9 +1265,6 @@ pub(crate) async fn process_and_relay_message(
         // Mail clients open every part, so message text is scanned too. A locked attachment holds the
         // message below, and scanning it would find nothing.
         let sha = hex::encode(Sha256::digest(&eff_bytes));
-        if eff_bytes != att_bytes {
-            locked.push((sha.clone(), hex::encode(Sha256::digest(&att_bytes))));
-        }
         // The name matters too, because the badlist can hold file names.
         let known = scanned
             .iter()
@@ -1213,6 +1280,23 @@ pub(crate) async fn process_and_relay_message(
                 scan
             }
         };
+        let mut scan = scan;
+        // The scan saw what is in a locked attachment, if that could be opened, but not the attachment itself.
+        let received = hex::encode(Sha256::digest(&att_bytes));
+        let is_locked = dec_err.is_some() || eff_bytes != att_bytes;
+        let is_listed = is_locked
+            && storage
+                .db
+                .find_badlist_by_hash(Some(&received), None, None)?
+                .is_some();
+        if is_listed {
+            scan.known_malware = true;
+            scan.malware.push(received.clone());
+            let why = "The locked file is on the badlist".to_string();
+            scan.hold_reason = Some(why);
+        } else if eff_bytes != att_bytes {
+            locked.push((hex::encode(Sha256::digest(&eff_bytes)), received.clone()));
+        }
         if scan.retryable {
             bail!("malware scan unavailable: {:?}", scan.hold_reason);
         }
@@ -1232,7 +1316,7 @@ pub(crate) async fn process_and_relay_message(
         };
         let (mut gk_eval, mut att_report) = look(leaf_profile.clone()).await?;
         let mut part = HeldPart {
-            sha256: hex::encode(Sha256::digest(&att_bytes)),
+            sha256: received,
             name: att_name.clone(),
             content_type: leaf.content_type.clone(),
             is_text: leaf.is_body_text,
@@ -1242,11 +1326,16 @@ pub(crate) async fn process_and_relay_message(
             (dec_err.is_some(), "locked"),
             (leaf.conflicting_names, "names"),
             (scan.known_malware, MALWARE),
-            (scan.hold_reason.is_some(), "not scanned"),
-            (threat.is_some(), "threat"),
+            (dec_err.is_some(), NOT_CLEANED),
         ];
         let own = own.into_iter().filter(|(is_there, _)| *is_there);
         part.problems = own.map(|(_, name)| name.to_string()).collect();
+        if let Some(why) = &scan.hold_reason {
+            part.problems.push(format!("scan: {why}"));
+        }
+        if threat.is_some() {
+            part.problems.push(format!("{THREAT}{threat_score}"));
+        }
         part.problems.extend(content_problems(&att_report));
         part.problems.extend(gatekeeper_problems(&gk_eval));
 
@@ -1270,23 +1359,24 @@ pub(crate) async fn process_and_relay_message(
                 // What was wrong with the text as a whole was wrong with this too.
                 accepted.extend(for_whole.iter().filter(|it| is_in_text(it)));
             }
-            let is_accepted =
-                |problems: &[String]| problems.iter().all(|it| accepted.contains(it.as_str()));
-            blocked = !is_accepted(&part.problems);
+            let is_new = |it: &String| !is_accepted(it, &accepted);
+            blocked = part.problems.iter().any(is_new);
             if !blocked && !gk_eval.decision.allowed {
                 // Nobody asks for these again, but it is cleaned if it can be.
-                let has = |reason: QuarantineReason| accepted.contains(check_of(&reason).as_str());
-                if has(QuarantineReason::DlpViolation) {
+                if has_failed(&gk_eval, "proactive_dlp") {
                     leaf_profile.dlp_mode = DlpGateMode::Off;
                 }
-                if has(QuarantineReason::ThreatScoreExceeded) {
+                if has_failed(&gk_eval, "malware_scan") {
                     leaf_profile.max_threat_score = i32::MAX;
                 }
-                if has(QuarantineReason::TypeMismatch) {
+                if has_failed(&gk_eval, "true_type") {
                     leaf_profile.block_on_type_mismatch = false;
                 }
-                if has(QuarantineReason::CveGateBlocked) {
+                if has_failed(&gk_eval, "vuln_sbom") {
                     leaf_profile.cve_gate = CveSeverityGate::None;
+                }
+                if has_failed(&gk_eval, "watermark") {
+                    leaf_profile.cdr_watermark = false;
                 }
                 (gk_eval, att_report) = look(leaf_profile).await?;
                 for problem in content_problems(&att_report)
@@ -1297,7 +1387,12 @@ pub(crate) async fn process_and_relay_message(
                         part.problems.push(problem);
                     }
                 }
-                blocked = !is_accepted(&part.problems);
+                // Everything else that can keep a cleaned copy back is turned off now.
+                let has_copy = gk_eval.decision.allowed || gk_eval.cleaned_bytes().is_some();
+                if !has_copy && !part.problems.iter().any(|it| it == NOT_CLEANED) {
+                    part.problems.push(NOT_CLEANED.to_string());
+                }
+                blocked = part.problems.iter().any(is_new);
             }
             if let Some(shown) = shown.filter(|_| !blocked) {
                 approved_texts.push((accepted, shown.text));
@@ -1353,7 +1448,9 @@ pub(crate) async fn process_and_relay_message(
         }
 
         let original = hex::encode(Sha256::digest(&eff_bytes));
-        let rebuilt = gk_eval.output_bytes.unwrap_or(eff_bytes);
+        // If the Gatekeeper refuses it, somebody has approved that. A cleaned copy goes all the same if there is one.
+        let cleaned_copy = gk_eval.output_bytes.or(gk_eval.held_bytes);
+        let rebuilt = cleaned_copy.unwrap_or(eff_bytes);
         if !leaf.is_body_text {
             names_of_files.insert(att_name.clone());
             let now = hex::encode(Sha256::digest(&rebuilt));
@@ -1400,14 +1497,19 @@ pub(crate) async fn process_and_relay_message(
     // The scans of the other parts can have taken minutes. And no scan has looked at a locked attachment itself.
     for (sha, name, scan) in &scanned {
         let mut scan = scan.clone();
-        let was_held = scan.hold_reason.is_some();
+        let (was_held, was_known) = (scan.hold_reason.is_some(), scan.known_malware);
         let clean = cleaned.get(&(sha.clone(), name.clone()));
         let clean = clean.map(String::as_str);
         let came_in = locked.iter().filter(|(inside, _)| inside == sha);
         for received in came_in.map(|(_, outer)| outer).chain([sha]) {
             engine.hold_if_listed_since(&mut scan, received, clean);
         }
-        let Some(reason) = scan.hold_reason.clone().filter(|_| !was_held) else {
+        let became_known = scan.known_malware && !was_known;
+        let Some(reason) = scan
+            .hold_reason
+            .clone()
+            .filter(|_| !was_held || became_known)
+        else {
             continue;
         };
         let summary = format!("'{name}': {reason}");

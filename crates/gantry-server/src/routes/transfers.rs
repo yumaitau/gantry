@@ -2593,6 +2593,7 @@ pub async fn review_quarantine(
     };
     item.status = new_status;
     item.updated_at = next_updated_at;
+    crate::held_mail::keep_until_sent(&mut item);
     item.approvals.push(ApprovalDecision {
         reviewer: user.username.clone(),
         action: action.clone(),

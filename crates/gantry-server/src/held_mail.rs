@@ -11,7 +11,9 @@ use anyhow::{Context as _, Result};
 use chrono::{DateTime, Utc};
 use futures::StreamExt as _;
 use gantry_core::smtp_client::SmtpRefusal;
-use gantry_models::{HeldMail, MailDelivery, MailDeliveryState, TransferQuarantineItem};
+use gantry_models::{
+    HeldMail, MailDelivery, MailDeliveryState, QuarantineStatus, TransferQuarantineItem,
+};
 use gantry_store::BlobStore as _;
 use serde_json::json;
 use tokio::sync::watch;
@@ -46,6 +48,14 @@ impl Drop for Claim {
     fn drop(&mut self) {
         let mut under_way = UNDER_WAY.lock().unwrap_or_else(|e| e.into_inner());
         under_way.remove(&self.0);
+    }
+}
+
+/// An approved mail does not expire while Gantry still tries to send it.
+pub fn keep_until_sent(item: &mut TransferQuarantineItem) {
+    if item.mail.is_some() && item.status == QuarantineStatus::ApprovedReleased {
+        let end = item.updated_at + LONGEST + chrono::Duration::days(1);
+        item.expires_at = item.expires_at.map(|it| it.max(end));
     }
 }
 
@@ -108,7 +118,7 @@ async fn deliver(state: &AppState, id: &str) {
         return;
     };
     let is_open = |it: &MailDelivery| it.state == MailDeliveryState::Waiting;
-    let is_approved = item.status == gantry_models::QuarantineStatus::ApprovedReleased;
+    let is_approved = item.status == QuarantineStatus::ApprovedReleased;
     if !is_approved || !mail.delivery.as_ref().is_none_or(is_open) {
         return;
     }
@@ -249,7 +259,7 @@ mod tests {
 
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     use gantry_core::smtp_client::MailServer;
-    use gantry_models::{ApprovalDecision, QuarantineStatus};
+    use gantry_models::ApprovalDecision;
 
     use super::*;
     use crate::smtp_gateway::tests::{start_mock_upstream_exchange, test_engine};
@@ -471,10 +481,11 @@ mod tests {
         let mut held = hold(&state, &message).await;
         let first = held.mail.clone().unwrap().part.problems;
         assert!(first.iter().any(|it| it.starts_with("data: ")), "{first:?}");
-        if !first.contains(&"check: cdr_disallowed".to_string()) {
+        // Cleaning may only be tried after the first approval.
+        if !first.contains(&"not cleaned".to_string()) {
             held = approve(&state, &held.id).await;
             let next = held.mail.clone().unwrap().part.problems;
-            assert!(next.len() > first.len(), "{next:?}");
+            assert!(next.contains(&"not cleaned".to_string()), "{next:?}");
         }
         assert!(delivered.lock().await.is_empty());
         decide(&state, &held.id, QuarantineStatus::ApprovedReleased);
@@ -509,6 +520,8 @@ mod tests {
         let state = state(dir.path(), &upstream);
         for page in [
             "<p>Tax file number: 129 999 082</p>",
+            "<p>Tax file number: １２９ ９９９ ０８２</p>",
+            "<p>Tax file number: 12\u{200b}9 9\u{200b}99 0\u{200b}82</p>",
             "<p>Tax file number: 123 456 782</p><p style=\"display:none\">Tax file number: 129 999 082</p>",
         ] {
             let message = format!(
@@ -578,5 +591,64 @@ mod tests {
             MailDeliveryState::Failed
         );
         assert_eq!(delivered.lock().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_locked_file_that_got_on_the_badlist_after_its_approval_is_held_again_once() {
+        let (upstream, delivered) = start_mock_upstream_exchange().await;
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path(), &upstream);
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .with_aes_encryption(zip::AesMode::Aes256, "nobody knows");
+        zip.start_file("a.txt", options).unwrap();
+        std::io::Write::write_all(&mut zip, b"Minutes").unwrap();
+        let zip = STANDARD.encode(zip.finish().unwrap().into_inner());
+        let message = format!(
+            "{HEAD}Content-Type: multipart/mixed; boundary=B\r\n\r\n--B\r\nContent-Type: application/zip\r\n\
+             Content-Disposition: attachment; filename=a.zip\r\nContent-Transfer-Encoding: base64\r\n\r\n{zip}\r\n\
+             --B\r\nContent-Type: text/csv\r\nContent-Disposition: attachment; filename=b.csv\r\n\r\n{CARD}--B--\r\n"
+        );
+        let locked = hold(&state, &message).await;
+        assert_eq!(locked.filename, "a.zip");
+        let card = approve(&state, &locked.id).await;
+        assert_eq!(card.filename, "b.csv");
+        let listed = crate::smtp_gateway::tests::listed(&locked.sha256);
+        state.db().put_badlist(&listed).unwrap();
+        let again = approve(&state, &card.id).await;
+        assert_eq!(again.filename, "a.zip");
+        assert!(delivered.lock().await.is_empty());
+        // Whoever approves it now knows that, and is not asked for ever.
+        decide(&state, &again.id, QuarantineStatus::ApprovedReleased);
+        deliver(&state, &again.id).await;
+        let sent = outcome(&state, &again.id).unwrap();
+        assert_eq!(sent.state, MailDeliveryState::Delivered, "{sent:?}");
+    }
+
+    #[tokio::test]
+    async fn an_approved_mail_does_not_expire_while_it_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path(), "127.0.0.1:1");
+        let text =
+            format!("{HEAD}Content-Type: text/plain\r\n\r\nTax file number: 123 456 782\r\n");
+        for (status, expired) in [
+            (QuarantineStatus::ApprovedReleased, 0),
+            (QuarantineStatus::PendingReview, 1),
+        ] {
+            let mut item = hold(&state, &text).await;
+            item.expires_at = Some(Utc::now());
+            item.status = status;
+            keep_until_sent(&mut item);
+            state.db().put_quarantine_item(&item).unwrap();
+            assert_eq!(state.db().expire_quarantine_items().unwrap(), expired);
+        }
+    }
+
+    #[test]
+    fn more_points_are_a_new_problem() {
+        let accepted = ["threat: 500", "malware"].into();
+        let is_accepted = crate::smtp_gateway::is_accepted;
+        assert!(is_accepted("malware", &accepted) && is_accepted("threat: 400", &accepted));
+        assert!(!is_accepted("threat: 900", &accepted) && !is_accepted("locked", &accepted));
     }
 }
