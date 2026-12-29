@@ -1,6 +1,6 @@
 //! Work that goes on in the background, once at a time for each thing, until somebody stops it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -11,6 +11,12 @@ pub struct Turns(Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>);
 impl Turns {
     fn all(&self) -> MutexGuard<'_, HashMap<String, Arc<AtomicBool>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What goes on now. Ask before you read how far something is: if it ends in between, it counts as going on for a
+    /// moment longer. The other way round it would look over, without a word about how it ended.
+    pub(crate) fn ids(&self) -> HashSet<String> {
+        self.all().keys().cloned().collect()
     }
 
     pub(crate) fn has(&self, id: &str) -> bool {

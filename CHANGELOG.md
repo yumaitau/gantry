@@ -229,6 +229,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Profiles and connectors can no longer name a policy that does not exist,** and a profile or policy that a connector uses cannot be deleted. A DLP policy that is turned off is reported as skipped, not as passed.
 
 ### Fixed
+- **A storage scan or a hunt that had just ended could be shown as over without its result or error,** until somebody loaded the page again. A storage scan that somebody stopped at the wrong moment could start again by itself.
 - **If one copied file could not be listed any more, a drive got no signed list at all, and that file stayed on it.** That happened if it became known as malicious while the files were copied. It is taken off the drive again now, and the others get their list. If somebody changes the drives while files are copied, Gantry stops, and writes and deletes nothing on the other one. A station says right away if not all files were copied.
 - **If an administrator changed a station while a visitor was there, the rest of the visitor's files could not be recorded.** The change counts from the next visitor on now.
 - **MISP and OpenCTI were told that every file of a submission is malicious if one of them was.** Each file has its own verdict now, which counts what was in it. The points that an engine gives because it is down do not count there, and raise no alerts any more: there was one for every file. The submission still says that the engine could not scan.

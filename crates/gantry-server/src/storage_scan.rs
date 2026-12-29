@@ -45,13 +45,26 @@ const ACTOR: &str = "storage-scan";
 
 /// Begin a run over a store, or go on with one that was interrupted. With `is_full`, files that did
 /// not change are scanned again too.
-pub(crate) fn start(state: &AppState, id: &str, is_full: bool) -> ApiResult<StorageRun> {
+pub(crate) fn start(state: &AppState, id: &str, is_full: bool) -> ApiResult<()> {
+    start_if(state, id, is_full, |_| true)
+}
+
+/// The same, if the scan is still as `is_wanted` says once nobody else can start it.
+fn start_if(
+    state: &AppState,
+    id: &str,
+    is_full: bool,
+    is_wanted: impl FnOnce(&StorageScan) -> bool,
+) -> ApiResult<()> {
     let turn = Turn::take(&state.storage_scans, id)
         .ok_or_else(|| ApiError::Conflict("This store is being scanned already".to_string()))?;
     let scan = state
         .db()
         .get_storage_scan(id)?
         .ok_or_else(|| ApiError::NotFound(format!("Storage scan '{id}' not found")))?;
+    if !is_wanted(&scan) {
+        return Ok(());
+    }
     let last = scan.run.clone();
     let number = last.as_ref().map_or(0, |run| run.number);
     let unfinished = last.filter(|run| run.finished_at.is_none() && !is_full);
@@ -73,9 +86,9 @@ pub(crate) fn start(state: &AppState, id: &str, is_full: bool) -> ApiResult<Stor
         ..scan.clone()
     };
     state.db().put_storage_scan(&begun)?;
-    let (state, going) = (state.clone(), run.clone());
-    tokio::spawn(async move { keep_record(&state, &scan, going, &turn).await });
-    Ok(run)
+    let state = state.clone();
+    tokio::spawn(async move { keep_record(&state, &scan, run, &turn).await });
+    Ok(())
 }
 
 /// Run over the store, and keep how it ended.
@@ -669,7 +682,8 @@ pub fn start_due(state: &AppState) {
         if state.storage_scans.has(&scan.id) || !is_due(&scan) {
             continue;
         }
-        if let Err(err) = start(state, &scan.id, false) {
+        // It can have ended or been stopped since the list was read.
+        if let Err(err) = start_if(state, &scan.id, false, is_due) {
             warn!(store = %scan.id, "the storage scan could not be started: {err}");
         }
     }

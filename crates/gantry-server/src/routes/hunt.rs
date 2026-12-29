@@ -1,5 +1,7 @@
 //! Searches with YARA rules through the files that Gantry still has.
 
+use std::collections::HashSet;
+
 use axum::extract::{Path, State};
 use gantry_models::{Hunt, HuntMatch, QuarantineStatus};
 use serde::{Deserialize, Serialize};
@@ -59,9 +61,10 @@ pub struct HuntAndMatches {
     withheld: usize,
 }
 
-fn overview(state: &AppState, hunt: Hunt) -> HuntOverview {
+/// `running` are the hunts that went on before `hunt` was read.
+fn overview(hunt: Hunt, running: &HashSet<String>) -> HuntOverview {
     HuntOverview {
-        is_running: state.hunts.has(&hunt.id),
+        is_running: running.contains(&hunt.id),
         hunt,
     }
 }
@@ -91,7 +94,7 @@ pub async fn start_hunt(
         "success",
         detail,
     );
-    ok(overview(&state, hunt))
+    ok(overview(hunt, &state.hunts.ids()))
 }
 
 #[derive(Debug, Deserialize)]
@@ -109,8 +112,10 @@ pub async fn list_hunts(
 ) -> ApiResult<ApiJson<Value>> {
     let sees_all = caller.is_effective_admin() && !query.mine;
     let by = (!sees_all).then_some(caller.user.username.as_str());
+    let running = state.hunts.ids();
     let hunts = state.db().list_hunts(by, MOST_LISTED)?;
-    let items: Vec<HuntOverview> = hunts.into_iter().map(|h| overview(&state, h)).collect();
+    let items = hunts.into_iter().map(|hunt| overview(hunt, &running));
+    let items: Vec<HuntOverview> = items.collect();
     ok(json!({ "total": items.len(), "items": items }))
 }
 
@@ -120,9 +125,10 @@ pub async fn get_hunt(
     caller: CallerAuth,
     Path(id): Path<String>,
 ) -> ApiResult<ApiJson<HuntAndMatches>> {
+    let running = state.hunts.ids();
     let mut hunt = find(&state, &caller, &id)?;
     let is_reviewer = caller_can_approve(&caller) || caller_can_audit(&caller);
-    let is_running = state.hunts.has(&hunt.id);
+    let is_running = running.contains(&hunt.id);
     let mut items = Vec::new();
     let mut withheld = 0;
     for file in std::mem::take(&mut hunt.matches) {
@@ -159,7 +165,7 @@ pub async fn get_hunt(
         });
     }
     ok(HuntAndMatches {
-        overview: overview(&state, hunt),
+        overview: overview(hunt, &running),
         items,
         withheld,
     })

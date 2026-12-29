@@ -1,6 +1,6 @@
 //! Stores in the cloud whose files are scanned where they are.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use axum::extract::{Path, State};
 use chrono::Utc;
@@ -59,7 +59,13 @@ fn find(state: &AppState, user: &User, id: &str) -> ApiResult<StorageScan> {
     Ok(scan)
 }
 
-fn overview(state: &AppState, user: &User, mut scan: StorageScan) -> ApiResult<StorageOverview> {
+/// `running` are the stores that were being scanned before `scan` was read.
+fn overview(
+    state: &AppState,
+    user: &User,
+    mut scan: StorageScan,
+    running: &HashSet<String>,
+) -> ApiResult<StorageOverview> {
     let mut counts: BTreeMap<String, u64> =
         WORDS.iter().map(|word| (word.to_string(), 0)).collect();
     let (mut files, mut withheld) = (0, 0);
@@ -84,7 +90,7 @@ fn overview(state: &AppState, user: &User, mut scan: StorageScan) -> ApiResult<S
         run.resume = None;
     }
     Ok(StorageOverview {
-        is_running: state.storage_scans.has(&scan.id),
+        is_running: running.contains(&scan.id),
         scan,
         files,
         counts,
@@ -98,9 +104,10 @@ pub async fn list_storage_scans(
     AuthUser(user): AuthUser,
 ) -> ApiResult<ApiJson<Value>> {
     let mut items = Vec::new();
+    let running = state.storage_scans.ids();
     for scan in state.db().list_storage_scans()? {
         if state.ensure_accessible(&user, &scan.classification).is_ok() {
-            items.push(overview(&state, &user, scan)?);
+            items.push(overview(&state, &user, scan, &running)?);
         }
     }
     ok(json!({ "total": items.len(), "items": items }))
@@ -112,8 +119,9 @@ pub async fn get_storage_scan(
     AuthUser(user): AuthUser,
     Path(id): Path<String>,
 ) -> ApiResult<ApiJson<StorageOverview>> {
+    let running = state.storage_scans.ids();
     let scan = find(&state, &user, &id)?;
-    ok(overview(&state, &user, scan)?)
+    ok(overview(&state, &user, scan, &running)?)
 }
 
 /// Bring settings into the form in which they are kept, or say what is wrong with them.
@@ -193,7 +201,7 @@ pub async fn add_storage_scan(
     let detail = json!({ "name": scan.name, "bucket": scan.bucket });
     let detail = with_changes(detail, None, &scan);
     record(&state, &admin, "storage.save", &scan.id, detail);
-    ok(overview(&state, &admin, scan)?)
+    ok(overview(&state, &admin, scan, &state.storage_scans.ids())?)
 }
 
 /// `PUT /api/v4/storage/{id}` — Change the settings of a store. What is not named gets its default.
@@ -228,7 +236,7 @@ pub async fn change_storage_scan(
     let detail = with_changes(detail, Some(&without_run(&before)), &without_run(&scan));
     record(&state, &admin, "storage.save", &scan.id, detail);
     drop(turn);
-    ok(overview(&state, &admin, scan)?)
+    ok(overview(&state, &admin, scan, &state.storage_scans.ids())?)
 }
 
 /// `DELETE /api/v4/storage/{id}` — Forget a store and what was found in it. The files stay.
@@ -281,8 +289,9 @@ pub async fn run_storage_scan(
         &id,
         json!({ "full": query.full }),
     );
+    let running = state.storage_scans.ids();
     let scan = find(&state, &admin, &id)?;
-    ok(overview(&state, &admin, scan)?)
+    ok(overview(&state, &admin, scan, &running)?)
 }
 
 /// `POST /api/v4/storage/{id}/stop` — Stop scanning a store. The next run goes on from there.
