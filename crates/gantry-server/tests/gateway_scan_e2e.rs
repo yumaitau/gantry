@@ -179,8 +179,12 @@ async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
 // ---------------------------------------------------------------------------------------------
 
 async fn icap_respmod(addr: &str, policy: &str, html: &str) -> String {
+    icap_answer(addr, policy, "Content-Type: text/html", html).await
+}
+
+async fn icap_answer(addr: &str, policy: &str, headers: &str, html: &str) -> String {
     let http = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n",
+        "HTTP/1.1 200 OK\r\n{headers}\r\nContent-Length: {}\r\n\r\n",
         html.len()
     );
     let request = format!(
@@ -249,6 +253,17 @@ async fn icap_blocks_malware_and_failed_scans_unless_the_policy_opts_out() {
     let shop = "<html><body><img src=\"https://pictures.example/a.png\"></body></html>";
     let reply = icap_respmod(&addr, "default", shop).await;
     assert!(reply.starts_with("ICAP/1.0 204"), "{reply}");
+
+    // People can sign in on a page, but not on one that they save as a file and open later.
+    let sign_in = "<html><body><form action=\"https://shop.example/in\"><input name=\"pw\"></form></body></html>";
+    let reply = icap_respmod(&addr, "default", sign_in).await;
+    assert!(reply.starts_with("ICAP/1.0 204"), "{reply}");
+    let saved = "Content-Type: text/html\r\nContent-Disposition: Attachment; filename=bank.html";
+    let reply = icap_answer(&addr, "default", saved, sign_in).await;
+    assert!(
+        reply.starts_with("ICAP/1.0 200") && !reply.contains("shop.example/in"),
+        "{reply}"
+    );
 
     let reply = icap_respmod(&addr, "default", &infected).await;
     assert!(reply.contains("ICAP-MALWARE"), "{reply}");

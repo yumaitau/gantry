@@ -117,6 +117,9 @@ async fn a_partner_gets_the_cleaned_copy_and_nothing_that_has_to_be_held() {
         let name = link["share"]["filename"].as_str().unwrap();
         assert!(name.ends_with(".md"), "{name}");
     }
+    // Nor can it carry out what the reviewer has not seen.
+    let why = share(&server, &admin, &sha, "TLP_RED sources.txt").await;
+    assert!(why.unwrap_err().contains("The name cannot go out"));
     // The policy counts as it is when somebody uses the link.
     let mut policy = gantry_models::DirectionalPolicy::preset_external_exchange();
     policy.allow_lateral = false;

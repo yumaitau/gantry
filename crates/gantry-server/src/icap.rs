@@ -681,10 +681,13 @@ async fn handle_mod_request<W: AsyncWriteExt + Unpin>(
         _ => None,
     };
 
-    // A browser loads this page from the internet right now, and its pictures with it. Its forms have to work.
+    // A browser loads this page from the internet right now, and its pictures with it.
     if is_respmod && upload.is_none() {
         policy.html_svg.remote_content = PolicyAction::Allow;
-        policy.html_svg.forms = PolicyAction::Allow;
+        // People have to be able to sign in on it. A file that they save and open later is another matter.
+        if is_page_to_show(encapsulated.res_hdr.as_deref().unwrap_or_default()) {
+            policy.html_svg.forms = PolicyAction::Allow;
+        }
     }
 
     let trip = WebTrip::new(engine, parsed, effective_req_hdr.as_deref(), !is_respmod);
@@ -2560,6 +2563,21 @@ fn extract_http_header(raw_hdr: &[u8], header_name_lower: &str) -> Option<String
         }
     }
     None
+}
+
+/// Whether a browser shows this answer of a web server as a page, and does not save it as a file.
+fn is_page_to_show(res_hdr: &[u8]) -> bool {
+    let header = |name| {
+        extract_http_header(res_hdr, name)
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+    };
+    let kind = header("content-type");
+    let is_page = kind.is_empty() || kind.contains("html");
+    is_page
+        && !header("content-disposition")
+            .trim_start()
+            .starts_with("attachment")
 }
 
 fn extract_header_from_block(raw_headers: &[u8], header_name_lower: &str) -> Option<String> {

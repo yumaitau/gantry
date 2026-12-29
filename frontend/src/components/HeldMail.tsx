@@ -77,7 +77,7 @@ export function HeldMailNote({
       <p>
         From {mail.sender || 'nobody'} to {mail.recipients.join(', ')}
       </p>
-      {mail.from && !mail.from.toLowerCase().includes(mail.sender.toLowerCase()) && (
+      {mail.from && !(mail.sender && mail.from.toLowerCase().includes(mail.sender.toLowerCase())) && (
         <p>The mail itself says that it is from {mail.from}</p>
       )}
       {mail.subject && <p>Subject: {mail.subject}</p>}

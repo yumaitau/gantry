@@ -1232,19 +1232,38 @@ pub fn unpack_compressed(data: &[u8], name: &str, max_bytes: usize) -> Option<Un
 /// Whether text holds a file that is written out as letters, which mail programs offer as an attachment: uuencode,
 /// yEnc, or BinHex. Scanners and cleaning would see only text.
 pub fn holds_encoded_file(text: &str) -> bool {
-    // Programs that open these do not mind much what comes after the first line, so it alone counts. Hardly anybody
-    // begins a line like that by chance.
-    let is_uu = |line: &str| {
+    // Whether a line is the data of uuencode: its first letter says how long it is.
+    let is_data = |line: &str| {
+        let line = line.trim_end().as_bytes();
+        let letters = line.first().map_or(0, |c| {
+            usize::from(c.wrapping_sub(b' ') & 63).div_ceil(3) * 4
+        });
+        letters > 0
+            && (letters..letters + 3).contains(&(line.len() - 1))
+            && line.iter().all(|c| (b' '..=b'`').contains(c))
+    };
+    // Programs that open these do not mind much what comes after the first line. So that line alone counts if it names
+    // a file that a computer would open. People also begin a line with "begin 2027 with".
+    let mut may_have_begun = false;
+    text.lines().any(|line| {
         let mut words = line.split_ascii_whitespace();
-        matches!(words.next(), Some("begin" | "begin-base64"))
-            && line.starts_with("begin")
+        let first = words.next();
+        let has_mode = line.starts_with("begin")
+            && matches!(first, Some("begin" | "begin-base64"))
             && words.next().is_some_and(|mode| {
                 (3..=6).contains(&mode.len()) && mode.bytes().all(|c| (b'0'..=b'7').contains(&c))
-            })
-            && words.next().is_some()
-    };
-    text.lines().any(|line| {
-        is_uu(line)
+            });
+        if let Some(last) = words.last().filter(|_| has_mode) {
+            let has_extension = last.rsplit_once('.').is_some_and(|(_, extension)| {
+                extension.starts_with(|c: char| c.is_ascii_alphanumeric())
+            });
+            if first == Some("begin-base64") || has_extension {
+                return true;
+            }
+            may_have_begun = true;
+            return false;
+        }
+        (may_have_begun && is_data(line))
             || (line.starts_with("=ybegin ") && line.contains(" size="))
             || line.starts_with("(This file must be converted with BinHex")
     })
@@ -1853,6 +1872,7 @@ mod encoded_file_tests {
             "Hi\n\nbegin 0755  setup.exe\n\nM35I0  (    $    __\\  +@\n",
             "begin 100644 a.txt\n#86)C and more than a line can have, which programs leave out without a word\n",
             "begin-base64 644 a.txt\nYWJj\n====\n",
+            "begin 644 a file\n\n#86)C\n`\nend\n",
             "=ybegin line=128 size=68 name=a.com\r\n",
             "(This file must be converted with BinHex 4.0)\r\n:#(4PE\r\n",
         ] {
@@ -1863,6 +1883,8 @@ mod encoded_file_tests {
             "begin 9 to 5, and then lunch",
             "We begin at 9.\n> begin 644 a.txt\n> #86)C",
             "beginning 644 things",
+            "We will\nbegin 2027 with a new roster.\n\nThanks,\nKim\nOFFICIAL: Sensitive\n",
+            "begin 500 metres north of the gate\nMEET AT NOON\n",
             "=ybegin is how yEnc starts",
         ] {
             assert!(!holds_encoded_file(text), "{text}");

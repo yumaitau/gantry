@@ -39,7 +39,7 @@ Text under a black box in a PDF is still in the file, and whoever gets it can co
 | A file | 100 MB | [`GANTRY_MAX_FILE_MIB`](reference/CONFIGURATION.md#--max-file-mib--gantry_max_file_mib), up to 2 GB |
 | A mail with everything in it | 25 MiB, which is about 18 MB of attachments | Fixed |
 | Cleaning | 30 seconds, and more for large files | [Limits of the cleaning policy](reference/console/policies.md#limits) |
-| Text in pictures and scans | 30 seconds, or 20 minutes for a file that is sent in the console or by a connector | [`GANTRY_CHECK_SECONDS`](reference/CONFIGURATION.md) |
+| Text in pictures and scans | 30 seconds, or 20 minutes for a file that is sent in the console or by a connector | `GANTRY_OCR_SECONDS` in the [configuration reference](reference/CONFIGURATION.md). The 20 minutes are 40 times that |
 
 A scan with hundreds of pages can take minutes. **Send it in the console** under **Transfers → Send a file**: you can leave the page meanwhile, and the result is under **Quarantine**. Programs add the header [`Prefer: respond-async`](reference/API_REFERENCE.md#files-that-take-long-to-check). A mail with such a scan is held if there is not enough time.
 

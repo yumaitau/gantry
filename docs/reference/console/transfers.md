@@ -224,7 +224,7 @@ Directions, the highest classification, and more approvals also count for transf
 ### Let somebody send or download files
 
 1. Say **Who it is for**, and give the share a **Title (optional)** that they see.
-2. Under **They can**, choose `send files`, `download a file`, or `do both`. For a download, enter the **SHA-256 of the file**, which has to be in Gantry. **Name that they see (optional)** is the name of the file for them. It cannot change what kind of file it is.
+2. Under **They can**, choose `send files`, `download a file`, or `do both`. For a download, enter the **SHA-256 of the file**, which has to be in Gantry. **Name that they see (optional)** is the name of the file for them. It cannot change what kind of file it is, and Gantry checks it for markings, words that the policy blocks, and sensitive data.
 3. Choose the **Gatekeeper profile** that checks what they send.
 4. Set **Hours until it expires** (24 at first, at most 8,760) and **How often it can be used** (1 at first).
 5. A **Passphrase (optional)** is a good idea. Send it another way than the link. After 10 wrong ones, the link is revoked.
@@ -237,7 +237,7 @@ What people send is a transfer under the `external-exchange` policy, with whoeve
 
 A file that is marked higher than the lowest marking can only be shared once it was released through a transfer to a lower marking or to outside, which somebody else approved. The share then ends with that release at the latest. The form in the console sends no marking yet, so share such files through the [API](../API_REFERENCE.md).
 
-**The name of the file.** If you give none, people see the name that a reviewer released. Without a release, it is the name from the newest transfer or submission of this file that is not marked higher than the share. If there is none, it is the SHA-256 with the ending `.bin`. The list shows the name.
+**The name of the file.** If you give none, people see the name that a reviewer released. Without a release, it is the name from the newest transfer or submission of this file that has the lowest marking. If there is none, it is the SHA-256 with the ending `.bin`. The list shows the name.
 
 [External share recipient page](public-share.md) describes what the other side sees.
 

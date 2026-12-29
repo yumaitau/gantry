@@ -4864,7 +4864,7 @@ Action values are `sanitise`, `allow` or `disallow`:
 - `allow` passes it through and logs it in `allowed_items` / `content_items`.
 - `disallow` rejects the whole file and logs it in `issue_items`; the outcome becomes `disallowed`.
 
-There are 43 switches. Preset values:
+There are 44 switches. Preset values:
 
 | Switch | Serde default / `default` preset | `strict` | `permissive` |
 |---|---|---|---|
@@ -5610,7 +5610,7 @@ curl -sS -X POST "$GANTRY/api/v4/transfer/submit" \
 | `limit` | integer | no | `100` | Clamped to 1..500. Counts only items the caller may see. |
 | `offset` | integer | no | `0` | How many of the items the caller may see to skip. |
 
-**Response:** `api_response` = `{ "items": TransferQuarantineItem[], "total": number, "offset": number, "limit": number, "has_more": boolean }`. `total` is the number of items in this page. Items are returned unredacted.
+**Response:** `api_response` = `{ "items": TransferQuarantineItem[], "total": number, "offset": number, "limit": number, "has_more": boolean }`. `total` is the number of items in this page. Items are returned unredacted. Each also has `needs_administrator`: whether it waits, and only an administrator can release it, with an urgent override.
 
 **Errors:** authentication errors only.
 
@@ -5629,7 +5629,7 @@ curl -sS -X POST "$GANTRY/api/v4/transfer/submit" \
 |---|---|---|---|---|
 | `id` | string | yes | — | Trimmed. |
 
-**Response:** `api_response` = TransferQuarantineItem, unredacted.
+**Response:** `api_response` = TransferQuarantineItem, unredacted, with `needs_administrator` as in the list. The answer to a review has it too.
 
 **Errors:**
 - 404 `"Transfer '<id>' not found"`
@@ -5833,7 +5833,7 @@ The blob served is `clean_sha256` if present, otherwise the original `sha256`. T
 | `classification` | string | no | unrestricted level | Normalised and clearance-checked. |
 | `profile_name` | string | no | `default` | Lowercased. Must resolve to a Gatekeeper profile. |
 | `file_sha256` | string | required for `read_only` | — | 64 hex characters, case-insensitive. See the rules below. |
-| `filename` | string | no | The name that a reviewer released, or else the one from the newest transfer or submission of the file that the share's `classification` dominates, or else `<sha256>.bin` | What people see. Sanitised: basename, control characters removed, at most 255 bytes. The kind of file cannot be changed with it. |
+| `filename` | string | no | The name that a reviewer released, or else the one from the newest transfer or submission of the file with the lowest marking, or else `<sha256>.bin` | What people see. Sanitised: basename, control characters removed, at most 255 bytes. The kind of file cannot be changed with it. A name that no reviewer has seen is refused with 403 if it has a marking, a word that the policy blocks, or sensitive data. |
 | `max_uses` | u32 | no | unlimited | `0` is treated as unlimited. |
 | `expires_in_hours` | u32 | no | `72` | Clamped to 1..8760. Capped further at the backing release's `expires_at`. |
 | `retention_days` | u32 | no | — | Clamped to 1..3650. |

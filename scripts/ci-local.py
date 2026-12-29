@@ -11,7 +11,9 @@ It needs Docker, Node.js, Rust, pdd-kit, cargo-audit, cargo-deny, trivy, syft, h
 the one that DOCKER_HOST or the current context names. Everything it makes there has a name with "gantry-ci-local".
 
 What is different from GitHub:
-- The jobs "frontend" and "rust" run in Linux containers, but on the processor of this computer. GitHub has Intel/AMD.
+- Everything is built for the processor of this computer, also the image. GitHub has Intel/AMD, so on a Mac with Apple
+  Silicon, what only goes wrong there is not found. "amd64" in the commands is replaced for this.
+- The jobs "frontend" and "rust" run in Linux containers.
 - The proofs run on this computer itself, with the same version of the tools.
 - Artifacts, caches, and signatures (attestations) belong to GitHub and are left out.
 """
@@ -243,17 +245,18 @@ def main() -> int:
     arch = text_of(["docker", "version", "--format", "{{.Server.Arch}}"])
     say(f"{commit}, Linux on {arch}, started {time.strftime('%H:%M')}")
     options.work.mkdir(exist_ok=True)
-    only_one = (options.work / "lock").open("w")
+    # The account of the proofs wants a folder that nobody else can write to, also not to those above it.
+    private = Path.home() / f".{NAME}"
+    # The names in Docker are the same whatever the folder is.
+    private.mkdir(mode=0o700, exist_ok=True)
+    only_one = (private / "lock").open("w")
     try:
         fcntl.flock(only_one, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        raise SystemExit("another run is using the same folder") from None
+        raise SystemExit("another run is not finished yet") from None
     clone = fresh_clone(commit, options.work)
     workflow = read_yaml(clone / ".github/workflows/ci.yml")
 
-    # The account of the proofs wants a folder that nobody else can write to, also not to those above it.
-    private = Path.home() / f".{NAME}"
-    private.mkdir(mode=0o700, exist_ok=True)
     env = {name: str(value) for name, value in workflow.get("env", {}).items()}
     jobs = workflow["jobs"]
     wanted = options.job or list(jobs)

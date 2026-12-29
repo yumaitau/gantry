@@ -86,6 +86,7 @@ After an upload, they read one of these:
 | `File '<number>' not found` | Gantry has no submission with this file. Submit it first (step 9). |
 | `Share classification … cannot be lower than file classification …` | The file has a higher marking. The console has no field for the marking of a share, so it cannot share this file. Ask an administrator about the [API](../reference/API_REFERENCE.md). |
 | `This file is held or was rejected in transfer review and cannot be shared` | A reviewer has to release it first, or said no. |
+| `The name cannot go out` | The name that you gave the file has a marking, a word that the policy blocks, or sensitive data. Leave the field empty, or choose another name. |
 | You lost the link | Revoke the share, and make a new one. |
 | You changed your password, and the links stopped | This is meant to happen. Make new ones. |
 | The passphrase page has no partner name on it | That is right. Gantry shows no names before the passphrase is correct. |

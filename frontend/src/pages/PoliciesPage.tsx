@@ -195,7 +195,7 @@ const HTML_SVG_RULES: Array<RuleDefinition<keyof HtmlSvgPolicy>> = [
   {
     key: 'forms',
     label: 'Forms that send data away',
-    description: 'Forms in web pages and emails that send what people enter, such as a password, to another place. Sanitise takes the address out. Pages that a browser loads through the web gateway keep it.',
+    description: 'Forms in web pages and emails that send what people enter, such as a password, to another place. Sanitise takes the address out. Pages that a browser shows through the web gateway keep it, but not those that it saves as a file.',
   },
   {
     key: 'xml_entities',

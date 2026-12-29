@@ -2264,25 +2264,10 @@ pub async fn list_quarantine(
     let (items, has_more) =
         visible_quarantine_items(&state, &caller, q.status.as_deref(), offset, limit)?;
     let total = items.len();
-    // So that approvers read it before they decide, and not afterwards.
-    let mut known: HashMap<String, Option<DirectionalPolicy>> = HashMap::new();
+    let mut known = HashMap::new();
     let items: Vec<Value> = items
-        .into_iter()
-        .map(|item| {
-            let is_waiting = item.status == QuarantineStatus::PendingReview;
-            let needs_administrator = is_waiting && {
-                let policy = known.entry(item.policy_name.clone()).or_insert_with(|| {
-                    policies::directional_policy(state.db(), &item.policy_name).ok()
-                });
-                policy.as_ref().is_none_or(|policy| {
-                    let direction = live_direction(&state, &item, policy);
-                    refused_to_approvers(&item, &direction, policy).is_some()
-                })
-            };
-            let mut item = json!(item);
-            item["needs_administrator"] = json!(needs_administrator);
-            item
-        })
+        .iter()
+        .map(|item| for_reviewers(&state, item, &mut known))
         .collect();
     ok(json!({
         "items": items,
@@ -2333,12 +2318,34 @@ pub(crate) fn visible_quarantine_items(
     }
 }
 
+/// A transfer, and whether only an administrator can release it, so that approvers read that before they decide, and
+/// not afterwards. `known` has the policies that were read already.
+fn for_reviewers(
+    state: &AppState,
+    item: &TransferQuarantineItem,
+    known: &mut HashMap<String, Option<DirectionalPolicy>>,
+) -> Value {
+    let is_waiting = item.status == QuarantineStatus::PendingReview;
+    let needs_administrator = is_waiting && {
+        let policy = known
+            .entry(item.policy_name.clone())
+            .or_insert_with(|| policies::directional_policy(state.db(), &item.policy_name).ok());
+        policy.as_ref().is_none_or(|policy| {
+            let direction = live_direction(state, item, policy);
+            refused_to_approvers(item, &direction, policy).is_some()
+        })
+    };
+    let mut item = json!(item);
+    item["needs_administrator"] = json!(needs_administrator);
+    item
+}
+
 /// `GET /api/v4/transfer/quarantine/{id}` — Fetch a single quarantined transfer item.
 pub async fn get_quarantine(
     State(state): State<AppState>,
     caller: CallerAuth,
     Path(id): Path<String>,
-) -> ApiResult<ApiJson<TransferQuarantineItem>> {
+) -> ApiResult<ApiJson<Value>> {
     let user = &caller.user;
     let trimmed = id.trim();
     let item = state
@@ -2355,7 +2362,7 @@ pub async fn get_quarantine(
             "Insufficient permissions to view this quarantined transfer".to_string(),
         ));
     }
-    ok(item)
+    ok(for_reviewers(&state, &item, &mut HashMap::new()))
 }
 
 /// What the policy says about a transfer now. It can have changed since the file came.
@@ -2403,7 +2410,7 @@ pub async fn review_quarantine(
     caller: CallerAuth,
     Path(id): Path<String>,
     Json(req): Json<ReviewQuarantineRequest>,
-) -> ApiResult<ApiJson<TransferQuarantineItem>> {
+) -> ApiResult<ApiJson<Value>> {
     let user = &caller.user;
     if !caller_can_approve(&caller) {
         return Err(ApiError::Forbidden(
@@ -2780,7 +2787,7 @@ pub async fn review_quarantine(
         state.callback_signing_secret.clone(),
     );
 
-    ok(item)
+    ok(for_reviewers(&state, &item, &mut HashMap::new()))
 }
 
 /// `GET /api/v4/transfer/quarantine/{id}/download` — Download an approved & released transfer blob.
@@ -3418,17 +3425,14 @@ enum Clearance {
 }
 
 /// What the file is called in its transfers, or else in its submissions, newest first. Names from those that are
-/// marked higher than `classification` stay inside.
+/// marked higher than the lowest marking stay inside.
 fn known_name(
     state: &AppState,
     sha256: &str,
     transfers: &[TransferQuarantineItem],
-    classification: &str,
 ) -> ApiResult<Option<String>> {
-    let may_go_out = |marking: &str| {
-        let dominates = state.markings().document_dominates(classification, marking);
-        !marking.trim().is_empty() && dominates.unwrap_or(false)
-    };
+    let unrestricted = state.markings().unrestricted();
+    let may_go_out = |marking: &str| marking.trim().eq_ignore_ascii_case(unrestricted);
     let transfer = transfers.iter().find(|it| may_go_out(&it.classification));
     let name = match transfer {
         Some(it) => Some(it.filename.clone()),
@@ -3508,6 +3512,13 @@ async fn clear_for_outsiders(
             Some(name) => name_of_copy(name, rel),
             None => sanitize_metadata_filename(rel.released_filename(), "file.bin"),
         };
+        let is_reviewed = [rel.released_filename(), &rel.filename].contains(&filename.as_str());
+        if !is_reviewed && !may_be_a_name(state, &filename, asked.profile).await? {
+            return refused(
+                "The name cannot go out: it has a marking, a word that the policy does not let out, or sensitive data. Give the file another name, or none to use the one that was released"
+                    .to_string(),
+            );
+        }
         return Ok(Clearance::Given(Cleared {
             original_sha256: (!sha256.eq_ignore_ascii_case(&rel.sha256))
                 .then(|| rel.sha256.clone()),
@@ -3534,7 +3545,7 @@ async fn clear_for_outsiders(
 
     let name = match asked.filename {
         Some(name) => Some(name.to_string()),
-        None => known_name(state, asked.sha256, &transfers, asked.classification)?,
+        None => known_name(state, asked.sha256, &transfers)?,
     };
     let name = name.unwrap_or_else(|| format!("{}.bin", asked.sha256));
     let checked = check_before_sharing(state, asked.sha256, &name, asked.profile).await?;
@@ -3562,6 +3573,46 @@ async fn clear_for_outsiders(
         quarantine_id: None,
         expires_at: None,
     }))
+}
+
+/// Whether outsiders may see a name that no reviewer has seen.
+async fn may_be_a_name(
+    state: &AppState,
+    name: &str,
+    profile: &GatekeeperProfile,
+) -> ApiResult<bool> {
+    let marking = state.markings().unrestricted().to_string();
+    // The checks of files look at their names too, so this is one that has nothing in it.
+    let (bytes, filename) = (b"Name of a file\n".to_vec(), format!("{name}.txt"));
+    let (_, _, not_opened, report) = inspect_and_decrypt_off_thread(
+        state,
+        bytes.clone(),
+        filename.clone(),
+        None,
+        marking.clone(),
+        marking.clone(),
+        policies::directional_policy(state.db(), "external-exchange")?,
+    )
+    .await?;
+    let checked = evaluate_gatekeeper_isolated(
+        state,
+        bytes,
+        filename,
+        0,
+        marking.clone(),
+        profile.clone(),
+        policies::cdr_policy(state.db(), &profile.cdr_policy_name)?,
+        policies::dlp_policy(state.db(), &profile.dlp_policy_name)?,
+    )
+    .await?;
+    let found = report.highest_detected_marking.as_deref();
+    let found = effective_source_classification(state, &marking, found);
+    Ok(found.eq_ignore_ascii_case(&marking)
+        && not_opened.is_none()
+        && report.hold_reasons.is_empty()
+        && !report.block_recommended
+        && checked.decision.allowed
+        && !is_dlp_blocked(&checked))
 }
 
 struct CheckedBeforeSharing {

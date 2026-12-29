@@ -433,3 +433,39 @@ async fn nobody_decides_about_a_mail_that_came_from_their_own_address() {
     let (status, said) = server.call(&bob, "post", review, &decision).await;
     assert_eq!(status, 200, "{said}");
 }
+
+#[tokio::test]
+async fn approvers_read_that_only_an_administrator_can_release_a_file_wherever_they_find_it() {
+    let server = Server::new();
+    let admin = server.person("alice", true);
+    for (id, reasons) in [
+        ("tx-no", json!(["directional_blocked"])),
+        ("tx-yes", json!([])),
+    ] {
+        let item = json!({
+            "id": id, "filename": "a.txt", "sha256": "a".repeat(64), "submitter": "bob",
+            "status": "pending_review", "direction": "lateral", "policy_name": "external-exchange",
+            "classification": "TLP:CLEAR", "target_classification": "TLP:CLEAR", "reasons": reasons,
+            "clean_sha256": "b".repeat(64),
+        });
+        let item = serde_json::from_value(item).unwrap();
+        server.engine.db().put_quarantine_item(&item).unwrap();
+    }
+    let ask = async |path: &str| {
+        let path = format!("/api/v4/transfer/quarantine{path}");
+        let (status, reply) = server.call(&admin, "get", &path, &json!({})).await;
+        assert_eq!(status, 200, "{reply}");
+        serde_json::from_str::<Value>(&reply).unwrap()["api_response"].clone()
+    };
+    let list = ask("").await;
+    for item in list["items"].as_array().unwrap() {
+        let id = item["id"].as_str().unwrap();
+        assert_eq!(item["needs_administrator"], json!(id == "tx-no"), "{id}");
+        let one = ask(&format!("/{id}")).await;
+        assert_eq!(
+            one["needs_administrator"], item["needs_administrator"],
+            "{id}"
+        );
+    }
+    assert_eq!(list["items"].as_array().unwrap().len(), 2);
+}
