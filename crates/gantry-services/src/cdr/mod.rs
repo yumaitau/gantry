@@ -33,8 +33,8 @@ pub(crate) use image::{
 };
 
 pub use email::{
-    collect_mime_leaves, decode_encoded_words, extract_mime_parts, replace_mime_leaves,
-    without_signatures, LeafReplacement, MimeLeaf, MimePart, MimePartKind,
+    collect_mime_leaves, decode_encoded_words, extract_mime_parts, mail_headlines,
+    replace_mime_leaves, without_signatures, LeafReplacement, MimeLeaf, MimePart, MimePartKind,
 };
 pub(crate) use email::{looks_like_eml, signed_parts};
 pub(crate) use html_svg::{parse_start_tag, ParsedStartTag};

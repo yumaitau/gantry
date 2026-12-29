@@ -34,36 +34,6 @@ export const holdReasons = (codes: string[]): string =>
     .map((reason, at) => (at === 0 ? reason : reason.charAt(0).toLowerCase() + reason.slice(1)))
     .join(', ');
 
-/** Cleaning does not take these away, so an approver cannot release the file. The server decides; this is to say so before. */
-const NOT_CLEANED_AWAY = [
-  'directional_blocked',
-  'marking_mismatch',
-  'mip_label_mismatch',
-  'rms_protected',
-  'dirty_word_match',
-  'caveat_blocked',
-  'structured_data_invalid',
-  'kind_not_allowed',
-  'signature_broken',
-  'signature_missing',
-  'checksum_mismatch',
-  'not_checked',
-];
-/** With these, an approver can release the cleaned copy, if there is one. */
-const FINE_IF_CLEANED = [
-  'threat_score_exceeded',
-  'cdr_disallowed',
-  'unsupported_file_type',
-  'dlp_violation',
-  'type_mismatch',
-  'cve_gate_blocked',
-  'encrypted_archive',
-];
-
-/** Whether only an administrator can release a transfer, with an urgent override. */
-export const needsAdministrator = (reasons: string[], isCleaned: boolean): boolean =>
-  reasons.some((it) => NOT_CLEANED_AWAY.includes(it) || (!isCleaned && FINE_IF_CLEANED.includes(it)));
-
 /** The checks of the Gatekeeper, in words. */
 export const STAGE_NAMES: Record<string, string> = {
   true_type: 'File type',

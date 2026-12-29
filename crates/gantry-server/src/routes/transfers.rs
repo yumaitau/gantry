@@ -2264,6 +2264,26 @@ pub async fn list_quarantine(
     let (items, has_more) =
         visible_quarantine_items(&state, &caller, q.status.as_deref(), offset, limit)?;
     let total = items.len();
+    // So that approvers read it before they decide, and not afterwards.
+    let mut known: HashMap<String, Option<DirectionalPolicy>> = HashMap::new();
+    let items: Vec<Value> = items
+        .into_iter()
+        .map(|item| {
+            let is_waiting = item.status == QuarantineStatus::PendingReview;
+            let needs_administrator = is_waiting && {
+                let policy = known.entry(item.policy_name.clone()).or_insert_with(|| {
+                    policies::directional_policy(state.db(), &item.policy_name).ok()
+                });
+                policy.as_ref().is_none_or(|policy| {
+                    let direction = live_direction(&state, &item, policy);
+                    refused_to_approvers(&item, &direction, policy).is_some()
+                })
+            };
+            let mut item = json!(item);
+            item["needs_administrator"] = json!(needs_administrator);
+            item
+        })
+        .collect();
     ok(json!({
         "items": items,
         "total": total,
@@ -2338,6 +2358,44 @@ pub async fn get_quarantine(
     ok(item)
 }
 
+/// What the policy says about a transfer now. It can have changed since the file came.
+fn live_direction(
+    state: &AppState,
+    item: &TransferQuarantineItem,
+    dir_policy: &DirectionalPolicy,
+) -> DirectionalEvalResult {
+    let found = item.highest_detected_marking.as_deref();
+    let effective_src_cls = effective_source_classification(state, &item.classification, found);
+    evaluate_stated_and_found(
+        state.markings(),
+        dir_policy,
+        (&item.classification, &effective_src_cls),
+        &item.target_classification,
+        quarantine_item_cdr_ok(item),
+        quarantine_item_dlp_blocked(item),
+    )
+}
+
+/// Why only an administrator can release a transfer, with an urgent override.
+fn refused_to_approvers(
+    item: &TransferQuarantineItem,
+    direction: &DirectionalEvalResult,
+    dir_policy: &DirectionalPolicy,
+) -> Option<&'static str> {
+    if !direction.allowed || item.reasons.contains(&QuarantineReason::DirectionalBlocked) {
+        return Some(
+            "The policy does not allow this to go. Only an administrator can release it, with Urgent override, if the policy allows that",
+        );
+    }
+    // Council H1 + C2: Refuse approving raw unsanitized artifacts OR content-policy hazards (marking mismatch, MIP
+    // mismatch, dirty words, blocked caveats, invalid structured data) that CDR does not remove.
+    let is_raw_hazard = sanitized_artifact_sha(item).is_none()
+        && (quarantine_item_has_active_hazard(item) || dir_policy.require_cdr_before_release);
+    (is_raw_hazard || quarantine_item_has_content_policy_hazard(item)).then_some(
+        "Something was found that cleaning does not take away. Only an administrator can release it, with Urgent override, if the policy allows that",
+    )
+}
+
 /// `POST /api/v4/transfer/quarantine/{id}/review` — Approve, reject, or remediate a quarantined
 /// transfer with RBAC and strict Separation-of-Duties enforcement.
 pub async fn review_quarantine(
@@ -2407,7 +2465,11 @@ pub async fn review_quarantine(
             .as_deref()
             .map(str::trim)
             .filter(|it| !it.is_empty());
-        own.is_some_and(|own| own.eq_ignore_ascii_case(mail.sender.trim()))
+        let from = mail.from.as_deref().unwrap_or_default();
+        let mut addresses = from
+            .split(|c: char| c.is_whitespace() || "<>,;:\"()".contains(c))
+            .chain([mail.sender.trim()]);
+        own.is_some_and(|own| addresses.any(|it| own.eq_ignore_ascii_case(it)))
     });
     if is_own_mail {
         let _ = state.db().append_audit_log(
@@ -2481,21 +2543,7 @@ pub async fn review_quarantine(
                         item.policy_name
                     ))
                 })?;
-            let cdr_ok = quarantine_item_cdr_ok(&item);
-            let dlp_blocked = quarantine_item_dlp_blocked(&item);
-            let effective_src_cls = effective_source_classification(
-                &state,
-                &item.classification,
-                item.highest_detected_marking.as_deref(),
-            );
-            let live_dir_eval = evaluate_stated_and_found(
-                state.markings(),
-                &dir_policy,
-                (&item.classification, &effective_src_cls),
-                &item.target_classification,
-                cdr_ok,
-                dlp_blocked,
-            );
+            let live_dir_eval = live_direction(&state, &item, &dir_policy);
 
             // Never allow approving RMS-encrypted artifacts whose contents could not be inspected.
             if item.reasons.contains(&QuarantineReason::RmsProtected) {
@@ -2535,30 +2583,10 @@ pub async fn review_quarantine(
                 ));
             }
 
-            if (!live_dir_eval.allowed
-                || item.reasons.contains(&QuarantineReason::DirectionalBlocked))
-                && !effective_override
+            if let Some(why) = refused_to_approvers(&item, &live_dir_eval, &dir_policy)
+                .filter(|_| !effective_override)
             {
-                return Err(ApiError::Forbidden(
-                    "The policy does not allow this to go. Only an administrator can release it, with Urgent override, if the policy allows that"
-                        .to_string(),
-                ));
-            }
-            // Council H1 + C2: Refuse approving raw unsanitized artifacts OR content-policy
-            // hazards (marking mismatch, MIP mismatch, dirty words, blocked caveats, invalid
-            // structured data) that CDR does not remove, unless explicitly overridden by an
-            // effective administrator where permitted by policy.
-            let has_active_hazard = quarantine_item_has_active_hazard(&item);
-            let has_content_hazard = quarantine_item_has_content_policy_hazard(&item);
-            if ((sanitized_artifact_sha(&item).is_none()
-                && (has_active_hazard || dir_policy.require_cdr_before_release))
-                || has_content_hazard)
-                && !effective_override
-            {
-                return Err(ApiError::Forbidden(
-                    "Something was found that cleaning does not take away. Only an administrator can release it, with Urgent override, if the policy allows that"
-                        .to_string(),
-                ));
+                return Err(ApiError::Forbidden(why.to_string()));
             }
             if dir_policy.require_look_before_approval && looked_at.is_none() {
                 return Err(ApiError::Forbidden(

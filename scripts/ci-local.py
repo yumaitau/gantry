@@ -19,6 +19,7 @@ What is different from GitHub:
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -204,8 +205,12 @@ def fresh_clone(commit: str, work: Path) -> Path:
     shutil.rmtree(clone, ignore_errors=True)
     text_of(["git", "clone", "-q", "--no-checkout", str(TOP), str(clone)])
     text_of(["git", "checkout", "-q", "--detach", commit], cwd=clone)
-    # The containers have their own copy: Docker may run in a virtual machine that does not see this folder.
-    subprocess.run(["docker", "volume", "rm", "-f", f"{NAME}-source"], capture_output=True, check=False)
+    # The containers have their own copy: Docker may run in a virtual machine that does not see this folder. It must not
+    # have anything from the commit before, and what a stopped run left behind can still hold on to it.
+    left = text_of(["docker", "ps", "-aq", "--filter", f"name=^{NAME}-"]).split()
+    if left:
+        text_of(["docker", "rm", "-f", *left])
+    text_of(["docker", "volume", "rm", "-f", f"{NAME}-source"])
     pack = subprocess.Popen(["tar", "-C", str(clone), "-cf", "-", "."], stdout=subprocess.PIPE, env={**os.environ, "COPYFILE_DISABLE": "1"})
     unpack = ["docker", "run", "--rm", "-i", f"--volume={NAME}-source:/src", "rust:bookworm", "tar", "-C", "/src", "-xf", "-"]
     text_of(unpack, stdin=pack.stdout)
@@ -237,6 +242,12 @@ def main() -> int:
         say("What is not committed is not tested.")
     arch = text_of(["docker", "version", "--format", "{{.Server.Arch}}"])
     say(f"{commit}, Linux on {arch}, started {time.strftime('%H:%M')}")
+    options.work.mkdir(exist_ok=True)
+    only_one = (options.work / "lock").open("w")
+    try:
+        fcntl.flock(only_one, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit("another run is using the same folder") from None
     clone = fresh_clone(commit, options.work)
     workflow = read_yaml(clone / ".github/workflows/ci.yml")
 

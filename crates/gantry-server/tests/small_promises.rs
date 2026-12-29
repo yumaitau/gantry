@@ -388,6 +388,8 @@ fn a_mail_gateway_that_others_reach_does_not_relay_to_every_domain_by_accident()
 async fn nobody_decides_about_a_mail_that_came_from_their_own_address() {
     let server = Server::new();
     let (ada, bob) = (server.person("ada", true), server.person("bob", true));
+    // The mail says that Carol wrote it, although it came by another address.
+    let carol = server.person("carol", true);
     let part = serde_json::json!({
         "sha256": "ab".repeat(32), "name": "body.txt", "content_type": "text/plain", "is_text": true,
         "problems": ["check: dlp_violation"],
@@ -398,7 +400,7 @@ async fn nobody_decides_about_a_mail_that_came_from_their_own_address() {
         "classification": "TLP:CLEAR", "target_classification": "TLP:CLEAR", "reasons": ["dlp_violation"],
         "mail": {
             "sender": "Ada@Example.test", "recipients": ["lee@agency.test"], "message_sha256": "cd".repeat(32),
-            "trace": "", "part": part,
+            "trace": "", "part": part, "from": "\"Carol, Payroll\" <carol@example.test>",
         },
     }));
     server
@@ -409,9 +411,25 @@ async fn nobody_decides_about_a_mail_that_came_from_their_own_address() {
     let review = "/api/v4/transfer/quarantine/tx-1/review";
     let decision =
         serde_json::json!({ "action": "approve", "justification": "x", "urgent_override": true });
-    let (status, said) = server.call(&ada, "post", review, &decision).await;
+    for own in [&ada, &carol] {
+        let (status, said) = server.call(own, "post", review, &decision).await;
+        assert_eq!(status, 403, "{said}");
+        assert!(said.contains("your own address"), "{said}");
+    }
+    // The list says before what the decision would say afterwards.
+    let (_, list) = server
+        .call(
+            &bob,
+            "get",
+            "/api/v4/transfer/quarantine",
+            &serde_json::json!({}),
+        )
+        .await;
+    assert!(list.contains("\"needs_administrator\":true"), "{list}");
+    let plain =
+        serde_json::json!({ "action": "approve", "justification": "x", "urgent_override": false });
+    let (status, said) = server.call(&bob, "post", review, &plain).await;
     assert_eq!(status, 403, "{said}");
-    assert!(said.contains("your own address"), "{said}");
     let (status, said) = server.call(&bob, "post", review, &decision).await;
     assert_eq!(status, 200, "{said}");
 }

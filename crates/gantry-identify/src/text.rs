@@ -558,17 +558,18 @@ pub fn identify_text(data: &[u8], filename: Option<&str>) -> TypeMatch {
         "<br", "<a", "<b", "<img",
     ]
     .iter()
-    .any(|tag| starts_with_tag_ci(after_prolog, tag));
-    if is_piece_of_page {
-        return TypeMatch::new("code/html", "text/html", "HTML document text");
-    }
-    let is_svg_doc = starts_with_ascii_ci(markup_trimmed, "<!doctype svg")
-        || starts_with_tag_ci(after_prolog, "<svg")
+    .any(|tag| starts_with_tag_ci(markup_trimmed, tag));
+    let is_svg_root = starts_with_ascii_ci(markup_trimmed, "<!doctype svg")
+        || starts_with_tag_ci(after_prolog, "<svg");
+    let has_svg = is_svg_root
         || r.svg_strong.is_match(markup_trimmed)
         || decoded_tail
             .as_deref()
             .is_some_and(|t| r.svg_strong.is_match(t));
-    if is_svg_doc {
+    if has_svg && !is_svg_root && is_piece_of_page {
+        return TypeMatch::new("code/html", "text/html", "HTML document text");
+    }
+    if has_svg {
         return TypeMatch::new(
             "image/svg",
             "image/svg+xml",

@@ -678,6 +678,59 @@ pub fn collect_mime_leaves(raw: &[u8]) -> Result<Vec<MimeLeaf>, &'static str> {
     Ok(leaves)
 }
 
+/// What people read of an email besides its text: every subject, comment, and description, and all names of files,
+/// also those of the emails that are attached to it.
+pub fn mail_headlines(raw: &[u8]) -> Vec<String> {
+    let mut found = Vec::new();
+    // Whoever checks an email has read its parts before. One that cannot be read does not get this far.
+    let _ = add_headlines(raw, true, 0, &mut found);
+    found.retain(|it| !it.trim().is_empty());
+    found
+}
+
+fn add_headlines(
+    raw: &[u8],
+    is_message: bool,
+    depth: u32,
+    found: &mut Vec<String>,
+) -> Result<(), &'static str> {
+    if depth > MAX_MIME_WALK_DEPTH {
+        return Err("MIME nesting too deep");
+    }
+    let parsed = if is_message {
+        parse_message(raw)?
+    } else {
+        parse_body_part(raw)?
+    };
+    let headers = parsed.headers;
+    let shown = ["subject", "comments", "keywords", "content-description"];
+    let is_shown = |header: &&ParsedHeader| {
+        let mut shown = shown.iter();
+        shown.any(|name| header.name.eq_ignore_ascii_case(name))
+    };
+    let shown = headers.iter().filter(is_shown);
+    found.extend(shown.map(|header| decode_encoded_words(&header.value)));
+    let params = |name: &str| {
+        let value = find_header(&headers, name).unwrap_or_default();
+        parse_mime_header_params_strict(value, false)
+    };
+    let (ct, ct_params) = params("content-type")?;
+    let (_, cd_params) = params("content-disposition")?;
+    found.extend(param_name_candidates(&cd_params, "filename"));
+    found.extend(param_name_candidates(&ct_params, "name"));
+    if ct.starts_with("multipart/") {
+        let boundary = get_param(&ct_params, "boundary").ok_or("multipart without a boundary")?;
+        for part in split_multipart_body(parsed.body, boundary)?.1 {
+            add_headlines(part, false, depth + 1, found)?;
+        }
+    } else if ct == "message/rfc822" {
+        let (cte, _) = params("content-transfer-encoding")?;
+        let inner = decode_transfer_encoding(parsed.body, &cte)?;
+        add_headlines(&inner, true, depth + 1, found)?;
+    }
+    Ok(())
+}
+
 /// New content for a leaf of an email.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LeafReplacement {
@@ -768,14 +821,24 @@ fn walk_mime(
         .iter()
         .all(|n| file_name::engine_suits_name("email-cdr", "message/rfc822", n));
     if ct == "message/rfc822" && opens_as_message {
-        return Ok(walk_mime(&decoded, true, depth + 1, visit)?.map(|inner| {
-            set_or_replace_header(
-                &mut headers,
-                "Content-Transfer-Encoding",
-                "8bit".to_string(),
-            );
-            serialize_message(&headers, &inner)
-        }));
+        let inner = walk_mime(&decoded, true, depth + 1, visit)?;
+        let turned = has_turned_name(&ct_params, &cd_params);
+        if inner.is_none() && !turned {
+            return Ok(None);
+        }
+        if let Some(name) = names.first().filter(|_| turned) {
+            let name = sanitize_filename_component(name);
+            let content_type = format!("{ct}{}", name_param("name", &name));
+            set_or_replace_header(&mut headers, "Content-Type", content_type);
+            let disposition = format!("attachment{}", name_param("filename", &name));
+            set_or_replace_header(&mut headers, "Content-Disposition", disposition);
+        }
+        set_or_replace_header(
+            &mut headers,
+            "Content-Transfer-Encoding",
+            "8bit".to_string(),
+        );
+        return Ok(Some(serialize_message(&headers, &inner.unwrap_or(decoded))));
     }
 
     let is_html = matches!(

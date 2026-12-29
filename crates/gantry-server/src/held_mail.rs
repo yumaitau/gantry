@@ -259,7 +259,7 @@ mod tests {
 
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     use gantry_core::smtp_client::MailServer;
-    use gantry_models::ApprovalDecision;
+    use gantry_models::{ApprovalDecision, DlpGateMode};
 
     use super::*;
     use crate::smtp_gateway::tests::{start_mock_upstream_exchange, test_engine};
@@ -701,6 +701,21 @@ mod tests {
             "{}",
             mails[0]
         );
+        drop(mails);
+        let message = format!(
+            "{HEAD}Content-Type: multipart/mixed; boundary=B\r\n\r\n--B\r\nContent-Type: message/rfc822\r\n\
+             Content-Disposition: attachment; filename*=UTF-8''a%E2%80%AElme.eml\r\n\r\n\
+             Subject: Hi\r\n\r\nwords\r\n--B--\r\n"
+        );
+        let sent = arrive(&state, &message).await;
+        assert!(matches!(sent, MessageOutcome::Forwarded { .. }));
+        let mails = delivered.lock().await;
+        assert!(
+            mails[1].contains("almeeml.eml") || mails[1].contains("alme.eml"),
+            "{}",
+            mails[1]
+        );
+        assert!(!mails[1].contains("E2%80%AE"), "{}", mails[1]);
     }
 
     #[tokio::test]
@@ -726,8 +741,49 @@ mod tests {
         );
         assert_eq!(delivered.lock().await.len(), 1);
 
-        let name = with_files(&[("Tax file number 123 456 782.txt", "text/plain", "hello")]);
-        let held = arrive(&state, &name).await;
-        assert!(matches!(held, MessageOutcome::Quarantined { .. }));
+        let number = "Tax file number 123 456 782";
+        let text = "Content-Type: text/plain\r\n\r\nhello\r\n";
+        let inner = |subject: &str| format!("From: c@x.test\r\nSubject: {subject}\r\n{text}");
+        let attached = |name: &str, subject: &str| {
+            format!(
+                "{HEAD}Content-Type: multipart/mixed; boundary=B\r\n\r\n--B\r\nContent-Type: message/rfc822\r\n\
+                 Content-Disposition: attachment; filename=\"{name}\"\r\n\r\n{}\r\n--B--\r\n",
+                inner(subject)
+            )
+        };
+        for message in [
+            with_files(&[("Tax file number 123 456 782.txt", "text/plain", "hello")]),
+            // Behind more than anybody reads at once, folded, and in a second subject.
+            format!("Subject: {}\r\n {number}\r\n{text}", "Minutes ".repeat(60)),
+            format!("{HEAD}Subject: {number}\r\n{text}"),
+            format!("{HEAD}Subject: =?utf-8?q?Tax_file_number_123=20456=20782?=\r\n{text}"),
+            attached("old.eml", number),
+            attached(&format!("{number}.eml"), "Minutes"),
+        ] {
+            let held = arrive(&state, &message).await;
+            assert!(
+                matches!(held, MessageOutcome::Quarantined { .. }),
+                "{message}"
+            );
+        }
+        let fine = arrive(&state, &attached("old.eml", "Minutes")).await;
+        assert!(matches!(fine, MessageOutcome::Forwarded { .. }));
+
+        // What should be blacked out cannot be in a subject, and what is only reported does not hold a mail.
+        let mut profile = state
+            .db()
+            .get_gatekeeper_profile("email-gateway")
+            .unwrap()
+            .unwrap();
+        for (mode, is_held) in [(DlpGateMode::Redact, true), (DlpGateMode::Detect, false)] {
+            profile.dlp_mode = mode;
+            state.db().put_gatekeeper_profile(&profile).unwrap();
+            let sent = arrive(&state, &subject).await;
+            assert_eq!(
+                matches!(sent, MessageOutcome::Quarantined { .. }),
+                is_held,
+                "{mode:?}"
+            );
+        }
     }
 }

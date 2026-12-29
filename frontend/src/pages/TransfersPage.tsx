@@ -26,7 +26,7 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { classificationChoices } from '../lib/classification';
 import { bytesToSize, formatRelativeTime, formatTimestamp, inWords, truncateHash } from '../lib/format';
-import { holdReasons, STAGE_NAMES, needsAdministrator } from '../lib/holdReasons';
+import { holdReasons, STAGE_NAMES } from '../lib/holdReasons';
 import { hasRole } from '../lib/roles';
 import { sendFile } from '../lib/sendFile';
 import { RunningChecks } from '../components/RunningChecks';
@@ -91,6 +91,8 @@ interface TransferQuarantineItem {
   released_name: string;
   /** Whether the file that leaves is a cleaned copy. */
   is_cleaned: boolean;
+  /** Whether an approver is not enough to release it. */
+  needs_administrator: boolean;
   sha256: string;
   size_bytes: number;
   status: QuarantineStatus;
@@ -280,6 +282,7 @@ function normalizeQuarantineItem(raw: unknown): TransferQuarantineItem {
       asRecord(o.gatekeeper_summary).clean_sha256_is_raw_plaintext !== true &&
       // A profile can leave cleaning out. Then it is the file as it came, unless DLP took something out.
       !(isCleaningSkipped(o) && o.clean_sha256 === o.sha256),
+    needs_administrator: asBoolean(o.needs_administrator, false),
     sha256: asString(o.sha256, asString(o.file_sha256, '')),
     size_bytes: asNumber(o.size, asNumber(o.size_bytes, 0)),
     status: normalizeQuarantineStatus(o.status),
@@ -1205,7 +1208,7 @@ function QuarantineQueueTab({
                     </p>
                   )}
 
-                  {!user?.is_admin && needsAdministrator(selectedItem.reasons, selectedItem.is_cleaned) && (
+                  {!user?.is_admin && selectedItem.needs_administrator && (
                     <p className="text-xs text-[var(--color-ink-2)]">
                       Only an administrator can release this one, and only if the policy allows it. You can reject it.
                     </p>

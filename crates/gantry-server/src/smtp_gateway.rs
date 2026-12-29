@@ -21,9 +21,9 @@ use anyhow::{bail, Context, Result};
 use chrono::Utc;
 use gantry_core::checks::{self, About};
 use gantry_core::{
-    evaluate_gatekeeper_with_cdr, ContentInspectionReport, DecryptOutcome, GantryEngine,
-    GatekeeperEvalOutput, MailServer, MailStream, ReleaseScan, ReleaseScanRequest, ScanScope,
-    SmtpClient, SmtpRefusal,
+    dlp_wanted, evaluate_gatekeeper_with_cdr, ContentInspectionReport, DecryptOutcome,
+    GantryEngine, GatekeeperEvalOutput, MailServer, MailStream, ReleaseScan, ReleaseScanRequest,
+    ScanScope, SmtpClient, SmtpRefusal,
 };
 use gantry_models::{
     CdrPolicy, CveSeverityGate, DirectionalPolicy, DlpGateMode, GatekeeperAction,
@@ -31,10 +31,12 @@ use gantry_models::{
     TransferDirection, TransferQuarantineItem,
 };
 use gantry_services::cdr::{
-    collect_mime_leaves, replace_mime_leaves, without_signatures, LeafReplacement,
+    collect_mime_leaves, mail_headlines, replace_mime_leaves, without_signatures, LeafReplacement,
 };
 use gantry_services::{
-    cdr::without_turns, decode_encoded_words, dlp::mask_sensitive_value,
+    cdr::without_turns,
+    decode_encoded_words,
+    dlp::{mask_sensitive_value, DlpAction, DlpFinding},
     message_in_invisible_characters, with_plain_letters, without_invisible_characters, DlpPolicy,
 };
 use gantry_store::asked_from::{asked_from, Origin};
@@ -531,6 +533,12 @@ async fn handle_smtp_session(
             rcpt_to.clear();
             stop_asking(&mut asking).await;
             if !is_encrypted && config.tls.as_ref().is_some_and(|tls| tls.required) {
+                let sender = extract_envelope_addr(&trimmed[10..]);
+                metrics.refused(
+                    peer,
+                    &sender,
+                    "the connection is not encrypted, and GANTRY_SMTP_REQUIRE_TLS is on",
+                );
                 stream
                     .write_all(b"530 5.7.0 Must issue a STARTTLS command first\r\n")
                     .await?;
@@ -570,6 +578,11 @@ async fn handle_smtp_session(
                     }
                     Err(err) => match err.downcast_ref::<SmtpRefusal>() {
                         Some(refusal) if refusal.is_final() && refusal.stage == "MAIL FROM" => {
+                            let why = format!(
+                                "the mail server does not accept this sender: {}",
+                                refusal.text
+                            );
+                            metrics.refused(peer, sender, &why);
                             b"550 5.7.1 The mail server does not accept mail from this sender\r\n"
                         }
                         Some(refusal) if refusal.is_final() => {
@@ -696,7 +709,11 @@ async fn handle_smtp_session(
             metrics.messages_total.fetch_add(1, Ordering::Relaxed);
             if hops(&raw_msg) > MAX_HOPS {
                 metrics.errors_total.fetch_add(1, Ordering::Relaxed);
-                warn!(peer = %peer, "a message is going in circles; does the mail server send it back to Gantry?");
+                metrics.refused(
+                    peer,
+                    &sender,
+                    "it is going in circles; does the mail server send it back to Gantry?",
+                );
                 stream
                     .write_all(b"554 5.4.6 Too many hops, the message is going in circles\r\n")
                     .await?;
@@ -777,7 +794,10 @@ async fn handle_smtp_session(
     }
 }
 
-/// A header of a message, as a person reads it.
+/// The most that is kept of a header, to show it.
+const SHOWN_CHARS: usize = 1000;
+
+/// The first header of a message with this name, as a person reads it.
 fn header_of(raw: &[u8], name: &str) -> Option<String> {
     let head = raw.split(|&b| b == b'\n').map_while(|line| {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
@@ -798,7 +818,10 @@ fn header_of(raw: &[u8], name: &str) -> Option<String> {
     }
     value.map(|it| {
         let read = without_turns(&decode_encoded_words(it.trim()));
-        read.chars().filter(|c| !c.is_control()).take(200).collect()
+        read.chars()
+            .filter(|c| !c.is_control())
+            .take(SHOWN_CHARS)
+            .collect()
     })
 }
 
@@ -1309,27 +1332,21 @@ pub(crate) async fn process_and_relay_message(
             });
         }
     };
-    let subject = header_of(received, "subject").unwrap_or_default();
-    // People read the subject and the names of files, so sensitive data in them leaves too.
-    let headline: Vec<&str> = std::iter::once(subject.as_str())
-        .chain(
-            leaves
-                .iter()
-                .filter(|it| !it.is_body_text)
-                .map(|it| it.name.as_str()),
-        )
-        .filter(|it| !it.trim().is_empty())
-        .collect();
-    if profile.dlp_mode != DlpGateMode::Off && dlp_policy.enabled && !headline.is_empty() {
-        let text = headline.join("\n").into_bytes();
-        let looked = checks::dlp(text, "text/plain", "headers.txt", &dlp_policy, false, None).await;
+    // People read the subject and the names of files, so sensitive data in them leaves too. It cannot be blacked out
+    // there, so what the policy wants blacked out is held.
+    let headlines = mail_headlines(raw_msg);
+    let wanted = dlp_wanted(&profile, &dlp_policy).filter(|_| !headlines.is_empty());
+    if let Some((policy, _)) = wanted {
+        let text = headlines.join("\n").into_bytes();
+        let looked = checks::dlp(text, "text/plain", "headers.txt", &policy, false, None).await;
         let (found, _) =
             looked.map_err(|why| anyhow::anyhow!("the subject was not looked at: {why}"))?;
-        let blocks =
-            found.blocked || (profile.dlp_mode == DlpGateMode::Block && found.total_matches > 0);
-        let problems: Vec<String> = (found.findings.iter())
+        let is_refused =
+            |it: &&DlpFinding| matches!(it.action_taken, DlpAction::Block | DlpAction::Redact);
+        let problems: Vec<String> = (found.findings.iter().filter(is_refused))
             .map(|it| format!("headline: {} {}", it.rule_id, it.masked_match))
             .collect();
+        let blocks = !problems.is_empty();
         if blocks && !problems.iter().all(|it| for_whole.contains(it.as_str())) {
             let summary = for_the_sender(&[QuarantineReason::DlpViolation]);
             let detail = format!(
@@ -1785,7 +1802,8 @@ async fn quarantine_smtp_message(
             .put(&message_sha256, arrived.message)
             .await?;
         Some(HeldMail {
-            subject: header_of(arrived.message, "subject"),
+            subject: header_of(arrived.message, "subject").map(|it| it.chars().take(200).collect()),
+            from: header_of(arrived.message, "from"),
             sender: sender.to_string(),
             recipients: recipients.to_vec(),
             message_sha256,

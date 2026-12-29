@@ -5,6 +5,8 @@ export interface HeldMail {
   sender: string;
   recipients: string[];
   subject?: string;
+  /** Who wrote it, as the mail says. */
+  from?: string;
   /** Missing until somebody approved it. */
   delivery?: {
     state: 'delivered' | 'held_again' | 'waiting' | 'failed';
@@ -75,6 +77,9 @@ export function HeldMailNote({
       <p>
         From {mail.sender || 'nobody'} to {mail.recipients.join(', ')}
       </p>
+      {mail.from && !mail.from.toLowerCase().includes(mail.sender.toLowerCase()) && (
+        <p>The mail itself says that it is from {mail.from}</p>
+      )}
       {mail.subject && <p>Subject: {mail.subject}</p>}
       <div role="status">{news}</div>
     </div>

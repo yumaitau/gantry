@@ -757,7 +757,7 @@ Report the spill through your agency's incident process before you start. It may
 | `--bind` | `GANTRY_BIND` | `127.0.0.1:8080` | HTTP / WebSocket bind address (`0.0.0.0:8080` in Docker) |
 | `--data-dir` | `GANTRY_DATA_DIR` | `./data` | Storage directory for `gantry.db`, `filestore/`, and `transfers/` |
 | `--admin-password` | `GANTRY_ADMIN_PASSWORD` | *(unset)* | Seeds the `admin` user on an empty datastore only. Unset on loopback: random password in `<data_dir>/bootstrap-admin-password.txt`. Unset or `gantry-admin` on a non-loopback bind: start-up refused |
-| `--smtp-allowed-domains` | `GANTRY_SMTP_ALLOWED_DOMAINS` | *(any)* | Comma-separated recipient domains the SMTP gateway accepts. Set it unless only trusted hosts can reach the listener |
+| `--smtp-allowed-domains` | `GANTRY_SMTP_ALLOWED_DOMAINS` | *(unset)* | Comma-separated recipient domains the SMTP gateway accepts, or `*`. Needed if other computers can reach the gateway |
 | `--smtp-connections-each` | `GANTRY_SMTP_CONNECTIONS_EACH` | `20` | Connections that one address may have to the SMTP gateway at once (`0`: any number) |
 | `--smtp-classification` | `GANTRY_SMTP_CLASSIFICATION` | *(lowest level)* | Highest classification of mail that the mail system behind the gateway may get. Mail that is marked higher is held |
 | `--smtp-upstream-tls` | `GANTRY_SMTP_UPSTREAM_TLS` | `false` | Pass mail on only encrypted, to a server with a trusted certificate. For incoming mail, see `--smtp-tls-cert` in the [configuration reference](reference/CONFIGURATION.md#10-built-in-smtp-email-gateway) |

@@ -5283,7 +5283,7 @@ Preset values that differ from the serde defaults:
 |---|---|---|---|
 | `id` | string | required | Format `tx-` followed by 16 lowercase hex characters. |
 | `filename` | string | required | Sanitised: basename only, control characters removed, capped at 255 bytes. |
-| `mail` | object | absent | The mail that a held part belongs to: `{ sender, recipients[], message_sha256, trace, part, approved[], subject?, delivery? }`. `part` is what is held, and `approved` what was approved before it, each as `{ sha256, name, content_type, is_text, problems[] }`. See [Held messages](#held-messages). |
+| `mail` | object | absent | The mail that a held part belongs to: `{ sender, recipients[], message_sha256, trace, part, approved[], subject?, from?, delivery? }`. `part` is what is held, and `approved` what was approved before it, each as `{ sha256, name, content_type, is_text, problems[] }`. See [Held messages](#held-messages). |
 | `clean_filename` | string | absent | The name of the file that leaves, if cleaning made another kind of file of it: `plan.docm` becomes `plan.docx`. Downloads, share links, receipts, and connectors use it. |
 | `sha256` | string | required | SHA-256 of the original submitted bytes. |
 | `clean_sha256` | string \| null | `null` | SHA-256 of the CDR output, or of the decrypted plaintext when the file was decrypted. |

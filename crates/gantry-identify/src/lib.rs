@@ -593,6 +593,10 @@ mod tests {
         assert_eq!(identify_bytes(piece).file_type, "code/html");
         let drawing = b"<!-- logo --><svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
         assert_eq!(identify_bytes(drawing).file_type, "image/svg");
+        // Data whose names look like those of a page is still data.
+        let data = b"<?xml version=\"1.0\"?><table><row><id>1</id></row></table>";
+        let data = identify_bytes_with_name(data, Some("export.xml"));
+        assert_eq!(data.file_type, "code/xml");
     }
 
     #[test]

@@ -307,7 +307,10 @@ fn fail_closed_action(profile: &GatekeeperProfile) -> GatekeeperAction {
 type Looked = Result<(DlpReport, Option<Vec<u8>>), NotAnswered>;
 
 /// The policy to look for sensitive data with, and whether it is blacked out. `None` if nobody has to look.
-fn dlp_wanted(profile: &GatekeeperProfile, dlp_policy: &DlpPolicy) -> Option<(DlpPolicy, bool)> {
+pub fn dlp_wanted(
+    profile: &GatekeeperProfile,
+    dlp_policy: &DlpPolicy,
+) -> Option<(DlpPolicy, bool)> {
     if profile.dlp_mode == DlpGateMode::Off || !dlp_policy.enabled {
         return None;
     }
