@@ -949,6 +949,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
         unused_accounts::spawn_unused_accounts(state.clone(), shutdown_tx.subscribe());
     let backup_handle = backup_schedule::spawn_backups(state.clone(), shutdown_tx.subscribe());
     let storage_handle = storage_scan::spawn_storage_scans(state.clone(), shutdown_tx.subscribe());
+    gantry_server::held_mail::spawn_deliveries(state.clone(), shutdown_tx.subscribe());
     let scheduler_handle = spawn_connector_scheduler(
         state,
         connector_scheduler::DEFAULT_TICK,

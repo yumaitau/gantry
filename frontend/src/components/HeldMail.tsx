@@ -1,0 +1,76 @@
+import { formatTimestamp } from '../lib/format';
+
+/** The mail that a held file is a part of. */
+export interface HeldMail {
+  sender: string;
+  recipients: string[];
+  /** Missing until somebody approved it. */
+  delivery?: {
+    state: 'delivered' | 'held_again' | 'waiting' | 'failed';
+    /** Why not, or the ID of the transfer that has to be decided next. */
+    detail?: string;
+    tries: number;
+    at: string;
+  };
+}
+
+/** Says what approving does to a mail, and what became of it. */
+export function HeldMailNote({
+  mail,
+  status,
+  onOpen,
+}: {
+  mail: HeldMail;
+  status: string;
+  onOpen: (id: string) => void;
+}) {
+  const { delivery } = mail;
+  let news = null;
+  if (status === 'pending_review') {
+    news = (
+      <p>
+        If you approve this part, Gantry sends the mail on. This part is cleaned if that is possible, and everything
+        else in the mail is checked again.
+      </p>
+    );
+  } else if (status === 'approved_released') {
+    if (delivery?.state === 'delivered') {
+      news = <p>The mail was delivered, {formatTimestamp(delivery.at)}.</p>;
+    } else if (delivery?.state === 'held_again') {
+      const next = delivery.detail ?? '';
+      news = (
+        <p>
+          The mail was not delivered yet. Another part of it has to be decided too:{' '}
+          <button type="button" className="underline text-[var(--color-ink)]" onClick={() => onOpen(next)}>
+            open {next}
+          </button>
+        </p>
+      );
+    } else if (delivery?.state === 'failed') {
+      news = (
+        <p className="font-medium text-[var(--verdict-suspicious)]">
+          The mail was not delivered, and Gantry does not try again. {delivery.detail}.
+        </p>
+      );
+    } else {
+      news = (
+        <p>
+          {delivery
+            ? `The mail was not delivered yet. ${delivery.detail}. Gantry tries again for up to five days.`
+            : 'The mail is being sent.'}
+        </p>
+      );
+    }
+  } else {
+    news = <p>The mail does not go to anybody.</p>;
+  }
+  return (
+    <div className="pt-3 border-t border-[var(--color-rule)] space-y-1.5 text-xs text-[var(--color-ink-2)] [overflow-wrap:anywhere]">
+      <h3 className="font-semibold text-[var(--color-ink)]">Part of a mail</h3>
+      <p>
+        From {mail.sender || 'nobody'} to {mail.recipients.join(', ')}
+      </p>
+      <div role="status">{news}</div>
+    </div>
+  );
+}

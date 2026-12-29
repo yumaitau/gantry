@@ -383,6 +383,11 @@ impl AppState {
         self
     }
 
+    /// The settings of the mail gateway, if it runs here.
+    pub(crate) fn mail_gateway(&self) -> Option<&SmtpGatewayConfig> {
+        self.smtp_gateway.as_ref().map(|(_, config, _)| config)
+    }
+
     pub fn smtp_status(&self) -> SmtpGatewayStatus {
         match &self.smtp_gateway {
             Some((bind, config, metrics)) => metrics.snapshot(Some((bind, config))),

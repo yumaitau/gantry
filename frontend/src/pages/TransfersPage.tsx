@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { HeldMailNote, type HeldMail } from '../components/HeldMail';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -117,6 +118,8 @@ interface TransferQuarantineItem {
   reviewed_at: string | null;
   review_justification: string | null;
   urgent_override: boolean;
+  /** Missing if it did not come by mail. */
+  mail: HeldMail | null;
 }
 
 interface TransferStageOutcome {
@@ -303,6 +306,7 @@ function normalizeQuarantineItem(raw: unknown): TransferQuarantineItem {
     reviewed_at: latestApproval?.decided_at ?? asNullableString(o.reviewed_at),
     review_justification: latestApproval?.justification ?? asNullableString(o.review_justification),
     urgent_override: latestApproval?.urgent_override ?? asBoolean(o.urgent_override, false),
+    mail: o.mail ? (o.mail as HeldMail) : null,
   };
 }
 
@@ -778,6 +782,8 @@ function QuarantineQueueTab({
       setJustification('');
       setUrgentOverride(false);
       await onRefresh(reviewed);
+      // By then, the mail has mostly arrived.
+      if (item.mail && action === 'approve') window.setTimeout(() => void onRefresh(), 4000);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to submit quarantine review');
     } finally {
@@ -1111,6 +1117,9 @@ function QuarantineQueueTab({
                   fileType={selectedItem.file_type}
                   isCleaned={selectedItem.is_cleaned}
                 />
+                {selectedItem.mail && (
+                  <HeldMailNote mail={selectedItem.mail} status={selectedItem.status} onOpen={onSelectId} />
+                )}
               </div>
 
               {/* Action Section by Status */}
@@ -1124,7 +1133,7 @@ function QuarantineQueueTab({
                     </p>
                   )}
 
-                  {hasApproverRole && !isSelfSubmitter && (
+                  {hasApproverRole && !isSelfSubmitter && !selectedItem.mail && (
                     <p className="text-xs text-[var(--color-ink-2)] [overflow-wrap:anywhere]">
                       {selectedItem.is_cleaned ? (
                         <>

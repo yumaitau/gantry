@@ -25,12 +25,13 @@ use gantry_core::{
     MailServer, MailStream, ReleaseScan, ReleaseScanRequest, ScanScope, SmtpClient, SmtpRefusal,
 };
 use gantry_models::{
-    DirectionalPolicy, GatekeeperAction, GatekeeperProfile, Passage, QuarantineReason,
-    QuarantineStatus, TransferDirection, TransferQuarantineItem,
+    CveSeverityGate, DirectionalPolicy, DlpGateMode, GatekeeperAction, GatekeeperProfile, HeldMail,
+    Passage, QuarantineReason, QuarantineStatus, TransferDirection, TransferQuarantineItem,
 };
 use gantry_services::cdr::{
     collect_mime_leaves, replace_mime_leaves, without_signatures, LeafReplacement,
 };
+use gantry_services::DlpPolicy;
 use gantry_store::asked_from::{asked_from, Origin};
 use gantry_store::{BlobStore, Storage};
 use serde::{Deserialize, Serialize};
@@ -637,9 +638,14 @@ async fn handle_smtp_session(
                 "Received: from {client_name} ([{peer}])\r\n\tby gantry.local with {protocol}; {}\r\n",
                 Utc::now().to_rfc2822()
             );
-            match process_and_relay_message(&engine, &config, &sender, &rcpt_to, &trace, &raw_msg)
-                .await
-            {
+            let arrived = Arrived {
+                sender: &sender,
+                recipients: &rcpt_to,
+                trace: &trace,
+                message: &raw_msg,
+                approved: &[],
+            };
+            match process_and_relay_message(&engine, &config, &arrived).await {
                 Ok(MessageOutcome::Forwarded {
                     sanitised,
                     attachments_scanned,
@@ -712,7 +718,12 @@ fn for_the_sender(reasons: &[QuarantineReason]) -> String {
     }
 }
 
-enum MessageOutcome {
+/// Trying again does not help.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct CannotBeSent(pub String);
+
+pub(crate) enum MessageOutcome {
     Forwarded {
         sanitised: bool,
         attachments_scanned: usize,
@@ -741,6 +752,27 @@ async fn scan_part(
             timeout_secs: SMTP_SCAN_TIMEOUT_SECS,
         })
         .await
+}
+
+/// Everything in the text of a mail that can hold it, except for malware. `None` if that is not known.
+async fn found_in_text(
+    text: &[u8],
+    content_type: &str,
+    report: &ContentInspectionReport,
+    policy: &DlpPolicy,
+) -> Option<HashSet<String>> {
+    if report.is_unread {
+        return None;
+    }
+    let (kind, name) = match content_type {
+        "text/html" => ("code/html", "body.html"),
+        _ => ("text/plain", "body.txt"),
+    };
+    let looked = checks::dlp(text.to_vec(), kind, name, policy, false, None).await;
+    let (sensitive, _) = looked.ok()?;
+    let sensitive = sensitive.findings.into_iter();
+    let sensitive = sensitive.map(|it| format!("{} {}", it.rule_id, it.masked_match));
+    Some(sensitive.chain(report.hold_reasons.clone()).collect())
 }
 
 /// Why a scanned part stops the message, or `None` if it may continue.
@@ -772,14 +804,33 @@ pub(crate) fn with_extension_of(name: &str, rebuilt: &str) -> Option<String> {
     (!current.eq_ignore_ascii_case(extension)).then(|| format!("{stem}.{extension}"))
 }
 
-async fn process_and_relay_message(
+/// A message on its way, and what somebody has decided about it.
+pub(crate) struct Arrived<'a> {
+    pub sender: &'a str,
+    pub recipients: &'a [String],
+    /// The line about its arrival, for its headers.
+    pub trace: &'a str,
+    pub message: &'a [u8],
+    /// The hashes of parts that reviewers approved although they were held. They are cleaned as far as that is
+    /// possible, and go. All other parts are checked as always.
+    pub approved: &'a [String],
+}
+
+pub(crate) async fn process_and_relay_message(
     engine: &GantryEngine,
     config: &SmtpGatewayConfig,
-    sender: &str,
-    recipients: &[String],
-    trace: &str,
-    raw_msg: &[u8],
+    arrived: &Arrived<'_>,
 ) -> Result<MessageOutcome> {
+    let Arrived {
+        sender,
+        recipients,
+        trace,
+        message: raw_msg,
+        approved,
+    } = *arrived;
+    let is_approved = |sha256: &str| approved.iter().any(|it| it == sha256);
+    let is_message_approved =
+        !approved.is_empty() && is_approved(&hex::encode(Sha256::digest(raw_msg)));
     let storage = engine.storage();
     // An unknown policy is an error, not a reason to fall back to a different one.
     let mut dir_policy = storage
@@ -836,7 +887,8 @@ async fn process_and_relay_message(
         .as_deref()
         .and_then(|m| storage.markings.normalize_classification(m, true).ok())
         .unwrap_or_else(|| storage.markings.unrestricted().to_string());
-    if !eml_report.hold_reasons.is_empty() || eml_report.block_recommended {
+    if !is_message_approved && (!eml_report.hold_reasons.is_empty() || eml_report.block_recommended)
+    {
         let mut reasons = Vec::new();
         let mut details = Vec::new();
         apply_content_reasons(&mut reasons, &mut details, None, &eml_report);
@@ -846,8 +898,7 @@ async fn process_and_relay_message(
         let summary = for_the_sender(&reasons);
         let qid = quarantine_smtp_message(
             storage,
-            sender,
-            recipients,
+            arrived,
             "message.eml",
             raw_msg,
             &dir_policy,
@@ -870,14 +921,13 @@ async fn process_and_relay_message(
     // 2. Compare the message with its signature, and then take that out: it does not fit a cleaned
     //    message. After this, the parts need no signatures of their own.
     let signatures = checks::integrity(raw_msg.to_vec(), about("message.eml", &dir_policy)).await?;
-    if !signatures.hold_reasons.is_empty() {
+    if !is_message_approved && !signatures.hold_reasons.is_empty() {
         let (mut reasons, mut details) = (Vec::new(), Vec::new());
         apply_content_reasons(&mut reasons, &mut details, None, &signatures);
         let summary = for_the_sender(&reasons);
         let qid = quarantine_smtp_message(
             storage,
-            sender,
-            recipients,
+            arrived,
             "message.eml",
             raw_msg,
             &dir_policy,
@@ -911,12 +961,14 @@ async fn process_and_relay_message(
         .context("MIME parser task failed")?
     {
         Ok(leaves) => leaves,
+        Err(err) if is_message_approved => {
+            bail!(CannotBeSent(format!("the message cannot be read: {err}")))
+        }
         Err(err) => {
             let summary = format!("Message could not be parsed as valid MIME: {err}");
             let qid = quarantine_smtp_message(
                 storage,
-                sender,
-                recipients,
+                arrived,
                 "message.eml",
                 received,
                 &dir_policy,
@@ -946,6 +998,7 @@ async fn process_and_relay_message(
     let mut cleaned: HashMap<(String, String), String> = HashMap::new();
     // What was scanned, and the locked attachments that it came in.
     let mut locked: Vec<(String, String)> = Vec::new();
+    let mut approved_texts: Vec<HashSet<String>> = Vec::new();
     for (idx, leaf) in leaves.into_iter().enumerate() {
         if leaf.bytes.is_empty() {
             continue;
@@ -961,6 +1014,9 @@ async fn process_and_relay_message(
         }
         let att_name = leaf.name.clone();
         let att_bytes = leaf.bytes.clone();
+        // Whoever approved the message has read its text.
+        let mut is_part_approved = (is_message_approved && leaf.is_body_text)
+            || (!approved.is_empty() && is_approved(&hex::encode(Sha256::digest(&att_bytes))));
         if !leaf.is_body_text {
             attachments_scanned += 1;
         }
@@ -978,6 +1034,24 @@ async fn process_and_relay_message(
             _ => (opened.file.unwrap_or_else(|| att_bytes.clone()), None),
         };
         let mut att_report = opened.report;
+        if leaf.is_body_text && (is_part_approved || !approved_texts.is_empty()) {
+            let found = found_in_text(&eff_bytes, &leaf.content_type, &att_report, &dlp_policy);
+            if let Some(found) = found.await {
+                // Most mails say the same twice, as plain text and as a page. Nobody has to approve that twice, but
+                // what is only in the second one is new.
+                is_part_approved |= approved_texts.iter().any(|known| found.is_subset(known));
+                if is_part_approved {
+                    approved_texts.push(found);
+                }
+            }
+        }
+        if is_part_approved {
+            // Somebody has decided about what was found. It is cleaned if it can be.
+            leaf_profile.dlp_mode = DlpGateMode::Detect;
+            leaf_profile.max_threat_score = i32::MAX;
+            leaf_profile.block_on_type_mismatch = false;
+            leaf_profile.cve_gate = CveSeverityGate::None;
+        }
 
         // Mail clients open every part, so message text is scanned too. A locked attachment holds the
         // message below, and scanning it would find nothing.
@@ -1057,12 +1131,13 @@ async fn process_and_relay_message(
                 checks::rebuilt(rebuilt, about(&att_name, &dir_policy), att_report).await?;
         }
 
-        let blocked = dec_err.is_some()
-            || leaf.conflicting_names
-            || threat.is_some()
-            || !att_report.hold_reasons.is_empty()
-            || att_report.block_recommended
-            || !gk_eval.decision.allowed;
+        let blocked = !is_part_approved
+            && (dec_err.is_some()
+                || leaf.conflicting_names
+                || threat.is_some()
+                || !att_report.hold_reasons.is_empty()
+                || att_report.block_recommended
+                || !gk_eval.decision.allowed);
 
         if blocked {
             let mut reasons = Vec::new();
@@ -1091,8 +1166,7 @@ async fn process_and_relay_message(
             let summary = for_the_sender(&reasons);
             let qid = quarantine_smtp_message(
                 storage,
-                sender,
-                recipients,
+                arrived,
                 &att_name,
                 &att_bytes,
                 &dir_policy,
@@ -1179,8 +1253,7 @@ async fn process_and_relay_message(
         report.signatures.clone_from(&signatures.signatures);
         let qid = quarantine_smtp_message(
             storage,
-            sender,
-            recipients,
+            arrived,
             "message.eml",
             received,
             &dir_policy,
@@ -1253,8 +1326,7 @@ async fn process_and_relay_message(
 #[allow(clippy::too_many_arguments)]
 async fn quarantine_smtp_message(
     storage: &Storage,
-    sender: &str,
-    recipients: &[String],
+    arrived: &Arrived<'_>,
     filename: &str,
     bytes: &[u8],
     dir_policy: &DirectionalPolicy,
@@ -1267,8 +1339,27 @@ async fn quarantine_smtp_message(
     block_recommended: bool,
     malware_evidence: Value,
 ) -> Result<String> {
+    let (sender, recipients) = (arrived.sender, arrived.recipients);
     let sha = hex::encode(Sha256::digest(bytes));
     storage.filestore.put(&sha, bytes).await?;
+    // The whole message is kept as long as somebody can still let it go.
+    let mail = if block_recommended {
+        None
+    } else {
+        let message_sha256 = hex::encode(Sha256::digest(arrived.message));
+        storage
+            .filestore
+            .put(&message_sha256, arrived.message)
+            .await?;
+        Some(HeldMail {
+            sender: sender.to_string(),
+            recipients: recipients.to_vec(),
+            message_sha256,
+            trace: arrived.trace.to_string(),
+            approved: arrived.approved.to_vec(),
+            delivery: None,
+        })
+    };
     let now = Utc::now();
     let qid = format!("tx-{}", &Uuid::new_v4().simple().to_string()[..16]);
     let item = TransferQuarantineItem {
@@ -1314,6 +1405,7 @@ async fn quarantine_smtp_message(
             "malware_evidence": malware_evidence,
         }),
         quarantine_file_rel: None,
+        mail,
     };
     storage.db.put_quarantine_item(&item)?;
     let _ = storage.db.append_audit_log(
@@ -1380,7 +1472,7 @@ async fn stop_asking(asking: &mut Option<SmtpClient>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine as _;
@@ -1400,7 +1492,7 @@ mod tests {
         }
     }
 
-    async fn start_mock_upstream_exchange() -> (String, Arc<Mutex<Vec<String>>>) {
+    pub(crate) async fn start_mock_upstream_exchange() -> (String, Arc<Mutex<Vec<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
         let received = Arc::new(Mutex::new(Vec::new()));
@@ -1906,7 +1998,7 @@ mod tests {
         .await;
     }
 
-    fn test_engine(dir: &std::path::Path) -> GantryEngine {
+    pub(crate) fn test_engine(dir: &std::path::Path) -> GantryEngine {
         let markings = ClassificationEngine::new(au_pspf_ism_config()).unwrap();
         let engine = GantryEngine::with_defaults(Storage::open(dir, markings).unwrap());
         engine.bootstrap().unwrap();

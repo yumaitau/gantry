@@ -2006,6 +2006,7 @@ async fn check_and_send(
     };
 
     let item = TransferQuarantineItem {
+        mail: None,
         id: format!("tx-{}", &Uuid::new_v4().simple().to_string()[..16]),
         clean_filename: name_after_cleaning(&final_filename, &gk_eval),
         filename: final_filename,
@@ -2633,6 +2634,7 @@ pub async fn review_quarantine(
     }
     if item.status == QuarantineStatus::ApprovedReleased {
         deliver_approved_connector_item(&state, &item).await;
+        crate::held_mail::deliver_soon(&state, &item);
     }
 
     let collected = item.approvals_collected();
@@ -3931,6 +3933,7 @@ async fn receive_share_upload(
             .retention_days
             .map(|d| now + Duration::days(i64::from(d.clamp(1, 3650))));
         let q_item = TransferQuarantineItem {
+            mail: None,
             id: format!("tx-{}", &Uuid::new_v4().simple().to_string()[..16]),
             filename: final_filename.clone(),
             clean_filename: name_after_cleaning(&final_filename, &gk_eval),
@@ -5278,6 +5281,7 @@ async fn sweep_connector_locked(
             // Record each automatic release, so receipts, reports and the audit trail cover it.
             let now = Utc::now();
             let rel_item = TransferQuarantineItem {
+                mail: None,
                 id: format!("tx-{}", &Uuid::new_v4().simple().to_string()[..16]),
                 filename: orig_name.clone(),
                 clean_filename: name_after_cleaning(&orig_name, &gk_eval),
@@ -5379,6 +5383,7 @@ async fn sweep_connector_locked(
             let mut summary = gatekeeper_summary_json(&gk_eval, &scan, was_decrypted);
             summary[DESTINATION] = json!(destination_of(conn));
             let q_item = TransferQuarantineItem {
+                mail: None,
                 id: q_id.clone(),
                 filename: orig_name.clone(),
                 clean_filename: name_after_cleaning(&orig_name, &gk_eval),
@@ -7818,6 +7823,7 @@ pub async fn ingest_diode_bundle(
     );
     let now = Utc::now();
     let item = TransferQuarantineItem {
+        mail: None,
         id: format!("tx-{}", &Uuid::new_v4().simple().to_string()[..16]),
         filename: verified.payload_filename.clone(),
         clean_filename: name_after_cleaning(&verified.payload_filename, &gk_eval),

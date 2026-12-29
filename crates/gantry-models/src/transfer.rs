@@ -933,6 +933,46 @@ pub struct ApprovalDecision {
     pub looked_at: Option<DateTime<Utc>>,
 }
 
+/// The mail that a held item is a part of. It goes to its recipients when the item is approved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldMail {
+    pub sender: String,
+    pub recipients: Vec<String>,
+    /// The message as it came.
+    pub message_sha256: String,
+    /// The line about its arrival, for its headers.
+    #[serde(default)]
+    pub trace: String,
+    /// The parts that were approved before this one, by the hash of what was held. A message can have several.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approved: Vec<String>,
+    /// What became of it after the approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<MailDelivery>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailDelivery {
+    pub state: MailDeliveryState,
+    /// Why not, or the ID of the transfer for the next part that has to be decided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    pub tries: u32,
+    pub at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MailDeliveryState {
+    Delivered,
+    /// Another part of the message has to be decided too.
+    HeldAgain,
+    /// It is tried again later.
+    Waiting,
+    /// It is not tried again.
+    Failed,
+}
+
 /// A cross-domain transfer held in quarantine pending human approval, remediation, or release.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TransferQuarantineItem {
@@ -1002,6 +1042,8 @@ pub struct TransferQuarantineItem {
     /// that, and in a PDF that was locked.
     #[serde(default)]
     pub signatures: Option<Vec<FileSignature>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail: Option<HeldMail>,
 }
 
 impl TransferQuarantineItem {

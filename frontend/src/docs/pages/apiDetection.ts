@@ -1293,7 +1293,7 @@ icap://<gantry-host>:1344/reqmod?policy=default`,
           'Mail that is marked higher than `GANTRY_SMTP_CLASSIFICATION` (default: the lowest level) is held.',
           'Senders can encrypt with STARTTLS if the gateway has a certificate (`GANTRY_SMTP_TLS_CERT`, `GANTRY_SMTP_TLS_KEY`). `GANTRY_SMTP_UPSTREAM_TLS=true` passes mail on only encrypted. There is no SMTPS and no AUTH.',
           'Limits: 64 concurrent connections, 25 MiB per message, 100 recipients, 60-second I/O timeout, 10 minutes for one message to arrive, and 300 commands without a message.',
-          'Held messages and attachments appear in Transfers → Quarantine with source domain `SMTP:<sender>`.',
+          'Held messages and attachments appear in Transfers → Quarantine with source domain `SMTP:<sender>`. When a reviewer approves one, Gantry sends the mail on to its recipients.',
         ],
         callout: {
           tone: 'warn',

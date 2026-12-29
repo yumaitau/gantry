@@ -106,7 +106,7 @@ The record then says **Released with an urgent override**. The audit log is flag
 | `Some of the file could not be shown.` | Read **Not shown here**. If you cannot judge the file, do not approve it. |
 | Your approval needs a second factor | Set it up under **Account**, then sign out and sign in again. |
 
-**A held mail is different.** Approving it does not deliver it to the mailbox. See [Guide 13](13-email-and-web-gateways.md).
+**A held mail is different.** If you approve it, Gantry sends the whole mail on to its recipients. The page says to whom, and later whether it arrived. See [Guide 13](13-email-and-web-gateways.md).
 
 ## Next
 

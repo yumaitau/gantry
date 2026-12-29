@@ -15,6 +15,7 @@ pub mod connector_scheduler;
 pub mod enterprise_auth;
 pub mod error;
 pub mod health;
+pub mod held_mail;
 pub mod hunt;
 pub mod icap;
 mod icap_names;

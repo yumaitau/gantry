@@ -296,7 +296,7 @@ def mail():
     d.arrow((540, 256), (540, 284), (354, 284), (354, 310), dashed=True)
     d.notes(425, "Port 25 of the filter leads to port 2525 of Gantry. Use encryption (STARTTLS) on both sides, and let only the filter connect.",
             "Microsoft 365: the connector knows Gantry by its public address. Enhanced filtering tells Microsoft who really sent the mail.",
-            "Approving a held mail does not deliver it yet.")
+            "If a reviewer approves a held mail, Gantry sends it on. The sender has heard 550 by then.")
     d.save()
 
 

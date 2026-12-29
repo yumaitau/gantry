@@ -5631,6 +5631,22 @@ impl Datastore {
         rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
     }
 
+    /// Approved items that are part of a mail which has not reached its recipients yet, longest ago first.
+    pub fn approved_mail_to_deliver(
+        &self,
+        limit: usize,
+    ) -> StoreResult<Vec<TransferQuarantineItem>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT data FROM transfer_quarantine
+             WHERE status = 'approved_released' AND json_extract(data, '$.mail') IS NOT NULL
+               AND COALESCE(json_extract(data, '$.mail.delivery.state'), 'waiting') = 'waiting'
+             ORDER BY updated_at LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |r| r.get::<_, String>(0))?;
+        rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
+    }
+
     pub fn mark_quarantine_item_cleaned_up(&self, id: &str) -> StoreResult<()> {
         self.conn()?.execute(
             "UPDATE transfer_quarantine SET cleaned_up = 1 WHERE id = ?1",
@@ -8315,7 +8331,13 @@ impl Datastore {
                 "SELECT json_extract(data, '$.sha256'), json_extract(data, '$.clean_sha256')
                  FROM transfer_quarantine
                  WHERE status IN ('rejected', 'remediated', 'expired')
-                    OR (expires_at IS NOT NULL AND expires_at <= ?1)",
+                    OR (expires_at IS NOT NULL AND expires_at <= ?1)
+                 UNION ALL
+                 SELECT json_extract(data, '$.mail.message_sha256'), NULL
+                 FROM transfer_quarantine
+                 WHERE status IN ('rejected', 'remediated', 'expired')
+                    OR (expires_at IS NOT NULL AND expires_at <= ?1)
+                    OR json_extract(data, '$.mail.delivery.state') IN ('delivered', 'held_again', 'failed')",
             )?;
             let rows = stmt.query_map(params![&now_s], |r| {
                 Ok((
@@ -8856,6 +8878,10 @@ fn is_blob_handed_over_on_conn(
                   AND (
                       LOWER(COALESCE(json_extract(data, '$.sha256'), '')) = ?1
                       OR LOWER(COALESCE(json_extract(data, '$.clean_sha256'), '')) = ?1
+                      OR (
+                          LOWER(COALESCE(json_extract(data, '$.mail.message_sha256'), '')) = ?1
+                          AND COALESCE(json_extract(data, '$.mail.delivery.state'), 'waiting') = 'waiting'
+                      )
                   )
             )
             OR EXISTS (

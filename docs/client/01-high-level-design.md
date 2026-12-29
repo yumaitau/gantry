@@ -169,5 +169,4 @@ The operating procedures describe each.
 - **Not certified.** There has been no outside penetration test, no IRAP assessment, and no evaluation under Common Criteria or by ASD.
 - **Detection has limits.** Cleaning does not need to know a threat, but files that cannot be cleaned are only as safe as the engines and people who judge them.
 - **The full sandbox needs Linux** on x86-64 or ARM.
-- **Approving a held mail** does not deliver it yet.
 - {{CLIENT_NAME}} provides the network, firewalls, host, antivirus, certificates, and the people who approve.

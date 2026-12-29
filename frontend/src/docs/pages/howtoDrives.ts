@@ -95,7 +95,7 @@ export const PAGES: DocPage[] = [
           label: 'Without a server or a network',
           language: 'bash',
           content: `# Once, on a computer that reaches Gantry:
-curl -sS -H "X-API-Key: $GANTRY_API_KEY" \\
+curl -sS -H "Authorization: Bearer $GANTRY_API_KEY" \\
   https://gantry.example/api/v4/drive/public-key | jq -r .api_response.public_key_pem > gantry.pem
 
 # Where the drive is used. Exits with 2 if a file was changed, added, or taken away:

@@ -59,12 +59,20 @@ When somebody says "my mail did not arrive", start here.
 | --- | --- |
 | The mail is malicious or not wanted | Click **Reject**. |
 | The file has a mistake that the sender can correct, such as a password or a wrong marking | Click **Mark remediated**, and ask the sender to send a new mail. |
-| The recipient needs the file, and the sender cannot send it another way | Go on with the next step. |
+| The mail is fine, and the recipient needs it | Go on with the next step. |
 
-**Approving a held mail does not deliver it.** The mail does not go to the mailbox, whatever you click.
+11. **Read Part of a mail.** It says who sent the mail, and to whom it goes. If you approve, Gantry sends the whole mail on. The part that was held is cleaned if that is possible, and the rest is checked again.
+12. **Approve it.** If the problem is still in the file, such as a tax file number, only an administrator can do that, with **Urgent override**. Be sure that it is safe: a file that cannot be cleaned goes as it came. A few seconds later, the page says one of these:
 
-11. **Ask the sender for another way first.** A [share](06-partners-and-shares.md) is often the best one. The file is then checked and cleaned as usual.
-12. **Or release the part that was held.** The held part is the original, and it was not cleaned. So with the policy `external-exchange`, only an administrator can release it, with **Urgent override**. After that, **Download** is there. Pass the file on yourself, and only if you are sure that it is safe.
+| What it says | What it means |
+| --- | --- |
+| **The mail was delivered** | Your mail server has it. |
+| **Another part of it has to be decided too** | Click the link, and decide about that part. |
+| **The mail was not delivered yet** | The mail server does not answer. Gantry tries again for up to five days. |
+| **Gantry does not try again** | The mail server refused it. Ask the sender to send it another way, such as a [share](06-partners-and-shares.md). |
+
+The sender has already heard that the mail was refused. Tell them that it arrived, or they may send it twice.
+
 13. **If the status is already Rejected,** nobody can release it. Ask the sender to send it another way.
 
 ### Deal with a blocked download or upload
