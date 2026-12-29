@@ -1,17 +1,17 @@
 # What was tested for version 0.1.0
 
-On 29 and 30 December 2026, by the makers of Gantry, with commit `ba13deb`. What came after it are documents: `git diff ba13deb v0.1.0` shows that. Rows that say so were tested with `9dcc95f`, earlier on 29 December. Nobody outside has tested it.
+On 29 and 30 December 2026, by the makers of Gantry, with commit `e9e9b40`. What came after it are documents: `git diff e9e9b40 v0.1.0` shows that. Rows that say so were tested with `9dcc95f`, earlier on 29 December. Nobody outside has tested it.
 
 The proofs and the tests of the console ran on a Mac, and everything else in a virtual machine with Docker (Ubuntu 24.04, ARM) that was made for this and deleted afterwards. GitHub repeats the rows with a star on Intel/AMD for every push to `main`, also for the commit of the release.
 
 | What | How | Result |
 | :--- | :--- | :--- |
-| Code * | Lint, 1,208 tests of the server | Passed |
+| Code * | Lint, 1,211 tests of the server | Passed |
 | Proofs * | The [verified parts](ASSURANCE.md), and the account of what they rely on | Passed |
 | Console | 92 tests in a browser | Passed |
 | Sandbox * | Five attempts to break out, in the kernel of Linux | Each was stopped or refused |
 | Install with Docker Compose * | [`compose.sh`](../packaging/test/compose.sh), by the [administrator guide](ADMIN_GUIDE.md#option-a-docker-compose-recommended), and the [example with keys as files](reference/CONFIGURATION.md#23-example-minimal-production-configuration) by hand | Passed. The example was wrong, and is corrected |
-| Install as a Linux service * | [`systemd.sh`](../packaging/test/systemd.sh) on AlmaLinux 10, Debian 12, and Ubuntu 24.04, without a network. With updates that fail half-way | Passed: AlmaLinux with `ba13deb`, all three with `9dcc95f`. GitHub tries AlmaLinux only |
+| Install as a Linux service * | [`systemd.sh`](../packaging/test/systemd.sh) on AlmaLinux 10, Debian 12, and Ubuntu 24.04, without a network. With updates that fail half-way | Passed: AlmaLinux with `e9e9b40`, all three with `9dcc95f`. GitHub tries AlmaLinux only |
 | Install on Kubernetes * | [`kubernetes.sh`](../packaging/test/kubernetes.sh) in a cluster made with kind, with the strictest standard for pods: a wrong setting, a rollback, TLS, ingress, backup, and restore | Passed |
 | Without internet * | The [archive](LINUX_AND_OFFLINE.md#without-a-network) made, unpacked, compared with its checksums, and its image loaded | Passed |
 | Everything together * | [`end-to-end.py`](../packaging/test/end-to-end.py), with ClamAV and a mail server | 103 of 103 checks passed |
@@ -49,7 +49,7 @@ All of it is corrected in this version:
 
 ## Used like its users, and against them
 
-On the evening of 29 December, version `0.1.0-rc.3` ran with ClamAV and a mail server, with made-up data and harmless samples. The attempts against it, and the guide for partners, were then repeated with the corrected version, `ba13deb`.
+On the evening of 29 December, version `0.1.0-rc.3` ran with ClamAV and a mail server, with made-up data and harmless samples. The attempts against it, and the guide for partners, were then repeated with a corrected version, `ba13deb`.
 
 **As its users:** a mail administrator with one setting wrong in eight ways, a reviewer with 50 held files and mails, a sender whose urgent file is held, a security officer who has to show what happened, and somebody who follows the [guide for partners](guides/06-partners-and-shares.md) step by step.
 
@@ -73,7 +73,7 @@ On the evening of 29 December, version `0.1.0-rc.3` ran with ClamAV and a mail s
 | Keys that may only read: approve, make accounts and keys, change rules, upload | All | |
 | Names and texts against the browser, the spreadsheet, and the log | Nothing ran, and each entry is one row | Names that read backwards |
 
-Three reviews of these corrections found 47 more gaps and mistakes in them and around them, in the code, the documents, and the scripts. Examples: a number behind the 200th letter of a subject was not found, a mail with the line `begin 2027 with a new roster` was held as a file, and digits of other scripts could end the search for sensitive data. They are corrected too.
+Four reviews of these corrections found 57 more gaps and mistakes in them and around them, in the code, the documents, and the scripts. Examples: a number behind the 200th letter of a subject was not found, a mail with the line `begin 2027 with a new roster` was held as a file, and digits of other scripts could end the search for sensitive data. They are corrected too.
 
 ## What is not tested
 
