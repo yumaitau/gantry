@@ -27,6 +27,21 @@ const COMPRESSED_BODY: &str = "__substg1.0_1009";
 /// A file attached to an Outlook message.
 const ATTACHMENT: &str = "__substg1.0_3701";
 
+/// Whether a stream belongs to the table in which Outlook keeps the names of properties. The streams in it are called
+/// like properties of the message, and hold something else.
+pub(crate) fn is_in_name_table(path: &str) -> bool {
+    path.rsplit(['/', '\\'])
+        .nth(1)
+        .is_some_and(|parent| parent.eq_ignore_ascii_case("__nameid_version1.0"))
+}
+
+/// Whether a stream has only the headers with which an Outlook message arrived. They name parts that are not there, so
+/// it cannot be read as a mail of its own, which does not mean that something is left out.
+pub(crate) fn are_headers_only(stream: &Ole2Stream) -> bool {
+    stream.path.contains("__substg1.0_007D")
+        && crate::cdr::extract_mime_parts(&stream.bytes).is_err()
+}
+
 /// One stream: its path in the file, its bytes, and the text found in it. Or a file that was
 /// embedded in the document, unpacked from the stream that holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,7 +134,7 @@ fn read_streams(bytes: &[u8], max_bytes: usize) -> Result<Vec<Ole2Stream>, Strin
                 Err(reason) => unread = Some(reason),
             }
         }
-        if name.starts_with(COMPRESSED_BODY) {
+        if name.starts_with(COMPRESSED_BODY) && !is_in_name_table(&path) {
             let rtf = decode_compressed_rtf(&content, max_bytes);
             let rtf = rtf.ok_or("the text of a message is damaged")?;
             // Its letters, with and without what is between them.
@@ -354,5 +369,19 @@ mod tests {
         nested.flush().unwrap();
         let nested = nested.into_inner().into_inner();
         assert!(read_ole2(&nested, 1 << 20).unwrap().is_err());
+    }
+
+    #[test]
+    fn the_table_of_names_in_an_outlook_message_is_not_its_text() {
+        let mut message = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+        message.create_storage("/__nameid_version1.0").unwrap();
+        let mut stream = message
+            .create_stream("/__nameid_version1.0/__substg1.0_10090102")
+            .unwrap();
+        stream.write_all(&[0x18, 0x85, 0, 0, 6, 0, 7, 0]).unwrap();
+        drop(stream);
+        message.flush().unwrap();
+        let message = message.into_inner().into_inner();
+        assert!(read_ole2(&message, 1 << 20).unwrap().is_ok());
     }
 }

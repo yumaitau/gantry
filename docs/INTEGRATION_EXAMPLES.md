@@ -27,16 +27,17 @@ Mail Gateway / Exchange Receive Connector (or M365 Power Automate)
       └──► Blocked / Policy Breach ─► SMTP 550 Reject or Gantry Quarantine
 ```
 
-### Three Ways to Connect Exchange & Email
-1. **Exchange On-Premises / Exchange Online Smart-Host Relay (Postfix / Haraka / Python SMTP Bridge):**  
-   Route inbound mail from your Exchange Online Partner Connector or on-premises Receive Connector through a lightweight SMTP relay bridge (working reference implementation included in `ExchangeGantryRelay` inside [`scripts/integration-proof.py`](../scripts/integration-proof.py)):
+### Ways to Connect Exchange & Email
+1. **In the way of the mail (recommended):** Gantry's own mail gateway takes messages, cleans them, and passes them on to Exchange, Microsoft 365, or any other mail server. No other program is needed. See [Email](EMAIL.md).
+2. **From a program of your own:**  
+   A mail server or a script can ask the API about each message and attachment (there is an example in `ExchangeGantryRelay` inside [`scripts/integration-proof.py`](../scripts/integration-proof.py)):
    - Calls `POST /api/v4/cdr/protect/?policy=default` on `.eml` and every attachment (the JSON response carries the rebuilt file as `sanitized_base64`; use `format=binary` to receive the bytes directly).
    - Evaluates rebuilt attachments against `POST /api/v4/gatekeeper/evaluate` (`profile: "email-gateway"`) and email text bodies against `POST /api/v4/dlp/scan`.
    - Rejects DLP/policy violations with `SMTP 550 5.7.1` before Exchange accepts the message, or delivers the clean rebuilt attachments into Exchange.
-2. **Existing Secure Email Gateway with ICAP (Proofpoint, Clearswift, Cisco ESA, Squid/Proxy Mail Bridge):**  
+3. **Existing Secure Email Gateway with ICAP (Proofpoint, Clearswift, Cisco ESA, Squid/Proxy Mail Bridge):**  
    Enable Gantry's built-in RFC 3507 ICAP server (`GANTRY_ICAP_BIND=0.0.0.0:1344`) and point your gateway to:
    - `icap://<gantry-host>:1344/respmod?policy=strict`
-3. **Microsoft 365 Shared Intake Mailboxes (`grants@`, `submissions@`, `enquiries@`):**  
+4. **Microsoft 365 Shared Intake Mailboxes (`grants@`, `submissions@`, `enquiries@`):**  
    Use a **Power Automate** or **Azure Logic App** flow triggered on *"When a new email arrives in a shared mailbox"*:
    - HTTP POST each attachment to `POST https://<gantry>/api/v4/cdr/protect/?policy=default&format=binary` (or `POST /api/v4/transfer/submit` when two-person human approval is required).
    - Write the clean rebuilt attachment directly into SharePoint / Teams and log the Gantry audit ID.

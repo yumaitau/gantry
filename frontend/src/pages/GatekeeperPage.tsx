@@ -1650,6 +1650,7 @@ function ProactiveDlpTab({
                   <th className="px-4 py-2.5 font-medium">Name</th>
                   <th className="px-4 py-2.5 font-medium">Keys and tokens</th>
                   <th className="px-4 py-2.5 font-medium">Card and bank numbers</th>
+                  <th className="px-4 py-2.5 font-medium">Business numbers</th>
                   <th className="px-4 py-2.5 font-medium">Government IDs</th>
                   <th className="px-4 py-2.5 font-medium">Personal data</th>
                   <th className="px-4 py-2.5 font-medium text-right">Own rules</th>
@@ -1677,6 +1678,7 @@ function ProactiveDlpTab({
                     {[
                       policy.secrets_action,
                       policy.financial_action,
+                      policy.business_numbers_action ?? policy.financial_action,
                       policy.gov_id_action,
                       policy.pii_action,
                     ].map((action, column) => (

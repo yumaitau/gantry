@@ -54,7 +54,7 @@ python3 scripts/acceptance-test.py --url https://gantry.example.org \
 - **The antivirus test file is also in Gantry's own rules.** That it is held does not show that your antivirus works. Look into the log of the antivirus: it has to have found it too.
 - **See it fail once.** With `--protected-marking OFFICIAL`, the marked files may go where they are sent, so the script has to report two failures. Otherwise its other answers are worth nothing.
 
-These samples go through the API. The mail gateway, the web gateway, connectors, and shares have their own settings: send the same kinds of files through each that you use. Our own results for all of them are in the [assurance matrix](ASSURANCE_MATRIX.md).
+These samples go through the API. For the mail gateway, the script [sends them as mails](EMAIL.md#try-it) with `--smtp`. The web gateway, connectors, and shares have their own settings: send the same kinds of files through each that you use. Our own results for all of them are in the [assurance matrix](ASSURANCE_MATRIX.md).
 
 ## 4. Use your own files
 

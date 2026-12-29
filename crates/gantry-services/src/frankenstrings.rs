@@ -893,6 +893,10 @@ fn scan_single_byte_xor(data: &[u8], iocs: &mut IocCollector) -> Vec<XorHitRow> 
     hits
 }
 
+/// Nearly every mail and most documents have a link in them, so together with what cleaning takes out it must not make
+/// a file malicious.
+const HAS_AN_ADDRESS: i32 = 25;
+
 #[async_trait]
 impl GantryService for FrankenStringsService {
     fn spec(&self) -> ServiceSpec {
@@ -914,8 +918,8 @@ impl GantryService for FrankenStringsService {
                     "Embedded URLs / C2 Endpoints",
                     "Extracted strings contain embedded HTTP(S) URLs or routable IPv4 network endpoints.",
                     "*",
-                    150,
-                    Some(150),
+                    HAS_AN_ADDRESS,
+                    Some(HAS_AN_ADDRESS),
                     &["T1071"],
                 ),
                 heuristic_def(
@@ -1081,7 +1085,7 @@ fn analyze_frankenstrings(data: &[u8], can_extract: bool) -> ServiceOutput {
             sec = sec.heuristic(section_heuristic(
                 "FS-1",
                 "Embedded URLs / C2 Endpoints",
-                150,
+                HAS_AN_ADDRESS,
                 &["T1071"],
                 sigs,
                 "Embedded URLs or routable IPv4 addresses discovered in file strings.",

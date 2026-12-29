@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **[A guide for email](docs/EMAIL.md):** how to put Gantry in front of Exchange, Microsoft 365, or another mail server, and what happens to each message.
+- **[Security assurance](docs/SECURITY_ASSURANCE.md)** says what Gantry claims, with the evidence and its limits. With the [acceptance test](docs/ACCEPTANCE_TEST.md) and its script, everybody can check it on their own server.
 - **Networks without internet can have all known vulnerabilities.** Administrators import the files that OSV publishes for npm, PyPI, Maven, Go, NuGet, crates.io, Packagist, and RubyGems, in the console or with `gantry --import-advisories`. Before, there was room for one file of 32 MB, and Gantry knew about 20 vulnerabilities without it. Packages that were made to do harm count as critical, and several advisories about one vulnerability become one line. Results say when there is no data for a package, or only old data. See [Vulnerability data](docs/reference/console/gatekeeper.md#vulnerability-data).
 - **Gantry can be installed on Kubernetes** with a Helm chart. It runs as one pod without any rights, which can connect only to what you list. The chart refuses passwords in its values, and never deletes a volume. See [Kubernetes](docs/KUBERNETES.md).
 - **Gantry can be installed as a service on Linux,** without containers. An installer sets it up with systemd under an account of its own, and updates it later. See [Linux](docs/LINUX_AND_OFFLINE.md).
@@ -230,6 +232,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Profiles and connectors can no longer name a policy that does not exist,** and a profile or policy that a connector uses cannot be deleted. A DLP policy that is turned off is reported as skipped, not as passed.
 
 ### Fixed
+- **Old Office files (`.doc`, `.xls`, `.ppt`) keep their content.** Office 2007 and later put a small package with the theme into such files. Gantry took the whole file for an archive, and delivered only that package: the text was gone. If you used Gantry before, look for such files that got through, and ask for them again.
+- **Presentations and documents with charts are cleaned.** About one presentation in eight was refused, because the workbook in a chart was taken for a second archive.
+- **Cleaned `.doc`, `.xls`, and `.ppt` files open on macOS too.** They were written in a later version of the format, and did not say which program they belong to.
+- **Phone numbers such as +61 412 345 678, and ACNs, are not taken for tax file numbers any more.** One in eleven was, and the mail or file was held for it.
+- **Mail with an ABN is delivered.** The mail gateway refused every message with an ABN, ACN, or BSB in it, so also each Australian invoice and each signature with an ABN, and transfers held such files. These numbers are public. DLP policies have a setting of their own for them now, **Business numbers**, and the `default` policy does not look for them. Policies of your own stay as strict as they were.
+- **Newsletters and messages with links are not taken for malware any more.** Having links, and having something in it that cleaning takes out, came to 500 points together, which counts as malicious: mails were refused, transfers held, and alerts raised. Real attacks have rules of their own. `FS-1` gives 25 points now instead of 150, and `CDR-2` 50 instead of 150.
+- **HTML mails in Chinese, Japanese, Korean, Russian, Arabic, and Central European alphabets are delivered.** Every one that was not in UTF-8 was refused. They are now written in UTF-8, so that what was checked is what is delivered.
+- **Messages that Outlook saved (`.msg`) are cleaned.** About every third one was held as damaged, because Gantry took a list of names in the file for its text.
+- **Reviewers read why a mail is held.** It only said that the Gatekeeper refused it.
 - **A storage scan or a hunt that had just ended could be shown as over without its result or error,** until somebody loaded the page again. A storage scan that somebody stopped at the wrong moment could start again by itself.
 - **If one copied file could not be listed any more, a drive got no signed list at all, and that file stayed on it.** That happened if it became known as malicious while the files were copied. It is taken off the drive again now, and the others get their list. If somebody changes the drives while files are copied, Gantry stops, and writes and deletes nothing on the other one. A station says right away if not all files were copied.
 - **If an administrator changed a station while a visitor was there, the rest of the visitor's files could not be recorded.** The change counts from the next visitor on now.

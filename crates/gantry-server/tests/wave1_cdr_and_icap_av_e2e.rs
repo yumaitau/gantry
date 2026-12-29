@@ -619,6 +619,7 @@ fn wave1_ole2_doc_encrypted_and_outlook_msg_cdr_e2e() {
     // 3. Outlook `.msg` with XSS HTML body + dirty HTML attachment + PE executable attachment
     let encode_u16 =
         |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect() };
+    const NAMES: &[u8] = &[0x18, 0x85, 0, 0, 6, 0, 7, 0];
     let msg_bytes = {
         let mut cur = Cursor::new(Vec::new());
         {
@@ -631,6 +632,14 @@ fn wave1_ole2_doc_encrypted_and_outlook_msg_cdr_e2e() {
                 .unwrap()
                 .write_all(b"<html><body><script>pwn()</script><p>Email body</p></body></html>")
                 .unwrap();
+            // Outlook keeps the names of properties in streams that are called like the text of the message.
+            comp.create_storage_all("/__nameid_version1.0").unwrap();
+            for text in ["10090102", "10130102"] {
+                comp.create_stream(format!("/__nameid_version1.0/__substg1.0_{text}"))
+                    .unwrap()
+                    .write_all(NAMES)
+                    .unwrap();
+            }
             comp.create_storage_all("/__attach_version1.0_#00000000")
                 .unwrap();
             comp.create_stream("/__attach_version1.0_#00000000/__substg1.0_3707001F")
@@ -664,6 +673,15 @@ fn wave1_ole2_doc_encrypted_and_outlook_msg_cdr_e2e() {
     assert_eq!(rep_msg.outcome, CdrOutcome::Sanitised);
     let clean_msg = out_msg.expect("rebuilt .msg");
     let mut msg_c = CompoundFile::open(Cursor::new(&clean_msg)).unwrap();
+    for text in ["10090102", "10130102"] {
+        let mut names = Vec::new();
+        msg_c
+            .open_stream(format!("/__nameid_version1.0/__substg1.0_{text}"))
+            .unwrap()
+            .read_to_end(&mut names)
+            .unwrap();
+        assert_eq!(names, NAMES);
+    }
     let mut body_out = String::new();
     msg_c
         .open_stream("/__substg1.0_10130102")

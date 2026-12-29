@@ -21,8 +21,10 @@ use std::time::Instant;
 use cfb::CompoundFile;
 use gantry_identify::identify_bytes_with_name;
 use gantry_models::{CdrAnalysisReport, CdrOutcome, CdrPolicy, PolicyAction, ProcessingResultCode};
+use uuid::Uuid;
 
 use super::html_svg::protect_html_svg;
+use super::text_encoding::{cp1252_char, page_in_ascii, page_in_utf8};
 use super::{is_timed_out, make_item, protect_bytes_with_budget, sha256_hex, ReportCollector};
 
 pub(crate) const OLE2_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
@@ -49,6 +51,18 @@ impl Ole2Kind {
             Self::OutlookMsg => "application/vnd.ms-outlook",
             Self::Generic => "application/x-ole-storage",
         }
+    }
+
+    /// The program that a file of this kind belongs to, by which Windows and macOS know it. The one in the file that
+    /// came is not taken over, because it can name another program.
+    const fn class(self) -> Option<Uuid> {
+        Some(Uuid::from_u128(match self {
+            Self::Word => 0x00020906_0000_0000_c000_000000000046,
+            Self::Excel => 0x00020820_0000_0000_c000_000000000046,
+            Self::PowerPoint => 0x64818d10_4f9b_11cf_86ea_00aa00b929e8,
+            Self::OutlookMsg => 0x00020d0b_0000_0000_c000_000000000046,
+            Self::Generic => return None,
+        }))
     }
 }
 
@@ -834,7 +848,10 @@ pub(crate) fn protect_ole2_with_budget(
             }
         }
         // Outlook RTF body
-        if kind == Ole2Kind::OutlookMsg && lower.ends_with("__substg1.0_10090102") {
+        if kind == Ole2Kind::OutlookMsg
+            && lower.ends_with("__substg1.0_10090102")
+            && !crate::ole2_text::is_in_name_table(&path)
+        {
             let max = usize::try_from(policy.sys.max_stream_bytes).unwrap_or(usize::MAX);
             let sanitized = decode_compressed_rtf(&data, max).and_then(|rtf| {
                 let sha = sha256_hex(&rtf);
@@ -890,13 +907,25 @@ pub(crate) fn protect_ole2_with_budget(
 
         // 4. Outlook .msg HTML body stream (`__substg1.0_10130102` UTF-8/ANSI or `1013001F` UTF-16LE)
         if kind == Ole2Kind::OutlookMsg
+            && !crate::ole2_text::is_in_name_table(&path)
             && ["10130102", "1013001f", "1013001e"]
                 .iter()
                 .any(|id| lower.ends_with(&format!("__substg1.0_{id}")))
         {
             let is_utf16 = lower.ends_with("001f");
+            // Outlook writes it in the alphabet of the sender's computer. Without a name for that, it is mostly this.
+            let in_other_letters = (!is_utf16 && std::str::from_utf8(&data).is_err()).then(|| {
+                match page_in_utf8(&data, None) {
+                    Some(page) => String::from_utf8_lossy(&page).into_owned(),
+                    None => data.iter().map(|b| cp1252_char(*b)).collect(),
+                }
+            });
             let html_bytes = if is_utf16 {
                 decode_utf16le_lossy(&data).into_bytes()
+            } else if let Some(page) = &in_other_letters {
+                data = page_in_ascii(page);
+                collector.modified = true;
+                data.clone()
             } else {
                 data.clone()
             };
@@ -955,7 +984,9 @@ pub(crate) fn protect_ole2_with_budget(
     // Rebuild a fresh CFB container from scratch (eliminating deleted sectors, FAT slack, and trailing polyglots)
     let mut out_cursor = Cursor::new(Vec::new());
     {
-        let mut out_cfb = match CompoundFile::create(&mut out_cursor) {
+        // The version that Office writes. macOS does not read the later one.
+        let mut out_cfb = match CompoundFile::create_with_version(cfb::Version::V3, &mut out_cursor)
+        {
             Ok(c) => c,
             Err(err) => {
                 collector.record_issue(
@@ -984,6 +1015,9 @@ pub(crate) fn protect_ole2_with_budget(
         let epoch = std::time::UNIX_EPOCH;
         let _ = out_cfb.set_created_time("/", epoch);
         let _ = out_cfb.set_modified_time("/", epoch);
+        if let Some(class) = kind.class() {
+            let _ = out_cfb.set_storage_clsid("/", class);
+        }
 
         let mut created_storages: BTreeSet<String> = BTreeSet::new();
         for (path, data) in &kept_streams {

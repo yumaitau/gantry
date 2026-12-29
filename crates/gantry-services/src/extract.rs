@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 
 use crate::cdr::{extract_mime_parts, largest_file, preceded_document, MimePartKind};
 use crate::disk_image::{iso_files, onenote_files};
+use crate::ole2_text::are_headers_only;
 use crate::pdf_extras::{open_pdf, pdf_scripts, readable_attachments, unlock_pdf, OpenedPdf};
 use crate::sdk::{
     heuristic_def, param_def, section_heuristic, service_spec, GantryService, ResultBuilder,
@@ -810,6 +811,9 @@ fn extract_ole2(
             .iter()
             .any(|kind| file_type.starts_with(kind));
         if !is_attachment && !is_file && stream.embedded.is_none() {
+            continue;
+        }
+        if are_headers_only(&stream) {
             continue;
         }
         if state.limit_reached(params.max_extracted) {

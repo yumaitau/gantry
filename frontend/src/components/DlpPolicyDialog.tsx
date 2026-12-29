@@ -21,7 +21,12 @@ const KINDS = [
     label: 'Keys and tokens',
     hint: 'Private keys, and keys and tokens of AWS, GitHub, Google Cloud, Slack, and Stripe. Not passwords.',
   },
-  { key: 'financial_action', label: 'Card and bank numbers', hint: 'Card numbers, IBANs, BSBs, ABNs, and ACNs.' },
+  { key: 'financial_action', label: 'Card and bank numbers', hint: 'Card numbers and IBANs.' },
+  {
+    key: 'business_numbers_action',
+    label: 'Business numbers',
+    hint: 'ABNs, ACNs, and BSBs. They are public, and on every Australian invoice.',
+  },
   {
     key: 'gov_id_action',
     label: 'Government IDs',
@@ -264,7 +269,7 @@ export function DlpPolicyDialog({
               {KINDS.map(({ key, label, hint }) => (
                 <Field key={key} label={label} hint={hint}>
                   <select
-                    value={draft[key]}
+                    value={draft[key] ?? draft.financial_action}
                     onChange={(e) => set(key, e.target.value as DlpAction)}
                     className="g-input"
                   >

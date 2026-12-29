@@ -328,8 +328,10 @@ fn dlp_wanted(profile: &GatekeeperProfile, dlp_policy: &DlpPolicy) -> Option<(Dl
         &mut effective_dlp.gov_id_action,
         &mut effective_dlp.pii_action,
     ];
+    let business = effective_dlp.business_numbers_action.as_mut();
     let custom = effective_dlp.custom_rules.iter_mut();
-    for action in built_in.into_iter().chain(custom.map(|r| &mut r.action)) {
+    let chosen = built_in.into_iter().chain(business);
+    for action in chosen.chain(custom.map(|r| &mut r.action)) {
         *action = enforced(*action);
     }
     Some((effective_dlp, mode != DlpGateMode::Detect))
@@ -341,6 +343,7 @@ fn is_black_out_wanted(profile: &GatekeeperProfile, dlp_policy: &DlpPolicy) -> b
         let built_in = [
             policy.secrets_action,
             policy.financial_action,
+            policy.business_action(),
             policy.gov_id_action,
             policy.pii_action,
         ];

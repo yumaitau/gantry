@@ -84,7 +84,8 @@ A DLP policy says what to look for, and what happens when it is found. A policy 
 | Column | What it covers |
 | --- | --- |
 | **Keys and tokens** | Private keys, and keys and tokens of AWS, GitHub, Google Cloud, Slack, and Stripe. Not passwords. |
-| **Card and bank numbers** | Card numbers, IBANs, BSBs, ABNs, and ACNs |
+| **Card and bank numbers** | Card numbers and IBANs |
+| **Business numbers** | ABNs, ACNs, and BSBs. The `default` policy does not look for them, because they are public and on every Australian invoice. |
 | **Government IDs** | Tax file, Medicare, and Australian passport numbers, and US social security numbers |
 | **Personal data** | Email addresses and phone numbers |
 | **Own rules** | How many patterns of your own the policy has |

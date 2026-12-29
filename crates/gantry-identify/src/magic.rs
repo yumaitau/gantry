@@ -20,6 +20,62 @@ const ZIP64_EOCD_FIXED_SIZE: usize = 56;
 /// Fixed body size stored in ZIP64 EOCD `size_of_record` field when extensible data is empty.
 const ZIP64_EOCD_MIN_RECORD_SIZE: u64 = 44;
 
+const MORE_THAN_ONE_END: &str =
+    "multiple ZIP EOCD signatures in trailing window (potential backtracking/cloaking archive)";
+/// PowerPoint and Word store a small workbook, which is a ZIP itself, with every chart.
+const MOST_ARCHIVES_IN_WINDOW: usize = 64;
+
+/// Whether what looks like the end of an archive, at each of `places`, is in the content of a file of this one, so
+/// that no program can take it for the end of the whole. The directory is where the end at `end` says, as offset and
+/// size.
+fn are_inside_of_files(
+    bytes: &[u8],
+    places: &[usize],
+    end: usize,
+    (offset, size): (usize, usize),
+) -> bool {
+    let number = |at: usize, length: usize| -> Option<usize> {
+        let field = bytes.get(at..at.checked_add(length)?)?;
+        Some(
+            field
+                .iter()
+                .rev()
+                .fold(0, |sum, b| sum << 8 | usize::from(*b)),
+        )
+    };
+    if offset.checked_add(size) != Some(end) {
+        return false;
+    }
+    let mut files = Vec::new();
+    let mut at = offset;
+    while at < end {
+        let entry = || {
+            let is_entry = bytes.get(at..at + 4)? == b"PK\x01\x02";
+            let (packed, start) = (number(at + 20, 4)?, number(at + 42, 4)?);
+            let length = 46 + number(at + 28, 2)? + number(at + 30, 2)? + number(at + 32, 2)?;
+            let is_file = bytes.get(start..start.checked_add(4)?)? == b"PK\x03\x04";
+            let content = start + 30 + number(start + 26, 2)? + number(start + 28, 2)?;
+            (is_entry && is_file).then_some((content..content.checked_add(packed)?, length))
+        };
+        let Some((content, length)) = entry() else {
+            return false;
+        };
+        // Files that overlap, or go on into the directory, are read in different ways.
+        if content.end > offset {
+            return false;
+        }
+        files.push(content);
+        at += length;
+    }
+    files.sort_by_key(|content| content.start);
+    let overlaps = files.windows(2).any(|two| two[0].end > two[1].start);
+    let is_inside = |place: &usize| {
+        let mut files = files.iter();
+        files.any(|content| content.start <= *place && place + ZIP_EOCD_MIN_SIZE <= content.end)
+    };
+    !overlaps && at == end && places.iter().all(is_inside)
+}
+
 /// Pre-validate raw ZIP bytes before handing them to `zip::ZipArchive::new`.
 ///
 /// Guards against multi-EOCD backtracking DoS (scanning the trailing window to reject multiple
@@ -35,17 +91,13 @@ pub fn validate_zip_bytes(bytes: &[u8]) -> Result<(), String> {
     let tail = &bytes[tail_start..];
 
     let mut eocd_rel_pos: Option<usize> = None;
-    let mut eocd_count: usize = 0;
+    let mut others = Vec::new();
     for (idx, w) in tail.windows(4).enumerate() {
         if w == b"PK\x05\x06" {
-            eocd_count += 1;
-            if eocd_count > 1 {
-                return Err(
-                    "multiple ZIP EOCD signatures in trailing window (potential backtracking/cloaking archive)"
-                        .to_string(),
-                );
+            others.extend(eocd_rel_pos.replace(idx).map(|at| tail_start + at));
+            if others.len() > MOST_ARCHIVES_IN_WINDOW {
+                return Err(MORE_THAN_ONE_END.to_string());
             }
-            eocd_rel_pos = Some(idx);
         }
     }
 
@@ -69,6 +121,10 @@ pub fn validate_zip_bytes(bytes: &[u8]) -> Result<(), String> {
 
     if eocd_pos + ZIP_EOCD_MIN_SIZE + comment_len > bytes.len() {
         return Err("truncated ZIP EOCD comment".to_string());
+    }
+    let directory = (cd_offset as usize, cd_size as usize);
+    if !others.is_empty() && !are_inside_of_files(bytes, &others, eocd_pos, directory) {
+        return Err(MORE_THAN_ONE_END.to_string());
     }
 
     let has_zip64_sentinel = disk_num == u16::MAX

@@ -1,9 +1,10 @@
 //! The character sets that text files come in. Everything that cleans text works in UTF-8, so
 //! other text is converted first, and what is released is always UTF-8.
 
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
 
-use regex::Regex;
+use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, UTF_8, WINDOWS_1252, X_USER_DEFINED};
+use regex::{Captures, Regex};
 
 /// Where a page or an XML file says what character set it is in.
 const MAX_DECLARATION_BYTES: usize = 2048;
@@ -148,6 +149,65 @@ pub(crate) fn cp1252_char(b: u8) -> char {
     }
 }
 
+/// The alphabet called `label`, if pages in it can be written again in UTF-8. Those that hide ASCII letters, such as
+/// UTF-7, are not among them. Neither are UTF-8, UTF-16, and Windows-1252, which is what ASCII and Latin-1 are taken
+/// for: callers know those, and that they are often a wrong name for UTF-8.
+fn encoding_of_page(label: &str) -> Option<&'static Encoding> {
+    let encoding = Encoding::for_label_no_replacement(label.trim().as_bytes())?;
+    let has_its_own_way =
+        [UTF_8, UTF_16LE, UTF_16BE, WINDOWS_1252, X_USER_DEFINED].contains(&encoding);
+    (!has_its_own_way).then_some(encoding)
+}
+
+/// A web page in UTF-8 that came in another alphabet, by `label` or else by what it says itself. `None` if it is to be
+/// read as it is.
+///
+/// Programs do not agree on every byte in the alphabets of East Asia. So what was checked has to be what is delivered:
+/// whoever calls this passes on the page from here, and says that it is UTF-8.
+pub(crate) fn page_in_utf8(page: &[u8], label: Option<&str>) -> Option<Vec<u8>> {
+    static META: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)(<meta\b[^>]*?\bcharset\s*=\s*["']?\s*)([a-z0-9_:.+-]+)"#)
+            .expect("a valid pattern")
+    });
+    let label = label.map(str::trim).filter(|label| !label.is_empty());
+    let is_utf8 = std::str::from_utf8(page).is_ok();
+    let own = || {
+        let start = String::from_utf8_lossy(&page[..page.len().min(4096)]);
+        let found = META.captures(&start)?;
+        encoding_of_page(&found[2])
+    };
+    let encoding = match label {
+        Some(label) => encoding_of_page(label),
+        None if is_utf8 => None,
+        None => own(),
+    };
+    let text = match encoding {
+        Some(encoding) => encoding.decode_without_bom_handling(page).0,
+        // The mail counts, and not what the page says: servers convert one and forget the other.
+        None => String::from_utf8_lossy(page),
+    };
+    let relabelled = META.replace_all(&text, |found: &Captures| {
+        match encoding_of_page(&found[2]) {
+            Some(_) => format!("{}utf-8", &found[1]),
+            None => found[0].to_string(),
+        }
+    });
+    let is_other = encoding.is_some() || (label.is_some() && is_utf8 && relabelled != text);
+    is_other.then(|| relabelled.into_owned().into_bytes())
+}
+
+/// `page` in ASCII, with other letters as numbers. That reads the same in nearly every alphabet.
+pub(crate) fn page_in_ascii(page: &str) -> Vec<u8> {
+    let mut out = String::with_capacity(page.len());
+    for letter in page.chars() {
+        match letter.is_ascii() {
+            true => out.push(letter),
+            false => out.push_str(&format!("&#{};", u32::from(letter))),
+        }
+    }
+    out.into_bytes()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,5 +275,70 @@ mod tests {
         ] {
             assert_eq!(to_utf8(bytes), None, "{what}");
         }
+    }
+}
+
+#[cfg(test)]
+mod pages {
+    use super::*;
+
+    #[test]
+    fn pages_in_other_alphabets_are_written_in_utf8() {
+        for (label, words) in [
+            ("gb2312", "会议纪要"),
+            ("GBK", "会议纪要"),
+            ("big5", "會議紀要"),
+            ("iso-2022-jp", "議事録"),
+            ("Shift_JIS", "議事録"),
+            ("euc-kr", "회의록"),
+            ("windows-1251", "Протокол"),
+            ("koi8-r", "Протокол"),
+            ("iso-8859-2", "Zápis ze schůze"),
+            ("windows-1256", "محضر"),
+        ] {
+            let page = format!("<html><head><meta http-equiv=Content-Type content=\"text/html; charset={label}\"></head><p>{words}</p></html>");
+            let encoding = Encoding::for_label(label.as_bytes()).unwrap();
+            let bytes = encoding.encode(&page).0;
+            let expected = page.replace(label, "utf-8");
+            // With what the mail says, and without.
+            assert_eq!(
+                page_in_utf8(&bytes, Some(label)).unwrap(),
+                expected.as_bytes(),
+                "{label}"
+            );
+            if label != "iso-2022-jp" {
+                assert_eq!(
+                    page_in_utf8(&bytes, None).unwrap(),
+                    expected.as_bytes(),
+                    "{label}"
+                );
+            }
+        }
+        // The server converted it, and left the old name in it.
+        let page = "<meta charset=\"gb2312\"><p>会议</p>";
+        let page = page_in_utf8(page.as_bytes(), Some("utf-8")).unwrap();
+        assert_eq!(page, "<meta charset=\"utf-8\"><p>会议</p>".as_bytes());
+    }
+
+    #[test]
+    fn other_pages_are_left_to_others() {
+        for (page, label) in [
+            (&b"<p>Hello</p>"[..], None),
+            (b"<p>Hello</p>", Some("utf-8")),
+            (b"+ADw-script+AD4-", Some("utf-7")),
+            (b"<p>x</p>", Some("iso-2022-kr")),
+            ("<p>é</p>".as_bytes(), Some("us-ascii")),
+            (b"<p>x</p>", Some("no-such-thing")),
+            (b"<meta charset=utf-7><p>x</p>", Some("utf-8")),
+        ] {
+            assert_eq!(page_in_utf8(page, label), None, "{label:?}");
+        }
+    }
+
+    #[test]
+    fn a_letter_that_is_cut_in_half_hides_no_tag() {
+        let page = page_in_utf8(b"<p>\x81<script>x()</script>", Some("gbk")).unwrap();
+        assert!(String::from_utf8(page).unwrap().contains("<script>"));
+        assert_eq!(page_in_ascii("<p>é議</p>"), b"<p>&#233;&#35696;</p>");
     }
 }

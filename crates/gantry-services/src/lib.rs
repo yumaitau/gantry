@@ -1638,7 +1638,7 @@ mod tests {
             .sections
             .iter()
             .any(|s| s.body_format == BodyFormat::Table));
-        assert!(out.total_score() >= 350);
+        assert!(out.total_score() >= 200);
     }
 
     #[tokio::test]

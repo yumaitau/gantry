@@ -5149,7 +5149,8 @@ All four presets have `verify_true_type: true` and `cdr_enabled: true`.
 | `description` | string | `""` | |
 | `enabled` | bool | true | `false` produces an empty report |
 | `secrets_action` | DlpAction | `detect` | |
-| `financial_action` | DlpAction | `detect` | |
+| `financial_action` | DlpAction | `detect` | Card numbers and IBANs |
+| `business_numbers_action` | DlpAction | the same as `financial_action` | ABNs, ACNs, and BSBs |
 | `gov_id_action` | DlpAction | `detect` | |
 | `pii_action` | DlpAction | `allow` | |
 | `redaction_marker` | string | `[REDACTED]` | Truncated to 128 bytes when used. Empty means `[REDACTED]`. |
@@ -5163,11 +5164,11 @@ All four presets have `verify_true_type: true` and `cdr_enabled: true`.
 
 **Built-in presets:**
 
-| Preset | secrets | financial | gov_id | pii |
-|---|---|---|---|---|
-| `default` | detect | detect | detect | allow |
-| `strict` | block | block | block | detect |
-| `redact` | redact | redact | redact | redact |
+| Preset | secrets | financial | business numbers | gov_id | pii |
+|---|---|---|---|---|---|
+| `default` | detect | detect | allow | detect | allow |
+| `strict` | block | block | block | block | detect |
+| `redact` | redact | redact | redact | redact | redact |
 
 #### DLP report object
 **Fields:**

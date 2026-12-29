@@ -34,6 +34,7 @@ lzma-rust2.workspace = true
 sevenz-rust2.workspace = true
 zstd.workspace = true
 cfb.workspace = true
+uuid.workspace = true
 lopdf.workspace = true
 quick-xml.workspace = true
 image.workspace = true

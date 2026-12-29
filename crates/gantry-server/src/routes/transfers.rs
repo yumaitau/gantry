@@ -820,6 +820,51 @@ fn push_unique_reason(reasons: &mut Vec<QuarantineReason>, reason: QuarantineRea
     }
 }
 
+/// Why the Gatekeeper does not let a file go, for the list of transfers.
+pub(crate) fn gatekeeper_reasons(
+    gk_eval: &GatekeeperEvalOutput,
+    reasons: &mut Vec<QuarantineReason>,
+    details: &mut Vec<String>,
+) {
+    for stage in &gk_eval.decision.stages {
+        match (stage.stage.as_str(), stage.status.as_str()) {
+            ("true_type", "blocked") => {
+                push_unique_reason(reasons, QuarantineReason::TypeMismatch);
+            }
+            ("malware_scan", "blocked" | "quarantined") => {
+                push_unique_reason(reasons, QuarantineReason::ThreatScoreExceeded);
+            }
+            ("proactive_dlp", "blocked" | "quarantined") => {
+                push_unique_reason(reasons, QuarantineReason::DlpViolation);
+            }
+            ("vuln_sbom", "blocked" | "quarantined") => {
+                push_unique_reason(reasons, QuarantineReason::CveGateBlocked);
+            }
+            _ => {}
+        }
+    }
+
+    if let Some(ref cdr) = gk_eval.cdr_report {
+        let is_encrypted = cdr.result_code == ProcessingResultCode::EncryptedArchive.code()
+            || cdr.result_code == ProcessingResultCode::PasswordProtectedDocument.code();
+        if is_encrypted && !gk_eval.decision.allowed {
+            push_unique_reason(reasons, QuarantineReason::EncryptedArchive);
+        }
+        if cdr.outcome == CdrOutcome::Disallowed {
+            push_unique_reason(reasons, QuarantineReason::CdrDisallowed);
+        }
+        if cdr.outcome == CdrOutcome::Unsupported && !gk_eval.decision.allowed {
+            push_unique_reason(reasons, QuarantineReason::UnsupportedFileType);
+        }
+    }
+
+    for reason in &gk_eval.decision.blocked_reasons {
+        if !details.contains(reason) {
+            details.push(reason.clone());
+        }
+    }
+}
+
 fn collect_quarantine_reasons(
     gk_eval: &GatekeeperEvalOutput,
     dir_eval: Option<&DirectionalEvalResult>,
@@ -843,43 +888,7 @@ fn collect_quarantine_reasons(
         details.extend(dir.reasons.iter().cloned());
     }
 
-    for stage in &gk_eval.decision.stages {
-        match (stage.stage.as_str(), stage.status.as_str()) {
-            ("true_type", "blocked") => {
-                push_unique_reason(&mut reasons, QuarantineReason::TypeMismatch);
-            }
-            ("malware_scan", "blocked" | "quarantined") => {
-                push_unique_reason(&mut reasons, QuarantineReason::ThreatScoreExceeded);
-            }
-            ("proactive_dlp", "blocked" | "quarantined") => {
-                push_unique_reason(&mut reasons, QuarantineReason::DlpViolation);
-            }
-            ("vuln_sbom", "blocked" | "quarantined") => {
-                push_unique_reason(&mut reasons, QuarantineReason::CveGateBlocked);
-            }
-            _ => {}
-        }
-    }
-
-    if let Some(ref cdr) = gk_eval.cdr_report {
-        let is_encrypted = cdr.result_code == ProcessingResultCode::EncryptedArchive.code()
-            || cdr.result_code == ProcessingResultCode::PasswordProtectedDocument.code();
-        if is_encrypted && !gk_eval.decision.allowed {
-            push_unique_reason(&mut reasons, QuarantineReason::EncryptedArchive);
-        }
-        if cdr.outcome == CdrOutcome::Disallowed {
-            push_unique_reason(&mut reasons, QuarantineReason::CdrDisallowed);
-        }
-        if cdr.outcome == CdrOutcome::Unsupported && !gk_eval.decision.allowed {
-            push_unique_reason(&mut reasons, QuarantineReason::UnsupportedFileType);
-        }
-    }
-
-    for reason in &gk_eval.decision.blocked_reasons {
-        if !details.contains(reason) {
-            details.push(reason.clone());
-        }
-    }
+    gatekeeper_reasons(gk_eval, &mut reasons, &mut details);
 
     if urgent {
         push_unique_reason(&mut reasons, QuarantineReason::ManualHold);

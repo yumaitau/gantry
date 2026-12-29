@@ -799,6 +799,32 @@ const ROUTINE_REMOVALS: &[&str] = &[
     "TXT-ENCODING",
 ];
 
+/// A part that Office itself puts into an old document.
+fn is_part_of_office(name: &str) -> bool {
+    let (folder, ending) = (name.split('/').next(), name.rsplit('.').next());
+    let is_text = matches!(ending, Some("xml" | "rels"));
+    let is_picture = matches!(ending, Some("png" | "jpg" | "jpeg" | "gif" | "wmf" | "emf"));
+    matches!(name, "[Content_Types].xml" | "_rels/.rels")
+        || (matches!(folder, Some("theme" | "drs"))
+            && (is_text || (is_picture && name.contains("/media/"))))
+}
+
+/// Whether an old Office document also opens as a ZIP with anything but what Office itself puts there: the theme, and
+/// how newer versions draw shapes.
+fn holds_more_than_a_theme(document: &[u8]) -> bool {
+    if !looks_like_zip(document) {
+        return false;
+    }
+    let Ok(package) = zip::ZipArchive::new(std::io::Cursor::new(document)) else {
+        return false;
+    };
+    // A name that cannot be read is not one of Office.
+    let has_others = package
+        .file_names()
+        .any(|name| !name.is_ok_and(|name| is_part_of_office(&name)));
+    has_others
+}
+
 /// A PDF or ZIP that starts with something else.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Preceded<'a> {
@@ -1770,8 +1796,10 @@ fn clean_with_matching_engine(
     // Handle OLE2/CFB compound documents (legacy .doc/.xls/.ppt, Outlook .msg, and MS-OFFCRYPTO
     // encrypted .docx/.xlsx/.pptx) BEFORE ZIP/OOXML extension dispatch so encrypted OOXML files
     // wrapped in OLE2 fail closed with PasswordProtectedDocument (15).
-    if is_ole2_magic && !has_zip_sig {
-        return ole2::protect_ole2_with_budget(
+    // Office 2007 and later put the theme into old documents, as a ZIP. Programs that open them do not care about it.
+    let is_named_as_zip = ext_is_ooxml || ext_is_odf || ext_is_epub || ext_is_zip || ft_is_zip;
+    if is_ole2_magic && (!has_zip_sig || !is_named_as_zip) {
+        let (report, copy) = ole2::protect_ole2_with_budget(
             bytes,
             file_type,
             filename,
@@ -1783,6 +1811,19 @@ fn clean_with_matching_engine(
             shared_uncompressed,
             started,
         );
+        if copy.as_deref().is_some_and(holds_more_than_a_theme) {
+            return reject_polyglot(
+                bytes,
+                file_type,
+                filename,
+                &safe_name,
+                &original_sha256,
+                policy,
+                started,
+                "Rejected cross-format polyglot: an old Office document that also opens as an archive with other files",
+            );
+        }
+        return (report, copy);
     }
 
     let is_zip_candidate = has_zip_sig
@@ -2570,6 +2611,10 @@ struct DisarmedTableRow<'a> {
     description: &'a str,
 }
 
+/// Links and embedded files are ordinary. Those of attacks, such as remote templates, have heuristics of their own.
+/// All that cleaning takes out, with the points for having a link, stays below the 500 of a malicious file.
+const LINK_OR_OBJECT_REMOVED: i32 = 50;
+
 #[async_trait]
 impl GantryService for CdrSanitizerService {
     fn spec(&self) -> ServiceSpec {
@@ -2601,8 +2646,8 @@ impl GantryService for CdrSanitizerService {
                     "External Link / OLE / Embedded Object Disarmed",
                     "CDR stripped external relationships, embedded OLE packages, embedded files, metadata, or active frames.",
                     ".*",
-                    150,
-                    Some(150),
+                    LINK_OR_OBJECT_REMOVED,
+                    Some(LINK_OR_OBJECT_REMOVED),
                     &["T1221"],
                 ),
                 heuristic_def(
@@ -2825,7 +2870,7 @@ impl GantryService for CdrSanitizerService {
             heuristics.push((
                 "CDR-2",
                 "External Link / OLE / Embedded Object Disarmed",
-                150,
+                LINK_OR_OBJECT_REMOVED,
                 &["T1221"][..],
                 cdr2_sigs,
                 "CDR stripped external relationships, embedded OLE/files, metadata, or active containers.",

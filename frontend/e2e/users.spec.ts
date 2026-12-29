@@ -82,6 +82,8 @@ test('an administrator confirms that somebody still needs their roles', async ({
   // It says so, instead of asking again.
   await expect(page.getByRole('row', { name })).toContainText('Confirmed');
   await expect(page.getByRole('button', { name: `Confirm the roles of ${name}` })).toHaveCount(0);
+  // The list may be on its way once more, and its answer is gone when the test ends.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('nobody can take away their own access by accident', async ({ page }) => {

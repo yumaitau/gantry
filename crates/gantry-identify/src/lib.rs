@@ -454,6 +454,46 @@ mod tests {
         assert_eq!(identify_bytes(&png_ustar).file_type, "image/png");
     }
 
+    /// PowerPoint keeps the numbers of a chart in a workbook, which it does not pack again.
+    #[test]
+    fn an_archive_may_hold_another_one_but_not_hide_it() {
+        let stored = |files: &[(&str, &[u8])]| {
+            let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            let as_it_is = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            for (name, content) in files {
+                out.start_file(*name, as_it_is).unwrap();
+                std::io::Write::write_all(&mut out, content).unwrap();
+            }
+            out.finish().unwrap().into_inner()
+        };
+        let workbook = stored(&[("xl/workbook.xml", b"<a/>")]);
+        let slides = stored(&[
+            ("ppt/embeddings/1.xlsx", &workbook),
+            ("ppt/embeddings/2.xlsx", &workbook),
+        ]);
+        assert_eq!(validate_zip_bytes(&slides), Ok(()));
+        assert!(open_zip_validated(&slides).is_ok());
+
+        // One archive after another: programs differ in which of them they open.
+        let two = [workbook.clone(), slides.clone()].concat();
+        assert!(validate_zip_bytes(&two).is_err());
+        let mut in_comment = workbook.clone();
+        let at = in_comment.len() - 2;
+        in_comment[at..].copy_from_slice(&(slides.len() as u16).to_le_bytes());
+        in_comment.extend(&slides);
+        assert!(validate_zip_bytes(&in_comment).is_err());
+
+        // A file that says it is longer than it is, so that it covers the end of another archive.
+        let mut longer = slides.clone();
+        let directory = longer
+            .windows(4)
+            .rposition(|it| it == b"PK\x01\x02")
+            .unwrap();
+        longer[directory + 20..directory + 24].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(validate_zip_bytes(&longer).is_err());
+    }
+
     #[test]
     fn zip_validation_blocks_multi_eocd_and_malformed_zip64() {
         let valid = make_zip(&[("a.txt", b"hello")]);

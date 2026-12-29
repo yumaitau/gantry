@@ -90,6 +90,7 @@ fn policy_has_enforce_action(policy: &DlpPolicy) -> bool {
     let is_enforce = |a: DlpAction| matches!(a, DlpAction::Redact | DlpAction::Block);
     is_enforce(policy.secrets_action)
         || is_enforce(policy.financial_action)
+        || is_enforce(policy.business_action())
         || is_enforce(policy.gov_id_action)
         || is_enforce(policy.pii_action)
         || policy.custom_rules.iter().any(|r| is_enforce(r.action))
@@ -679,6 +680,9 @@ pub async fn scan_dlp(
         }
         if policy.financial_action == DlpAction::Detect {
             policy.financial_action = DlpAction::Redact;
+        }
+        if policy.business_numbers_action == Some(DlpAction::Detect) {
+            policy.business_numbers_action = Some(DlpAction::Redact);
         }
         if policy.gov_id_action == DlpAction::Detect {
             policy.gov_id_action = DlpAction::Redact;

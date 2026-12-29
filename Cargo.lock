@@ -1742,6 +1742,7 @@ dependencies = [
  "tracing",
  "unicode-normalization",
  "unicode-security",
+ "uuid",
  "zip",
  "zstd",
 ]

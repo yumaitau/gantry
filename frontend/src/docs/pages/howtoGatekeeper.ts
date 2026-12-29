@@ -398,7 +398,13 @@ export const PAGES: DocPage[] = [
                 'Private keys, and keys and tokens of AWS, GitHub, Google Cloud, Slack, and Stripe. Not passwords.',
               ],
             },
-            { cells: ['**Card and bank numbers**', 'Card numbers, IBANs, BSBs, ABNs, and ACNs'] },
+            { cells: ['**Card and bank numbers**', 'Card numbers and IBANs'] },
+            {
+              cells: [
+                '**Business numbers**',
+                'ABNs, ACNs, and BSBs. The `default` policy does not look for them, because they are public and on every Australian invoice.',
+              ],
+            },
             {
               cells: [
                 '**Government IDs**',

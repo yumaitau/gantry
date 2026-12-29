@@ -26,7 +26,7 @@ use crate::extract::{holds_encrypted_text, unpack_compressed};
 use crate::office_text::{
     letter_by_number, sheet_page_headers, whole_card_lines, without_hidden_runs,
 };
-use crate::ole2_text::{read_ole2, wide_runs};
+use crate::ole2_text::{are_headers_only, read_ole2, wide_runs};
 use crate::pdf_extras::{attached_files, pdf_attachments};
 use crate::pdf_strings::{
     drawing_streams, streams_without_text, strings_of_instructions, PdfStrings,
@@ -179,6 +179,10 @@ pub struct DlpPolicy {
     pub secrets_action: DlpAction,
     #[serde(default)]
     pub financial_action: DlpAction,
+    /// ABNs, ACNs, and BSBs. They are public, and on every invoice. `None` is the same as `financial_action`, as in
+    /// policies from before this could be chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub business_numbers_action: Option<DlpAction>,
     #[serde(default)]
     pub gov_id_action: DlpAction,
     #[serde(default = "default_pii_action")]
@@ -202,11 +206,12 @@ impl DlpPolicy {
         Self {
             name: "default".to_string(),
             description:
-                "Detect secrets, financial numbers, and government IDs; allow generic PII."
+                "Detect secrets, card and bank numbers, and government IDs; allow numbers of businesses and generic PII."
                     .to_string(),
             enabled: true,
             secrets_action: DlpAction::Detect,
             financial_action: DlpAction::Detect,
+            business_numbers_action: Some(DlpAction::Allow),
             gov_id_action: DlpAction::Detect,
             pii_action: DlpAction::Allow,
             redaction_marker: default_redaction_marker(),
@@ -225,6 +230,7 @@ impl DlpPolicy {
             enabled: true,
             secrets_action: DlpAction::Block,
             financial_action: DlpAction::Block,
+            business_numbers_action: None,
             gov_id_action: DlpAction::Block,
             pii_action: DlpAction::Detect,
             redaction_marker: default_redaction_marker(),
@@ -243,6 +249,7 @@ impl DlpPolicy {
             enabled: true,
             secrets_action: DlpAction::Redact,
             financial_action: DlpAction::Redact,
+            business_numbers_action: None,
             gov_id_action: DlpAction::Redact,
             pii_action: DlpAction::Redact,
             redaction_marker: default_redaction_marker(),
@@ -257,6 +264,11 @@ impl DlpPolicy {
             "redact" => Self::preset_redact(),
             _ => Self::preset_default(),
         }
+    }
+
+    pub fn business_action(&self) -> DlpAction {
+        self.business_numbers_action
+            .unwrap_or(self.financial_action)
     }
 
     /// Return the configured action for a built-in category.
@@ -274,6 +286,7 @@ impl DlpPolicy {
     fn has_any_redact_action(&self) -> bool {
         self.secrets_action == DlpAction::Redact
             || self.financial_action == DlpAction::Redact
+            || self.business_action() == DlpAction::Redact
             || self.gov_id_action == DlpAction::Redact
             || self.pii_action == DlpAction::Redact
             || self
@@ -287,6 +300,7 @@ impl DlpPolicy {
     fn is_enforcing(&self) -> bool {
         matches!(self.secrets_action, DlpAction::Block | DlpAction::Redact)
             || matches!(self.financial_action, DlpAction::Block | DlpAction::Redact)
+            || matches!(self.business_action(), DlpAction::Block | DlpAction::Redact)
             || matches!(self.gov_id_action, DlpAction::Block | DlpAction::Redact)
             || matches!(self.pii_action, DlpAction::Block | DlpAction::Redact)
             || self
@@ -904,6 +918,18 @@ fn is_in_row_of_numbers(text: &str, start: usize, end: usize) -> bool {
     numbers >= MANY
 }
 
+/// Whether three groups of three digits are a phone number with a country code, such as an Australian mobile, or a
+/// company number. One in eleven of those passes the check of tax file numbers too.
+fn is_phone_or_company_number(prefix_context: &str, text: &str, start: usize, end: usize) -> bool {
+    let line = &text[prev_char_boundary(text, start.saturating_sub(12))..start];
+    let before = line.trim_end_matches([' ', '-', '.', '(', ')', '0']);
+    let country = before.trim_end_matches(|c: char| c.is_ascii_digit());
+    let is_phone = country.ends_with('+') && matches!(before.len() - country.len(), 1..=3);
+    is_phone
+        || (au_acn_valid(&digits_of(&text[start..end]))
+            && has_acn_context(prefix_context, text, start, end))
+}
+
 fn has_tfn_context(prefix_context: &str, text: &str, start: usize, end: usize) -> bool {
     let ctx = build_context_window(prefix_context, text, start, end);
     contains_keyword_word(&ctx, "tfn")
@@ -1214,6 +1240,11 @@ fn scan_text_spans(
                 }
             }
         }
+    }
+
+    // Business numbers have the priority of financial ones.
+    if !cap_reached && policy.business_action() != DlpAction::Allow {
+        let action = policy.business_action();
 
         if !cap_reached {
             for m in find_accepted(&pat.au_abn, text, |m| {
@@ -1373,7 +1404,8 @@ fn scan_text_spans(
                 }
                 let s = m.as_str();
                 let explicit_formatting = (s.contains(' ') || s.contains('-'))
-                    && !is_in_row_of_numbers(text, m.start(), m.end());
+                    && !is_in_row_of_numbers(text, m.start(), m.end())
+                    && !is_phone_or_company_number(prefix_context, text, m.start(), m.end());
                 if !explicit_formatting
                     && !has_tfn_context(prefix_context, text, m.start(), m.end())
                 {
@@ -3183,6 +3215,9 @@ fn scan_ole2(
                 );
             }
             collector.record_spans(&path, &spans);
+        }
+        if are_headers_only(&stream) {
+            continue;
         }
         // Attachments and embedded documents are whole files in a stream of their own. The rest are
         // parts of this document, whose text was scanned above.
@@ -5246,6 +5281,7 @@ mod tests {
         let policy = DlpPolicy {
             pii_action: DlpAction::Block,
             financial_action: DlpAction::Block,
+            business_numbers_action: None,
             ..DlpPolicy::default()
         };
         for (text, rule) in [
@@ -5337,6 +5373,37 @@ mod tests {
         .into_iter()
         .filter(|f| f.rule_id == "DLP-AU-TFN")
         .collect()
+    }
+
+    #[test]
+    fn phones_and_company_numbers_are_no_tax_file_numbers() {
+        let found = |text: &str| {
+            let policy = DlpPolicy::preset_default();
+            let report = scan_bytes_dlp(text.as_bytes(), "text/plain", "a.txt", &policy);
+            report.total_matches
+        };
+        // All of these pass the check of tax file numbers.
+        assert!(["412345677", "123456782"].iter().all(|it| au_tfn_valid(it)));
+        for text in [
+            "M +61 412 345 677",
+            "+61 (0)412 345 677",
+            "Mobile: +61-412-345-677",
+        ] {
+            assert_eq!(found(text), 0, "{text}");
+        }
+        for text in [
+            "412 345 677",
+            "TFN 123 456 782",
+            "Tax file number: 123-456-782",
+        ] {
+            assert_eq!(found(text), 1, "{text}");
+        }
+        let both = (1_000_000..).map(|n| format!("{n:09}"));
+        let mut both = both.filter(|it| au_tfn_valid(it) && au_acn_valid(it));
+        let number = both.next().unwrap();
+        let number = format!("{} {} {}", &number[..3], &number[3..6], &number[6..]);
+        assert_eq!(found(&format!("Harbour Supplies Pty Ltd, ACN {number}")), 0);
+        assert_eq!(found(&format!("See {number}")), 1);
     }
 
     #[test]

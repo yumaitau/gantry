@@ -14,7 +14,7 @@ use crate::{signatures, tnef};
 
 use super::calendar_text::record_unseen;
 use super::mail_text::{without_unseen, Cleaned};
-use super::text_encoding::{cp1252_char, decode_utf16_strict};
+use super::text_encoding::{cp1252_char, decode_utf16_strict, page_in_utf8};
 use super::{
     file_name, is_timed_out, make_item, percent_encoded, protect_bytes_with_depth,
     sanitize_filename_component, sha256_hex, ReportCollector,
@@ -779,7 +779,11 @@ fn walk_mime(
     );
     let charset = get_param(&ct_params, "charset");
     let mut is_utf8_text = is_html;
-    let bytes = if is_html {
+    // It is delivered as it was read here, also if nothing else changes.
+    let converted = is_html.then(|| page_in_utf8(&decoded, charset)).flatten();
+    let bytes = if let Some(page) = &converted {
+        page.clone()
+    } else if is_html {
         transcode_mime_charset_to_utf8(decoded, charset)?.0
     } else if ct == "text/plain" {
         // Plain text cannot run, so an unknown charset is passed on as it is.
@@ -809,7 +813,7 @@ fn walk_mime(
         conflicting_names: names.len() > 1,
         bytes,
     };
-    let Some(new_body) = visit(leaf) else {
+    let Some(new_body) = visit(leaf).or(converted.map(LeafReplacement::from)) else {
         return Ok(None);
     };
     if is_utf8_text {
@@ -1414,6 +1418,14 @@ fn format_content_type_with_param(
         out.push_str(&format!("; {replace_key}=\"{safe_v}\""));
     }
     out
+}
+
+/// A page of a mail in UTF-8, and whether that is not how it came.
+fn page_of_mail(decoded: Vec<u8>, charset: Option<&str>) -> Result<(Vec<u8>, bool), &'static str> {
+    match page_in_utf8(&decoded, charset) {
+        Some(page) => Ok((page, true)),
+        None => transcode_mime_charset_to_utf8(decoded, charset),
+    }
 }
 
 /// Honor and normalize MIME `charset` parameters for HTML/SVG parts into canonical UTF-8,
@@ -2286,22 +2298,21 @@ fn process_mime_entity(
         };
 
         let declared_charset = get_param(&ct_params, "charset");
-        let (decoded, charset_transcoded) =
-            match transcode_mime_charset_to_utf8(decoded_raw, declared_charset) {
-                Ok(v) => v,
-                Err(err) => {
-                    ctx.collector.record_issue(
-                        6004,
-                        "EML-MALFORMED",
-                        "email.structure",
-                        location_prefix,
-                        format!("Rejected HTML/SVG MIME body charset: {err}"),
-                        "high",
-                        ProcessingResultCode::Rejected,
-                    );
-                    return Err(());
-                }
-            };
+        let (decoded, charset_transcoded) = match page_of_mail(decoded_raw, declared_charset) {
+            Ok(v) => v,
+            Err(err) => {
+                ctx.collector.record_issue(
+                    6004,
+                    "EML-MALFORMED",
+                    "email.structure",
+                    location_prefix,
+                    format!("Rejected HTML/SVG MIME body charset: {err}"),
+                    "high",
+                    ProcessingResultCode::Rejected,
+                );
+                return Err(());
+            }
+        };
         if charset_transcoded {
             let updated_ct =
                 format_content_type_with_param(&content_type, &ct_params, "charset", "utf-8");
@@ -2556,7 +2567,7 @@ fn process_mime_entity(
 
     // Honor MIME charset parameter on HTML/SVG attachments before recursive CDR
     let (decoded, att_charset_transcoded) = if is_html_or_svg {
-        match transcode_mime_charset_to_utf8(decoded_raw, get_param(&ct_params, "charset")) {
+        match page_of_mail(decoded_raw, get_param(&ct_params, "charset")) {
             Ok(v) => v,
             Err(err) => {
                 ctx.collector.record_issue(

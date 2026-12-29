@@ -55,6 +55,7 @@ Found a weakness? [Tell us in private](SECURITY.md).
 - [**Product Positioning & Buyer Assurance Guide**](docs/PRODUCT_POSITIONING.md) — Crystal-clear explanation of what Gantry solves natively vs. where it orchestrates third-party tools (MetaDefender, MDE, ClamAV, CAPEv2, SIEMs), deployment profiles, and verifiable malicious-file containment assurances.
 - [**User & Analyst Guide**](docs/USER_GUIDE.md) — Step-by-step walkthrough for cleaning files, triaging alerts, running Gatekeeper/DLP/SBOM checks, reviewing quarantined transfers, and using external dropboxes.
 - [**Administrator & Deployment Guide**](docs/ADMIN_GUIDE.md) — Production security checklist, Docker & binary deployment, RBAC/SoD, MFA/SSO, CDR policies, ICAP, SIEM sinks, backups, and troubleshooting.
+- [**Email**](docs/EMAIL.md) — How to put Gantry in front of Exchange, Microsoft 365, or another mail server, what happens to each message, and how to try it.
 - [**Kubernetes**](docs/KUBERNETES.md) — The Helm chart: installation, keys, network rules, updates, backups, and what to do if it does not start.
 - [**Linux Service & Installation Without a Network**](docs/LINUX_AND_OFFLINE.md) — Gantry as a service with systemd, and how to bring it into a network without internet and check it there.
 - [**Enterprise & Government Readiness Audit**](docs/ENTERPRISE_READINESS_AUDIT.md) — What is missing and what is in place for government and enterprise use, checked against the code.

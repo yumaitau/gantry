@@ -20,6 +20,8 @@ export interface DlpPolicy {
   enabled: boolean;
   secrets_action: DlpAction;
   financial_action: DlpAction;
+  /** Missing in older policies, which treat these like card and bank numbers. */
+  business_numbers_action?: DlpAction;
   gov_id_action: DlpAction;
   pii_action: DlpAction;
   redaction_marker: string;

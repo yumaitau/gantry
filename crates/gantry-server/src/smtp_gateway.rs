@@ -47,7 +47,7 @@ use crate::audit_detail::with_arrival;
 use crate::cdr_sandbox::{protect_bytes_with_isolation, was_busy};
 use crate::look_back::{note_copy, note_passage};
 use crate::policies;
-use crate::routes::transfers::apply_content_reasons;
+use crate::routes::transfers::{apply_content_reasons, gatekeeper_reasons};
 use crate::tls::TLS_HANDSHAKE_TIMEOUT;
 
 const MAX_SMTP_CONNECTIONS: usize = 64;
@@ -1081,11 +1081,12 @@ async fn process_and_relay_message(
             }
             apply_content_reasons(&mut reasons, &mut details, dec_err, &att_report);
             if !gk_eval.decision.allowed && !only_threat {
-                reasons.push(QuarantineReason::CdrDisallowed);
-                details.push(format!(
-                    "Attachment '{}' rejected by Gatekeeper ({:?})",
-                    att_name, gk_eval.decision.final_action
-                ));
+                let mut why = Vec::new();
+                gatekeeper_reasons(&gk_eval, &mut reasons, &mut why);
+                if reasons.is_empty() {
+                    reasons.push(QuarantineReason::CdrDisallowed);
+                }
+                details.extend(why.iter().map(|why| format!("'{att_name}': {why}")));
             }
             let summary = for_the_sender(&reasons);
             let qid = quarantine_smtp_message(
@@ -1629,6 +1630,88 @@ mod tests {
         let reply = send_raw_smtp(&addr, "a@x.test", "b@y.test", &broken).await;
         assert!(reply.starts_with("550 "), "{reply}");
         assert!(delivered.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_invoice_arrives_and_a_reviewer_reads_why_other_mail_does_not() {
+        let (upstream, delivered) = start_mock_upstream_exchange().await;
+        let (addr, dir) = gateway(Some(upstream), &[]).await;
+        let send = |text: &str| {
+            let message = format!("{HEAD}Content-Type: text/plain\r\n\r\n{text}");
+            let addr = addr.clone();
+            async move { send_raw_smtp(&addr, "a@x.test", "b@y.test", &message).await }
+        };
+        // Every Australian business has these on its invoices.
+        let reply = send(
+            "Tax invoice\r\nHarbour Supplies Pty Ltd, ABN 51 824 753 556, ACN 004 085 616\r\n\
+             BSB: 062-000, account number: 12345678",
+        );
+        let reply = reply.await;
+        assert!(reply.starts_with("250 "), "{reply}");
+        assert_eq!(delivered.lock().await.len(), 1);
+
+        let reply = send("Tax file number: 123 456 782").await;
+        assert!(reply.starts_with("550 "), "{reply}");
+        assert!(reply.contains("dlp violation"), "{reply}");
+        assert_eq!(delivered.lock().await.len(), 1);
+        let held = test_engine(dir.path())
+            .storage()
+            .db
+            .list_quarantine_items(None, 10)
+            .unwrap();
+        let why = held[0].reason_details.join(" ");
+        assert!(why.contains("Sensitive data"), "{why}");
+        assert_eq!(held[0].reasons, [QuarantineReason::DlpViolation]);
+    }
+
+    #[tokio::test]
+    async fn pages_in_other_alphabets_are_delivered_as_they_were_read() {
+        let (upstream, delivered) = start_mock_upstream_exchange().await;
+        let (addr, _dir) = gateway(Some(upstream), &[]).await;
+        // Pages that say themselves which alphabet they are in, as mail programs write them.
+        for (charset, words, sent) in [
+            ("gb2312", "会议纪要", "PGh0bWw+PGhlYWQ+PG1ldGEgY2hhcnNldD1nYjIzMTI+PC9oZWFkPjxib2R5PjxwPrvh0um8zdKqPC9wPjwvYm9keT48L2h0bWw+"),
+            ("windows-1251", "Протокол", "PGh0bWw+PGhlYWQ+PG1ldGEgY2hhcnNldD13aW5kb3dzLTEyNTE+PC9oZWFkPjxib2R5PjxwPs/w7vLu6u7rPC9wPjwvYm9keT48L2h0bWw+"),
+        ] {
+            let message = format!(
+                "{HEAD}Content-Type: text/html; charset={charset}\r\n\
+                 Content-Transfer-Encoding: base64\r\n\r\n{sent}"
+            );
+            let reply = send_raw_smtp(&addr, "a@x.test", "b@y.test", &message).await;
+            assert!(reply.starts_with("250 "), "{charset}: {reply}");
+            let mail = delivered.lock().await.pop().unwrap();
+            let (head, body) = mail.split_once("\r\n\r\n").unwrap();
+            assert!(head.to_ascii_lowercase().contains("utf-8"), "{head}");
+            let body: String = body.split_whitespace().take_while(|it| *it != ".").collect();
+            let body = String::from_utf8(STANDARD.decode(body).unwrap()).unwrap();
+            assert!(body.contains(words) && !body.contains(charset), "{body}");
+        }
+    }
+
+    /// Its frame for counting readers, its links, and its buttons came to the 500 points of malware.
+    #[tokio::test]
+    async fn a_newsletter_is_cleaned_and_delivered() {
+        let (upstream, delivered) = start_mock_upstream_exchange().await;
+        let (addr, _dir) = gateway(Some(upstream), &[]).await;
+        let page = "<html><body><h1>News of the week</h1>\r\n\
+            <a href=\"https://news.example/1\" onmouseover=\"status='Read'\">Read more</a>\r\n\
+            <iframe src=\"https://count.example/1\" width=1 height=1 style=\"display:none\"></iframe>\r\n\
+            <img src=\"https://count.example/2.gif\" width=1 height=1></body></html>";
+        let message = format!("{HEAD}Content-Type: text/html\r\n\r\n{page}");
+        let reply = send_raw_smtp(&addr, "a@x.test", "b@y.test", &message).await;
+        assert!(reply.starts_with("250 "), "{reply}");
+        let mail = delivered.lock().await.pop().unwrap();
+        let body = mail.split_once("\r\n\r\n").unwrap().1;
+        let body: String = body
+            .split_whitespace()
+            .take_while(|it| *it != ".")
+            .collect();
+        let mail = String::from_utf8(STANDARD.decode(body).unwrap()).unwrap();
+        assert!(mail.contains("News of the week"), "{mail}");
+        assert!(
+            !mail.contains("<iframe") && !mail.contains("onmouseover"),
+            "{mail}"
+        );
     }
 
     #[tokio::test]
