@@ -123,6 +123,25 @@ Names, results, and the text of the log in the database are not encrypted by Gan
 
 A build with the FIPS module of AWS-LC exists for encryption of stored files. It is not in the releases, and does not make Gantry as a whole validated.
 
+## What is stored, and for how long
+
+Everything is in one folder on this server. Gantry sends nothing of it to its makers.
+
+| What | How long | Where to change it |
+|---|---|---|
+| Files sent for analysis, with results and extracted text | 30 days | **Days to keep it**, when somebody submits a file |
+| Alerts | 90 days | Fixed |
+| Transfers: the file as it came, and the cleaned copy | **Until somebody ends it,** if the sender gives no time. Files of rejected transfers are deleted soon after | `retention_days` of the transfer |
+| Mail that is delivered | Not kept. Names, hashes, sender, and recipients are | |
+| Mail that is held | 30 days to decide. After it is delivered or rejected, the message is deleted. The part that was held stays until the transfer expires, 30 days after it came or a few days after the approval | Fixed |
+| Files checked for a web proxy | Not kept | |
+| Which files went out, with names, hashes, senders, and receivers | A year | `GANTRY_LOOK_BACK_DAYS` |
+| Audit log | For ever. Entries cannot be deleted | |
+| Accounts | Until they are deleted. Their names stay reserved | |
+| Backups | The newest 30 | `GANTRY_BACKUP_KEEP` |
+
+The audit log has names of people and files, and addresses of computers. Take it into your privacy assessment. If somebody asks for their data to be deleted, or a file is here that should not be, follow the [administrator guide](../ADMIN_GUIDE.md#3-removing-a-file-that-should-not-be-here-data-spill), and remember the backups.
+
 ## Keys
 
 | Key | For | If it is lost | If it is stolen |
@@ -154,6 +173,7 @@ What to raise an alarm about:
 | Changes to policies, roles, or connections | The rules are different now |
 | Refused approval of an own transfer | A mistake, or an attempt |
 | No backup for two days | The metric `gantry_backup_last_success_timestamp_seconds` |
+| Little room on the disk | Gantry takes no new files when it is full |
 
 # Supply chain
 

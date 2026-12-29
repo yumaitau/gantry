@@ -1,0 +1,8 @@
+# Values in tests that look like secrets. Each was looked at: none of them opens anything.
+87c455b1c2f7cc83c21b849c9fbe57f13503a874:crates/gantry-server/src/enterprise_auth.rs:generic-api-key:851
+9c07b8d692b28013acff1962dc01c7b3466f2d6c:crates/gantry-server/tests/oidc_sso_e2e.rs:generic-api-key:1075
+9c07b8d692b28013acff1962dc01c7b3466f2d6c:crates/gantry-store/src/lib.rs:generic-api-key:1331
+b4ea66095ae3f14a82ecd8a14a6ed4d3f9d82575:crates/gantry-server/tests/oidc_sso_e2e.rs:generic-api-key:1076
+b4ea66095ae3f14a82ecd8a14a6ed4d3f9d82575:crates/gantry-store/src/lib.rs:generic-api-key:1332
+e1db4c60c1bcf0d7509050234a2930fa1d77c90a:crates/gantry-server/tests/live_events.rs:generic-api-key:51
+fabb9ae8951af225683d88e05615d80c18739975:crates/gantry-server/tests/scanner_settings.rs:generic-api-key:62

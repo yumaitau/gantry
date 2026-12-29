@@ -142,6 +142,7 @@ impl From<StoreError> for ApiError {
             StoreError::InvalidQuery(m)
             | StoreError::InvalidIndex(m)
             | StoreError::InvalidKey(m) => ApiError::BadRequest(m),
+            StoreError::DiskFull => ApiError::ServiceUnavailable(err.to_string()),
             other => ApiError::Internal(other.to_string()),
         }
     }

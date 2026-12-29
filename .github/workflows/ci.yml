@@ -344,6 +344,9 @@ jobs:
       - name: Install it as a service
         run: packaging/test/systemd.sh "$(packaging/program-archive.sh ci amd64 gantry:ci-install /tmp/dist)"
 
+      - name: Use it with an antivirus and a mail server, upgrade it, and take things away
+        run: python3 packaging/test/end-to-end.py gantry:ci-install --from ghcr.io/yumaitau/gantry:0.1.0-rc.2
+
       - name: Make the archive for networks without internet, and open it
         run: |
           set -euo pipefail

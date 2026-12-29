@@ -9,7 +9,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-29
+
+The first full release. `0.1.0-rc.1` and `0.1.0-rc.2` came before it, and have serious faults that are fixed here: use neither of them any more.
+
+- **Files** are scanned, cleaned, checked for markings and sensitive data, and held for a reviewer if something is wrong. PDF, Office, pictures, mail, video, and archives are written again without anything active.
+- **Mail** goes through Gantry on its way to Exchange, Microsoft 365, or another server. What is held can be approved, and is then delivered.
+- **Nearly everything that takes a file apart** runs in a process that can reach no file, network, or key.
+- **Passkeys, two administrators for changes, and a monthly check of the log** for places where nobody may act alone.
+- **Installation** as a container, a Linux service, or on Kubernetes, also without internet.
+- **Documents** for users, administrators, and assessors, and [what was tested for this release](docs/RELEASE_EVIDENCE.md), with what was not.
+
+Nobody outside has tested or assessed it yet.
+
+### Upgrade notes
+
+- **From `0.1.0-rc.1` and `0.1.0-rc.2`: copy the data folder first.** These versions cannot make a backup. [The steps](docs/admin/deployment-guide.md#update-and-go-back).
+- **`docker-compose.yml` now limits the container:** 4 GiB of memory, a file system that cannot be written to except for `/data` and `/tmp`, and 500 MB of logs. Set `GANTRY_MEMORY` higher for a gateway.
+- **A new installation that others can reach does not start with an example password from the guides, or one that is easy to guess.** The same goes for `GANTRY_SERVICE_API_KEY` and `GANTRY_CALLBACK_SECRET` with an example from the guides, also in installations that exist. Make new ones with `openssl rand -hex 32`.
+- **The reply to a mail that is held names only the kind of reason,** such as `dirty word match`. The word, the marking, and the name of the attachment are in the transfer, for the people who can see it. Whoever sent the mail got to read them before.
+- **A file that Gantry could not look into is held with the reason `not_checked`.** Only an administrator can let it go, if the policy allows that. If large files are held for this reason, set `GANTRY_CHECK_SECONDS` higher, or give Gantry more memory.
+- **If you use `GANTRY_NO_AUTH=true` with Docker Compose or another address than `127.0.0.1`,** also set `GANTRY_NO_AUTH_ON_NETWORK=true`, or Gantry does not start.
+- **ICAP refuses most files in the text of a request,** such as a PDF as Base64 in JSON. Web applications that send files like that through the proxy have to upload them as files.
+- **Gantry now keeps a record of files that go out:** their names, hashes, senders, and receivers, for a year. Set `GANTRY_LOOK_BACK_DAYS` if that is too long for you, or to `0`. After the upgrade, transfers that were released before are compared with the badlist, so findings may show up at once.
+- **The built-in `strict` CDR policy of existing installations keeps QR codes.** To paint over them, set **QR Codes** to **Sanitise**, or reset the policy.
+- **All CDR policies of existing installations take hidden instructions for an AI out of files,** also `strict` and `permissive`. In new installations, `strict` blocks such files, and `permissive` lets them pass.
+- **Requests with a misspelt or unknown setting get a 400.** They were accepted before, without the setting. Check scripts that call the API. Errors in JSON are 400 now, not 422.
+- **Sync each threat intelligence platform once from the start,** with `POST /api/v4/intel/tip/{id}/sync?full=true`. Earlier syncs left out indicators (see Fixed).
+- **Files are held if a DLP policy has a blocking or redacting rule that cannot be used.** Such rules were skipped before without a word. The message names the rule; correct it under **Gatekeeper → DLP**.
+- The built-in `default` Gatekeeper profile of existing installations still only reports what its DLP policy finds. New installations do what the policy says. To change it, set its DLP mode to **As the DLP policy says**.
+- **Set `GANTRY_SMTP_CLASSIFICATION` if you use the mail gateway,** for example to `PROTECTED`. Without it, mail that is marked higher than the lowest level is held, as before.
+- **Submissions show an error if VirusTotal, MetaDefender, or CAPE could not be asked.** Such failures were invisible before, so errors may appear that are not new. Check the key and the limit of the service.
+- `GANTRY_DANGERZONE_CMD` is gone. It never had an effect.
+- **People are signed out after 15 minutes without activity.** Set `GANTRY_SESSION_IDLE_MINUTES` to change this, or to `0` to turn it off. Scripts that use a session cookie are affected if they pause for longer; API keys are not.
+- **SAML providers and directory synchronization can no longer be turned on.** Neither ever worked. A SAML provider saved earlier is ignored.
+- **In the container, pictures and scanned pages are now read,** so more files will be held for markings and sensitive data, and scanned documents take longer to check: about a second or two a page. A file with more than 30 seconds of pictures is held (`GANTRY_OCR_SECONDS`). Leave `GANTRY_OCR_MODELS` empty to turn it off.
+- **Enabled connectors now run on their poll interval.** Previously they ran only when an administrator pressed the button. Disable any that should stay manual before upgrading.
+- **Files are held or blocked when a configured antivirus engine is unavailable.** Email is deferred with `451`, and ICAP blocks. Files above `TLP:AMBER` or at `PROTECTED` and higher are held if ClamAV is at a public address, because Gantry does not send them there.
+- **The email gateway now rebuilds attachments anywhere in a message.** Unsupported file types that used to pass because they were nested or unnamed are now quarantined, as they already were at the top level.
+- **More email will be held for protective markings,** because markings in encoded text and subject lines are now seen. Uploaded `.eml` files are also held if an attachment cannot be read.
+- **Files containing a password-protected archive are always held** unless a policy password opens it, even where a Gatekeeper profile sets `encrypted_archive_action` to `allow`. Their contents cannot be scanned.
+- **The same applies to MetaDefender Core and ICAP antivirus appliances,** which used to be skipped without a word when they did not answer, unless set to fail closed.
+- **Files are held if a deployed YARA rule cannot run,** for example because of an invalid pattern or because there are more than 256 regular expressions in total. The reason names the rule; repair or disable it. Such rules are now refused when they are added or imported.
+- **Files are held while an external antivirus worker is enabled,** because external workers do not scan files on their way out. Disable the worker if you do not rely on it for releases.
+- **SFTP and SMB connectors that delete the source now rename each file first,** to `<name>.<12 characters>.gantry-claim`. The account needs permission to rename files.
+- **Diode ingest now enforces the receiving side's transfer policy,** including its DLP, CDR, and approval rules. Bundles that were accepted before may be held.
+- **A transfer is held if the DLP check could not finish,** for example on a very large document.
+- **More PDFs, RTF files, and email will be held for markings and sensitive data,** because text that was missed before is now read (see Fixed). A PDF is also held if its fonts do not say which letters they draw.
+- **Files over 32 MB of plain text, and PDFs with over 4 MB of text, are held for a marking check.** Previously only the first 4 MB was checked, without saying so.
+- **ICAP traffic is malware-scanned by default.** Set `sys.icap_malware_scan: false` on a CDR policy to opt out.
+
 ### Added
+
+- **Gantry warns before the disk is full,** on **Status**, on `/readyz`, in the metrics (`gantry_disk_free_bytes`), in the log, and by mail to the administrators. With less than 50 MiB free it takes no more files, and mail that has to be held waits with its sender. Before, it said `ready` until nothing worked any more. Now people can still sign in and make room, and the audit log goes on.
 - **An approved mail reaches its recipients.** Until now, approving a held mail only let somebody download the part that was the problem. Gantry now checks the whole mail again and sends it on, and tries for up to five days if the mail server does not answer. An approval covers only the problems that were listed: anything else holds the mail again. There are 30 days to decide.
 - **A complete set of documents:** [walkthroughs](docs/guides/00-about-the-walkthroughs.md) by role, a [deployment guide](docs/admin/deployment-guide.md) with a drawing for each way to install Gantry, [operating procedures](docs/admin/operating-procedures.md), and a [client pack](docs/client/README.md) with high-level design, security design, and threat model, also as Word files.
 - **[Self-attestation](docs/attestation/README.md)** of how Gantry is developed, against NIST SP 800-218 and the ISM's guidelines for software development, with evidence and with what is missing.
@@ -96,8 +148,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **People who use single sign-on can review transfers when `GANTRY_REQUIRE_MFA` is on.** They could not before, because it asked for a Gantry code that they cannot set up. Their identity provider's second factor now counts, if its token says so or an administrator ticks **This provider always asks for a second factor**. Entra ID needs the tick.
 - **A password that somebody else knows has to be replaced at the first sign-in.** That is so for the administrator password that Gantry generates and for accounts created in the console unless **Ask for a new password at first sign-in** is cleared (ISM-1595). API requests can ask for it with `must_change_password`. A `GANTRY_ADMIN_PASSWORD` that you chose still works for scripts.
 - **The audit log can be sent to a SIEM.** Tick **Also send the audit log** when adding a sink, or set `GANTRY_SIEM_AUDIT_EVENTS=true` for those set up through the environment. File names stay in Gantry. Each entry has its hash, so the copy shows if Gantry's own log is altered.
+- **Single sign-on from the sign-in page,** with a button for each OpenID Connect provider. Setting one up in the console now works: it can allow accounts to be created at first sign-in, without which nobody new could sign in.
+- **Sessions end when nobody is using them** (ISM-0428). A page that refreshes itself does not keep one open.
+- **Markings, caveats, dirty words, and DLP matches are found in pictures and scanned pages,** in image files, PDFs, Office files, email, and archives, whichever way up the page is. A file with a picture that cannot be read is held. The models are included (`models/ocr`, CC BY-SA 4.0) and nothing is sent anywhere.
+- **Words written with look-alike letters are recognised,** such as `PROTECTED` with a Cyrillic `P`, wide or accented letters, or `PR0TECTED` with a zero.
+- `--icap-upload-policy` and `--icap-upload-classification`, which block files leaving through ICAP that are marked above the destination or contain caveats, dirty words, or sensitive data. Startup and the status page warn if ICAP is on without them. Services marked `outbound=true` are checked the same way.
+- Fuzz tests for the file, email, and ICAP parsers in `fuzz/`, and tests using documents saved by real programs.
+- An assurance matrix that sends each kind of prohibited content through every entry path, published in `docs/ASSURANCE_MATRIX.md` and checked on every test run.
+- One release scan shared by every entry path, with per-engine evidence on quarantine items, audit entries, and ICAP responses.
+- A connector scheduler with retry backoff, visible errors, and protection against partial and repeated files.
+- Resumption of interrupted submissions at startup.
+- **Pure-Rust MetaDefender-Core Independence Suite (Zero External Dependencies, Air-Gap & `TLP:RED` Safe):**
+  - **Proactive DLP (`ProactiveDlpService`, `/api/v4/dlp/*`):** Pure-Rust PII & secrets detection with mathematical checksum validators (Luhn credit cards, ATO mod-11 AU TFN, AU Medicare, US SSN, ISO 7064 mod-97 IBAN, AWS/GitHub/GCP/Stripe/Slack/JWT/PEM keys, bounded custom regexes), strict secret-masking invariant, and inline redaction across text, CSV, HTML, and OOXML/ODF documents.
+  - **Expanded Deep CDR Formats & Provenance Watermarking (`6001..=6013`):** Pure-Rust fail-closed, Pass-1/Pass-2 idempotent rebuilders for **RFC 5322 `.eml` emails** (recursive MIME & attachment CDR), **CSV formula/DDE neutralization**, **RTF active-group stripping**, **OpenDocument (`.odt`/`.ods`/`.odp`)** allow-list reconstruction, and deterministic **PDF/image provenance watermarking**.
+  - **File-Based Vulnerability Assessment & CycloneDX 1.5 SBOM (`VulnSbomService`, `/api/v4/sbom/assess`):** Extracts components from PE `VS_VERSION_INFO` and lockfiles/manifests (`Cargo.lock`, `package-lock.json`, `package.json`, `requirements.txt`, `go.mod`, `pom.xml`, `META-INF/MANIFEST.MF`, `composer.lock`, inside archives/JARs/TARs), emits CycloneDX 1.5 JSON (`sbom.cdx.json`), and matches CVEs against a built-in offline advisory DB, optional `GANTRY_OSV_BUNDLE_PATH`, or TLP-guarded `GANTRY_OSV_ONLINE`.
+  - **Unified Gatekeeper Profiles & Open Threat Feeds (`/api/v4/gatekeeper/*`, `/api/v4/feeds/import`, `/api/v4/ingest?profile=...`):** Chained 5-stage ingress profiles (`default`, `zero-trust`, `email-gateway`, `kiosk`) combining True-Type verification, Threat Score gate, Proactive DLP, Deep CDR + watermarking, and SBOM/CVE gates; offline importers for MalwareBazaar SHA-256, ThreatFox IOC JSON, multi-rule YARA bundles, and OSV bundles; SQLite TTL `intel_cache` + live MetaDefender Cloud v4 quota & cached IOC reputation (`/api/v4/intel/*`); and new **Gatekeeper & DLP** React workbench page (`/gatekeeper`).
+- **Government Cross-Domain, Quarantine & Enterprise Identity Suite (5 Pillars):**
+  - **Quarantine Queue, Human Approval & Separation of Duties (`/api/v4/transfer/quarantine/*`):** Dedicated quarantine lifecycle (`pending_review`, `approved_released`, `rejected`, `remediated`) with RBAC roles (`approver`, `auditor`, `submitter`, `admin`), strict Separation of Duties against both submitter and external-share/connector sponsor, directional-block admin override guard, fail-closed hold on oversized/skipped inline scans, and hardened attachment downloads.
+  - **Directional Cross-Domain Policies & Australian PSPF/ISM Classification Preset (`--classification-preset au-pspf-ism` / `GANTRY_CLASSIFICATION_PRESET`):** Built-in `OFFICIAL`, `OFFICIAL: Sensitive`, `PROTECTED`, `SECRET`, and `TOP SECRET` lattice with required markings (`CABINET`, `NATIONAL CABINET`, `LEGAL PRIVILEGE`, `PERSONAL PRIVACY`) and dissemination groups (`AUSTEO`, `AGAO`, `REL FVEY`); built-in `one-way-low-to-high`, `bidirectional-controlled`, and `external-exchange` policies (`/api/v4/transfer/policy/*`).
+  - **Production Transfer API Controls (`/api/v4/transfer/submit`):** `Idempotency-Key` deduplication with 24-hour SQLite persistence and `409 Conflict` payload-hash checks, per-credential/peer-IP API rate limiter (`GANTRY_API_RATE_LIMIT_RPM`, `X-RateLimit-*`, `429 Too Many Requests`, bounded overflow bucket), and SSRF-checked HMAC-SHA256 signed transfer status callbacks (`X-Gantry-Signature-256`).
+  - **Enterprise Identity — Pure-Rust RFC 6238 TOTP MFA, OIDC/SSO PKCE & AD/LDAP Config (`/api/v4/auth/mfa/*`, `/api/v4/auth/sso/*`, `/api/v4/auth/oidc/*`, `/api/v4/auth/directory`):** Zero-dependency SHA-1/HMAC-SHA1/Base32/TOTP authenticator enrollment with atomic replay-step advancement, single-use SHA-256 recovery codes, session invalidation on MFA enable, OIDC Authorization Code + PKCE (`S256`) state tracking with housekeeping purge, TLS-only AD/LDAP configuration, and 2 new MCP tools (23 total).
+  - **External Entity Dropboxes, Watched-Folder Connectors & Retention Expiry (`/api/v4/shares/*`, `/api/v4/public/share/*`, `/api/v4/transfer/connectors/*`):** Time-limited, usage-capped, passphrase-protected write-only/read-only/read-write external share links with atomic SQLite use-reservation and passphrase-lockout revocation; confined watched-folder connectors with symlink/traversal rejection; automated housekeeping expiry; and the **Cross-Domain Transfers, Shares & Identity** React workbench (`/transfers`).
+- Open-source community & governance documentation: `SECURITY.md`, `CODE_OF_CONDUCT.md`, `NOTICE`, `SUPPORT.md`, `CHANGELOG.md`, expanded `CONTRIBUTING.md`, GitHub issue forms, pull request template, `CODEOWNERS`, Dependabot configuration, and `.editorconfig`.
 
 ### Changed
+
 - **Libraries are up to date,** among them those that read 7z, XZ, ZIP, and XML files. The proof library `vstd` stays at the version of the Verus tool, because the proofs cannot be confirmed with another one.
 - **The feed format "OSV Advisory Bundle" is gone.** It said that advisories were imported, but only checked the file. Import the ZIP files of OSV instead.
 - **Vulnerability data that cannot be read holds files.** Gatekeeper profiles that do not allow vulnerabilities let files through if the file at `GANTRY_OSV_BUNDLE_PATH` could not be read, and did not say so. They also let lists of packages through that were too long to check completely, and now hold them. The limits are higher: 8 MB and 20,000 packages for each list, instead of 2 MB and 4,096.
@@ -112,8 +187,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Dates in the console are written as in Australia,** such as 27 Dec 2026.
 - **The console is simpler.** It says things in plain words, shows less at once, and has each setting where people look for it: two-factor authentication on **Account**, single sign-on on **Users**, and sending, policies, shares, and watched folders in tabs of their own under **Transfers**. **Status** has tabs for health, connections, and the audit log. The results of a file show the services that found something and name the others in one line. Tabs and filters are part of the address, so a link or a reload shows the same.
 - **Submissions from the console raise an alert only if something is found.** Every file raised one before, unless the submitter turned that off. **Raise an alert even if nothing is found** does it for one submission. The API is unchanged.
+- ClamAV on a private network address now scans restricted files too. Public addresses are still refused them.
+- `structured_schema_name` on transfer policies is rejected, because nothing ever enforced it.
+- `docker-compose.yml` requires `GANTRY_ADMIN_PASSWORD`. Volumes made by images that ran as UID 10001 need `chown -R 65532:65532`.
+- `--smtp-bind` requires `--smtp-upstream`, and `--tls-client-ca` requires a certificate and key.
+- Relicensed the repository from MIT to the **Apache License 2.0** (`LICENSE`, `NOTICE`, workspace `Cargo.toml` manifests, `frontend/package.json`, OpenAPI 3.1.0 specification, `Dockerfile` OCI labels, and documentation).
 
 ### Security
+
 - **Files are looked into in a process of its own, without rights and with little memory and time.** Before, only cleaning and the analysis services worked like that. Now it also goes for opening files with a password, for markings, words, signatures, checksums, sensitive data, packages, and text in pictures, and for what a reviewer sees of a file. If a file fills the memory or takes too long, that process is stopped, the file is held, and the server goes on. `GANTRY_CHECK_SECONDS` sets the time.
 - **A file that waited for a reviewer goes only to where its connector delivered when it came in.** If the connector was changed since, or turned off, the file is not delivered, and the audit log says why. SFTP and SMB servers get the file from the memory of Gantry, and not from the output folder, where somebody could have replaced it.
 - **Share links of files that a reviewer released follow the policy as it is now,** as all other ways out do, and not as it was when they were made. Such a file keeps the extension that the reviewer saw. The audit log has the name and the hash of what is shared.
@@ -233,8 +314,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Names that lead to a cloud metadata service are refused for connectors and single sign-on,** each time Gantry connects. Before, only the address as typed was checked for single sign-on, and nothing was for connectors. OpenCTI and MISP connections now also refuse IPv6 addresses with a metadata address inside.
 - **The email gateway checked mail with the `default` DLP policy when its profile named `strict` or `redact`,** unless somebody had edited that policy before. Personal information, which only those two look for, was let through. A policy that does not exist was replaced by the default one too, and now mail waits until that is put right.
 - **Profiles and connectors can no longer name a policy that does not exist,** and a profile or policy that a connector uses cannot be deleted. A DLP policy that is turned off is reported as skipped, not as passed.
+- **CDR now cleans a file as what its name opens as.** The content and declared type of a file used to choose the CDR engine, while the recipient's computer goes by the name. A file could be cleaned as the wrong format and released as "Clean" with working content. Tests: `file_name_match.rs`, `icap_file_names_e2e.rs`.
+  - Every file, attachment and archive member is refused if the engine that cleaned it does not suit its name. Names are read as Windows reads them, so `a.bat.` and `a.bat::$DATA` count as `a.bat`.
+  - Web pages that contain an `<svg>` element are cleaned as HTML, not as SVG.
+  - ICAP checks every name in `Content-Disposition`, and refuses a body whose name and `Content-Type` need different cleaning or whose headers contradict each other. A body with no `Content-Type` that starts with markup is cleaned as a web page.
+  - An attached message named after its subject, such as `Fwd: plan.xlsx`, is renamed to end in `.eml`.
+  - Attachment names are judged without quotes inside them, so `a.b"at"` counts as `a.bat`.
+  - An email with parts after its closing boundary, or with a boundary line that mail programs read differently, is refused. Those parts were delivered without being checked.
+  - Fixed a crash in the SVG engine on a malformed processing instruction.
+  - **Behaviour change:** web pages named `.doc` or `.xls`, web archives (`.mht`), and text formats with an unfamiliar extension are no longer released.
+- **Adversarial review fixes (December 2026).** Each was reproduced against a running server where possible, and the main ones have regression tests (`review_regressions.rs`, `review_regressions_e2e.rs`).
+  - **Scan pipeline:** a scan that failed, timed out or skipped content is now reported (`scan.failed_services`) and holds the file instead of counting as clean. Inline scans no longer skip archive members whose parent was cached. The Extract service unpacks 7z, bzip2, xz and zstd. Antivirus verdicts are never cached.
+  - **Transfers:** a blocked file that arrived encrypted can no longer be approved and downloaded raw. Receipt bundles and diode packages apply the same release checks as downloads. Diode ingest scans the payload, keeps held payloads and does not use up a sequence number on a bad request.
+  - **Connectors:** remote files are deleted only after a durable local write. Objects with equal names no longer overwrite each other. Failed pushes are reported as `delivery_failed` and retried. Files approved later are delivered. Each automatic release is recorded.
+  - **SMTP gateway:** every MIME part is inspected at any depth. Bare line feeds, unparseable messages and mail with no configured upstream are refused. New `GANTRY_SMTP_ALLOWED_DOMAINS`.
+  - **CDR:** closed bypasses in HTML, RTF, CSV, EML, MSG, ICS, Markdown, legacy Office and single-file Office XML, and fixed damage to accented CSVs, grayscale and CMYK scans in PDFs, non-ASCII TAR members, empty archive members, long JSON numbers and XML spacing. Multi-page TIFFs are refused rather than cut to one page.
+  - **Threat-intel export:** `OFFICIAL: Sensitive` is exported to STIX and MISP as `TLP:AMBER`, and `OFFICIAL` as `TLP:GREEN`, not `TLP:CLEAR`. Caveats raise the marking to at least `TLP:AMBER+STRICT`, and an unrecognised classification is marked `TLP:RED`.
+  - **Threat-intel import:** an item is stored at the strictest marking it carries, including MISP event tags, TLP 2.0 STIX definitions and PSPF names. One that cannot be read is stored as `TLP:RED` and counted in the sync result, not stored at the lowest level.
+  - **Accounts and server:** the last active administrator cannot be removed, a deleted `admin` is not recreated while another administrator exists, and one silent TLS client no longer blocks new HTTPS connections.
+- **Benchmark harness: pypdf CVE-2026-156183 (GHSA-rvrg-hgq3-7xhv) exposure reduced.** `scripts/benchmark-suite.py` now parses untrusted PDFs with pypdf only in a child process capped by memory (`GANTRY_BENCH_PYPDF_MEM_MB`, default 1024) and wall-clock time (`GANTRY_BENCH_PYPDF_TIMEOUT_S`, default 120); a killed or timed-out child degrades to raw-token grading (fail-closed). Python deps are pinned in `scripts/requirements-benchmark.txt` (`pypdf==7.4.2`, still affected; no fixed release yet). Follow-up: upgrade pypdf once a release containing py-pdf/pypdf@2550097 ships.
+- **Cloudflare 10-Step Security Audit Remediation (358 Confirmed Findings & Primitives Fixed Across 86 Files):**
+  - Enforced true document-to-document security lattice dominance (`ClassificationEngine::document_dominates`), per-row `is_accessible` checks + nested result/list source redaction, uniform `404 Not Found` anti-oracle responses on cross-clearance lookups, and atomic SQLite `Immediate` transactions across user, MFA, OIDC, alert, submission, workflow, and idempotency mutations.
+  - Hardened auth & worker boundaries: required `current_password` for MFA enroll/disable, rotated sessions & revoked pre-MFA API keys on MFA activation, blocked browser session cookies on `/api/v1/service/*` worker routes (CSRF defense), bound worker blob access to active task leases, bounded Argon2/WebSocket/packing concurrency, and revalidated live user/session/clearance state over WebSockets.
+  - Hardened CDR, ICAP & parsers: enabled `--cdr-sandbox` by default, removed lexical fallback on malformed PDFs, failed closed on unsupported/compressed/206 ICAP payloads, added single-EOCD & bounded ZIP64 pre-validation (`validate_zip_bytes`), added NUL-tolerant HTML/SVG polyglot detection, implemented true in-memory `dispatch_ephemeral` for `PersistMode::Never`, and pinned GitHub Actions to commit SHAs.
+- **Linux `seccomp-bpf` Kernel Parser Sandbox (`crates/gantry-server/src/seccomp.rs` & `cdr_sandbox.rs`):**
+  - Added strict `seccomp-bpf` syscall filtering (`PR_SET_DUMPABLE=0`, `PR_SET_NO_NEW_PRIVS=1`, zero-filesystem, zero-network, zero-exec/clone, W^X `PROT_EXEC` denial -> `SECCOMP_RET_KILL_PROCESS` / `SIGSYS`) on Linux `x86_64` and `aarch64`.
+  - Extended worker isolation (`gantry --parser-worker`) to cover all 5 untrusted triage parsers (`Extract`, `BinaryInspector`, `ScriptDocAnalyzer`, `ProactiveDlp`, `VulnSbom`) alongside Deep CDR (`--cdr-worker`), disabled `rayon` thread-spawning in `lopdf`, added `--sandbox-selftest` (+ `open`/`socket`/`exec` probes), and surfaced live `sandbox_mode` in `/api/v4/system/status` and the System Status UI.
+- **Real-World CDR Verification Gauntlet & EXIF Orientation Baking:** Added `scripts/cdr-gauntlet.py` (29-case live verification suite using independent LibreOffice, Poppler `pdfinfo`/`pdftoppm` visual diff, `openpyxl`, `Pillow`, `unzip`, ICAP, and `seccomp-bpf` triage verification with `--corpus-dir` support) and updated image CDR (`crates/gantry-services/src/cdr/image.rs`) to bake EXIF orientation upright into pixels before stripping EXIF metadata.
+- **Product Positioning & Buyer Assurance Guide:** Added `docs/PRODUCT_POSITIONING.md` and embedded `/docs/positioning` page documenting what Gantry owns natively vs. where it integrates with third-party giants (OPSWAT MetaDefender Core, MDE, ClamAV, CAPEv2, OIDC IdPs, SIEMs) and verifiable malicious-file containment controls.
+- Upgraded `rusqlite` (`0.43`), `lopdf` (`0.48`), `quick-xml` (`0.42`), and `zip` (`9.10`) to remediate 10 RustSec advisories.
 
 ### Fixed
+
 - **Old Office files (`.doc`, `.xls`, `.ppt`) keep their content.** Office 2007 and later put a small package with the theme into such files. Gantry took the whole file for an archive, and delivered only that package: the text was gone. If you used Gantry before, look for such files that got through, and ask for them again.
 - **Presentations and documents with charts are cleaned.** About one presentation in eight was refused, because the workbook in a chart was taken for a second archive.
 - **Cleaned `.doc`, `.xls`, and `.ppt` files open on macOS too.** They were written in a later version of the format, and did not say which program they belong to.
@@ -401,71 +512,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Copies of rejected and expired quarantined files could stay on disk, and their share links stay valid,** if more than 500 newer items had been rejected or had expired. Every item is now cleaned up, including those missed before.
 - **Email gateway: one recipient that the mail server refused stopped the message for all of them.** Each recipient is now checked with the mail server as the sender names them, so the sender hears about that one and the rest get the message.
 - Email gateway: a message could be delivered several times if the mail server took more than 15 seconds to accept it. Gantry now waits up to 7 minutes, and no longer waits without limit for a server that stops reading.
-
-## [0.1.0] - 2026-12-24
-
-The first published version. The upgrade notes are for people who built Gantry from source before this.
-
-### Upgrade notes
-- **The reply to a mail that is held names only the kind of reason,** such as `dirty word match`. The word, the marking, and the name of the attachment are in the transfer, for the people who can see it. Whoever sent the mail got to read them before.
-- **A file that Gantry could not look into is held with the reason `not_checked`.** Only an administrator can let it go, if the policy allows that. If large files are held for this reason, set `GANTRY_CHECK_SECONDS` higher, or give Gantry more memory.
-- **If you use `GANTRY_NO_AUTH=true` with Docker Compose or another address than `127.0.0.1`,** also set `GANTRY_NO_AUTH_ON_NETWORK=true`, or Gantry does not start.
-- **ICAP refuses most files in the text of a request,** such as a PDF as Base64 in JSON. Web applications that send files like that through the proxy have to upload them as files.
-- **Gantry now keeps a record of files that go out:** their names, hashes, senders, and receivers, for a year. Set `GANTRY_LOOK_BACK_DAYS` if that is too long for you, or to `0`. After the upgrade, transfers that were released before are compared with the badlist, so findings may show up at once.
-- **The built-in `strict` CDR policy of existing installations keeps QR codes.** To paint over them, set **QR Codes** to **Sanitise**, or reset the policy.
-- **All CDR policies of existing installations take hidden instructions for an AI out of files,** also `strict` and `permissive`. In new installations, `strict` blocks such files, and `permissive` lets them pass.
-- **Requests with a misspelt or unknown setting get a 400.** They were accepted before, without the setting. Check scripts that call the API. Errors in JSON are 400 now, not 422.
-- **Sync each threat intelligence platform once from the start,** with `POST /api/v4/intel/tip/{id}/sync?full=true`. Earlier syncs left out indicators (see Fixed).
-- **Files are held if a DLP policy has a blocking or redacting rule that cannot be used.** Such rules were skipped before without a word. The message names the rule; correct it under **Gatekeeper → DLP**.
-- The built-in `default` Gatekeeper profile of existing installations still only reports what its DLP policy finds. New installations do what the policy says. To change it, set its DLP mode to **As the DLP policy says**.
-- **Set `GANTRY_SMTP_CLASSIFICATION` if you use the mail gateway,** for example to `PROTECTED`. Without it, mail that is marked higher than the lowest level is held, as before.
-- **Submissions show an error if VirusTotal, MetaDefender, or CAPE could not be asked.** Such failures were invisible before, so errors may appear that are not new. Check the key and the limit of the service.
-- `GANTRY_DANGERZONE_CMD` is gone. It never had an effect.
-- **People are signed out after 15 minutes without activity.** Set `GANTRY_SESSION_IDLE_MINUTES` to change this, or to `0` to turn it off. Scripts that use a session cookie are affected if they pause for longer; API keys are not.
-- **SAML providers and directory synchronization can no longer be turned on.** Neither ever worked. A SAML provider saved earlier is ignored.
-- **In the container, pictures and scanned pages are now read,** so more files will be held for markings and sensitive data, and scanned documents take longer to check: about a second or two a page. A file with more than 30 seconds of pictures is held (`GANTRY_OCR_SECONDS`). Leave `GANTRY_OCR_MODELS` empty to turn it off.
-- **Enabled connectors now run on their poll interval.** Previously they ran only when an administrator pressed the button. Disable any that should stay manual before upgrading.
-- **Files are held or blocked when a configured antivirus engine is unavailable.** Email is deferred with `451`, and ICAP blocks. Files above `TLP:AMBER` or at `PROTECTED` and higher are held if ClamAV is at a public address, because Gantry does not send them there.
-- **The email gateway now rebuilds attachments anywhere in a message.** Unsupported file types that used to pass because they were nested or unnamed are now quarantined, as they already were at the top level.
-- **More email will be held for protective markings,** because markings in encoded text and subject lines are now seen. Uploaded `.eml` files are also held if an attachment cannot be read.
-- **Files containing a password-protected archive are always held** unless a policy password opens it, even where a Gatekeeper profile sets `encrypted_archive_action` to `allow`. Their contents cannot be scanned.
-- **The same applies to MetaDefender Core and ICAP antivirus appliances,** which used to be skipped without a word when they did not answer, unless set to fail closed.
-- **Files are held if a deployed YARA rule cannot run,** for example because of an invalid pattern or because there are more than 256 regular expressions in total. The reason names the rule; repair or disable it. Such rules are now refused when they are added or imported.
-- **Files are held while an external antivirus worker is enabled,** because external workers do not scan files on their way out. Disable the worker if you do not rely on it for releases.
-- **SFTP and SMB connectors that delete the source now rename each file first,** to `<name>.<12 characters>.gantry-claim`. The account needs permission to rename files.
-- **Diode ingest now enforces the receiving side's transfer policy,** including its DLP, CDR, and approval rules. Bundles that were accepted before may be held.
-- **A transfer is held if the DLP check could not finish,** for example on a very large document.
-- **More PDFs, RTF files, and email will be held for markings and sensitive data,** because text that was missed before is now read (see Fixed). A PDF is also held if its fonts do not say which letters they draw.
-- **Files over 32 MB of plain text, and PDFs with over 4 MB of text, are held for a marking check.** Previously only the first 4 MB was checked, without saying so.
-- **ICAP traffic is malware-scanned by default.** Set `sys.icap_malware_scan: false` on a CDR policy to opt out.
-
-### Added
-- **Single sign-on from the sign-in page,** with a button for each OpenID Connect provider. Setting one up in the console now works: it can allow accounts to be created at first sign-in, without which nobody new could sign in.
-- **Sessions end when nobody is using them** (ISM-0428). A page that refreshes itself does not keep one open.
-- **Markings, caveats, dirty words, and DLP matches are found in pictures and scanned pages,** in image files, PDFs, Office files, email, and archives, whichever way up the page is. A file with a picture that cannot be read is held. The models are included (`models/ocr`, CC BY-SA 4.0) and nothing is sent anywhere.
-- **Words written with look-alike letters are recognised,** such as `PROTECTED` with a Cyrillic `P`, wide or accented letters, or `PR0TECTED` with a zero.
-
-### Security
-- **CDR now cleans a file as what its name opens as.** The content and declared type of a file used to choose the CDR engine, while the recipient's computer goes by the name. A file could be cleaned as the wrong format and released as "Clean" with working content. Tests: `file_name_match.rs`, `icap_file_names_e2e.rs`.
-  - Every file, attachment and archive member is refused if the engine that cleaned it does not suit its name. Names are read as Windows reads them, so `a.bat.` and `a.bat::$DATA` count as `a.bat`.
-  - Web pages that contain an `<svg>` element are cleaned as HTML, not as SVG.
-  - ICAP checks every name in `Content-Disposition`, and refuses a body whose name and `Content-Type` need different cleaning or whose headers contradict each other. A body with no `Content-Type` that starts with markup is cleaned as a web page.
-  - An attached message named after its subject, such as `Fwd: plan.xlsx`, is renamed to end in `.eml`.
-  - Attachment names are judged without quotes inside them, so `a.b"at"` counts as `a.bat`.
-  - An email with parts after its closing boundary, or with a boundary line that mail programs read differently, is refused. Those parts were delivered without being checked.
-  - Fixed a crash in the SVG engine on a malformed processing instruction.
-  - **Behaviour change:** web pages named `.doc` or `.xls`, web archives (`.mht`), and text formats with an unfamiliar extension are no longer released.
-- **Adversarial review fixes (December 2026).** Each was reproduced against a running server where possible, and the main ones have regression tests (`review_regressions.rs`, `review_regressions_e2e.rs`).
-  - **Scan pipeline:** a scan that failed, timed out or skipped content is now reported (`scan.failed_services`) and holds the file instead of counting as clean. Inline scans no longer skip archive members whose parent was cached. The Extract service unpacks 7z, bzip2, xz and zstd. Antivirus verdicts are never cached.
-  - **Transfers:** a blocked file that arrived encrypted can no longer be approved and downloaded raw. Receipt bundles and diode packages apply the same release checks as downloads. Diode ingest scans the payload, keeps held payloads and does not use up a sequence number on a bad request.
-  - **Connectors:** remote files are deleted only after a durable local write. Objects with equal names no longer overwrite each other. Failed pushes are reported as `delivery_failed` and retried. Files approved later are delivered. Each automatic release is recorded.
-  - **SMTP gateway:** every MIME part is inspected at any depth. Bare line feeds, unparseable messages and mail with no configured upstream are refused. New `GANTRY_SMTP_ALLOWED_DOMAINS`.
-  - **CDR:** closed bypasses in HTML, RTF, CSV, EML, MSG, ICS, Markdown, legacy Office and single-file Office XML, and fixed damage to accented CSVs, grayscale and CMYK scans in PDFs, non-ASCII TAR members, empty archive members, long JSON numbers and XML spacing. Multi-page TIFFs are refused rather than cut to one page.
-  - **Threat-intel export:** `OFFICIAL: Sensitive` is exported to STIX and MISP as `TLP:AMBER`, and `OFFICIAL` as `TLP:GREEN`, not `TLP:CLEAR`. Caveats raise the marking to at least `TLP:AMBER+STRICT`, and an unrecognised classification is marked `TLP:RED`.
-  - **Threat-intel import:** an item is stored at the strictest marking it carries, including MISP event tags, TLP 2.0 STIX definitions and PSPF names. One that cannot be read is stored as `TLP:RED` and counted in the sync result, not stored at the lowest level.
-  - **Accounts and server:** the last active administrator cannot be removed, a deleted `admin` is not recreated while another administrator exists, and one silent TLS client no longer blocks new HTTPS connections.
-
-### Fixed
 - **Single sign-on failed with Entra ID, Okta, and Keycloak** unless `authorization_endpoint` was set through the API. Gantry guessed the address from the issuer URL; it now asks the provider.
 - Editing an identity provider in the console reset its client secret variable, allowed tenants, and endpoints.
 - A failed single sign-on left people looking at raw JSON.
@@ -525,48 +571,6 @@ The first published version. The upgrade notes are for people who built Gantry f
 - SFTP and SMB connectors could push files but not pull them. They use the `sftp` and `smbclient` commands, which the container image does not include.
 - Editing a remote connector in the console turned it into a local folder and erased its server settings.
 - Submissions in progress when Gantry stopped were never finished.
-
-### Changed
-- ClamAV on a private network address now scans restricted files too. Public addresses are still refused them.
-- `structured_schema_name` on transfer policies is rejected, because nothing ever enforced it.
-- `docker-compose.yml` requires `GANTRY_ADMIN_PASSWORD`. Volumes made by images that ran as UID 10001 need `chown -R 65532:65532`.
-- `--smtp-bind` requires `--smtp-upstream`, and `--tls-client-ca` requires a certificate and key.
-
-### Changed
-- Relicensed the repository from MIT to the **Apache License 2.0** (`LICENSE`, `NOTICE`, workspace `Cargo.toml` manifests, `frontend/package.json`, OpenAPI 3.1.0 specification, `Dockerfile` OCI labels, and documentation).
-
-### Added
-- `--icap-upload-policy` and `--icap-upload-classification`, which block files leaving through ICAP that are marked above the destination or contain caveats, dirty words, or sensitive data. Startup and the status page warn if ICAP is on without them. Services marked `outbound=true` are checked the same way.
-- Fuzz tests for the file, email, and ICAP parsers in `fuzz/`, and tests using documents saved by real programs.
-- An assurance matrix that sends each kind of prohibited content through every entry path, published in `docs/ASSURANCE_MATRIX.md` and checked on every test run.
-- One release scan shared by every entry path, with per-engine evidence on quarantine items, audit entries, and ICAP responses.
-- A connector scheduler with retry backoff, visible errors, and protection against partial and repeated files.
-- Resumption of interrupted submissions at startup.
-- **Pure-Rust MetaDefender-Core Independence Suite (Zero External Dependencies, Air-Gap & `TLP:RED` Safe):**
-  - **Proactive DLP (`ProactiveDlpService`, `/api/v4/dlp/*`):** Pure-Rust PII & secrets detection with mathematical checksum validators (Luhn credit cards, ATO mod-11 AU TFN, AU Medicare, US SSN, ISO 7064 mod-97 IBAN, AWS/GitHub/GCP/Stripe/Slack/JWT/PEM keys, bounded custom regexes), strict secret-masking invariant, and inline redaction across text, CSV, HTML, and OOXML/ODF documents.
-  - **Expanded Deep CDR Formats & Provenance Watermarking (`6001..=6013`):** Pure-Rust fail-closed, Pass-1/Pass-2 idempotent rebuilders for **RFC 5322 `.eml` emails** (recursive MIME & attachment CDR), **CSV formula/DDE neutralization**, **RTF active-group stripping**, **OpenDocument (`.odt`/`.ods`/`.odp`)** allow-list reconstruction, and deterministic **PDF/image provenance watermarking**.
-  - **File-Based Vulnerability Assessment & CycloneDX 1.5 SBOM (`VulnSbomService`, `/api/v4/sbom/assess`):** Extracts components from PE `VS_VERSION_INFO` and lockfiles/manifests (`Cargo.lock`, `package-lock.json`, `package.json`, `requirements.txt`, `go.mod`, `pom.xml`, `META-INF/MANIFEST.MF`, `composer.lock`, inside archives/JARs/TARs), emits CycloneDX 1.5 JSON (`sbom.cdx.json`), and matches CVEs against a built-in offline advisory DB, optional `GANTRY_OSV_BUNDLE_PATH`, or TLP-guarded `GANTRY_OSV_ONLINE`.
-  - **Unified Gatekeeper Profiles & Open Threat Feeds (`/api/v4/gatekeeper/*`, `/api/v4/feeds/import`, `/api/v4/ingest?profile=...`):** Chained 5-stage ingress profiles (`default`, `zero-trust`, `email-gateway`, `kiosk`) combining True-Type verification, Threat Score gate, Proactive DLP, Deep CDR + watermarking, and SBOM/CVE gates; offline importers for MalwareBazaar SHA-256, ThreatFox IOC JSON, multi-rule YARA bundles, and OSV bundles; SQLite TTL `intel_cache` + live MetaDefender Cloud v4 quota & cached IOC reputation (`/api/v4/intel/*`); and new **Gatekeeper & DLP** React workbench page (`/gatekeeper`).
-- **Government Cross-Domain, Quarantine & Enterprise Identity Suite (5 Pillars):**
-  - **Quarantine Queue, Human Approval & Separation of Duties (`/api/v4/transfer/quarantine/*`):** Dedicated quarantine lifecycle (`pending_review`, `approved_released`, `rejected`, `remediated`) with RBAC roles (`approver`, `auditor`, `submitter`, `admin`), strict Separation of Duties against both submitter and external-share/connector sponsor, directional-block admin override guard, fail-closed hold on oversized/skipped inline scans, and hardened attachment downloads.
-  - **Directional Cross-Domain Policies & Australian PSPF/ISM Classification Preset (`--classification-preset au-pspf-ism` / `GANTRY_CLASSIFICATION_PRESET`):** Built-in `OFFICIAL`, `OFFICIAL: Sensitive`, `PROTECTED`, `SECRET`, and `TOP SECRET` lattice with required markings (`CABINET`, `NATIONAL CABINET`, `LEGAL PRIVILEGE`, `PERSONAL PRIVACY`) and dissemination groups (`AUSTEO`, `AGAO`, `REL FVEY`); built-in `one-way-low-to-high`, `bidirectional-controlled`, and `external-exchange` policies (`/api/v4/transfer/policy/*`).
-  - **Production Transfer API Controls (`/api/v4/transfer/submit`):** `Idempotency-Key` deduplication with 24-hour SQLite persistence and `409 Conflict` payload-hash checks, per-credential/peer-IP API rate limiter (`GANTRY_API_RATE_LIMIT_RPM`, `X-RateLimit-*`, `429 Too Many Requests`, bounded overflow bucket), and SSRF-checked HMAC-SHA256 signed transfer status callbacks (`X-Gantry-Signature-256`).
-  - **Enterprise Identity — Pure-Rust RFC 6238 TOTP MFA, OIDC/SSO PKCE & AD/LDAP Config (`/api/v4/auth/mfa/*`, `/api/v4/auth/sso/*`, `/api/v4/auth/oidc/*`, `/api/v4/auth/directory`):** Zero-dependency SHA-1/HMAC-SHA1/Base32/TOTP authenticator enrollment with atomic replay-step advancement, single-use SHA-256 recovery codes, session invalidation on MFA enable, OIDC Authorization Code + PKCE (`S256`) state tracking with housekeeping purge, TLS-only AD/LDAP configuration, and 2 new MCP tools (23 total).
-  - **External Entity Dropboxes, Watched-Folder Connectors & Retention Expiry (`/api/v4/shares/*`, `/api/v4/public/share/*`, `/api/v4/transfer/connectors/*`):** Time-limited, usage-capped, passphrase-protected write-only/read-only/read-write external share links with atomic SQLite use-reservation and passphrase-lockout revocation; confined watched-folder connectors with symlink/traversal rejection; automated housekeeping expiry; and the **Cross-Domain Transfers, Shares & Identity** React workbench (`/transfers`).
-- Open-source community & governance documentation: `SECURITY.md`, `CODE_OF_CONDUCT.md`, `NOTICE`, `SUPPORT.md`, `CHANGELOG.md`, expanded `CONTRIBUTING.md`, GitHub issue forms, pull request template, `CODEOWNERS`, Dependabot configuration, and `.editorconfig`.
-
-### Security
-- **Benchmark harness: pypdf CVE-2026-156183 (GHSA-rvrg-hgq3-7xhv) exposure reduced.** `scripts/benchmark-suite.py` now parses untrusted PDFs with pypdf only in a child process capped by memory (`GANTRY_BENCH_PYPDF_MEM_MB`, default 1024) and wall-clock time (`GANTRY_BENCH_PYPDF_TIMEOUT_S`, default 120); a killed or timed-out child degrades to raw-token grading (fail-closed). Python deps are pinned in `scripts/requirements-benchmark.txt` (`pypdf==7.4.2`, still affected; no fixed release yet). Follow-up: upgrade pypdf once a release containing py-pdf/pypdf@2550097 ships.
-- **Cloudflare 10-Step Security Audit Remediation (358 Confirmed Findings & Primitives Fixed Across 86 Files):**
-  - Enforced true document-to-document security lattice dominance (`ClassificationEngine::document_dominates`), per-row `is_accessible` checks + nested result/list source redaction, uniform `404 Not Found` anti-oracle responses on cross-clearance lookups, and atomic SQLite `Immediate` transactions across user, MFA, OIDC, alert, submission, workflow, and idempotency mutations.
-  - Hardened auth & worker boundaries: required `current_password` for MFA enroll/disable, rotated sessions & revoked pre-MFA API keys on MFA activation, blocked browser session cookies on `/api/v1/service/*` worker routes (CSRF defense), bound worker blob access to active task leases, bounded Argon2/WebSocket/packing concurrency, and revalidated live user/session/clearance state over WebSockets.
-  - Hardened CDR, ICAP & parsers: enabled `--cdr-sandbox` by default, removed lexical fallback on malformed PDFs, failed closed on unsupported/compressed/206 ICAP payloads, added single-EOCD & bounded ZIP64 pre-validation (`validate_zip_bytes`), added NUL-tolerant HTML/SVG polyglot detection, implemented true in-memory `dispatch_ephemeral` for `PersistMode::Never`, and pinned GitHub Actions to commit SHAs.
-- **Linux `seccomp-bpf` Kernel Parser Sandbox (`crates/gantry-server/src/seccomp.rs` & `cdr_sandbox.rs`):**
-  - Added strict `seccomp-bpf` syscall filtering (`PR_SET_DUMPABLE=0`, `PR_SET_NO_NEW_PRIVS=1`, zero-filesystem, zero-network, zero-exec/clone, W^X `PROT_EXEC` denial -> `SECCOMP_RET_KILL_PROCESS` / `SIGSYS`) on Linux `x86_64` and `aarch64`.
-  - Extended worker isolation (`gantry --parser-worker`) to cover all 5 untrusted triage parsers (`Extract`, `BinaryInspector`, `ScriptDocAnalyzer`, `ProactiveDlp`, `VulnSbom`) alongside Deep CDR (`--cdr-worker`), disabled `rayon` thread-spawning in `lopdf`, added `--sandbox-selftest` (+ `open`/`socket`/`exec` probes), and surfaced live `sandbox_mode` in `/api/v4/system/status` and the System Status UI.
-- **Real-World CDR Verification Gauntlet & EXIF Orientation Baking:** Added `scripts/cdr-gauntlet.py` (29-case live verification suite using independent LibreOffice, Poppler `pdfinfo`/`pdftoppm` visual diff, `openpyxl`, `Pillow`, `unzip`, ICAP, and `seccomp-bpf` triage verification with `--corpus-dir` support) and updated image CDR (`crates/gantry-services/src/cdr/image.rs`) to bake EXIF orientation upright into pixels before stripping EXIF metadata.
-- **Product Positioning & Buyer Assurance Guide:** Added `docs/PRODUCT_POSITIONING.md` and embedded `/docs/positioning` page documenting what Gantry owns natively vs. where it integrates with third-party giants (OPSWAT MetaDefender Core, MDE, ClamAV, CAPEv2, OIDC IdPs, SIEMs) and verifiable malicious-file containment controls.
-- Upgraded `rusqlite` (`0.43`), `lopdf` (`0.48`), `quick-xml` (`0.42`), and `zip` (`9.10`) to remediate 10 RustSec advisories.
 
 ---
 

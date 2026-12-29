@@ -86,9 +86,9 @@ export const PAGES: DocPage[] = [
         table: t(
           ['`GANTRY_ADMIN_PASSWORD`', 'Bind address', '`--no-auth`', 'Result'],
           [
-            ['Set, not `gantry-admin`', 'Any', 'Any', '`admin` created with that password. Log: `seeded administrator account from GANTRY_ADMIN_PASSWORD`.'],
+            ['Set', 'Loopback, or not easy to guess', 'Any', '`admin` created with that password. Log: `seeded administrator account from GANTRY_ADMIN_PASSWORD`.'],
             ['`gantry-admin`', 'Loopback', 'Any', '`admin` created with `gantry-admin`. Warning logged: change it immediately.'],
-            ['`gantry-admin`', 'Non-loopback', 'Any', 'Start-up refused: `Refusing to initialize administrator account with factory default password on non-loopback bind address \'<bind>\'; set a strong GANTRY_ADMIN_PASSWORD`.'],
+            ['An example from the guides, such as `gantry-admin`, or a password that is easy to guess', 'Non-loopback', '`false`', 'Start-up refused, and the message says why.'],
             ['Unset or empty', 'Loopback', 'Any', 'Random password generated (24 bytes from the OS RNG, URL-safe base64, 32 characters) and written to `<data-dir>/bootstrap-admin-password.txt` with mode `0600`. Warning logged with the file path.'],
             ['Unset or empty', 'Non-loopback', '`false`', 'Start-up refused: `GANTRY_ADMIN_PASSWORD must be set when initializing a new datastore on non-loopback bind address \'<bind>\'`.'],
             ['Unset or empty', 'Non-loopback', '`true`', 'Random password generated and written to the file, as above.'],
@@ -339,7 +339,7 @@ gantry --sandbox-selftest --sandbox-selftest-probe=socket`,
         table: t(
           ['Setting', 'Value'],
           [
-            ['Runtime image', 'Distroless (`gcr.io/distroless/cc-debian13:nonroot`): no shell, no package manager, no `curl`'],
+            ['Runtime image', 'Distroless (`gcr.io/distroless/base-nossl-debian13:nonroot`, and `libgcc`): no shell, no package manager, no `curl`, no OpenSSL'],
             ['User', '`65532:65532`'],
             ['Working directory', '`/data`'],
             ['Volume', '`/data`'],
@@ -352,7 +352,7 @@ gantry --sandbox-selftest --sandbox-selftest-probe=socket`,
         callout: {
           tone: 'info',
           title: 'The container binds a non-loopback address',
-          body: 'Because `GANTRY_BIND` is `0.0.0.0:8080`, the non-loopback first-boot rules apply: `GANTRY_ADMIN_PASSWORD` must be set to something other than `gantry-admin`, unless `GANTRY_NO_AUTH=true` (in which case a password file is generated).',
+          body: 'Because `GANTRY_BIND` is `0.0.0.0:8080`, the non-loopback first-boot rules apply: `GANTRY_ADMIN_PASSWORD` must be set to one that is not easy to guess, unless `GANTRY_NO_AUTH=true` (in which case a password file is generated).',
         },
       },
       {
@@ -365,6 +365,9 @@ gantry --sandbox-selftest --sandbox-selftest-probe=socket`,
             ['`init`', '`true`'],
             ['`security_opt`', '`no-new-privileges:true`'],
             ['`cap_drop`', '`ALL`'],
+            ['`read_only`, `tmpfs`', 'Only `/data` and `/tmp` can be written to. `/tmp` is in memory'],
+            ['`mem_limit`, `pids_limit`', '`${GANTRY_MEMORY:-4g}`, 1024'],
+            ['`logging`', '10 files of 50 MB'],
             ['`ports`', '`${GANTRY_BIND_HOST:-127.0.0.1}:${GANTRY_PORT:-8080}:8080`'],
             ['`volumes`', 'Named volume `gantry_data` mounted at `/data`'],
             ['`environment`', '`GANTRY_BIND=0.0.0.0:8080`, `GANTRY_DATA_DIR=/data`, `GANTRY_ADMIN_PASSWORD=${GANTRY_ADMIN_PASSWORD:?set a strong admin password in GANTRY_ADMIN_PASSWORD}` (required), `GANTRY_NO_AUTH=${GANTRY_NO_AUTH:-false}`, `GANTRY_SERVICE_API_KEY=${GANTRY_SERVICE_API_KEY:-}`, `GANTRY_CORS_ORIGINS=${GANTRY_CORS_ORIGINS:-}`, `GANTRY_CDR_SANDBOX=${GANTRY_CDR_SANDBOX:-true}`, `GANTRY_LOG_FORMAT=${GANTRY_LOG_FORMAT:-pretty}`, `GANTRY_METRICS_PUBLIC=${GANTRY_METRICS_PUBLIC:-false}`, `RUST_LOG=${RUST_LOG:-info,gantry=info}`'],
@@ -469,7 +472,7 @@ GANTRY_CORS_ORIGINS=https://gantry.example.gov.au`,
         heading: 'Example: minimal production configuration (override file)',
         bullets: [
           'Choose `GANTRY_CLASSIFICATION_PRESET` before first boot; it cannot be changed once classified data exists.',
-          'To create the master key: `openssl rand -hex 32 > /etc/gantry/secrets/master.key`.',
+          'Make the keys as root, after `umask 077`: `openssl rand -hex 32 > master.key` and `openssl genpkey -algorithm ed25519 -out signing_key.pem`. Then `chown 65532:65532` both: they have to belong to the account in the container, or Gantry does not start.',
           'If you prefer native TLS instead of a proxy, set `GANTRY_TLS_CERT` and `GANTRY_TLS_KEY` and change the health check to an `https://` URL that matches the certificate.',
         ],
         code: {

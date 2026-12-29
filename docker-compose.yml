@@ -1,9 +1,11 @@
 services:
   gantry:
+    # A release, such as ghcr.io/yumaitau/gantry:0.1.0@sha256:..., in GANTRY_IMAGE. Without it, the image is built from
+    # the source in this folder.
+    image: "${GANTRY_IMAGE:-gantry:latest}"
     build:
       context: .
       dockerfile: Dockerfile
-    image: gantry:latest
     container_name: gantry
     restart: unless-stopped
     init: true
@@ -11,6 +13,19 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    # It writes only to /data, and to /tmp, which is in memory.
+    read_only: true
+    tmpfs:
+      - /tmp:size=${GANTRY_TMP_SIZE:-1g},mode=1777,noexec,nosuid,nodev
+    # A file that is hard to clean must not take the whole machine. 4 GiB is the least that is useful.
+    mem_limit: "${GANTRY_MEMORY:-4g}"
+    pids_limit: 1024
+    # Without this, Docker keeps the log for ever.
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "10"
     ports:
       - "${GANTRY_BIND_HOST:-127.0.0.1}:${GANTRY_PORT:-8080}:8080"
     environment:
@@ -64,7 +79,7 @@ services:
   #       condition: service_healthy
   #   environment:
   #     SERVICE_API_HOST: "http://gantry:8080"
-  #     SERVICE_API_KEY: "${GANTRY_SERVICE_API_KEY:-change-me}"
+  #     SERVICE_API_KEY: "${GANTRY_SERVICE_API_KEY:?make one with openssl rand -hex 32}"
   #     SERVICE_NAME: "ExternalExample"
   #     CONTAINER_MODE: "true"
   #   security_opt:

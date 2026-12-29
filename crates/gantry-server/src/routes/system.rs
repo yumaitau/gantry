@@ -13,6 +13,7 @@ use gantry_core::{
 };
 use gantry_models::{ServiceStage, User, API_SERVER_VERSION};
 use gantry_services::{check_mde_local_health, mde_cloud_status};
+use gantry_store::disk::DiskSpace;
 use gantry_store::BlobStore;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -153,6 +154,12 @@ pub async fn readyz(State(state): State<AppState>) -> Response {
     let fs_ok = tokio::fs::try_exists(state.filestore().root())
         .await
         .unwrap_or(false);
+    // A full disk is no reason to start again, or to keep administrators out who could make room.
+    let disk = match DiskSpace::at(&state.data_dir()) {
+        Some(disk) if disk.is_full => "full",
+        Some(disk) if disk.is_low => "low",
+        _ => "ok",
+    };
     if db_ok && fs_ok {
         (
             StatusCode::OK,
@@ -161,6 +168,7 @@ pub async fn readyz(State(state): State<AppState>) -> Response {
                 "version": API_SERVER_VERSION,
                 "datastore": "ok",
                 "filestore": "ok",
+                "disk": disk,
             })),
         )
             .into_response()
@@ -172,6 +180,7 @@ pub async fn readyz(State(state): State<AppState>) -> Response {
                 "version": API_SERVER_VERSION,
                 "datastore": if db_ok { "ok" } else { "error" },
                 "filestore": if fs_ok { "ok" } else { "error" },
+                "disk": disk,
             })),
         )
             .into_response()
@@ -217,6 +226,15 @@ pub async fn prometheus_metrics(
     );
     out.push_str("# TYPE gantry_storage_bytes gauge\n");
     out.push_str(&format!("gantry_storage_bytes {storage_bytes}\n"));
+
+    if let Some(disk) = DiskSpace::at(&state.data_dir()) {
+        out.push_str("# HELP gantry_disk_free_bytes Room left on the disk with the data.\n");
+        out.push_str("# TYPE gantry_disk_free_bytes gauge\n");
+        out.push_str(&format!("gantry_disk_free_bytes {}\n", disk.free_bytes));
+        out.push_str("# HELP gantry_disk_size_bytes Size of the disk with the data.\n");
+        out.push_str("# TYPE gantry_disk_size_bytes gauge\n");
+        out.push_str(&format!("gantry_disk_size_bytes {}\n", disk.total_bytes));
+    }
 
     out.push_str("# HELP gantry_queue_depth Current analysis pipeline queue depth.\n");
     out.push_str("# TYPE gantry_queue_depth gauge\n");
@@ -803,6 +821,7 @@ pub async fn system_status(
             "services_summary": services_summary,
             "queue_depth": queue_depth,
             "storage_bytes": storage_bytes,
+            "disk": DiskSpace::at(&state.data_dir()),
             "counts": counts,
         }))
     } else {

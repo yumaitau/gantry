@@ -193,9 +193,10 @@ On every start, after opening the database, Gantry checks whether a user named `
 
 | `GANTRY_ADMIN_PASSWORD` | Bind address | `--no-auth` | Result |
 | :--- | :--- | :--- | :--- |
-| Set, not `gantry-admin` | Any | Any | `admin` created with that password. Log: `seeded administrator account from GANTRY_ADMIN_PASSWORD`. |
+| Set | Loopback, or with `--no-auth` | Any | `admin` created with that password. Log: `seeded administrator account from GANTRY_ADMIN_PASSWORD`. |
+| Set, and it follows the [rules for passwords](#passwords) | Non-loopback | `false` | The same. |
+| An example from these guides, such as `gantry-admin` or `replace-with-…`, or a password that is easy to guess | Non-loopback | `false` | **Start-up refused**, and the message says why. |
 | `gantry-admin` | Loopback | Any | `admin` created with `gantry-admin`. Warning logged: change it immediately. |
-| `gantry-admin` | Non-loopback | Any | **Start-up refused**: `Refusing to initialize administrator account with factory default password on non-loopback bind address '<bind>'; set a strong GANTRY_ADMIN_PASSWORD`. |
 | Unset or empty | Loopback | Any | Random password generated (24 bytes from the OS RNG, URL-safe base64, 32 characters), written to `<data-dir>/bootstrap-admin-password.txt` with mode `0600`. Warning logged with the file path. |
 | Unset or empty | Non-loopback | `false` | **Start-up refused**: `GANTRY_ADMIN_PASSWORD must be set when initializing a new datastore on non-loopback bind address '<bind>'`. |
 | Unset or empty | Non-loopback | `true` | Random password generated and written to the file, as above. |
@@ -408,7 +409,7 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 - Refused are the 10,000 most common passwords, also with digits and signs before or after them (`Dragon2026!`), a few letters again and again, letters in a row, and passwords with little more than the name of the account.
 - `--ism-password-policy` asks for 15 characters, for systems up to PROTECTED. Set `--password-min-chars` to `17` for SECRET and to `20` for TOP SECRET (ISM-1557 and ISM-0422). The higher number counts.
 - The file for `--password-blocklist` has one password in each line, as it is or as its SHA-1. Lists of stolen passwords such as Pwned Passwords have hashes with a count behind a colon, which can stay. The file is read into memory at the start, so take a part of such a list.
-- Neither `GANTRY_ADMIN_PASSWORD` nor the first password that Gantry makes is checked.
+- `GANTRY_ADMIN_PASSWORD` is checked when Gantry makes the account and other computers can connect to it.
 - ISM-1595 asks for passwords to be changed on first use. The console asks for that when you create a user, and API requests can with `must_change_password: true`. Change the one in `GANTRY_ADMIN_PASSWORD` yourself after the first sign-in; Gantry does not force that.
 - Example: `GANTRY_ISM_PASSWORD_POLICY=true`
 
@@ -480,7 +481,7 @@ Nobody changes the rules alone, and somebody who gets into the account of one ad
 
 ### Headers always sent
 
-Regardless of options, responses get `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, a `Permissions-Policy`, and a `Content-Security-Policy`. These are not configurable.
+Regardless of options, responses get `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, a `Permissions-Policy`, and a `Content-Security-Policy`. With a certificate of its own, or `GANTRY_COOKIE_SECURE=true`, Gantry also sends `Strict-Transport-Security`, so that browsers never connect without encryption for a year, also to names below this one. These are not configurable.
 
 ---
 
@@ -1089,7 +1090,7 @@ Back up with `gantry --backup`, which copies `gantry.db`, `filestore/` and `tran
 
 | Setting | Value |
 | :--- | :--- |
-| Runtime image | Distroless (`gcr.io/distroless/cc-debian13:nonroot`): no shell, no package manager, no `curl` |
+| Runtime image | Distroless (`gcr.io/distroless/base-nossl-debian13:nonroot`, and `libgcc`): no shell, no package manager, no `curl`, no OpenSSL. All base images are named by their digest |
 | User | `65532:65532` |
 | Working directory | `/data` |
 | Volume | `/data` |
@@ -1110,6 +1111,9 @@ For Kubernetes there is a [Helm chart](../KUBERNETES.md).
 | `init` | `true` |
 | `security_opt` | `no-new-privileges:true` |
 | `cap_drop` | `ALL` |
+| `read_only`, `tmpfs` | Only `/data` and `/tmp` can be written to. `/tmp` is in memory |
+| `mem_limit`, `pids_limit` | `${GANTRY_MEMORY:-4g}`, 1024 |
+| `logging` | 10 files of 50 MB |
 | `ports` | `${GANTRY_BIND_HOST:-127.0.0.1}:${GANTRY_PORT:-8080}:8080` |
 | `volumes` | Named volume `gantry_data` mounted at `/data` |
 | `environment` | `GANTRY_BIND=0.0.0.0:8080`, `GANTRY_DATA_DIR=/data`, `GANTRY_ADMIN_PASSWORD=${GANTRY_ADMIN_PASSWORD:?set a strong admin password in GANTRY_ADMIN_PASSWORD}` (required), `GANTRY_NO_AUTH=${GANTRY_NO_AUTH:-false}`, `GANTRY_SERVICE_API_KEY=${GANTRY_SERVICE_API_KEY:-}`, `GANTRY_CORS_ORIGINS=${GANTRY_CORS_ORIGINS:-}`, `GANTRY_CDR_SANDBOX=${GANTRY_CDR_SANDBOX:-true}`, `GANTRY_LOG_FORMAT=${GANTRY_LOG_FORMAT:-pretty}`, `GANTRY_METRICS_PUBLIC=${GANTRY_METRICS_PUBLIC:-false}`, `RUST_LOG=${RUST_LOG:-info,gantry=info}` |
@@ -1121,10 +1125,13 @@ Compose-only interpolation variables (read by Docker Compose, not by Gantry):
 | :--- | :--- | :--- |
 | `GANTRY_BIND_HOST` | `127.0.0.1` | Host interface for the published port. |
 | `GANTRY_PORT` | `8080` | Host port. |
+| `GANTRY_IMAGE` | `gantry:latest`, built from source | The image, such as `ghcr.io/yumaitau/gantry:0.1.0`. Use `docker compose up --no-build` with it. |
+| `GANTRY_MEMORY` | `4g` | The most memory that the container gets. `/tmp` counts. Give a gateway 8 to 16 GiB. |
+| `GANTRY_TMP_SIZE` | `1g` | The most that `/tmp` can hold. |
 
 Notes on the shipped compose file:
 
-1. **`GANTRY_ADMIN_PASSWORD` is required.** Without it, `docker compose` stops before starting the container with `set a strong admin password in GANTRY_ADMIN_PASSWORD`. This also applies with `GANTRY_NO_AUTH=true`. Set it in `.env`, and do not use `gantry-admin`: on the container's `0.0.0.0` bind Gantry refuses it on a new volume (§3).
+1. **`GANTRY_ADMIN_PASSWORD` is required.** Without it, `docker compose` stops before starting the container with `set a strong admin password in GANTRY_ADMIN_PASSWORD`. This also applies with `GANTRY_NO_AUTH=true`. Set it in `.env`, for example with `echo "GANTRY_ADMIN_PASSWORD=$(openssl rand -hex 16)" > .env`. Gantry refuses examples from these guides, and passwords that are easy to guess (§3).
 2. `RUST_LOG` is always set, so `GANTRY_LOG_LEVEL` is ignored (§2).
 
 The commented `worker-example` service uses its own variables (`SERVICE_API_HOST`, `SERVICE_API_KEY`, `SERVICE_NAME`, `CONTAINER_MODE`). These belong to the example worker image, not to Gantry.
@@ -1169,7 +1176,9 @@ Listed so that operators do not look for options that do not exist.
 | :--- | :--- | :--- |
 | Alert retention | 90 days | `crates/gantry-core/src/config.rs` |
 | Default submission retention | 30 days | same |
-
+| Room that stays free on the disk. With less, new files are refused | 50 MiB | `crates/gantry-store/src/disk.rs` |
+| Warning about the disk | Less than a tenth is free, but at least 100 MiB and at most 10 GiB | same |
+| Time to decide about a held mail | 30 days | `crates/gantry-server/src/smtp_gateway.rs` |
 | Concurrent submissions | 16 | same |
 | Concurrent services per file | 8 | same |
 | Housekeeping interval | 60 s | same |
@@ -1256,10 +1265,21 @@ secrets:
 
 Notes:
 
+- Make the two secrets with `openssl rand -hex 16` and `openssl rand -hex 32`. Gantry does not start with the words that stand there.
 - The reverse proxy must send `X-Forwarded-Proto: https` and keep the original `Host` header.
 - If you prefer native TLS instead of a proxy, set `GANTRY_TLS_CERT` and `GANTRY_TLS_KEY` and change the health check to an `https://` URL that matches the certificate (§4).
 - Choose `GANTRY_CLASSIFICATION_PRESET` before first boot; it cannot be changed once classified data exists.
-- To create the master key: `openssl rand -hex 32 > /etc/gantry/secrets/master.key`.
+- To make both keys, as root. They have to belong to the account in the container (`65532`), and nobody else may read them, or Gantry does not start:
+
+  ```bash
+  umask 077
+  mkdir -p /etc/gantry/secrets && cd /etc/gantry/secrets
+  openssl rand -hex 32 > master.key
+  openssl genpkey -algorithm ed25519 -out signing_key.pem
+  chown 65532:65532 master.key signing_key.pem
+  ```
+
+  Keep a copy of both in a safe place, away from this machine.
 
 ---
 

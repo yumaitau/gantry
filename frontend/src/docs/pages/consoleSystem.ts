@@ -867,7 +867,7 @@ export const PAGES: DocPage[] = [
             {
               cells: [
                 '**Version**, **Running for**, **Storage**',
-                'The server, and how much its stored files take up',
+                'The server, how much its stored files take up, and how much room is left on the disk. An alert at the top says when there is little. Administrators see the last two',
               ],
             },
             { cells: ['**Last good backup**', 'Only for administrators, if Gantry makes backups (`GANTRY_BACKUP_DIR`). If the last one failed, an alert at the top says why.'] },

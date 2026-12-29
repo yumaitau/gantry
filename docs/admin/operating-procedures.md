@@ -9,13 +9,14 @@ What has to be done to run Gantry, step by step, for administrators. Each proced
 | [3. Somebody lost their second factor](#3-somebody-lost-their-second-factor) | When needed |
 | [4. Change a rule](#4-change-a-rule) | When needed |
 | [5. Antivirus does not answer](#5-antivirus-does-not-answer) | When it happens |
-| [6. A released file was malicious](#6-a-released-file-was-malicious) | When it happens |
-| [7. A file is here that should not be](#7-a-file-is-here-that-should-not-be) | When it happens |
-| [8. Gantry itself may be attacked](#8-gantry-itself-may-be-attacked) | When it happens |
-| [9. Back up and restore](#9-back-up-and-restore) | Daily, and practise every six months |
-| [10. Change keys and certificates](#10-change-keys-and-certificates) | Yearly, or after an incident |
-| [11. Update](#11-update) | With each release |
-| [12. Monthly and yearly reviews](#12-monthly-and-yearly-reviews) | Monthly, yearly |
+| [6. The disk is full](#6-the-disk-is-full) | When it happens |
+| [7. A released file was malicious](#7-a-released-file-was-malicious) | When it happens |
+| [8. A file is here that should not be](#8-a-file-is-here-that-should-not-be) | When it happens |
+| [9. Gantry itself may be attacked](#9-gantry-itself-may-be-attacked) | When it happens |
+| [10. Back up and restore](#10-back-up-and-restore) | Daily, and practise every six months |
+| [11. Change keys and certificates](#11-change-keys-and-certificates) | Yearly, or after an incident |
+| [12. Update](#12-update) | With each release |
+| [13. Monthly and yearly reviews](#13-monthly-and-yearly-reviews) | Monthly, yearly |
 
 **For all of them:** use your own account and never a shared one, work with a second person when you change rules or keys, and write down what you did in your ticket. Gantry writes most of it into the audit log.
 
@@ -26,7 +27,23 @@ What has to be done to run Gantry, step by step, for administrators. Each proced
 3. Open **Alerts**, and **Look back** if it shows a number.
 4. Look at **Changes** if you work with two administrators.
 
-**It worked if** nothing is red, or somebody has a ticket for it. Better still, let your monitoring watch `/readyz` and the metrics, and tell you.
+**It worked if** nothing is red, or somebody has a ticket for it.
+
+### Let your monitoring look
+
+It sees a problem at night, and also if Gantry itself does not run any more. `/readyz` needs no sign-in. [`/metrics`](../reference/API_REFERENCE.md#get-metrics) needs an API key of an administrator, or `GANTRY_METRICS_PUBLIC=true` if only your monitoring can reach the port.
+
+| Raise an alarm if | Because | Then |
+| :--- | :--- | :--- |
+| `/readyz` does not answer with `200` for 2 minutes | Gantry, its database, or its folder is away | The log, then [restart or restore](#10-back-up-and-restore) |
+| `gantry_disk_free_bytes / gantry_disk_size_bytes < 0.15` | Gantry stops taking files when the disk is full | [Make room](#6-the-disk-is-full) |
+| `increase(gantry_audit_write_failures_total[10m]) > 0` | Entries are missing from the audit log, and files are not released | The disk, and the log of Gantry |
+| `time() - gantry_backup_last_success_timestamp_seconds > 172800` | No good backup for two days | **Status** says why |
+| `increase(gantry_smtp_messages_total{result="error"}[15m]) > 5` | The antivirus or the mail server does not answer | [The antivirus](#5-antivirus-does-not-answer), and the mail server |
+| `gantry_smtp_messages_total` does not grow for an hour of a working day | No mail arrives here any more | The way from your filter to Gantry |
+| `increase(gantry_siem_sink_events_total{status="dropped"}[1h]) > 0` | The SIEM lacks events | **Status → Connections** |
+| Many processes that read files are stopped (`9006`, in the SIEM) | A damaged file sent again and again, or an attack | [Gantry may be attacked](#9-gantry-itself-may-be-attacked) |
+| The certificate runs out in less than 21 days | Browsers and mail servers stop connecting | [Change it](#11-change-keys-and-certificates) |
 
 ## 2. New person, new role, somebody leaves
 
@@ -66,7 +83,18 @@ Files are held and mail waits with the sender. That is right, and nothing is los
 
 **Never** turn off the check to get rid of the queue. If it takes longer than a day, tell people, and think of a second engine.
 
-## 6. A released file was malicious
+## 6. The disk is full
+
+Gantry warns the administrators when less than a tenth of the disk is free. With less than 50 MiB, it takes no more files: uploads are refused, and mail that has to be held waits with its sender. Ordinary mail still gets through, because nothing of it is stored. Nothing is lost, and nothing gets out unchecked.
+
+1. Look at **System → Status**: it says how much is stored and how much is free. If Gantry stores little, something else fills the disk. Often that is old backups in the same place, or logs.
+2. Make the disk larger. That is the safest way, and Gantry can keep running.
+3. If you cannot, delete submissions that nobody needs, as an administrator under **Submissions**, and backups that you have in another place. **Never delete anything in the data folder by hand.** The files there belong to entries in the database.
+4. Files of released transfers stay until their time is over. If senders give none, they stay for ever: [what is kept, and for how long](../client/02-security-design.md#what-is-stored-and-for-how-long).
+
+**It worked if** the warning is gone, and `/readyz` says `"disk":"ok"`. Files and mail get through again without a restart.
+
+## 7. A released file was malicious
 
 ```mermaid
 flowchart LR
@@ -85,7 +113,7 @@ flowchart LR
 4. Hunt with a YARA rule for others like it.
 5. Find out why it passed, and change the rule by [procedure 4](#4-change-a-rule).
 
-## 7. A file is here that should not be
+## 8. A file is here that should not be
 
 Somebody sent a file with a higher marking than this installation may have.
 
@@ -94,7 +122,7 @@ Somebody sent a file with a higher marking than this installation may have.
 3. Follow [Removing a file](../ADMIN_GUIDE.md#3-removing-a-file-that-should-not-be-here-data-spill).
 4. Remember copies: backups, the SIEM, the antivirus, and whoever got it.
 
-## 8. Gantry itself may be attacked
+## 9. Gantry itself may be attacked
 
 Signs: many processes that were stopped, connections that you did not set up, changes to rules that nobody made, a break in the audit log.
 
@@ -106,13 +134,13 @@ Signs: many processes that were stopped, connections that you did not set up, ch
 6. Ask everybody who got files in that time to treat them as unchecked.
 7. If it was a weakness of Gantry, [tell its makers in private](../../SECURITY.md).
 
-## 9. Back up and restore
+## 10. Back up and restore
 
 Gantry makes and checks a backup every day if you give it a folder. Copy it to another machine where nobody can change it. The keys are not in it.
 
 **Practise twice a year:** take a new machine, the backup, and the keys from the safe, follow the [guide](../BACKUP_AND_DR.md), and note the time. **It worked if** `--verify-audit-log` ends with `0`, you can sign in, and an old file opens.
 
-## 10. Change keys and certificates
+## 11. Change keys and certificates
 
 | What | How | What else |
 | :--- | :--- | :--- |
@@ -122,11 +150,11 @@ Gantry makes and checks a backup every day if you give it a folder. Copy it to a
 | API keys | Make a new one, change the program, then delete the old one | Give them an end |
 | Secrets of connections | In the connection, one at a time | Look at **Status** after each |
 
-## 11. Update
+## 12. Update
 
 See [Update, and go back](deployment-guide.md#update-and-go-back). Install security updates within the time that your rules ask for. The ISM asks for 48 hours if a weakness is critical or is already used by attackers.
 
-## 12. Monthly and yearly reviews
+## 13. Monthly and yearly reviews
 
 - **Monthly:** the auditor goes through [the log check](../guides/12-monthly-log-check-and-audit.md). An administrator helps with questions, but does not do it.
 - **Yearly:** confirm roles, look at all policies and connections, remove what nobody uses, repeat the [acceptance test](../ACCEPTANCE_TEST.md), and go through the [threat model](../client/03-threat-model.md) again.

@@ -41,6 +41,11 @@ pub enum StoreError {
     #[error("crypto error: {0}")]
     Crypto(String),
 
+    #[error(
+        "there is no room for more files on the disk of Gantry; an administrator has to make some"
+    )]
+    DiskFull,
+
     #[error("stored file is damaged: {0}")]
     Damaged(String),
 }

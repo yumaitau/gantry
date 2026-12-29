@@ -5491,7 +5491,9 @@ Multipart-only text field aliases: `name` (filename), `scan_threat` (run_scan), 
 | `idempotent_replay` | bool | `false` on a live response, `true` on a replay. |
 
 <a id="files-that-take-long-to-check"></a>
-**Files that take long to check.** A large file can take minutes, and many proxies cut off a request after 60 seconds. With `Prefer: respond-async`, the answer is `202` with the header `Location` and `{id, filename, state: "running", url}` once the file has arrived. Ask for that address every few seconds:
+#### Files that take long to check
+
+A large file can take minutes, and many proxies cut off a request after 60 seconds. With `Prefer: respond-async`, the answer is `202` with the header `Location` and `{id, filename, state: "running", url}` once the file has arrived. Ask for that address every few seconds:
 
 | `GET /api/v4/transfer/checks/{id}` | Meaning |
 |---|---|
@@ -7299,8 +7301,10 @@ curl -fsS https://gantry.example/healthz
 **Purpose:** Readiness probe. Checks that the SQLite datastore answers a ping and that the filestore root directory exists.
 **Path parameters / Query parameters / Request body:** None.
 **Response:** Raw JSON, not enveloped.
-- 200: `{ "status": "ready", "version": "…", "datastore": "ok", "filestore": "ok" }`
-- 503: `{ "status": "not_ready", "version": "…", "datastore": "ok"|"error", "filestore": "ok"|"error" }`
+- 200: `{ "status": "ready", "version": "…", "datastore": "ok", "filestore": "ok", "disk": "ok"|"low"|"full" }`
+- 503: `{ "status": "not_ready", "version": "…", "datastore": "ok"|"error", "filestore": "ok"|"error", "disk": … }`
+
+With `"disk": "full"`, Gantry takes no new files. It is still `200`, because a new start would not help, and an administrator has to be able to sign in.
 
 **Errors:** 503 as above. 429 from the rate limiter (enveloped).
 **Behaviour notes:** Subject to API rate limiting (`lib.rs:93-96`).
@@ -7319,6 +7323,7 @@ curl -fsS -o /dev/null -w '%{http_code}\n' https://gantry.example/readyz
 |---|---|---|---|
 | `gantry_uptime_seconds` | gauge | none | Engine uptime |
 | `gantry_storage_bytes` | gauge | none | Filestore total bytes (cached 30 s) |
+| `gantry_disk_free_bytes`, `gantry_disk_size_bytes` | gauge | none | Room left on the disk with the data, and its size |
 | `gantry_queue_depth` | gauge | none | Analysis pipeline queue depth |
 | `gantry_active_submissions` | gauge | none | Currently executing submissions |
 | `gantry_external_queue_depth` | gauge | none | External worker tasks queued or awaiting completion (`ExternalTaskQueue::queue_depth` = in-flight map size) |

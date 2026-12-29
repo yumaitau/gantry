@@ -8,6 +8,7 @@ use uuid::Uuid;
 use vstd::prelude::*;
 
 use crate::crypto::{is_encrypted_blob, AtRestCipher};
+use crate::disk::{DiskSpace, RESERVE};
 use crate::error::{StoreError, StoreResult};
 
 verus! {
@@ -364,6 +365,8 @@ pub trait BlobStore: Send + Sync {
 pub struct LocalFileStore {
     root: PathBuf,
     cipher: Option<AtRestCipher>,
+    /// How much of the disk stays free for the database.
+    reserve: u64,
     /// When each blob was last stored by this process. A blob is written before the row that
     /// references it, so housekeeping must leave recent ones alone.
     recent_puts:
@@ -399,6 +402,7 @@ impl LocalFileStore {
         Ok(Self {
             root,
             cipher,
+            reserve: RESERVE,
             recent_puts: Default::default(),
             gc_lock: Default::default(),
             deferred: Default::default(),
@@ -542,6 +546,11 @@ impl BlobStore for LocalFileStore {
             Some(stored) if stored == data.len() as u64 => return Ok(()),
             Some(_) if !content_matches_key(sha256, data) => return Ok(()),
             _ => {}
+        }
+
+        let needed = self.reserve.saturating_add(data.len() as u64);
+        if DiskSpace::at(&self.root).is_some_and(|disk| disk.free_bytes < needed) {
+            return Err(StoreError::DiskFull);
         }
 
         let parent = target.parent().ok_or_else(|| {

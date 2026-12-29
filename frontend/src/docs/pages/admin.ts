@@ -13,7 +13,7 @@ export const PAGES: DocPage[] = [
         id: 'prod-checklist',
         heading: 'Production security checklist',
         bullets: [
-          'Set a strong `GANTRY_ADMIN_PASSWORD` before first boot. On a non-loopback bind Gantry refuses to start without one, and it rejects `gantry-admin`. Never enable `GANTRY_NO_AUTH=true` outside a local lab.',
+          'Set a strong `GANTRY_ADMIN_PASSWORD` before first boot. On a non-loopback bind Gantry refuses to start without one, and it rejects examples from the guides, such as `gantry-admin`, and passwords that are easy to guess. Never enable `GANTRY_NO_AUTH=true` outside a local lab.',
           'Leave the parser sandbox on (`GANTRY_CDR_SANDBOX=true`, the default). It cannot be switched off from the command line; only `GANTRY_CDR_SANDBOX=false` does that.',
           'Terminate HTTPS at a reverse proxy (which must send `X-Forwarded-Proto: https` and keep the original `Host`) or use native TLS (`GANTRY_TLS_CERT`, `GANTRY_TLS_KEY`). Set `GANTRY_COOKIE_SECURE=true` to always mark the session cookie `Secure` and send HSTS.',
           'Choose the classification scheme before first boot with the environment variable `GANTRY_CLASSIFICATION_PRESET` (`tlp` or `au_pspf_ism`). It cannot be changed once classified data exists.',
@@ -35,9 +35,10 @@ export const PAGES: DocPage[] = [
         table: {
           headers: ['`GANTRY_ADMIN_PASSWORD`', 'Bind address', 'Result'],
           rows: [
-            { cells: ['Set (not `gantry-admin`)', 'Any', '`admin` is created with that password.'] },
+            { cells: ['Set', 'Loopback', '`admin` is created with that password.'] },
+            { cells: ['Set, and not easy to guess', 'Non-loopback', '`admin` is created with that password.'] },
             { cells: ['`gantry-admin`', 'Loopback', '`admin` is created with `gantry-admin` and a warning is logged. Change it immediately.'] },
-            { cells: ['`gantry-admin`', 'Non-loopback', 'Start-up refused (factory default password).'] },
+            { cells: ['An example from the guides, or easy to guess', 'Non-loopback', 'Start-up refused, and the message says why.'] },
             {
               cells: [
                 'Unset or empty',

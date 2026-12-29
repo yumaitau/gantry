@@ -16,7 +16,7 @@ You need systemd and glibc 2.36 or later, as in Debian 12, Ubuntu 24.04, or RHEL
 
    The program has to be able to run from the folder where you unpack it. If `/tmp` or `/home` are mounted with `noexec`, use another one, such as `/root`. If fapolicyd runs on the machine, it has to trust the program there, and `/usr/local/bin/gantry` after the installation. That has not been tried.
 
-   Until v0.1.0 is released, make the archive from source with `packaging/program-archive.sh`.
+   To make the archive from source, use `packaging/program-archive.sh`.
 
 2. Look at the settings in `/etc/gantry/gantry.env`. Choose the classification scheme now: it cannot be changed once there are files.
 

@@ -37,6 +37,10 @@ hex = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+# Says how much room is left on a disk, without `unsafe` code of our own.
+rustix = { workspace = true }
+
 [dev-dependencies]
 tempfile = { workspace = true }
 

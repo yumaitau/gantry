@@ -543,6 +543,18 @@ export function StatusPage() {
         </p>
       )}
 
+      {status?.disk?.is_low && (
+        <p
+          role="alert"
+          className="g-surface px-4 py-2.5 text-xs text-[var(--verdict-critical)] border-[var(--verdict-critical)]"
+        >
+          {status.disk.is_full
+            ? `The disk is full, so Gantry takes no more files. Mail that has to be held waits with its sender. ${bytesToSize(status.disk.free_bytes)} are left. `
+            : `Only ${bytesToSize(status.disk.free_bytes)} are left on the disk. When it is full, Gantry takes no more files. `}
+          Make the disk larger, or delete old submissions and backups.
+        </p>
+      )}
+
       {status?.backups?.problem && (
         <p
           role="alert"
@@ -562,7 +574,12 @@ export function StatusPage() {
       <dl className="g-surface px-4 py-4 flex flex-wrap gap-x-10 gap-y-3 text-xs [&_dt]:text-[11px] [&_dt]:text-[var(--color-muted)]">
         <Fact name="Version">{status?.version}</Fact>
         <Fact name="Running for">{formatUptime(status?.uptime_secs)}</Fact>
-        {status?.storage_bytes != null && <Fact name="Storage">{bytesToSize(status.storage_bytes)}</Fact>}
+        {status?.storage_bytes != null && (
+          <Fact name="Storage">
+            {bytesToSize(status.storage_bytes)}
+            {status.disk && `, ${bytesToSize(status.disk.free_bytes)} free`}
+          </Fact>
+        )}
         {status?.backups && (
           <Fact name="Last good backup">
             {status.backups.last ? (

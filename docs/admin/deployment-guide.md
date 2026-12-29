@@ -78,7 +78,7 @@ The same drawing and the same rules as variant 1. Use the image of a release, by
 docker pull ghcr.io/yumaitau/gantry:0.1.0
 ```
 
-[`docker-compose.yml`](../../docker-compose.yml) has the safe defaults: no root, no capabilities, no new rights, and a port that only the machine itself can reach. Add your settings as environment variables, the keys as files, and a volume for backups on another disk. Until version 0.1.0 is released, build the image from source.
+[`docker-compose.yml`](../../docker-compose.yml) has the safe defaults: no root, no capabilities, no new rights, and a port that only the machine itself can reach. Add your settings as environment variables, the keys as files, and a volume for backups on another disk. The [administrator guide](../ADMIN_GUIDE.md#option-a-docker-compose-recommended) has each step.
 
 ## Variant 3: Kubernetes
 
@@ -155,7 +155,21 @@ Then write down the version, the settings, and the results, and who accepted the
 4. Install the new version. Gantry is away for the time of a restart. Mail servers wait and try again.
 5. Look at `/readyz` and **Status**, and repeat the first three checks above.
 
-**To go back,** install the older version and restore the backup from before. An older version may not start with a database that a newer one has changed.
+**To go back,** install the older version and restore the backup from before. An older version may not start with a database that a newer one has changed. What happened since the backup is lost then: tell people, and send files again.
+
+**From `0.1.0-rc.1` or `0.1.0-rc.2`:** these versions cannot make a backup. Stop Gantry, copy the whole data folder, and only then install the new version:
+
+```bash
+# As a container
+docker stop gantry
+docker volume create gantry-before
+docker run --rm -v gantry_gantry_data:/from:ro -v gantry-before:/to alpine cp -a /from/. /to/
+
+# As a service
+systemctl stop gantry && cp -a /var/lib/gantry /var/lib/gantry.before
+```
+
+To go back, start the older version with that copy. Then read the **Upgrade notes** in the changelog: several rules are stricter now. Mail that the older version holds cannot be sent on. Download the part, or ask for the mail again.
 
 ## If something goes wrong
 
@@ -165,6 +179,7 @@ Then write down the version, the settings, and the results, and who accepted the
 | It refuses to start without a password | It listens on the network, and has no accounts yet | Set `GANTRY_ADMIN_PASSWORD` for the first start |
 | Every file is held | An antivirus engine does not answer | **Status**, then the engine and the firewall |
 | Sign-in works, but ends at once | No HTTPS, or the proxy does not pass on the host name | Check `X-Forwarded-Proto` and `Host` in the proxy |
+| Files are refused with "no room" | The disk is full | [Make room](operating-procedures.md#6-the-disk-is-full) |
 | Large files fail with 413 | The proxy in front limits their size | Raise its limit to more than `GANTRY_MAX_FILE_MIB` |
 | Scans are held: "too much time or memory" | Too little memory for reading text in pictures | Give it 8 GiB, or more time with `GANTRY_CHECK_SECONDS` |
 | Mail marked OFFICIAL: Sensitive is refused | The gateway takes only the lowest marking | Set `GANTRY_SMTP_CLASSIFICATION` |

@@ -10,7 +10,7 @@ A Helm chart installs Gantry in a cluster. It is in [`packaging/helm/gantry`](..
 
 - Kubernetes 1.27 or later, and Helm 3 or 4
 - A storage class with disks, such as EBS, Azure Disk, Ceph RBD, or Longhorn. **Not NFS, SMB, EFS, or Azure Files:** the database can be damaged there. The chart refuses the access mode `ReadWriteMany`, but it cannot see what kind of storage a class or a claim of yours has.
-- The image in a registry that the cluster can reach. Until v0.1.0 is released, build it from source.
+- The image in a registry that the cluster can reach.
 
 ## Install it
 

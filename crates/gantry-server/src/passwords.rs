@@ -124,6 +124,21 @@ impl PasswordRules {
     }
 }
 
+/// Whether `secret` is what a guide has in the place of a real one. Whoever reads the guides knows it.
+pub fn is_from_a_guide(secret: &str) -> bool {
+    let secret = secret.trim().to_lowercase();
+    let examples = [
+        "gantry-admin",
+        "replace-with",
+        "change-me",
+        "change-this",
+        "changeme",
+        "choose-a",
+        "a-long-random",
+    ];
+    examples.iter().any(|it| secret.starts_with(it))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,6 +172,18 @@ mod tests {
         ] {
             assert_eq!(rules.check("jo.smith@example.test", good), Ok(()), "{good}");
         }
+    }
+
+    #[test]
+    fn a_secret_from_a_guide_is_noticed() {
+        for copied in [
+            "replace-with-a-long-random-passphrase",
+            "Change-Me",
+            " choose-a-strong-password",
+        ] {
+            assert!(is_from_a_guide(copied), "{copied}");
+        }
+        assert!(!is_from_a_guide("9f2c31d07ab4") && !is_from_a_guide("we replace pumps"));
     }
 
     #[test]

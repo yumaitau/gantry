@@ -32,7 +32,7 @@ Verify these five items before exposing Gantry to users or network traffic:
 - Set `GANTRY_ADMIN_PASSWORD` (or `--admin-password`) to a strong random password **before first boot**. There is no built-in default:
   - Unset on a loopback bind (such as the default `127.0.0.1:8080`): Gantry generates a random password and writes it to `bootstrap-admin-password.txt` (mode `0600`) in the data directory. Read it, sign in, and choose a new password. The file is then deleted.
   - Unset on a non-loopback bind (such as `0.0.0.0:8080`): Gantry refuses to start (unless `--no-auth` is set).
-  - Set to `gantry-admin` on a non-loopback bind: Gantry refuses to start.
+  - A password from these guides, such as `gantry-admin`, or one that is [easy to guess](reference/CONFIGURATION.md#passwords), on a non-loopback bind: Gantry refuses to start.
 - **Never** set `GANTRY_NO_AUTH=true` (`--no-auth`) in production. `--no-auth` bypasses all authentication and grants every request full `admin` privileges.
 - `GANTRY_ADMIN_PASSWORD` is only used on **first database initialisation** to seed the `admin` account. Changing it later has no effect and does not rotate an existing password.
 
@@ -96,23 +96,32 @@ Gantry is designed to operate in fully disconnected or high-assurance networks w
 
 ### Option A: Docker Compose (Recommended)
 
-The bundled [`docker-compose.yml`](../docker-compose.yml) already hardens the container (`no-new-privileges:true`, `cap_drop: [ALL]`, `init: true`, `GANTRY_CDR_SANDBOX=true`, and localhost port binding).
+The bundled [`docker-compose.yml`](../docker-compose.yml) already hardens the container (`no-new-privileges:true`, `cap_drop: [ALL]`, a file system that cannot be written to, limits for memory, processes, and the log, `init: true`, `GANTRY_CDR_SANDBOX=true`, and localhost port binding).
 
-> **`GANTRY_ADMIN_PASSWORD` is required.** The compose file binds `0.0.0.0` inside the container and has no default password: without `GANTRY_ADMIN_PASSWORD`, `docker compose` refuses to start with `set a strong admin password in GANTRY_ADMIN_PASSWORD`. Set a strong value in `.env` (step 1 below); `gantry-admin` is refused on a fresh volume. The health check uses the binary's built-in probe (`gantry --healthcheck http://127.0.0.1:8080/readyz`).
+> **`GANTRY_ADMIN_PASSWORD` is required.** The compose file binds `0.0.0.0` inside the container and has no default password: without `GANTRY_ADMIN_PASSWORD`, `docker compose` refuses to start with `set a strong admin password in GANTRY_ADMIN_PASSWORD`. Step 1 below makes one in `.env`. The health check uses the binary's built-in probe (`gantry --healthcheck http://127.0.0.1:8080/readyz`).
 
-1. Create a `.env` file alongside `docker-compose.yml` (keep permissions `chmod 600 .env`, never commit it):
+1. [Check the release](RELEASES.md#check-what-you-downloaded), and get its `docker-compose.yml`. You need no source code:
 
 ```bash
-cat <<'EOF' > .env
+mkdir gantry && cd gantry
+curl -fsSLO https://raw.githubusercontent.com/yumaitau/gantry/v0.1.0/docker-compose.yml
+```
+
+   Then create a `.env` file next to it (never commit it). This makes new secrets for you:
+
+```bash
+umask 077
+cat <<EOF > .env
+GANTRY_IMAGE=ghcr.io/yumaitau/gantry:0.1.0
 GANTRY_BIND_HOST=127.0.0.1
 GANTRY_PORT=8080
-GANTRY_ADMIN_PASSWORD=replace-with-32-char-random-password
+GANTRY_ADMIN_PASSWORD=$(openssl rand -hex 16)
 GANTRY_NO_AUTH=false
 GANTRY_CDR_SANDBOX=true
 GANTRY_COOKIE_SECURE=true
 GANTRY_CLASSIFICATION_PRESET=tlp
 GANTRY_LOG_FORMAT=json
-GANTRY_SERVICE_API_KEY=replace-with-worker-secret
+GANTRY_SERVICE_API_KEY=$(openssl rand -hex 32)
 EOF
 chmod 600 .env
 ```
@@ -133,11 +142,16 @@ services:
       GANTRY_API_RATE_LIMIT_RPM: "600"
 ```
 
-3. Build and start Gantry:
+3. Fetch the image, and start Gantry:
 
 ```bash
-GANTRY_ADMIN_PASSWORD='choose-a-strong-password' docker compose up -d --build
+docker compose pull
+docker compose up -d --no-build
 ```
+
+To build the image from source instead, leave `GANTRY_IMAGE` out, and run `docker compose up -d --build` in a clone of the repository.
+
+Then sign in as `admin`, with the password from `.env`.
 
 Data persists in the named Docker volume `gantry_data` mounted at `/data` (`/data/gantry.db`, `/data/filestore/`, and `/data/transfers/`).
 
@@ -153,7 +167,8 @@ cargo build --release -p gantry-server --bin gantry
 To run it as a service, use the [installer for systemd](LINUX_AND_OFFLINE.md). To try it, run it directly:
 
 ```bash
-GANTRY_ADMIN_PASSWORD="replace-with-32-char-random-password" \
+(umask 077; openssl rand -hex 16 > admin-password)     # keep it in a safe place, and delete the file
+GANTRY_ADMIN_PASSWORD="$(cat admin-password)" \
 GANTRY_CLASSIFICATION_PRESET="au_pspf_ism" \
 GANTRY_CDR_SANDBOX=true \
 GANTRY_COOKIE_SECURE=true \
@@ -178,7 +193,7 @@ curl -fsS http://127.0.0.1:8080/healthz
 # {"status":"ok","version":"..."}
 
 curl -fsS http://127.0.0.1:8080/readyz
-# {"datastore":"ok","filestore":"ok","status":"ready","version":"..."}
+# {"datastore":"ok","disk":"ok","filestore":"ok","status":"ready","version":"..."}
 ```
 
 Open your browser to Gantry (`https://<your-host>` or `http://127.0.0.1:8080`) and sign in as `admin` with your `GANTRY_ADMIN_PASSWORD`.
@@ -674,16 +689,17 @@ Under the **Detection** section in the left rail:
 
 - **Liveness:** `GET /healthz` (unauthenticated — for a liveness probe; the [Helm chart](KUBERNETES.md) uses `gantry --healthcheck` instead, which works with client certificates too).
 - **Readiness:** `GET /readyz` (unauthenticated — verifies SQLite datastore + filestore accessibility; wire to load balancer & readiness probe).
-- **Prometheus Metrics:** `GET /metrics` — exposes `gantry_uptime_seconds`, `gantry_storage_bytes`, `gantry_queue_depth`, `gantry_active_submissions`, `gantry_external_queue_depth`, `gantry_live_ws_subscribers`, `gantry_audit_write_failures_total`, `gantry_records_total{collection=...}`, and `gantry_icap_*` counters. Requires admin auth by default; set `GANTRY_METRICS_PUBLIC=true` only if `/metrics` is restricted to an internal scrape network.
+- **Prometheus Metrics:** `GET /metrics` — exposes `gantry_uptime_seconds`, `gantry_storage_bytes`, `gantry_disk_free_bytes`, `gantry_disk_size_bytes`, `gantry_queue_depth`, `gantry_active_submissions`, `gantry_external_queue_depth`, `gantry_live_ws_subscribers`, `gantry_audit_write_failures_total`, `gantry_records_total{collection=...}`, and `gantry_icap_*` counters. Requires admin auth by default; set `GANTRY_METRICS_PUBLIC=true` only if `/metrics` is restricted to an internal scrape network.
 - **JSON Logging:** Set `GANTRY_LOG_FORMAT=json` and `GANTRY_LOG_LEVEL=info` (or fine-grained `RUST_LOG=info,gantry_server=debug`) for log shippers. `RUST_LOG` takes precedence when set, and the container image and compose file always set it, so in Docker change `RUST_LOG` rather than `GANTRY_LOG_LEVEL`.
 - **Security Audit Log:** Inspect logins, MFA events, user/role changes, policy edits, quarantine decisions, and feed imports on **System → Status → Audit log** (`/status?tab=audit`) or via `GET /api/v4/system/audit?limit=50&action=auth.login` (administrators, and auditors with the highest clearance).
+- **When the disk gets full,** Gantry warns first: on **Status**, in the log, with `"disk":"low"` on `/readyz`, and by [mail](reference/CONFIGURATION.md#gantry_notify_smtp_addr-and-gantry_notify_smtp_from) to the administrators. With less than 50 MiB free, it takes no more files: uploads get `503`, and the senders of mail that would have to be held are told to try again. Ordinary mail and web traffic still get through, because nothing of them is stored. People can still sign in and make room, and the audit log goes on. See [The disk is full](admin/operating-procedures.md#6-the-disk-is-full).
 - **When the audit log cannot be written to,** for example because the disk is full, downloads of released files, shared files, and files with a restricted marking are refused with `503`, and connectors and the email gateway stop delivering. This ends by itself once an entry can be written again; that entry is `audit.restored` and says how many are missing. Set an alert on `gantry_audit_write_failures_total`. The server log has the actor, action, and target of each missing entry.
 
 ### 2. Safe Backup & Restore
 
 > **Full Runbook:** See the dedicated [Backup, Restore & Disaster Recovery Guide](BACKUP_AND_DR.md) for key escrow rules (`gantry.master.key`, `agency_signing_key.pem`), Docker backup commands, RPO/RTO targets, and post-restore verification.
 
-Gantry uses SQLite in **WAL mode** (`gantry.db`, `gantry.db-wal`, `gantry.db-shm`). **Never** copy a live `gantry.db` with plain `cp` or `tar` — you can capture a torn/corrupt snapshot. Always sync `filestore/` **before** taking the atomic SQLite snapshot so every referenced blob is present.
+Gantry uses SQLite in **WAL mode** (`gantry.db`, `gantry.db-wal`, `gantry.db-shm`). **Never** copy a live `gantry.db` with plain `cp` or `tar` — you can capture a torn/corrupt snapshot. If you use a tool of your own, copy the database first and `filestore/` after it, as in the [guide](BACKUP_AND_DR.md#without-the-command).
 
 **Back up while Gantry runs:**
 
@@ -727,6 +743,7 @@ Report the spill through your agency's incident process before you start. It may
 | **`403 Separation of duties violation: reviewer cannot approve or review their own transfer`** | The logged-in reviewer matches the transfer's `submitter` or `sponsor` (blocked even for admins), or the user lacks the `approver` role. | Have a **different** operator with the `approver` or `admin` role review the item in **Transfers → Quarantine**. |
 | **CDR rejects large/complex documents with Item ID `9006` under `--cdr-sandbox`** | The isolated `gantry --cdr-worker` hit the Linux 512 MiB `RLIMIT_AS` memory cap or `timeout_secs + 5s` CPU cap and failed closed. | Raise `sys.timeout_secs` / `sys.max_input_bytes` / `sys.max_stream_bytes` in the CDR policy (`/manage/policies`), or inspect worker logs with `RUST_LOG=gantry_server::cdr_sandbox=debug`. |
 | **`500` errors or missing files after somebody submits malware** | Antivirus software on the host quarantines or blocks the samples that Gantry stores in its data folder. | Exclude the data folder (`--data-dir`) from real-time and scheduled scans on the host, or set `GANTRY_ENCRYPT_AT_REST=true`, so that files stored from then on are not recognised. |
+| **`503 there is no room for more files on the disk of Gantry`** | Less than 50 MiB are free where the data is. | Make the disk larger, or [make room](admin/operating-procedures.md#6-the-disk-is-full). Gantry goes on by itself. |
 | **`429 API rate limit exceeded`** | A single client IP exceeded `GANTRY_API_RATE_LIMIT_RPM` (default `600` req/min). Behind a reverse proxy, every client shares one budget unless `GANTRY_TRUSTED_PROXIES` names the proxy. | Check `X-RateLimit-Remaining` and `Retry-After` headers; raise `--api-rate-limit-rpm` (or set `0` to disable and rate limit at the proxy) for high-volume ingest gateways. |
 | **Transfer webhook callbacks fail with `GANTRY_CALLBACK_ALLOWED_HOSTS` error** | Outbound callbacks fail closed unless the target host is listed and uses `https://`. If its certificate is from your own authority, set `GANTRY_EXTRA_CA_FILE` too. | Set `GANTRY_CALLBACK_ALLOWED_HOSTS=host1.example.org,host2.example.org` and `GANTRY_CALLBACK_SECRET=<secret>` in Gantry's environment. |
 | **Locked-out `admin` account (lost password or lost MFA device)** | `GANTRY_ADMIN_PASSWORD` only seeds a brand-new database; it does not overwrite an existing `admin` row. | 1. Make a backup (`--backup`) and stop Gantry.<br>2. Start Gantry briefly bound **only to `127.0.0.1:8080`** with `GANTRY_NO_AUTH=true` (never on `0.0.0.0`!).<br>3. Rotate the `admin` password via `POST /api/v4/user/admin`.<br>4. Immediately restart Gantry with `GANTRY_NO_AUTH=false` and verify normal login.<br>If the second factor is lost too, also run `gantry --remove-second-factor admin`: a new password does not remove it. If only the second factor is lost, that is enough, and Gantry can keep running. |

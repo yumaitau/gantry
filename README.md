@@ -187,25 +187,33 @@ Open **http://127.0.0.1:8080** in your browser.
 For multi-user or networked deployments, omit `--no-auth` and set a strong bootstrap admin password:
 
 ```bash
-GANTRY_ADMIN_PASSWORD="change-this-password" \
+(umask 077; openssl rand -hex 16 > admin-password)     # keep it in a safe place, and delete the file
+GANTRY_ADMIN_PASSWORD="$(cat admin-password)" \
   ./target/release/gantry --bind 0.0.0.0:8080 --data-dir ./data
 ```
 
-> **Note:** There is no default password. On first boot with an empty database, Gantry creates the `admin` user from `GANTRY_ADMIN_PASSWORD`. If it is unset and Gantry is bound to a loopback address (the default `127.0.0.1:8080`), Gantry generates a random password and writes it to `bootstrap-admin-password.txt` (mode `0600`) in the data directory; read it, sign in, and choose a new one. The file is then deleted. If it is unset on a non-loopback bind, Gantry refuses to start (unless `--no-auth`), and it also refuses the value `gantry-admin` on a non-loopback bind. The variable only seeds a new, empty datastore; changing it later has no effect. Authenticate via session cookie (`POST /api/v4/auth/login/`), `X-User` + `X-Apikey` headers, or `Authorization: Bearer <apikey>`.
+> **Note:** There is no default password. On first boot with an empty database, Gantry creates the `admin` user from `GANTRY_ADMIN_PASSWORD`. If it is unset and Gantry is bound to a loopback address (the default `127.0.0.1:8080`), Gantry generates a random password and writes it to `bootstrap-admin-password.txt` (mode `0600`) in the data directory; read it, sign in, and choose a new one. The file is then deleted. If it is unset on a non-loopback bind, Gantry refuses to start (unless `--no-auth`), and it also refuses passwords from these guides, such as `gantry-admin`, and [weak ones](docs/reference/CONFIGURATION.md#passwords). The variable only seeds a new, empty datastore; changing it later has no effect. Authenticate via session cookie (`POST /api/v4/auth/login/`), `X-User` + `X-Apikey` headers, or `Authorization: Bearer <apikey>`.
 
 ### Option 2: Docker Compose
 
-Until v0.1.0 is released, build the image from source. The release candidates at `ghcr.io/yumaitau/gantry` are older than this page and lack fixes that are here. The settings are in `docker-compose.yml`:
+A release needs only the file `docker-compose.yml`. The username is `admin`, and the password is in the file `.env`, which `docker compose` reads:
 
 ```bash
-# Authenticated mode (username: admin). A strong password is required: the shipped
-# compose file binds 0.0.0.0 inside the container and refuses to start without
-# GANTRY_ADMIN_PASSWORD ("gantry-admin" is also refused on a fresh volume).
-GANTRY_ADMIN_PASSWORD='a-long-random-password' docker compose up --build
+curl -fsSLO https://raw.githubusercontent.com/yumaitau/gantry/v0.1.0/docker-compose.yml
+(umask 077; printf 'GANTRY_IMAGE=%s\nGANTRY_ADMIN_PASSWORD=%s\n' ghcr.io/yumaitau/gantry:0.1.0 "$(openssl rand -hex 16)" > .env)
+docker compose pull
+docker compose up -d --no-build
+```
+
+From source, in a clone of this repository:
+
+```bash
+(umask 077; echo "GANTRY_ADMIN_PASSWORD=$(openssl rand -hex 16)" > .env)
+docker compose up --build
 
 # Or passwordless local lab mode on a custom host port (the compose file still
-# requires a non-default GANTRY_ADMIN_PASSWORD)
-GANTRY_PORT=8080 GANTRY_NO_AUTH=true GANTRY_NO_AUTH_ON_NETWORK=true GANTRY_ADMIN_PASSWORD='any-non-default-value' docker compose up --build
+# needs the password from above)
+GANTRY_PORT=8080 GANTRY_NO_AUTH=true GANTRY_NO_AUTH_ON_NETWORK=true docker compose up --build
 ```
 
 The compose health check uses the binary's built-in probe (`/usr/local/bin/gantry --healthcheck`); see [Configuration Reference](docs/reference/CONFIGURATION.md).

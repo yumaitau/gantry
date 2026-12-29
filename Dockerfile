@@ -3,7 +3,7 @@
 # ==============================================================================
 # Stage 1: Build React + TypeScript + Tailwind SPA (frontend/dist)
 # ==============================================================================
-FROM node:26-alpine AS frontend-builder
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS frontend-builder
 
 WORKDIR /app/frontend
 
@@ -16,7 +16,7 @@ RUN npm run build
 # ==============================================================================
 # Stage 2: Build standalone Rust binary (embedding frontend/dist via rust-embed)
 # ==============================================================================
-FROM rust:bookworm AS rust-builder
+FROM rust:bookworm@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b52b69cf6b2e19 AS rust-builder
 
 ARG CARGO_FEATURES=""
 
@@ -42,7 +42,11 @@ RUN if [ -n "$CARGO_FEATURES" ]; then \
 # ==============================================================================
 # Stage 3: Zero-shell Distroless non-root runtime image (minimal CVE surface)
 # ==============================================================================
-FROM gcr.io/distroless/cc-debian13:nonroot AS runtime
+# The program needs one library more than the base image has. The image that comes with it also has OpenSSL, the C++
+# library, and others that nothing here uses, and that scanners complain about.
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS libgcc
+
+FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:a6d287ece9070d33e24682f426e24c95f3ee30ca5a5ffc0826d6be87aba0441b AS runtime
 
 LABEL org.opencontainers.image.title="Gantry" \
       org.opencontainers.image.description="Automated file triage, Zero-Trust CDR sanitization, and malware analysis pipeline in a single Rust binary" \
@@ -51,6 +55,9 @@ LABEL org.opencontainers.image.title="Gantry" \
       org.opencontainers.image.documentation="https://github.com/yumaitau/gantry#readme" \
       org.opencontainers.image.licenses="Apache-2.0"
 
+# With what dpkg knows about it, so that scanners and the list of components still see it.
+COPY --from=libgcc /usr/lib/*-linux-gnu/libgcc_s.so.1 /usr/lib/
+COPY --from=libgcc /var/lib/dpkg/status.d/libgcc-s1 /var/lib/dpkg/status.d/libgcc-s1.md5sums /var/lib/dpkg/status.d/gcc-14-base /var/lib/dpkg/status.d/
 COPY --from=rust-builder --chown=65532:65532 /gantry-data /data
 COPY --from=rust-builder /app/target/release/gantry /usr/local/bin/gantry
 COPY models/ocr /usr/share/gantry/ocr

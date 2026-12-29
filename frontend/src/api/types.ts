@@ -612,6 +612,8 @@ export interface SystemStatusResponse {
   audit_write_failures?: number;
   /** Whether the newest entry could be written. */
   audit_log_works?: boolean;
+  /** The disk with the data. Administrators only. */
+  disk?: { free_bytes: number; total_bytes: number; is_low: boolean; is_full: boolean } | null;
   /** Backups that Gantry makes by itself, if it does. Administrators only. */
   backups?: {
     every_hours: number;

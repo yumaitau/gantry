@@ -22,7 +22,7 @@ If entries are missing from the audit log, an alert at the top says how many. Th
 
 | Field | Meaning |
 | --- | --- |
-| **Version**, **Running for**, **Storage** | The server, and how much its stored files take up |
+| **Version**, **Running for**, **Storage** | The server, how much its stored files take up, and how much room is left on the disk. An alert at the top says when there is little. Administrators see the last two |
 | **Last good backup** | Only for administrators, if [Gantry makes backups](../../BACKUP_AND_DR.md#let-gantry-make-them). If the last one failed, an alert at the top says why. |
 | **Files waiting** | Only there when files wait to be scanned |
 | **Sandbox** | **On**, or in red **Off: files are opened in the server itself** |

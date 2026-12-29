@@ -9,7 +9,7 @@ use gantry_core::{EngineConfig, GantryEngine, MailServer};
 use gantry_markings::Preset;
 use gantry_models::{CdrPolicy, API_SERVER_VERSION};
 use gantry_server::backup_schedule::{BackupSettings, Backups};
-use gantry_server::passwords::PasswordRules;
+use gantry_server::passwords::{is_from_a_guide, PasswordRules};
 use gantry_server::{
     backup, backup_schedule, health, look_back, master_key, storage_scan, tip_sync,
     unused_accounts, BOOTSTRAP_PASSWORD_FILE,
@@ -412,6 +412,21 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
         .verify_or_store_classification_preset(preset.name())
         .context("failed to verify classification preset compatibility with datastore")?;
 
+    let mut password_rules = PasswordRules::new(cfg.password_min_chars);
+    if let Some(file) = &cfg.password_blocklist {
+        let count = password_rules.refuse_those_in(file)?;
+        info!(count, file = %file.display(), "read passwords that nobody may choose");
+    }
+    for (name, secret) in [
+        ("GANTRY_SERVICE_API_KEY", &cfg.service_api_key),
+        ("GANTRY_CALLBACK_SECRET", &cfg.callback_secret),
+    ] {
+        anyhow::ensure!(
+            !secret.as_deref().is_some_and(is_from_a_guide),
+            "{name} still has the example from the guide, which everybody knows. Make one with: openssl rand -hex 32"
+        );
+    }
+
     let is_loopback_bind = bind_addr_is_loopback(&cfg.bind);
     anyhow::ensure!(
         !cfg.no_auth || cfg.no_auth_on_network || is_loopback_bind,
@@ -441,11 +456,16 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
 
         let (bootstrap_pw, was_generated) = match configured_pw {
             Some(pw) => {
-                if !is_loopback_bind && pw == "gantry-admin" {
-                    anyhow::bail!(
-                        "Refusing to initialize administrator account with factory default password on non-loopback bind address '{}'; set a strong GANTRY_ADMIN_PASSWORD",
+                // Without a sign-in, nobody can use it.
+                if !is_loopback_bind && !cfg.no_auth {
+                    anyhow::ensure!(
+                        !is_from_a_guide(pw),
+                        "Refusing to make the administrator account with an example password on '{}', because everybody knows it. Set a strong GANTRY_ADMIN_PASSWORD, for example from: openssl rand -hex 16",
                         cfg.bind
                     );
+                    if let Err(why) = password_rules.check("admin", pw) {
+                        anyhow::bail!("GANTRY_ADMIN_PASSWORD cannot be used: {why}");
+                    }
                 }
                 (pw.to_string(), false)
             }
@@ -803,12 +823,6 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
         notice.chars().count() <= 2_000,
         "--sign-in-notice may have at most 2,000 characters"
     );
-    let mut password_rules = PasswordRules::new(cfg.password_min_chars);
-    if let Some(file) = &cfg.password_blocklist {
-        let count = password_rules.refuse_those_in(file)?;
-        info!(count, file = %file.display(), "read passwords that nobody may choose");
-    }
-
     anyhow::ensure!(
         !(cfg.two_administrators && cfg.no_auth),
         "--two-administrators needs people to sign in, so it does not work with --no-auth"
@@ -949,6 +963,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
         unused_accounts::spawn_unused_accounts(state.clone(), shutdown_tx.subscribe());
     let backup_handle = backup_schedule::spawn_backups(state.clone(), shutdown_tx.subscribe());
     let storage_handle = storage_scan::spawn_storage_scans(state.clone(), shutdown_tx.subscribe());
+    gantry_server::disk_watch::spawn_disk_watch(state.clone(), shutdown_tx.subscribe());
     gantry_server::held_mail::spawn_deliveries(state.clone(), shutdown_tx.subscribe());
     let scheduler_handle = spawn_connector_scheduler(
         state,

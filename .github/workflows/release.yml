@@ -259,7 +259,10 @@ jobs:
             echo
             echo "Image digest: \`$DIGEST\`. [How to check the signatures](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/RELEASES.md)."
             echo
-            awk -v v="${VERSION%%-*}" '$0 ~ "^## \\[" v "\\]" {on=1; next} on && /^## / {exit} on' CHANGELOG.md
+            # The summary and the upgrade notes. GitHub takes no more than 125,000 characters.
+            awk -v v="${VERSION%%-*}" '$0 ~ "^## \\[" v "\\]" {on=1; next} on && (/^## / || (/^### / && !/Upgrade notes/)) {exit} on' CHANGELOG.md |
+              sed "s#](docs/#](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/#g"
+            echo "[Everything that is new, changed, and fixed](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md)"
           } > notes.md
           flags=(--title "Gantry $VERSION" --notes-file notes.md --verify-tag)
           if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi

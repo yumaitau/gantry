@@ -87,6 +87,7 @@ webpki-roots = "1"
 regex = "1"
 aho-corasick = "1"
 libc = "0.2"
+rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
 goblin = "0.10"
 zip = { version = "9", default-features = false, features = ["deflate", "aes-crypto"] }
 flate2 = "1"

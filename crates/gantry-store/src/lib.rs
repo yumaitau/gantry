@@ -5,6 +5,7 @@ mod accounts;
 pub mod asked_from;
 pub mod crypto;
 pub mod datastore;
+pub mod disk;
 mod drives;
 pub mod error;
 pub mod events;
