@@ -56,8 +56,8 @@ cat >"$OUT_DIR/MANIFEST.md" <<EOF
 - **Generated (UTC):** \`$TIMESTAMP\`
 - **Formal Verification (Verus / PDD Kit):** 8 security boundaries (\`A1\`–\`A8\`) across 4 crates — all \`trust account: justified\` (see \`verus/*.trust.txt\`)
 - **Functional E2E & Fuzzing:** 100-file Direct CDR + Pass-2 idempotency, 100-file L2H & H2L transfers, 1,600-case adversarial mutation fuzzer, live subprocess sandbox/ICAP/SMTP/Structured/MCP, mTLS/ICAPS TLS 1.3, two-node UDP/FEC diode, and SIGKILL crash durability (see \`assurance-scorecard.json\` and \`logs/functional-e2e.log\`)
-- **Prohibited content for each way in:** `ASSURANCE_MATRIX.md`
-- **Claims, evidence, and limits:** `SECURITY_ASSURANCE.md`. All of this is by the makers of Gantry; nobody outside has assessed it.
+- **Prohibited content for each way in:** \`ASSURANCE_MATRIX.md\`
+- **Claims, evidence, and limits:** \`SECURITY_ASSURANCE.md\`. All of this is by the makers of Gantry; nobody outside has assessed it.
 - **Controls Matrix:** \`ISM_CONTROLS_MATRIX.md\`
 - **Integrity:** Verify all files in this bundle using \`sha256sum -c SHA256SUMS\`.
 EOF

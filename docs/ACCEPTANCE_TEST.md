@@ -35,6 +35,8 @@ The first has to say `"seccomp_supported":true` and end with `0`. The others loc
 
 The last one is for the process that reads text in pictures. It gets an error when it tries to open a file, so it has to say `refused` and end with `0`.
 
+This shows that the lock works on this server, not that Gantry uses it. As an administrator, open **Status**, or ask for `/api/v4/system/status/`: `sandbox_mode` has to begin with `out-of-process (seccomp-bpf`.
+
 ## 3. Send samples through it
 
 [`scripts/acceptance-test.py`](../scripts/acceptance-test.py) sends 14 harmless samples as transfers, among them the antivirus test file, a script, macros, locked and damaged archives, a program, and marked text, and then tries to approve one of its own. It needs only Python 3.9, and is short enough to be read first.
@@ -49,13 +51,14 @@ python3 scripts/acceptance-test.py --url https://gantry.example.org \
 
 - `--policy` and `--profile` choose your own policy. A policy that asks for approval of everything also holds the two harmless files, and the script says so.
 - `--ca-file` is for a server with a certificate by your own authority.
+- **The antivirus test file is also in Gantry's own rules.** That it is held does not show that your antivirus works. Look into the log of the antivirus: it has to have found it too.
 - **See it fail once.** With `--protected-marking OFFICIAL`, the marked files may go where they are sent, so the script has to report two failures. Otherwise its other answers are worth nothing.
 
 These samples go through the API. The mail gateway, the web gateway, connectors, and shares have their own settings: send the same kinds of files through each that you use. Our own results for all of them are in the [assurance matrix](ASSURANCE_MATRIX.md).
 
 ## 4. Use your own files
 
-Take files that your people really exchange, also the large and the odd ones. [`scripts/cdr-gauntlet.py`](../scripts/cdr-gauntlet.py) cleans every file in a folder, and looks at the results with programs that are not ours: LibreOffice, Poppler, and others, which you install before. It compares how the pages look before and after.
+Take files that your people really exchange, also the large and the odd ones. [`scripts/cdr-gauntlet.py`](../scripts/cdr-gauntlet.py) cleans every file in a folder, and looks at the results with programs that are not ours: LibreOffice, Poppler, and others, which you install before. It compares the number of pages, and how the first one looks before and after. It says so if it could not compare a file, and lists those that the policy refuses.
 
 ```bash
 python3 scripts/cdr-gauntlet.py --url https://gantry.example.org --corpus-dir ./our-files --json-out ours.json
@@ -67,7 +70,7 @@ If you have a laboratory with real malware, use it here, with your antivirus con
 
 ## 5. Take the antivirus away
 
-Stop the antivirus, or block the way to it, and run step 3 again with `--scanner-is-down`. Every sample has to be held, also the harmless ones. Start it again, and run step 3 once more.
+Stop the antivirus, or block the way to it, and run step 3 again with `--scanner-is-down`. Every sample has to be held, also the harmless ones: Gantry noticed that nobody scanned them. Start it again, and run step 3 once more.
 
 This needs a connected engine: Gantry cannot miss one that you never set up.
 
@@ -94,10 +97,11 @@ systemctl start gantry
 While you repeat step 3, look at the connections that the server opens, at your firewall or with
 
 ```bash
-tcpdump -n 'tcp[tcpflags] & tcp-syn != 0 and tcp[tcpflags] & tcp-ack == 0 and src host <address of Gantry>'
+# On the server: everything that leaves it, but not the answers to those who use it. Add your other ports.
+tcpdump -n -Q out 'not (tcp and (src port 443 or src port 8080 or src port 22))'
 ```
 
-You should see your antivirus, your log server, and whatever else you connected, and nothing more. Then block everything else.
+You should see your antivirus, your log server, your name server, and whatever else you connected, and nothing more, over IPv4 or IPv6. Then block everything else.
 
 ## 8. Lose the server
 

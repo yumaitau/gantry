@@ -2,16 +2,16 @@
 
 For security architects, assessors, and buyers who have to decide whether Gantry may take files from the internet into a network that matters. This page says what Gantry claims, what the evidence is, how to check it yourself, and where the claim ends.
 
-**Where things stand:** Gantry has not been tested by an outside laboratory or penetration tester. It has no IRAP assessment, no Common Criteria certificate, and no entry in a list of evaluated products. Everything below is the project's own evidence. It is all in this repository, so that you can repeat it instead of believing it. For SECRET and above, the [ISM](https://www.cyber.gov.au/ism) asks for products that ASD has evaluated; Gantry is not one of them.
+**Where things stand:** Gantry has not been tested by an outside laboratory or penetration tester. It has no IRAP assessment, no Common Criteria certificate, and no entry in a list of evaluated products. Everything below is the project's own evidence. It is all in this repository, so that you can repeat it instead of believing it. This page is about version 0.1.0, which is not released yet: the release candidates before it lack parts of what is described here. For SECRET and above, the [ISM](https://www.cyber.gov.au/ism) asks for products that ASD has evaluated; Gantry is not one of them.
 
 ## The claims
 
 | Claim | Evidence | Check it yourself | Where it ends |
 | :--- | :--- | :--- | :--- |
-| **Files that must not get in are stopped, whichever way they come.** | A [table](ASSURANCE_MATRIX.md) of ten kinds of prohibited content for nine ways into Gantry. A test makes it, and fails if one file gets out, or if a harmless one is held. | [`acceptance-test.py`](ACCEPTANCE_TEST.md#3-send-samples-through-it) against your own server | It is about these kinds of files. How much real malware is found depends on the antivirus engines that you connect. |
+| **Files that must not get in are stopped.** | A [table](ASSURANCE_MATRIX.md) of ten kinds of prohibited content for nine ways into Gantry. A test makes it, and fails if a cell gets worse. | [`acceptance-test.py`](ACCEPTANCE_TEST.md#3-send-samples-through-it) against your own server | Web downloads (ICAP) and the ingest API do not look for markings, words, and sensitive data; web uploads only with an upload policy. The table is about these kinds of files. How much real malware is found depends on the antivirus engines that you connect. |
 | **What gets out was written again, not only searched.** | Cleaning takes a file apart and writes a new one from the parts that it knows. Tests clean every file twice, and open 150 awkward pages in a real browser to see whether a script runs. | [`cdr-gauntlet.py`](ACCEPTANCE_TEST.md#4-use-your-own-files) with your own files, checked with tools that are not ours | Plain text, and formats that a policy lets through uncleaned, are only searched. |
-| **A file that attacks the program that reads it gets nowhere.** | Cleaning, unpacking, decrypting, and the checks run in processes that can open no file and no connection, start no program, and see no key. The Linux kernel stops one that tries. The server treats their answers as untrusted. | `gantry --sandbox-selftest`, and [four attempts to break out](ACCEPTANCE_TEST.md#2-try-to-break-out-of-the-sandbox) | Linux only. [Some reading](ADMIN_GUIDE.md#2-kernel-enforced-parser--cdr-sandboxing-seccomp-bpf--setrlimit-on-by-default) is still done in the server. A process that was taken over can hide what is in that one file, or give back a bad copy of it. |
-| **If a check cannot be done, the file is held.** | Tests take away the antivirus, cut files off, lock them, and stop the process that reads them. | [Stop your antivirus](ACCEPTANCE_TEST.md#5-take-the-antivirus-away) and send the samples again | Administrators can weaken policies. [Two of them](reference/console/changes.md) can be required for that. |
+| **A file that attacks the program that reads it gets nowhere.** | Cleaning, unpacking, decrypting, and the checks run in processes that can open no file and no connection, start no program, and get no key of the server. The Linux kernel stops one that tries. The server treats their answers as untrusted. | `gantry --sandbox-selftest`, and [four attempts to break out](ACCEPTANCE_TEST.md#2-try-to-break-out-of-the-sandbox) | Linux only. [Some reading](ADMIN_GUIDE.md#2-kernel-enforced-parser--cdr-sandboxing-seccomp-bpf--setrlimit-on-by-default) is still done in the server. The process that opens a locked file gets the passwords of the sender and of the policy. A process that was taken over can hide what is in that one file, or give back a bad copy of it. |
+| **If a check that decides cannot be done, the file is held.** | Tests take away the antivirus, cut files off, lock them, and stop the process that reads them. | [Stop your antivirus](ACCEPTANCE_TEST.md#5-take-the-antivirus-away) and send the samples again | Lookups on the internet (VirusTotal, MetaDefender Cloud, Defender in the cloud, CAPE) do not hold a file if they fail. Text in pictures is only read if [text recognition](reference/CONFIGURATION.md) is on, as in the container. Administrators can weaken policies. [Two of them](reference/console/changes.md) can be required for that. |
 | **Nobody releases what they sent.** | A mathematical [proof](ASSURANCE.md) of the rule in the code that ships, and tests of every way to approve | The acceptance test tries it | Two people who work together, or one with two accounts, get around it. |
 | **The rules that decide are right for every input.** | [Eight rules are proved](ASSURANCE.md) with Verus, among them who may read what, which way files may go, and which names of files are safe. CI proves them again for each change. | `node .github/pdd-kit/trust-gate.mjs verus --crate crates/gantry-core` | The proofs are about these rules, not about all of Gantry, and not about the formats of files. |
 | **What happened can be shown later.** | An audit log in which each entry has the hash of the one before, signed receipts, and [a monthly review](LOG_CHECKS.md) | [Change a copy of the log](ACCEPTANCE_TEST.md#6-tamper-with-the-audit-log) and see it found | If somebody with control over the server deletes the *last* entries, or writes the whole log again, only a copy elsewhere shows it. Send the log to another server. |
@@ -24,7 +24,7 @@ No single one of these has to be perfect. An attacker has to get past all that a
 1. **Limits.** Size, depth, number of files, time, and memory are limited before anything is read in full.
 2. **What it really is.** The content says what kind of file it is, not its name. If the two do not match, it is held.
 3. **Known threats.** Your antivirus engines, YARA rules, and lists of known hashes see the file and everything in it.
-4. **Taken apart in a locked process.** It has no files, no network, no keys, and little memory, and it ends with the file.
+4. **Taken apart in a locked process.** It can open no files and no network, gets no keys of the server and little memory, and it ends with the file.
 5. **Written again.** Scripts, macros, embedded programs, and whatever Gantry does not know are left out. A file that cannot be written again is held.
 6. **Read for its content.** Markings, caveats, words of yours, and sensitive data, also in pictures if text recognition is on.
 7. **The rules decide.** Direction, highest marking, kinds of files, signatures, and how many people have to approve.
@@ -42,7 +42,7 @@ The British NCSC published [six design principles](https://www.ncsc.gov.uk/colle
 | Understand and minimise data transfer | A policy for each flow. It can let [only some kinds of files](reference/console/transfers.md#kinds-of-files) through. Cleaning leaves out what nobody needs, such as metadata. | Know your flows, and allow only what each needs. Gantry speaks HTTP, which is not a simple protocol. |
 | Gain trust across the entire stack | Checks what a file is, what is in it, and who signed it, and does not trust names or headers. | Gantry is software on one server. The network, the hardware, and the operating system below it are yours. |
 | Only export understood and expected data | Markings, caveats, words, sensitive data, and up to ten approvers. Two markings that cannot be compared count as going down. | Text that was disguised on purpose is not all recognised. No filter finds everything that a person hides in a picture. |
-| Minimise wider impact of compromised components | The processes that read files have no way to other files, keys, or the network. | They run as the same user as the server. If the server itself is taken over, so is the gateway. Do not let it be the only barrier. |
+| Minimise wider impact of compromised components | The processes that read files have no way to other files, the keys of the server, or the network. Those that open locked files know the passwords for them. | They run as the same user as the server. If the server itself is taken over, so is the gateway. Do not let it be the only barrier. |
 | Make key security controls simple | The eight rules that decide are small, separate, and proved. | Gantry is one program with many functions. A component with a single function, such as a hardware diode, is simpler. |
 | Design for observability and manageability | Audit log, receipts, events for a SIEM, metrics, health checks, and signed updates. | Watch them, and keep a copy elsewhere. |
 
@@ -57,8 +57,9 @@ GANTRY_CDR_SANDBOX=true                       # the default; needs Linux
 GANTRY_CLASSIFICATION_PRESET=au-pspf-ism
 GANTRY_CLAMD_ADDR=clamav.internal:3310        # better two engines of different makers
 GANTRY_CLAMAV_FAIL_CLOSED=true
-GANTRY_ICAP_UPLOAD_POLICY=external-exchange   # if you use the web gateway
-GANTRY_ENCRYPT_AT_REST=true
+GANTRY_MASTER_KEY_FILE=/run/keys/gantry.key   # encrypts what is stored; not on the disk with the data
+GANTRY_TLS_CERT=/etc/gantry/tls/fullchain.pem # or a proxy in front, named in GANTRY_TRUSTED_PROXIES
+GANTRY_TLS_KEY=/etc/gantry/tls/key.pem
 GANTRY_TLS_MIN_VERSION=1.3
 GANTRY_COOKIE_SECURE=true
 GANTRY_REQUIRE_MFA=true
@@ -69,7 +70,16 @@ GANTRY_CONFIRM_ROLES_DAYS=365
 GANTRY_SYSLOG_ADDR=tls://logs.internal:6514   # the copy of the log elsewhere,
 GANTRY_SYSLOG_CA_PEM="..."                    # with the certificate of its authority
 GANTRY_SIEM_AUDIT_EVENTS=true                 # and the audit log in it
-GANTRY_BACKUP_DIR=/backups
+GANTRY_BACKUP_DIR=/var/backups/gantry         # in a container, a folder that you mount
+
+# Only with the web gateway:
+GANTRY_ICAP_BIND=0.0.0.0:1344
+GANTRY_ICAP_UPLOAD_POLICY=<your policy>
+# Only with the mail gateway:
+GANTRY_SMTP_BIND=0.0.0.0:2525
+GANTRY_SMTP_UPSTREAM=mail.internal:25
+GANTRY_SMTP_ALLOWED_DOMAINS=agency.gov.au     # without it, Gantry passes on mail to anybody
+GANTRY_SMTP_POLICY=<your policy>
 ```
 
 - **Use a policy of your own.** Allow only the kinds of files that people need, ask for approval, and turn **Urgent override** off. It is on in `external-exchange` and `bidirectional-controlled`.
@@ -82,10 +92,10 @@ GANTRY_BACKUP_DIR=/backups
 
 | What | How |
 | :--- | :--- |
-| **Language** | The code of Gantry, with everything that takes PDF, Office, picture, mail, video, and most archive formats apart, is written in Rust, which rules out most memory errors. It has a few `unsafe` lines, for the sandbox and other calls to the operating system. Libraries in C remain for the database (SQLite), cryptography, and Zstandard archives, whose content comes from outside. |
+| **Language** | The code of Gantry, with everything that takes PDF, Office, picture, mail, video, and most archive formats apart, is written in Rust, which rules out most memory errors. It has a few `unsafe` lines, for the sandbox and other calls to the operating system. Libraries in C remain for the database (SQLite), cryptography, and Zstandard archives. The last reads content from outside, and does so in the server itself when somebody [hunts](reference/console/hunt.md) through stored files. |
 | **Tests** | More than 1,100 tests of the server and 90 in a browser. CI runs those of the server on Linux for every push to `main`, tries to break out of the sandbox of the finished image, and installs Gantry with Helm and systemd. The browser tests are run by hand. |
 | **Fuzzing** | [28 targets](../fuzz/fuzz_targets) for the formats, mail, ICAP, markings, and signatures. They are run by hand after changes, not all the time. A smaller one with 1,600 fixed cases is part of the tests. |
-| **Libraries** | `cargo audit`, `cargo deny`, `npm audit`, and a scan of the image stop a change that brings a known vulnerability. Two exceptions are written down: `chrono` and `unsafe-libyaml` are not maintained any more ([RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543), [RUSTSEC-2024-0449](https://rustsec.org/advisories/RUSTSEC-2024-0449)). Neither is a known vulnerability. |
+| **Libraries** | `cargo audit` and `cargo deny` stop a change that brings a known vulnerability in Rust, `npm audit` one from high, and a scan of the image one from high for which there is a fix. Two exceptions are written down: `chrono` and `unsafe-libyaml` are not maintained any more ([RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543), [RUSTSEC-2024-0449](https://rustsec.org/advisories/RUSTSEC-2024-0449)). Neither is a known vulnerability. |
 | **Releases** | Built by GitHub from a commit on `main` for which CI passed, signed with Sigstore, with a list of components in CycloneDX. GitHub says that its attestations [reach SLSA build level 2](https://docs.github.com/en/actions/concepts/security/artifact-attestations). We do not claim level 3. |
 | **Vulnerabilities** | [How to report one, and how fast we answer](../SECURITY.md). Fixes are in the [changelog](../CHANGELOG.md). |
 

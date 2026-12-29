@@ -258,6 +258,42 @@ def image_similarity_pct(img_a_path: Path, img_b_path: Path) -> float:
         return max(0.0, (1.0 - mean_err) * 100.0)
 
 
+OFFICE_FILES = {".doc", ".docx", ".docm", ".odt", ".rtf", ".xls", ".xlsx", ".xlsm", ".ods", ".ppt", ".pptx", ".pptm", ".odp"}
+
+
+def compare_with_original(
+    raw: bytes, name: str, san: bytes, rep: dict, cdir: Path
+) -> tuple[Optional[float], list[str]]:
+    """Open a cleaned file with programs that are not Gantry's, and compare it with the original."""
+    kind = Path(name).suffix.lower()
+    before = cdir / f"before{kind}"
+    after = cdir / f"after{Path(rep.get('sanitized_filename') or name).suffix.lower()}"
+    before.write_bytes(raw)
+    after.write_bytes(san)
+    if kind in OFFICE_FILES:
+        if not HAS_SOFFICE:
+            return None, ["NOT COMPARED: LibreOffice is missing"]
+        before = soffice_convert(before, "pdf", cdir)
+        after = soffice_convert(after, "pdf", cdir)
+    elif kind in {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"}:
+        if not HAS_PIL:
+            return None, ["NOT COMPARED: Pillow is missing"]
+        return image_similarity_pct(before, after), []
+    elif kind == ".zip":
+        return None, [f"{len(check_zip_valid(san))} files can be unpacked, but were NOT COMPARED"]
+    elif kind != ".pdf":
+        return None, ["NOT COMPARED: no other program for this kind of file"]
+    if not (HAS_PDFINFO and HAS_PDFTOPPM and HAS_PIL):
+        return None, ["NOT COMPARED: Poppler or Pillow is missing"]
+    pages = pdf_page_count(before), pdf_page_count(after)
+    if pages[0] != pages[1]:
+        raise AssertionError(f"{pages[0]} pages before, {pages[1]} after")
+    first = render_pdf_first_page(before, cdir / "before_page"), render_pdf_first_page(after, cdir / "after_page")
+    if not all(first):
+        return None, ["NOT COMPARED: the first page could not be drawn"]
+    return image_similarity_pct(*first), [f"{pages[0]} pages, first one compared"]
+
+
 def check_zip_valid(data: bytes) -> list[str]:
     with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
         bad = zf.testzip()
@@ -1246,11 +1282,16 @@ def run_gauntlet(args: argparse.Namespace) -> int:
                     continue
                 raw = f.read_bytes()
                 if not raw or len(raw) > 50 * 1024 * 1024:
+                    print(f"NOT TRIED (empty, or larger than 50 MiB): {f}")
                     continue
                 test_cdr_case(
-                    f"corpus:{f.name}", "Corpus", f.name, raw,
+                    f"corpus:{f.relative_to(cpath)}", "Corpus", f.name, raw,
                     {"clean", "sanitised", "disallowed"}, check_pass2=True,
+                    verifier=lambda san, rep, cdir, raw=raw, name=f.name: compare_with_original(raw, name, san, rep, cdir),
                 )
+            refused = [r.name for r in results if r.category == "Corpus" and r.outcome_p1 == "disallowed"]
+            if refused:
+                print(f"Refused by the policy, so nobody would get them ({len(refused)}): {', '.join(refused)}")
 
     # --- 10. Live ICAP & Live seccomp-bpf Parser-Worker Pipeline ---
     if args.icap_host:

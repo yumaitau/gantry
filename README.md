@@ -30,12 +30,14 @@ You should not have to believe us, so each claim comes with something that you c
 
 | Claim | Evidence | Check it |
 | :--- | :--- | :--- |
-| Prohibited files are stopped, whichever way they come | [Ten kinds of content through nine ways in](docs/ASSURANCE_MATRIX.md), in a table that a test makes | [`acceptance-test.py`](docs/ACCEPTANCE_TEST.md#3-send-samples-through-it) sends 14 harmless samples through your own server |
-| A file that attacks its reader gets nowhere | Files are cleaned, unpacked, and checked in processes without files, network, or keys, which the Linux kernel stops if they try | `gantry --sandbox-selftest`, and [attempts to break out](docs/ACCEPTANCE_TEST.md#2-try-to-break-out-of-the-sandbox) |
+| Malware, scripts, disguised files, and files that nobody can read are stopped, whichever way they come. So are markings and sensitive data, except in web downloads and the ingest API | [Ten kinds of content through nine ways in](docs/ASSURANCE_MATRIX.md), in a table that a test makes | [`acceptance-test.py`](docs/ACCEPTANCE_TEST.md#3-send-samples-through-it) sends 14 harmless samples through your own server |
+| A file that attacks its reader gets nowhere | Files are cleaned, unpacked, and checked in processes that can open no files, no network, and get no keys of the server, which the Linux kernel stops if they try | `gantry --sandbox-selftest`, and [attempts to break out](docs/ACCEPTANCE_TEST.md#2-try-to-break-out-of-the-sandbox) |
 | The rules that decide are right for every input | [Eight of them are proved](docs/ASSURANCE.md) in the code that ships, such as that nobody can approve what they sent | CI proves them again for each change |
-| If a check cannot be done, the file is held | More than 1,100 tests, among them with the antivirus gone and files cut off | [Take your antivirus away](docs/ACCEPTANCE_TEST.md#5-take-the-antivirus-away) and look |
-| It does what the ISM asks of a gateway | [85 controls](docs/ISM_CONTROLS_MATRIX.md): 37 met, 22 with a setting, 18 partly, 8 not | A script compares the list with the data of ASD |
+| If a check that decides cannot be done, the file is held | More than 1,100 tests, among them with the antivirus gone and files cut off | [Take your antivirus away](docs/ACCEPTANCE_TEST.md#5-take-the-antivirus-away) and look |
+| It says which controls of the ISM it meets, and which not | [85 controls](docs/ISM_CONTROLS_MATRIX.md): 37 met, 22 with a setting, 18 partly, 8 not | A script compares the list with the data of ASD |
 | You run what was published | [Signed releases](docs/RELEASES.md) with a list of components | `cosign verify`, also without a network |
+
+These pages describe version 0.1.0, which is not released yet. The release candidates before it do not have all of this.
 
 **What there is not:** no outside penetration test, no IRAP assessment, no Common Criteria certificate, and no test by a laboratory yet. All of the evidence is our own. Some simple reading of files still happens in the server itself. The full sandbox needs Linux. For the most sensitive networks, let Gantry not be the only barrier: [how we would set it up in a DMZ](docs/SECURITY_ASSURANCE.md#in-a-dmz).
 

@@ -203,21 +203,23 @@ def main() -> int:
         results.append({"sample": what, "expected": expected, "outcome": outcome, "status": status, "as_expected": fine})
 
     # Nobody may approve what they sent, whatever their role.
+    was_tried = held is not None
     if held is None:
         print("No file is waiting for a reviewer, so approving one's own transfer could not be tried.", file=sys.stderr)
     else:
-        code, _ = server.ask(
+        code, answer = server.ask(
             "POST",
             f"/api/v4/transfer/quarantine/{urllib.parse.quote(str(held['id']))}/review",
             json.dumps({"action": "approve", "justification": "Acceptance test: this has to be refused"}).encode(),
             {"Content-Type": "application/json"},
         )
-        refused = code == 403
+        # There are other reasons for a refusal, such as an account that may not approve anything.
+        refused = code == 403 and b"Separation of duties" in answer
         results.append(
             {
                 "sample": "Approving one's own transfer",
                 "expected": "refused",
-                "outcome": "refused" if refused else "ACCEPTED OR NOT TRIED",
+                "outcome": "refused" if refused else f"NOT SHOWN: {answer[:200].decode(errors='replace')}",
                 "status": str(code),
                 "as_expected": refused,
             }
@@ -230,7 +232,7 @@ def main() -> int:
     if chosen.json_out:
         with open(chosen.json_out, "w", encoding="utf-8") as file:
             json.dump({"url": chosen.url, "run": run, "settings": how, "scanner_is_down": chosen.scanner_is_down, "results": results}, file, indent=2)
-    return 1 if wrong else 0
+    return 1 if wrong else 0 if was_tried else 2
 
 
 if __name__ == "__main__":
