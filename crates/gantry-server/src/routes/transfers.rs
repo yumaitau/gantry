@@ -4757,18 +4757,17 @@ impl Drop for TakenDownload {
 /// A file piece by piece, to know whether it was taken to the end.
 fn in_pieces(file: Bytes, taken: TakenDownload) -> Body {
     const PIECE: usize = 64 * 1024;
-    Body::from_stream(futures::stream::unfold(
-        (file, taken),
-        |(mut rest, mut taken)| async move {
-            if rest.is_empty() {
-                return None;
-            }
-            let piece = rest.split_to(rest.len().min(PIECE));
-            // The server does not ask again after the last one.
-            taken.is_complete = rest.is_empty();
-            Some((Ok::<_, std::convert::Infallible>(piece), (rest, taken)))
-        },
-    ))
+    let pieces = futures::stream::unfold((file, taken), |(mut rest, mut taken)| async move {
+        if rest.is_empty() {
+            return None;
+        }
+        let piece = rest.split_to(rest.len().min(PIECE));
+        // The server does not ask again after the last one.
+        taken.is_complete = rest.is_empty();
+        Some((Ok::<_, std::convert::Infallible>(piece), (rest, taken)))
+    });
+    // Compression asks once more after the end.
+    Body::from_stream(futures::StreamExt::fuse(pieces))
 }
 
 // ============================================================================

@@ -551,6 +551,30 @@ async function main() {
     await page.screenshot({ path: path.join(OUT_DIR, '11-held-mail.png') });
     console.log('Captured 11-held-mail.png');
 
+    // 12 and 13 - A released file, and the form that shares it with a partner
+    const plan = new FormData();
+    plan.append('bin', new Blob(['Berth 4: works from 11 to 22 January\n']), 'harbour-works.txt');
+    plan.append('filename', 'harbour-works.txt');
+    plan.append('policy', 'external-exchange');
+    plan.append('classification', 'TLP:AMBER');
+    plan.append('target_classification', 'TLP:CLEAR');
+    const { transfer } = await post(analystCookie, '/api/v4/transfer/submit', plan);
+    await post(adminCookie, `/api/v4/transfer/quarantine/${transfer.id}/review`, {
+      action: 'approve',
+      justification: 'Agreed with the harbour master',
+    });
+    await page.goto(`${BASE_URL}/transfers?id=${transfer.id}`, { waitUntil: 'networkidle' });
+    const share = page.getByRole('button', { name: 'Share with a partner' });
+    await share.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(OUT_DIR, '12-released.png') });
+    console.log('Captured 12-released.png');
+    await share.click();
+    await page.getByLabel('Who it is for').fill('Harbour Supplies');
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(OUT_DIR, '13-share-with-a-partner.png') });
+    console.log('Captured 13-share-with-a-partner.png');
+
     await browser.close();
   } finally {
     srv.kill('SIGTERM');

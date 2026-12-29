@@ -50,6 +50,8 @@ For a file above the lowest marking. Somebody else than the sender has to releas
 - **A reviewer** reads and approves it ([Guide 05](05-review-held-files.md)).
 - **The reviewer, or another approver,** clicks **Share with a partner** on the released transfer. The form has the file and its marking already. Fill in **Who it is for**, a passphrase, and the limits, and click **Create share**.
 
+![The form for a share, filled in with a released file and its marking](../assets/screenshots/13-share-with-a-partner.png)
+
 The partner sees the marking above the file. Tell them how they have to treat it. If the release was a mistake, [take it back](05-review-held-files.md#take-back-a-release): the link ends at once.
 
 ### What your partner does

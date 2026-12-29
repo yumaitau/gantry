@@ -63,8 +63,42 @@ test('a marked file goes to a partner after somebody else released it', async ({
   expect(file.suggestedFilename()).toBe(name);
   expect(readFileSync(await file.path(), 'utf8')).toBe(`Plan of the harbour ${stamp}\n`);
 
-  // Whoever sent it gets no button, and the server says who can.
+  // It was the wrong plan after all. The page says who has it.
+  await theirs.goto(`/transfers?id=${transfer.id}`);
+  await theirs.getByRole('button', { name: 'Take back the release' }).click();
+  await expect(theirs.getByRole('button', { name: 'Take back', exact: true })).toBeDisabled();
+  await theirs.getByLabel('Why the release is taken back').fill('An old version of the plan');
+  await theirs.getByRole('button', { name: 'Take back', exact: true }).click();
+  await expect(theirs.getByText('The release is taken back. One link has ended.')).toBeVisible();
+  await expect(theirs.getByRole('listitem').filter({ hasText: 'Harbour Supplies' })).toBeVisible();
+  await expect(theirs.getByText(/took the release back, .*: An old version of the plan/)).toBeVisible();
+  await expect(theirs.getByRole('button', { name: 'Share with a partner' })).toHaveCount(0);
+  await partner.goto(link);
+  await expect(partner.getByText('Share link unavailable')).toBeVisible();
+
   await page.goto(`/transfers?id=${transfer.id}`);
-  await expect(page.getByText('Agreed with the harbour master')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Share with a partner' })).toHaveCount(0);
+  await expect(page.getByText('Agreed with the harbour master')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Take back the release' })).toHaveCount(0);
+});
+
+test('Status says when a certificate and the malware definitions need somebody', async ({ page }) => {
+  await page.route(/\/api\/v4\/system\/status\/?$/, async (route) => {
+    const answer = await route.fetch();
+    const body = await answer.json();
+    body.api_response.certificates = [
+      { used_for: 'web', not_after: '2027-06-01T00:00:00Z', days_left: 150, is_ending: false },
+      { used_for: 'mail', not_after: '2027-01-08T00:00:00Z', days_left: 9, is_ending: true },
+    ];
+    body.api_response.definitions = { made_at: '2026-11-16T08:00:00Z', is_old: true };
+    await route.fulfill({ json: body });
+  });
+  await page.goto('/login');
+  await page.locator('#login-username').fill(ADMIN_USER);
+  await page.locator('#login-password').fill(ADMIN_PASS);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page).not.toHaveURL(/\/login$/);
+  await page.goto('/status');
+  await expect(page.getByText('The TLS certificate for the mail gateway runs out on')).toBeVisible();
+  await expect(page.getByText('The malware definitions of ClamAV are from')).toBeVisible();
+  await expect(page.getByText('The TLS certificate for the web page')).toHaveCount(0);
 });

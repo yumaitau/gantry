@@ -208,14 +208,16 @@ async fn a_download_that_breaks_off_does_not_use_the_link_up_three_times() {
     let sha = store(&server, &content).await;
     server.put_transfer(&released(&sha));
     let share = json!({ "entity_name": "Partner", "mode": "read_only", "file_sha256": sha,
-        "classification": "TLP:AMBER", "max_uses": 1 });
+        "classification": "TLP:AMBER", "max_uses": 2 });
+    let encoding = std::cell::Cell::new("identity");
     let (_, link) = call(&server, &admin, "post", "/api/v4/shares", share).await;
     let link = format!(
         "{}/download",
         link["api_response"]["api_url"].as_str().unwrap()
     );
     let get = async |pieces: usize| {
-        let request = Request::get(&link).body(Body::empty()).unwrap();
+        let request = Request::get(&link).header("accept-encoding", encoding.get());
+        let request = request.body(Body::empty()).unwrap();
         let answer = server.app.clone().oneshot(request).await.unwrap();
         let (status, length) = (
             answer.status(),
@@ -225,6 +227,12 @@ async fn a_download_that_breaks_off_does_not_use_the_link_up_three_times() {
         let got: Vec<_> = got.map(Result::unwrap).collect().await;
         (status.as_u16(), length, got.concat())
     };
+    // As browsers ask for it. The content is so regular that all of it fits into the first piece.
+    encoding.set("gzip");
+    let (status, length, got) = get(usize::MAX).await;
+    assert_eq!((status, length), (200, None));
+    assert!(got.starts_with(&[0x1f, 0x8b]) && got.len() < content.len());
+    encoding.set("identity");
     for _ in 0..3 {
         assert_eq!(get(1).await.0, 200);
     }

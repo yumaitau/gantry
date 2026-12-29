@@ -93,6 +93,8 @@ For reviewers, administrators, and whoever sent the file, when a release was a m
 2. Click **Take back the release**, write why, and click **Take back**.
 3. Read who got the file before. Ask them to delete it: Gantry cannot do that.
 
+![A released file, with the buttons Share with a partner and Take back the release](../assets/screenshots/12-released.png)
+
 From then on, nobody can get the file from Gantry, and links to it end at once. The transfer counts as rejected, and the audit log has who took it back, and who had it. To release the file after all, it has to be sent again.
 
 A mail that has gone to the mail server cannot be taken back. One that still waits for the mail server can.

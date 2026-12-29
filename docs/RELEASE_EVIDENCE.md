@@ -75,6 +75,35 @@ On the evening of 29 December, version `0.1.0-rc.3` ran with ClamAV and a mail s
 
 Five reviews of these corrections found 63 more gaps and mistakes in them and around them, in the code, the documents, and the scripts. Examples: a number behind the 200th letter of a subject was not found, a mail with the line `begin 2027 with a new roster` was held as a file, and digits of other scripts could end the search for sensitive data. They are corrected too.
 
+## The second round, after 0.1.0
+
+On 30 December, version `0.1.0` ran again with a mail server and a stand-in for ClamAV, with made-up data. What went wrong is corrected in the version after `0.1.0`, and was tried again with that.
+
+**As its users:** an administrator in the fourth month, a partner with a link, and two reviewers with their team lead.
+
+| What went wrong for them | Now |
+| :--- | :--- |
+| After a restore, approved mails that still waited in the backup were sent again, also in a test restore | They wait for a new decision |
+| Definitions from six weeks ago and a certificate with two days left were nowhere mentioned | On **Status**, by mail, in the log, and in the metrics |
+| A renewed certificate was not used before a restart | Used within a minute |
+| A release that was a mistake could not be taken back | It can, and the page says who got the file |
+| A download that broke off used up the link of a partner | Three of them do not count |
+| A file that was only sent as a transfer could not be shared, although Gantry asked for just that | It can |
+| Files under a policy that somebody deleted were stuck | Such a policy cannot be deleted |
+
+What held: with the mail server away for a night, an upgrade from `0.1.0` in between, and a crash during the delivery, no mail was lost, sent twice, or let through unchecked. Four people at the same time got one use out of a link for one. When two reviewers decided at the same moment, one decision counted. Rules that changed while files waited counted at once.
+
+**Against it:**
+
+| Tried | Held | Corrected |
+| :--- | :--- | :--- |
+| A partner with a valid link: other links, accounts, transfers, internal names | All | The answer told malware from other reasons |
+| 240 mails at once, a quarter each with malware samples and sensitive data, and an antivirus that takes 1.5 seconds for each | All, in 53 seconds | |
+| The server killed nine times between check, approval, and delivery | 48 of 48 approved mails arrived once, and nothing without an approval | A decision and its entry in the log are one step now |
+| Somebody who can write to the storage swaps a file | Not handed out | |
+| Somebody who can write to the database points a release to a held file, or adds an approval | Found by the [log check](LOG_CHECKS.md) only, which is monthly | Not handed out, and the administrators are told |
+| A process that reads files was taken over | It has no way to files, keys, or the network. It can lie about its own file | A program in place of a document is refused |
+
 ## What is not tested
 
 - **Microsoft 365 and Exchange.** The [steps](EMAIL.md#microsoft-365) follow Microsoft's documentation, and nobody has tried them with a real tenant.

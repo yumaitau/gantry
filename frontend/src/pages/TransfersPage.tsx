@@ -1149,7 +1149,9 @@ function QuarantineQueueTab({
 
                 {(selectedItem.reasons.length > 0 || selectedItem.reason_details.length > 0) && (
                   <div className="pt-3 border-t border-[var(--color-rule)] space-y-1.5">
-                    <h3 className="font-semibold text-[var(--color-ink)]">Why it is held</h3>
+                    <h3 className="font-semibold text-[var(--color-ink)]">
+                    {selectedItem.status === 'pending_review' ? 'Why it is held' : 'Why it was held'}
+                  </h3>
                     <ul className="list-disc pl-4 space-y-1 text-[var(--color-ink-2)]">
                       {(selectedItem.reason_details.length > 0
                         ? selectedItem.reason_details

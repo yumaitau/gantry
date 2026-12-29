@@ -234,7 +234,7 @@ test.describe('High-Assurance CDR & Cross-Domain Transfer UI E2E', () => {
       .fill('Independent high-assurance H2L browser review completed');
     await page.getByRole('button', { name: 'Approve and release' }).click();
     const question = page.getByRole('dialog', { name: 'Release this file?' });
-    await expect(question).toContainText('cannot be called back');
+    await expect(question).toContainText('You can take the release back later');
     await question.getByRole('button', { name: 'Approve and release' }).click();
 
     await expect(page.getByRole('button', { name: `Download ${h2lFilename}` })).toBeVisible({
