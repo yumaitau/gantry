@@ -135,6 +135,8 @@ stateDiagram-v2
 - **There are 30 days to decide.** After that the mail expires, and has to be sent again.
 - If your mail server refuses one of several recipients for good, the others still get the mail, and the transfer names who did not.
 - **The sender has already heard that the mail was refused.** They may send it again another way, so that it arrives twice.
+- **If Gantry is killed at the very moment** when your mail server has taken the mail, and Gantry has not noted that yet, it sends the mail once more after the start. Better twice than never. Both have the same `Message-ID`, and many mail servers show only one.
+- **It can be taken back** as long as it waits for your mail server: open the transfer, and click **Take back the release**.
 - Mails that were held before version 0.1.0 cannot be sent on. Download the part, or ask for the mail again.
 
 ### Sensitive data

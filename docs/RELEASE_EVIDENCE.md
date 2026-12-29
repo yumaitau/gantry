@@ -1,24 +1,24 @@
-# What was tested for version 0.1.0
+# What was tested for versions 0.1.0 and 0.1.1
 
-On 29 and 30 December 2026, by the makers of Gantry, with commit `aa7dd9c`. What came after it are documents: `git diff aa7dd9c v0.1.0` shows that. Rows that say so were tested with `9dcc95f`, earlier on 29 December. Nobody outside has tested it.
+On 29 and 30 December 2026, by the makers of Gantry. This table is for 0.1.1, with commit `57bcb92`. What came after it are documents: `git diff 57bcb92 v0.1.1` shows that. Rows that say so were tested with `9dcc95f`, earlier on 29 December. Nobody outside has tested it.
 
 The proofs and the tests of the console ran on a Mac, and everything else in a virtual machine with Docker (Ubuntu 24.04, ARM) that was made for this. It is still used for later tests, and will be deleted after them. GitHub repeats the rows with a star on Intel/AMD for every push to `main`, also for the commit of the release.
 
 | What | How | Result |
 | :--- | :--- | :--- |
-| Code * | Lint, 1,211 tests of the server | Passed |
+| Code * | Lint, 1,223 tests of the server | Passed |
 | Proofs * | The [verified parts](ASSURANCE.md), and the account of what they rely on | Passed |
-| Console | 92 tests in a browser | Passed |
+| Console | 94 tests in a browser | Passed |
 | Sandbox * | Five attempts to break out, in the kernel of Linux | Each was stopped or refused |
 | Install with Docker Compose * | [`compose.sh`](../packaging/test/compose.sh), by the [administrator guide](ADMIN_GUIDE.md#option-a-docker-compose-recommended), and the [example with keys as files](reference/CONFIGURATION.md#23-example-minimal-production-configuration) by hand | Passed. The example was wrong, and is corrected |
-| Install as a Linux service * | [`systemd.sh`](../packaging/test/systemd.sh) on AlmaLinux 10, Debian 12, and Ubuntu 24.04, without a network. With updates that fail half-way | Passed: AlmaLinux with `aa7dd9c`, all three with `9dcc95f`. GitHub tries AlmaLinux only |
+| Install as a Linux service * | [`systemd.sh`](../packaging/test/systemd.sh) on AlmaLinux 10, Debian 12, and Ubuntu 24.04, without a network. With updates that fail half-way | Passed: AlmaLinux with `57bcb92`, all three with `9dcc95f`. GitHub tries AlmaLinux only |
 | Install on Kubernetes * | [`kubernetes.sh`](../packaging/test/kubernetes.sh) in a cluster made with kind, with the strictest standard for pods: a wrong setting, a rollback, TLS, ingress, backup, and restore | Passed |
 | Without internet * | The [archive](LINUX_AND_OFFLINE.md#without-a-network) made, unpacked, compared with its checksums, and its image loaded | Passed |
 | Everything together * | [`end-to-end.py`](../packaging/test/end-to-end.py), with ClamAV and a mail server | 103 of 103 checks passed |
 
 `end-to-end.py` does this:
 
-- **Upgrade from `0.1.0-rc.2` with data,** back to it, and again. Accounts, files, held transfers, results, and the audit log are there each time.
+- **Upgrade from the version before with data,** back to it, and again. For 0.1.1 that was `0.1.0`, and for 0.1.0 it was `0.1.0-rc.2`. Accounts, files, held transfers, results, and the audit log are there each time.
 - **Samples:** all of the [acceptance test](ACCEPTANCE_TEST.md), as transfers and as mails. It also makes sure that the test notices a rule that is too weak.
 - **Roles:** who may see, approve, and change what. Nobody approves their own file.
 - **Mail:** held, approved, and delivered once. Rejected mail goes to nobody.
@@ -40,7 +40,7 @@ By hand, with `9dcc95f`: **the power was cut** by ending the virtual machine whi
 
 ## What these tests, and the reviews before them, found
 
-All of it is corrected in this version:
+All of it is corrected in 0.1.0:
 
 - Gantry said that it was ready with a full disk, and lost files that were sent for analysis then.
 - The last confirmed files and entries of the audit log could be missing after a power cut.
@@ -77,7 +77,7 @@ Five reviews of these corrections found 63 more gaps and mistakes in them and ar
 
 ## The second round, after 0.1.0
 
-On 30 December, version `0.1.0` ran again with a mail server and a stand-in for ClamAV, with made-up data. What went wrong is corrected in the version after `0.1.0`, and was tried again with that.
+On 30 December, version `0.1.0` ran again with a mail server and a stand-in for ClamAV, with made-up data. What went wrong is corrected in `0.1.1`, and was tried again with that, with commit `57bcb92`.
 
 **As its users:** an administrator in the fourth month, a partner with a link, and two reviewers with their team lead.
 
@@ -91,7 +91,7 @@ On 30 December, version `0.1.0` ran again with a mail server and a stand-in for 
 | A file that was only sent as a transfer could not be shared, although Gantry asked for just that | It can |
 | Files under a policy that somebody deleted were stuck | Such a policy cannot be deleted |
 
-What held: with the mail server away for a night, an upgrade from `0.1.0` in between, and a crash during the delivery, no mail was lost, sent twice, or let through unchecked. Four people at the same time got one use out of a link for one. When two reviewers decided at the same moment, one decision counted. Rules that changed while files waited counted at once.
+What held: with the mail server away for a night, an upgrade from `0.1.0` in between, and a crash during the delivery, no mail was lost, sent twice, or let through unchecked. Going from `0.1.0` to `0.1.1`, back, and forward again with the same data kept every release and every decision. Four people at the same time got one use out of a link for one. When two reviewers decided at the same moment, one decision counted. Rules that changed while files waited counted at once.
 
 **Against it:**
 
@@ -99,10 +99,12 @@ What held: with the mail server away for a night, an upgrade from `0.1.0` in bet
 | :--- | :--- | :--- |
 | A partner with a valid link: other links, accounts, transfers, internal names | All | The answer told malware from other reasons |
 | 240 mails at once, a quarter each with malware samples and sensitive data, and an antivirus that takes 1.5 seconds for each | All, in 53 seconds | |
-| The server killed nine times between check, approval, and delivery | 48 of 48 approved mails arrived once, and nothing without an approval | A decision and its entry in the log are one step now |
+| The server killed 18 times between check, approval, and delivery | All 88 approved mails arrived, and nothing without an approval. One arrived twice, because the server was killed just after the mail server had taken it. [No program can rule that out](EMAIL.md) | A decision and its entry in the log are one step now |
 | Somebody who can write to the storage swaps a file | Not handed out | |
-| Somebody who can write to the database points a release to a held file, or adds an approval | Found by the [log check](LOG_CHECKS.md) only, which is monthly | Not handed out, and the administrators are told |
+| Somebody who can write to the database points a release to a held file, adds an approval, or sets a rejected file to released | Found by the [log check](LOG_CHECKS.md) only, which is monthly | Not handed out, and the administrators are told |
 | A process that reads files was taken over | It has no way to files, keys, or the network. It can lie about its own file | A program in place of a document is refused |
+
+A review of these corrections by somebody who had not made them found eight more points, among them ways past the comparison with the audit log, and files from a diode that it refused. They are corrected too.
 
 ## What is not tested
 
