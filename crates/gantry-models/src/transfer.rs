@@ -1369,6 +1369,9 @@ pub struct ExternalShare {
     pub failed_passphrase_attempts: u32,
     #[serde(default)]
     pub revoked: bool,
+    /// When somebody or something ended it. Missing for those from before version 0.1.2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoked_at: Option<DateTime<Utc>>,
     #[serde(default = "Utc::now")]
     pub created_at: DateTime<Utc>,
     #[serde(default)]
@@ -1707,6 +1710,7 @@ mod tests {
             has_passphrase: true,
             failed_passphrase_attempts: 0,
             revoked: false,
+            revoked_at: None,
             created_at: Utc::now(),
             last_accessed_at: None,
             uploaded_files: vec![],

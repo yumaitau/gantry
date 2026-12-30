@@ -4405,9 +4405,20 @@ pub(crate) fn protect_ooxml_with_budget(
     let mut declared_types = ct_map.defaults.values().chain(ct_map.overrides.values());
     let names_its_document = declared_types.any(|ct| ct.to_ascii_lowercase().contains(".main+xml"));
     // Some programs open what another part points to, whatever its type is, and what has its usual name.
+    let names: BTreeSet<String> = kept_entries
+        .iter()
+        .map(|(name, _)| name.to_ascii_lowercase())
+        .collect();
+    // A list of relations counts only next to the part that it is about.
+    let is_about_something = |rels: &str| {
+        let about = rels
+            .strip_suffix(".rels")
+            .map(|it| it.replacen("_rels/", "", 1));
+        about.is_some_and(|it| it.is_empty() || names.contains(&it))
+    };
     let targets: BTreeSet<String> = kept_entries
         .iter()
-        .filter(|(name, _)| name.to_ascii_lowercase().ends_with(".rels"))
+        .filter(|(name, _)| is_about_something(&name.to_ascii_lowercase()))
         .flat_map(|(name, data)| targets_of(name, &decode_xml_bytes(data).0))
         .collect();
     let is_opened = |lower: &str| {

@@ -6077,6 +6077,7 @@ impl Datastore {
                 .any(|u| u.quarantine_id.as_deref() == Some(quarantine_id));
             if matches_direct_qid || matches_sha || matches_upload {
                 share.revoked = true;
+                share.revoked_at.get_or_insert_with(Utc::now);
                 let updated_json = serde_json::to_string(&share)?;
                 let changed = tx.execute(
                     "UPDATE external_shares SET revoked = 1, data = ?1 WHERE id = ?2 AND revoked = 0",
@@ -6106,6 +6107,7 @@ impl Datastore {
         };
         let mut share: ExternalShare = serde_json::from_str(&d)?;
         share.revoked = true;
+        share.revoked_at.get_or_insert_with(Utc::now);
         let updated_json = serde_json::to_string(&share)?;
         tx.execute(
             "UPDATE external_shares SET revoked = 1, data = ?1 WHERE id = ?2",
@@ -6323,6 +6325,7 @@ impl Datastore {
             share.failed_passphrase_attempts = share.failed_passphrase_attempts.saturating_add(1);
             if share.failed_passphrase_attempts >= max_attempts {
                 share.revoked = true;
+                share.revoked_at.get_or_insert_with(Utc::now);
                 locked = true;
             }
             let updated_json = serde_json::to_string(&share)?;
@@ -8727,7 +8730,8 @@ impl Datastore {
         let share_purge_cutoff = fmt_dt(now - ChronoDuration::days(i64::from(days)));
         tx.execute(
             "DELETE FROM external_shares
-             WHERE expires_at <= ?1 OR (revoked = 1 AND created_at <= ?1)",
+             WHERE expires_at <= ?1
+                OR (revoked = 1 AND COALESCE(json_extract(data, '$.revoked_at'), created_at) <= ?1)",
             params![&share_purge_cutoff],
         )?;
         tx.execute(
@@ -9137,6 +9141,7 @@ fn revoke_shares_for_creator_in_tx(
     for (share_id, raw) in rows {
         if let Ok(mut share) = serde_json::from_str::<ExternalShare>(&raw) {
             share.revoked = true;
+            share.revoked_at.get_or_insert_with(Utc::now);
             let updated_json = serde_json::to_string(&share)?;
             let changed = tx.execute(
                 "UPDATE external_shares SET revoked = 1, data = ?1 WHERE id = ?2 AND revoked = 0",

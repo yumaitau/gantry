@@ -5886,7 +5886,7 @@ The blob served is `clean_sha256` if present, otherwise the original `sha256`. T
 - `total_matching` is the number of shares the caller may see, on all pages.
 - `token_hash` and `passphrase_hash` are never included.
 - `classification` is the marking of the file. `partner_sees` is the one that the partner reads: that of the release, if the file was released under another one.
-- `broken_off` counts downloads that did not get to the end.
+- `broken_off` counts downloads that did not get to the end. `revoked_at` says when a link was ended.
 
 **Errors:** authentication errors only.
 

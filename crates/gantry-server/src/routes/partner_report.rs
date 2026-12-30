@@ -1,7 +1,7 @@
 //! What went out to a partner, and everything that somebody has to show about it: one line for each file and link, put
 //! together from the transfers and from the audit log.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::extract::{Query, State};
 use chrono::{DateTime, Utc};
@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use super::log_checks::what_was_changed;
 use super::system::{csv_escape_field, AuditReader};
-use super::transfers::is_cleared_for;
+use super::transfers::{is_cleared_for, is_public};
 use crate::error::{ApiError, ApiResult};
 use crate::response::{ok, ApiJson};
 use crate::state::AppState;
@@ -186,29 +186,43 @@ fn lines(
     let mut items = state
         .db()
         .quarantine_items_in_period(Some(from), Some(to))?;
+    let files = items
+        .iter()
+        .flat_map(|it| [Some(&it.sha256), it.clean_sha256.as_ref()]);
+    let files: HashSet<String> = files.flatten().cloned().collect();
+    let mut known: HashSet<String> = items.iter().map(|it| it.id.clone()).collect();
     for link in &mut links {
-        // One without a transfer belongs to the last time before it that the file was sent.
-        if link.transfer.is_none() {
+        // One without a transfer belongs to the last time before it that the file was sent to a place like that. A
+        // transfer to a higher place has nothing to do with it.
+        if link.transfer.is_none() && (has_news(link) || files.contains(&link.sha256)) {
             let sent = state.db().quarantine_items_for_file(&link.sha256)?;
-            let before = sent.into_iter().filter(|it| it.created_at <= link.made_at);
+            let before = sent
+                .into_iter()
+                .filter(|it| it.created_at <= link.made_at && is_public(state, it));
             link.transfer = before.max_by_key(|it| it.created_at).map(|it| it.id);
         }
-        let Some(id) = link.transfer.as_deref().filter(|_| has_news(link)) else {
+        let Some(id) = link.transfer.as_ref().filter(|_| has_news(link)) else {
             continue;
         };
-        if !items.iter().any(|it| it.id == id) {
-            items.extend(state.db().get_quarantine_item(id)?);
+        if !known.contains(id) {
+            if let Some(item) = state.db().get_quarantine_item(id)? {
+                known.insert(id.clone());
+                items.push(item);
+            }
+        }
+    }
+    let mut links_of: HashMap<&str, Vec<&Link>> = HashMap::new();
+    for link in &links {
+        if let Some(id) = &link.transfer {
+            links_of.entry(id).or_default().push(link);
         }
     }
     let mut lines = Vec::new();
     let mut above = 0;
     for item in &items {
-        let of_it = |link: &&Link| link.transfer.as_ref() == Some(&item.id);
         let is_for_them = is_theirs(&item.target_domain);
-        let own = links.iter().filter(of_it);
-        let own: Vec<&Link> = own
-            .filter(|it| is_for_them || is_theirs(&it.partner))
-            .collect();
+        let mut own = links_of.remove(item.id.as_str()).unwrap_or_default();
+        own.retain(|it| is_for_them || is_theirs(&it.partner));
         if !is_for_them && own.is_empty() {
             continue;
         }
@@ -220,8 +234,7 @@ fn lines(
     }
     for link in &links {
         // Its transfer is gone, or there never was one.
-        let has_item = |id: &String| items.iter().any(|it| it.id == *id);
-        let is_alone = !link.transfer.as_ref().is_some_and(has_item);
+        let is_alone = !link.transfer.as_ref().is_some_and(|id| known.contains(id));
         if is_alone && has_news(link) && is_theirs(&link.partner) {
             if state.ensure_accessible(reader, &link.marking).is_err() {
                 above += 1;

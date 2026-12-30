@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use axum::extract::State;
 use chrono::{DateTime, Utc};
-use gantry_core::{send_notices, Notice};
+use gantry_core::{send_notices, Notice, Told};
 use gantry_models::{
     user_can_approve, MailDeliveryState, QuarantineStatus, TransferQuarantineItem, User,
 };
@@ -154,7 +154,7 @@ fn mails(
     state: &AppState,
     items: &[TransferQuarantineItem],
     new: &[(String, String)],
-) -> StoreResult<Vec<Notice>> {
+) -> StoreResult<Vec<(Notice, Vec<String>)>> {
     let is_new = |it: &TransferQuarantineItem| new.iter().any(|(id, _)| *id == it.id);
     let mut notices = Vec::new();
     for user in reviewers(state)? {
@@ -192,15 +192,40 @@ fn mails(
                 times(waiting.len(), "transfer waits", "transfers wait")
             ),
         };
-        notices.push(Notice {
+        let about = theirs.iter().filter(|it| is_new(it));
+        let about = about.map(|it| it.id.clone()).collect();
+        let notice = Notice {
             subject,
             text,
             // Numbers only, and none of what they are not cleared for.
             classification: state.markings().unrestricted().to_string(),
             recipients: vec![email.to_string()],
-        });
+        };
+        notices.push((notice, about));
     }
     Ok(notices)
+}
+
+/// Those of `new` that somebody heard of who can do something about it. `about` has what stood in the mail to each of
+/// `addresses`.
+fn heard_of(
+    told: &Told,
+    mut new: Vec<(String, String)>,
+    addresses: &[String],
+    about: &[Vec<String>],
+) -> Vec<(String, String)> {
+    new.retain(|(id, _)| {
+        let mut mails = addresses
+            .iter()
+            .zip(about)
+            .filter(|(_, about)| about.contains(id));
+        match (told.has_mail_server, mails.clone().next().is_some()) {
+            (true, true) => mails.any(|(to, _)| told.addresses.contains(to)),
+            // Nobody has an address, or there are no mails here. Then the webhook is all there is.
+            _ => told.webhook,
+        }
+    });
+    new
 }
 
 /// Whether anything was new. Each is told once, and again after somebody put it back or the first of two approved it.
@@ -227,9 +252,15 @@ async fn tell_reviewers(state: &AppState) -> StoreResult<bool> {
     });
     // If nobody heard it, they are told the next time: the mail server may be away, or nobody has an address yet.
     let secret = state.callback_signing_secret.clone();
-    if send_notices(notices, event, secret).await {
-        state.db().note_told(&new)?;
-    }
+    let (notices, about): (Vec<_>, Vec<_>) = notices.into_iter().unzip();
+    let addresses: Vec<String> = notices
+        .iter()
+        .flat_map(|it| it.recipients.clone())
+        .collect();
+    let told = send_notices(notices, event, secret).await;
+    state
+        .db()
+        .note_told(&heard_of(&told, new, &addresses, &about))?;
     Ok(true)
 }
 
@@ -312,7 +343,8 @@ mod tests {
                 state.db().not_told_yet().unwrap(),
             );
             state.db().note_told(&new).unwrap();
-            let mut told = mails(&state, &items, &new).unwrap();
+            let told = mails(&state, &items, &new).unwrap();
+            let mut told: Vec<Notice> = told.into_iter().map(|it| it.0).collect();
             told.sort_by(|a, b| a.recipients.cmp(&b.recipients));
             told
         };
@@ -391,6 +423,36 @@ mod tests {
         put(&state, "clear", "TLP:CLEAR", json!({ "updated_at": later }));
         state.db().note_told(&read).unwrap();
         assert_eq!(new(), 1);
+    }
+
+    #[test]
+    fn a_webhook_does_not_stand_in_for_a_mail_that_did_not_go() {
+        let new = || {
+            ["a", "b", "c"]
+                .map(|id| (id.to_string(), "then".to_string()))
+                .to_vec()
+        };
+        let list = |all: &[&str]| all.iter().map(|it| it.to_string()).collect::<Vec<_>>();
+        // Nobody who may decide about c has an address.
+        let (to, about) = (list(&["lee", "kim"]), [list(&["a"]), list(&["a", "b"])]);
+        let heard = |webhook, has_mail_server, addresses: &[&str]| -> String {
+            let addresses = list(addresses);
+            let told = Told {
+                webhook,
+                has_mail_server,
+                addresses,
+            };
+            heard_of(&told, new(), &to, &about)
+                .into_iter()
+                .map(|it| it.0)
+                .collect()
+        };
+        assert_eq!(heard(true, true, &["lee", "kim"]), "abc");
+        assert_eq!(heard(true, true, &["lee"]), "ac");
+        assert_eq!(heard(true, true, &[]), "c", "the mail server is away");
+        assert_eq!(heard(false, true, &["kim"]), "ab");
+        assert_eq!(heard(true, false, &[]), "abc", "there is only a webhook");
+        assert_eq!(heard(false, false, &[]), "");
     }
 
     /// Before, the notice about a full disk went to an address that does not exist, and only the log said so.

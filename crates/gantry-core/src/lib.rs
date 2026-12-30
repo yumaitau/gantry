@@ -81,7 +81,7 @@ pub use mft_connectors::{
 };
 pub use notifications::{
     notices_are_set_up, remediation_steps_for_reasons, send_notices, send_smtp_notification,
-    spawn_notices, spawn_transfer_notification, Notice, TransferNotificationEvent,
+    spawn_notices, spawn_transfer_notification, Notice, Told, TransferNotificationEvent,
     TransferNotificationPayload,
 };
 pub use object_store::{azure_put_to, ObjectPage, ObjectStore, StoredObject, Tags, MAX_TAGS};

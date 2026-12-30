@@ -218,24 +218,39 @@ pub fn notices_are_set_up() -> bool {
 
 /// The same as [`send_notices`], without waiting for it.
 pub fn spawn_notices(notices: Vec<Notice>, event: serde_json::Value, hmac_secret: Option<String>) {
-    tokio::spawn(send_notices(notices, event, hmac_secret));
+    tokio::spawn(async move {
+        send_notices(notices, event, hmac_secret).await;
+    });
 }
 
-/// Send mails, and `event` to the operator's webhook, as far as they are set up. Whether anybody got anything.
+/// Who got something.
+#[derive(Debug, Default)]
+pub struct Told {
+    pub webhook: bool,
+    /// Whether a mail server is set up. It may be away.
+    pub has_mail_server: bool,
+    /// Those whose mail the server took.
+    pub addresses: Vec<String>,
+}
+
+/// Send mails, and `event` to the operator's webhook, as far as they are set up.
 pub async fn send_notices(
     notices: Vec<Notice>,
     event: serde_json::Value,
     hmac_secret: Option<String>,
-) -> bool {
+) -> Told {
     let webhook = settings::text(&["GANTRY_NOTIFY_WEBHOOK_URL"]);
     let webhook = webhook.filter(|url| validate_callback_url(url).is_ok());
     let server = notification_mail_server();
     let from = settings::text(&["GANTRY_NOTIFY_SMTP_FROM"]);
     let from = from.unwrap_or_else(|| "gantry-notifications@localhost".to_string());
-    let mut has_told = false;
+    let mut told = Told {
+        has_mail_server: server.is_some(),
+        ..Told::default()
+    };
     if let Some(url) = webhook {
         match deliver_status_callback(&url, hmac_secret.as_deref(), &event).await {
-            Ok(_) => has_told = true,
+            Ok(_) => told.webhook = true,
             Err(err) => tracing::warn!(error = %err, "notification webhook delivery failed"),
         }
     }
@@ -246,21 +261,21 @@ pub async fn send_notices(
                 error = format!("{err:#}"),
                 "cannot send notification emails"
             );
-            return has_told;
+            return told;
         }
-        None => return has_told,
+        None => return told,
     };
     for notice in &notices {
         for to in &notice.recipients {
             match send_notice(&server, &from, to, notice).await {
-                Ok(()) => has_told = true,
+                Ok(()) => told.addresses.push(to.clone()),
                 Err(err) => {
                     tracing::warn!(to = %to, error = format!("{err:#}"), "notification email delivery failed");
                 }
             }
         }
     }
-    has_told
+    told
 }
 
 async fn send_notice(

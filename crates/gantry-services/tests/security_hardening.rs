@@ -1477,6 +1477,11 @@ fn what_no_program_shows_does_not_leave_in_a_document() {
         ("word/unknown.xml", b"<note>hush5</note>"),
         ("docProps/unknown.xml", b"<note>hush6</note>"),
         ("word/x/document.xml", b"<note>hush7</note>"),
+        (
+            "word/_rels/ghost.xml.rels",
+            rels("hidden.xml", "footnotes").as_bytes(),
+        ),
+        ("word/hidden.xml", b"<note>hush10</note>"),
         ("word/settings.xml", settings.as_bytes()),
         (
             "word/notes.foo",

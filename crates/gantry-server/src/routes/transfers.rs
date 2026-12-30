@@ -3826,6 +3826,7 @@ pub async fn create_share(
         has_passphrase,
         failed_passphrase_attempts: 0,
         revoked: false,
+        revoked_at: None,
         created_at: now,
         last_accessed_at: None,
         uploaded_files: Vec::new(),
@@ -4014,6 +4015,15 @@ enum Clearance {
     Refused(Refusal),
 }
 
+/// Whether a transfer is one between places with the lowest marking. The name of a file at a higher place is not for
+/// everybody, also if its content is.
+pub(crate) fn is_public(state: &AppState, item: &TransferQuarantineItem) -> bool {
+    let lowest = state.markings().unrestricted();
+    [&item.classification, &item.target_classification]
+        .iter()
+        .all(|it| it.trim().is_empty() || it.trim().eq_ignore_ascii_case(lowest))
+}
+
 /// What the file is called in its transfers, or else in its submissions, newest first. Names from those that are
 /// marked higher than the lowest marking stay inside.
 fn known_name(
@@ -4022,8 +4032,7 @@ fn known_name(
     transfers: &[TransferQuarantineItem],
 ) -> ApiResult<Option<String>> {
     let unrestricted = state.markings().unrestricted();
-    let may_go_out = |marking: &str| marking.trim().eq_ignore_ascii_case(unrestricted);
-    let transfer = transfers.iter().find(|it| may_go_out(&it.classification));
+    let transfer = transfers.iter().find(|it| is_public(state, it));
     let name = match transfer {
         Some(it) => Some(it.filename.clone()),
         None => state.db().submitted_name(sha256, unrestricted)?,
@@ -4157,7 +4166,9 @@ async fn clear_for_outsiders(
     // A reviewer has decided already, about the cleaned copy if there is one.
     let released = transfers
         .iter()
-        .filter(|it| is_released_to_outsiders(state, it, asked.sharer, now));
+        .filter(|it| is_released_to_outsiders(state, it, asked.sharer, now))
+        // A file with the lowest marking needs no release, so the partner learns nothing of those for other places.
+        .filter(|it| !is_unrestricted || is_public(state, it));
     let mut became_malicious = None;
     for rel in released {
         let sha256 = rel.clean_sha256.clone();
@@ -4205,11 +4216,9 @@ async fn clear_for_outsiders(
     // Without a person, the policy let it go. The link then shares the copy that was released, which can be opened when the
     // file itself is locked, and it ends when the release does.
     // One that went to a higher marking is for another place, and its name can say more than this partner may know.
-    let is_public = |marking: &str| marking.eq_ignore_ascii_case(unrestricted);
     let released = transfers.iter().find(|it| {
         it.status == QuarantineStatus::ApprovedReleased
-            && is_public(&it.classification)
-            && is_public(&it.target_classification)
+            && is_public(state, it)
             && it.mail.is_none()
             && it.expires_at.is_none_or(|end| end > now)
     });
@@ -4237,10 +4246,13 @@ async fn clear_for_outsiders(
         Some(name) => Some(name.to_string()),
         None => known_name(state, asked.sha256, &transfers)?,
     };
+    let has_name = name.is_some();
     let name = name.unwrap_or_else(|| format!("{}.bin", asked.sha256));
     let checked = check_before_sharing(state, asked.sha256, &name, asked.profile).await?;
     if !checked.reasons.is_empty() {
-        let advice = if is_own {
+        let advice = if !has_name {
+            "Gantry knows no name of it that may go out, and the name says what kind of file it is. Enter one under Name that they see"
+        } else if is_own {
             OWN_TRANSFER
         } else {
             "Send it as a transfer with the policy external-exchange, so that a reviewer can decide. After that, somebody other than the sender can share it"

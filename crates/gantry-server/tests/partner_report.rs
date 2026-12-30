@@ -8,6 +8,7 @@ use axum::http::Request;
 use gantry_store::BlobStore;
 use serde_json::{json, Value};
 use server::Server;
+use sha2::{Digest, Sha256};
 use tower::ServiceExt;
 
 async fn call(server: &Server, who: &str, method: &str, path: &str, body: Value) -> (u16, Value) {
@@ -544,49 +545,86 @@ async fn one_of_two_approvals_releases_nothing_and_ends_no_links() {
 /// The same bytes can be at a higher place too. A partner learns neither that marking nor the name there.
 #[tokio::test]
 async fn a_link_to_a_public_file_says_nothing_about_other_transfers_of_it() {
-    let server = Server::new();
-    let (maya, tom) = (
-        person(&server, "maya", &[]),
-        person(&server, "tom", &["approver"]),
-    );
-    let tides = send(
-        &server,
-        &maya,
-        "tides.txt",
-        "High tide 06:12\n",
-        "TLP:CLEAR",
-    )
-    .await;
-    let sha256 = tides["transfer"]["sha256"].clone();
-    let up = json!({
-        "id": "tx-up", "filename": "operation-heron.txt", "sha256": sha256, "clean_sha256": sha256, "submitter": "maya",
-        "status": "approved_released", "direction": "low_to_high", "policy_name": "external-exchange",
-        "classification": "TLP:CLEAR", "target_classification": "TLP:AMBER",
-        "created_at": chrono::Utc::now() + chrono::Duration::seconds(5),
-    });
-    server.put_transfer(&serde_json::from_value(up).unwrap());
-    let (status, link) = call(
-        &server,
-        &tom,
-        "post",
-        "/api/v4/shares",
-        share(&sha256, "TLP:CLEAR"),
-    )
-    .await;
-    assert_eq!(status, 200, "{link}");
-    let (_, page) = call(
-        &server,
-        "",
-        "get",
-        link["api_url"].as_str().unwrap(),
-        Value::Null,
-    )
-    .await;
-    assert_eq!(
-        (&page["classification"], &page["filename"]),
-        (&json!("TLP:CLEAR"), &json!("tides.txt")),
-        "{page}"
-    );
+    let transfer = |id: &str, name: &str, sha256: &Value, from: &str, to: &str| {
+        let is_down = from != "TLP:CLEAR";
+        let approvals = match is_down {
+            true => json!([{ "reviewer": "kim", "action": "approve" }]),
+            false => json!([]),
+        };
+        json!({
+            "id": id, "filename": name, "sha256": sha256, "clean_sha256": sha256, "submitter": "maya",
+            "status": "approved_released", "policy_name": "external-exchange",
+            "direction": if is_down { "high_to_low" } else { "low_to_high" }, "target_domain": "Fleet HQ",
+            "classification": from, "target_classification": to, "approvals": approvals,
+            "gatekeeper_summary": { "stages": [
+                { "stage": "deep_cdr", "status": "pass" }, { "stage": "proactive_dlp", "status": "pass" },
+            ] },
+        })
+    };
+    // Sent to a public place too, only up, and only from one place above to another.
+    for (is_sent, others) in [
+        (true, vec![("tx-up", "TLP:CLEAR", "TLP:AMBER")]),
+        (false, vec![("tx-up", "TLP:CLEAR", "TLP:AMBER")]),
+        (false, vec![("tx-down", "TLP:AMBER", "TLP:GREEN")]),
+    ] {
+        let server = Server::new();
+        let (maya, tom, olivia) = (
+            person(&server, "maya", &[]),
+            person(&server, "tom", &["approver"]),
+            person(&server, "olivia", &["auditor"]),
+        );
+        let content = "High tide 06:12\n";
+        let sha256 = json!(hex::encode(Sha256::digest(content)));
+        let db = server.engine.db();
+        if is_sent {
+            send(&server, &maya, "tides.txt", content, "TLP:CLEAR").await;
+        } else {
+            let files = &server.engine.storage().filestore;
+            files
+                .put(sha256.as_str().unwrap(), content.as_bytes())
+                .await
+                .unwrap();
+            let now = chrono::Utc::now();
+            let file = json!({ "sha256": sha256, "md5": "", "sha1": "", "size": 16, "type": "text/plain",
+                "classification": "TLP:CLEAR", "seen_first": now, "seen_last": now });
+            db.put_file(&serde_json::from_value(file).unwrap()).unwrap();
+        }
+        for (id, from, to) in &others {
+            let item = transfer(id, "operation-heron.txt", &sha256, from, to);
+            server.put_transfer(&serde_json::from_value(item).unwrap());
+        }
+        let mut ask = share(&sha256, "TLP:CLEAR");
+        if !is_sent {
+            let (status, why) = call(&server, &tom, "post", "/api/v4/shares", ask.clone()).await;
+            let why = why.to_string();
+            assert!(
+                status == 403 && why.contains("Enter one under Name that they see"),
+                "{why}"
+            );
+            assert!(!why.contains("heron"), "{why}");
+            ask["filename"] = json!("high-water.txt");
+        }
+        let (status, link) = call(&server, &tom, "post", "/api/v4/shares", ask).await;
+        assert_eq!(status, 200, "{others:?}: {link}");
+        let page = link["api_url"].as_str().unwrap();
+        let (_, page) = call(&server, "", "get", page, Value::Null).await;
+        assert_eq!(page["classification"], "TLP:CLEAR", "{others:?}: {page}");
+        assert!(!page.to_string().contains("heron"), "{others:?}: {page}");
+        let name = if is_sent {
+            "tides.txt"
+        } else {
+            "high-water.txt"
+        };
+        assert_eq!(page["filename"], name, "{page}");
+        // Nor does the report say that the other transfer went to this partner.
+        let path = format!("/api/v4/transfer/report?partner=harbour&{PERIOD}");
+        let (_, answer) = call(&server, &olivia, "get", &path, Value::Null).await;
+        let report = answer["payload"].as_str().unwrap();
+        assert!(
+            answer["total"] == 1 && !report.contains("heron"),
+            "{others:?}: {report}"
+        );
+    }
 }
 
 /// Whoever takes a release back wants to know who had the file, also after two months.
@@ -617,6 +655,13 @@ async fn links_that_have_ended_stay_on_record() {
     let db = server.engine.db();
     db.keep_shares_for(365);
     let disk = rusqlite::Connection::open(server.database()).unwrap();
+    // It was made long ago, and ended today.
+    let long_ago = (chrono::Utc::now() - chrono::Duration::days(400)).to_rfc3339();
+    disk.execute("UPDATE external_shares SET created_at = ?1", [long_ago])
+        .unwrap();
+    db.revoke_external_share(id).unwrap();
+    gantry_core::housekeeping::run_housekeeping_once(server.engine.storage()).await;
+    assert!(db.get_external_share_by_id(id).unwrap().is_some());
     for (days, is_there) in [(60, true), (400, false)] {
         let ended = (chrono::Utc::now() - chrono::Duration::days(days)).to_rfc3339();
         disk.execute("UPDATE external_shares SET expires_at = ?1", [ended])
