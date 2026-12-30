@@ -54,7 +54,7 @@ The database is changed at the first start, without anything to do for you.
 
 ### 2. Accounts that may be active again
 
-1. Open **Status → Audit log**, and enter `"is_active":{"from":false,"to":true}`, with all signs. You get every time that an account was turned on.
+1. Open **Status → Audit log**, and enter `"is_active":{"from":false,"to":true}`, with all signs. You get the times when an account was turned on, except in the rare case under 4.
 2. For each, ask whoever is named there whether they meant to. If they had only changed something else, such as a clearance or an address, it was this fault.
 3. Turn the account off again under **Users**. Its old API keys and links had ended when it was first turned off, and did not come back.
 4. **Compare the list under Users with who should have access,** also if the search finds nothing. In 0.1.2, the log can miss that an account was turned on again, if one administrator saved a new password for it in the same moment as the other turned it off. Look at every account that is on.
