@@ -7,7 +7,7 @@ const count = (n: number, one: string, more: string) => `${n.toLocaleString()} $
 /** What somebody has to do about transfers, on the first page they see. Nothing if there is nothing to do. */
 export function WhatWaits({ waiting }: { waiting: Waiting | undefined }) {
   if (!waiting) return null;
-  const { to_decide, after_restore, mails_to_send, mails_failed, without_reviewer = 0 } = waiting;
+  const { to_decide, after_restore, mails_to_send, mails_failed, many_files, without_reviewer = 0 } = waiting;
   const lines: Array<{ text: string; more?: string; to: string; isBad?: boolean }> = [];
   if (to_decide > 0) {
     lines.push({
@@ -31,6 +31,14 @@ export function WhatWaits({ waiting }: { waiting: Waiting | undefined }) {
       text: `${count(mails_to_send, 'approved mail waits', 'approved mails wait')} for the mail server`,
       more: `Do not switch Gantry off before ${mails_to_send === 1 ? 'it has' : 'they have'} gone.`,
       to: '/transfers?show=undelivered',
+    });
+  }
+  if (many_files > 0) {
+    lines.push({
+      text: many_files === 1 ? 'Somebody has sent out many files' : `${count(many_files, 'person', 'people')} have sent out many files`,
+      more: 'See which files went to whom, and say what it was.',
+      to: '/look-back#many-files',
+      isBad: true,
     });
   }
   if (without_reviewer > 0) {

@@ -59,7 +59,8 @@ pub use log_checks::{
     CheckedTransfer, LogCheck, LogCheckScope, LoggedTransfer, RuleChange, TransferFacts,
 };
 pub use look_back::{
-    ContainedFile, LookBackFinding, LookBackReason, LookBackReview, Passage, Received, Receiver,
+    ContainedFile, LookBackFinding, LookBackReason, LookBackReview, ManyFiles, Passage, Received,
+    Receiver,
 };
 pub use ontology::{
     OntologyFile, OntologyHeuristic, OntologyNetwork, OntologyProcess, OntologyRecord,

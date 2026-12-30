@@ -2035,6 +2035,17 @@ async fn check_and_send(
     let content_hold_required =
         !content_report.hold_reasons.is_empty() || content_report.block_recommended;
     let urgent_flag = urgent.unwrap_or(false);
+    // What comes in is no loss, however much it is.
+    let comes_in = matches!(
+        dir_eval.direction,
+        TransferDirection::LowToHigh
+            | TransferDirection::OneWayLowToHigh
+            | TransferDirection::ExternalIngress
+    );
+    let too_many = match comes_in {
+        true => None,
+        false => crate::many_files::why_it_waits(&state, &user)?,
+    };
     // Council H6 + ISM controls: Fail closed whenever inline scan skipped, decryption failed,
     // or embedded protective markings / MIP labels / RMS / dirty words / caveats triggered.
     let hold_in_quarantine = !dir_eval.allowed
@@ -2043,7 +2054,8 @@ async fn check_and_send(
         || urgent_flag
         || scan.hold_reason.is_some()
         || decrypt_failed_reason.is_some()
-        || content_hold_required;
+        || content_hold_required
+        || too_many.is_some();
     let released = !hold_in_quarantine;
 
     let (mut reasons, mut reason_details) = collect_quarantine_reasons(
@@ -2059,6 +2071,10 @@ async fn check_and_send(
         decrypt_failed_reason,
         &content_report,
     );
+    if let Some(why) = too_many {
+        push_unique_reason(&mut reasons, QuarantineReason::ManualHold);
+        reason_details.push(why);
+    }
     let remediation_steps = remediation_steps_for_reasons(&reasons);
 
     let now = Utc::now();
@@ -2202,7 +2218,8 @@ async fn check_and_send(
             remediation_steps: remediation_steps.clone(),
             timestamp: now,
         },
-        user.email.clone(),
+        // Whoever sent a file that went at once has read so on the page. Of 400 files, that would be 400 mails.
+        user.email.clone().filter(|_| !released),
         state.callback_signing_secret.clone(),
     );
 
@@ -3720,6 +3737,9 @@ pub async fn create_share(
             let file_classification = marking_of_file(&state, &sha_lower)?
                 .ok_or_else(|| ApiError::NotFound(format!("File '{sha_lower}' not found")))?;
             state.ensure_accessible(user, &file_classification)?;
+            if let Some(why) = crate::many_files::why_it_waits(&state, user)? {
+                return Err(ApiError::Forbidden(format!("{why}. Ask another approver")));
+            }
 
             let asked = AskedFor {
                 sha256: &sha_lower,

@@ -5,14 +5,14 @@ const EVERY_MS = 60_000;
 /** Fired when somebody dealt with a finding, or opened one again. */
 export const FINDINGS_CHANGED_EVENT = 'gantry:look-back-changed';
 
-/** How many files went out, are known as malicious now, and wait for somebody to deal with them. */
+/** How many files went out that are known as malicious now, and how many people sent out many files, and wait for somebody. */
 export function useOpenFindings(isReviewer: boolean): number {
   const [open, setOpen] = useState(0);
   useEffect(() => {
     if (!isReviewer) return undefined;
     const look = () => {
-      apiRequest<{ open: number }>('/api/v4/look-back/open')
-        .then((found) => setOpen(found.open))
+      apiRequest<{ open: number; many_files: number }>('/api/v4/look-back/open')
+        .then((found) => setOpen(found.open + found.many_files))
         // The page itself says if something is wrong.
         .catch(() => undefined);
     };

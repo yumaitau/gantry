@@ -881,6 +881,16 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     .with_passkeys(passkeys, cfg.require_passkey)
     .with_definitions_days(cfg.definitions_days)
     .with_mails_to_reviewers(cfg.notify_reviewers_minutes)
+    .with_many_files(gantry_server::many_files::ManyFilesRule {
+        limit: cfg.many_files,
+        hours: cfg.many_files_hours,
+        holds: cfg.many_files_hold,
+        except: cfg
+            .many_files_except
+            .iter()
+            .map(|it| it.trim().to_string())
+            .collect(),
+    })
     .with_unused_days(cfg.disable_unused_days)
     .with_confirmed_roles(cfg.confirm_roles_days)
     .with_session_hours(cfg.session_hours)
@@ -974,6 +984,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     gantry_server::disk_watch::spawn_disk_watch(state.clone(), shutdown_tx.subscribe());
     gantry_server::dates_watch::spawn_dates_watch(state.clone(), shutdown_tx.subscribe());
     gantry_server::held_mail::spawn_deliveries(state.clone(), shutdown_tx.subscribe());
+    gantry_server::many_files::spawn_watch(state.clone(), shutdown_tx.subscribe());
     gantry_server::waiting::spawn_notices_to_reviewers(state.clone(), shutdown_tx.subscribe());
     let scheduler_handle = spawn_connector_scheduler(
         state,

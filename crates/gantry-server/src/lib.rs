@@ -23,6 +23,7 @@ pub mod icap;
 mod icap_names;
 mod icap_text;
 pub mod look_back;
+pub mod many_files;
 pub mod master_key;
 mod notices;
 pub mod passkeys;

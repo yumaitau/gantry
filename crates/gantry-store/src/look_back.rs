@@ -175,6 +175,7 @@ pub(crate) fn prepare(conn: &mut Connection) -> StoreResult<()> {
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     tx.execute_batch(RELEASED)?;
     tx.execute_batch(TABLES)?;
+    tx.execute_batch(crate::many_files::TABLES)?;
     if is_new {
         tx.execute_batch(
             "INSERT OR IGNORE INTO passages

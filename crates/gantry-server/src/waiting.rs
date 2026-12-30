@@ -34,6 +34,8 @@ pub(crate) struct Waiting {
     pub mails_to_send: usize,
     /// Mails that somebody approved, and that Gantry has given up.
     pub mails_failed: usize,
+    /// People who sent out many files, and nobody has looked into it.
+    pub many_files: usize,
     /// For administrators: they wait, and no approver is cleared for them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub without_reviewer: Option<usize>,
@@ -60,7 +62,10 @@ fn reviewers(state: &AppState) -> StoreResult<Vec<User>> {
 fn count(state: &AppState, caller: &CallerAuth) -> ApiResult<Waiting> {
     let items = state.db().transfers_for_somebody()?;
     let user = &caller.user;
-    let mut waiting = Waiting::default();
+    let mut waiting = Waiting {
+        many_files: crate::many_files::open(state)?,
+        ..Waiting::default()
+    };
     for item in items.iter().filter(|it| may_decide(state, user, it)) {
         match item.status {
             QuarantineStatus::PendingReview if is_own(user, item) || has_decided(user, item) => {}

@@ -107,10 +107,15 @@ pub struct OpenFindings {
     open: u64,
     /// Those of them that are marked higher than the caller's clearance.
     withheld_open: u64,
+    /// People who sent out many files, and nobody has looked into it.
+    many_files: usize,
 }
 
 fn open_findings(state: &AppState, user: &User) -> ApiResult<OpenFindings> {
-    let mut found = OpenFindings::default();
+    let mut found = OpenFindings {
+        many_files: crate::many_files::open(state)?,
+        ..OpenFindings::default()
+    };
     for (marking, n) in state.db().open_look_back_findings()? {
         if state.ensure_accessible(user, &marking).is_ok() {
             found.open += n;

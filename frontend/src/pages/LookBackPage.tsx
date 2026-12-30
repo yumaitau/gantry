@@ -15,6 +15,7 @@ import type {
 import { ClassificationBadge } from '../components/ClassificationBadge';
 import { CopyButton } from '../components/CopyButton';
 import { Field, FormError } from '../components/Field';
+import { ManyFiles } from '../components/ManyFiles';
 import { Modal } from '../components/Modal';
 import { useToast } from '../context/ToastContext';
 import { FINDINGS_CHANGED_EVENT } from '../hooks/useOpenFindings';
@@ -227,6 +228,7 @@ export function LookBackPage() {
         </section>
       )}
 
+      <ManyFiles />
       {overview && <CheckHashes />}
 
       {closed.length > 0 && (

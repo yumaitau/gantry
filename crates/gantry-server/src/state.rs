@@ -114,6 +114,7 @@ pub struct AppState {
     pub definitions_days: u32,
     /// Reviewers get at most one mail in so many minutes about what waits for them. 0 never sends any.
     pub notify_reviewers_minutes: u32,
+    pub many_files: crate::many_files::ManyFilesRule,
     /// Days after which roles end unless somebody confirms them. 0 never does that.
     pub confirm_roles_days: u32,
     /// What people read before they sign in.
@@ -192,6 +193,7 @@ impl AppState {
             unused_days: 0,
             definitions_days: 0,
             notify_reviewers_minutes: 0,
+            many_files: Default::default(),
             confirm_roles_days: 0,
             sign_in_notice: None,
             oidc_allow_loopback: false,
@@ -262,6 +264,11 @@ impl AppState {
 
     pub fn with_mails_to_reviewers(mut self, minutes: u32) -> Self {
         self.notify_reviewers_minutes = minutes;
+        self
+    }
+
+    pub fn with_many_files(mut self, rule: crate::many_files::ManyFilesRule) -> Self {
+        self.many_files = rule;
         self
     }
 

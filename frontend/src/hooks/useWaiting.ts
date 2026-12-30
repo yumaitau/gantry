@@ -11,6 +11,8 @@ export interface Waiting {
   after_restore: number;
   mails_to_send: number;
   mails_failed: number;
+  /** People who sent out many files, and nobody has looked into it */
+  many_files: number;
   /** For administrators only */
   without_reviewer?: number;
 }

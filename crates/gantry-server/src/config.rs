@@ -118,6 +118,22 @@ pub struct ServerConfig {
     #[arg(long, env = "GANTRY_NOTIFY_REVIEWERS_MINUTES", default_value_t = 15, value_parser = clap::value_parser!(u32).range(..=1440))]
     pub notify_reviewers_minutes: u32,
 
+    /// Tell the reviewers when one person has sent out this many files in `--many-files-hours`. `0` never does.
+    #[arg(long, env = "GANTRY_MANY_FILES", default_value_t = 200)]
+    pub many_files: u32,
+
+    /// The period that `--many-files` counts in.
+    #[arg(long, env = "GANTRY_MANY_FILES_HOURS", default_value_t = 24, value_parser = clap::value_parser!(u32).range(1..=720))]
+    pub many_files_hours: u32,
+
+    /// Also hold the next files of that person for a reviewer, until somebody has looked into it.
+    #[arg(long, env = "GANTRY_MANY_FILES_HOLD", default_value_t = false)]
+    pub many_files_hold: bool,
+
+    /// Accounts that `--many-files` does not count, for programs that send many files every day.
+    #[arg(long, env = "GANTRY_MANY_FILES_EXCEPT", value_delimiter = ',')]
+    pub many_files_except: Vec<String>,
+
     /// For how many days the file of a rejected transfer stays, so that a reviewer can put it back for review. `0`
     /// deletes it with the next clean-up.
     #[arg(long, env = "GANTRY_REJECTED_DAYS", default_value_t = gantry_store::DEFAULT_REJECTED_DAYS, value_parser = clap::value_parser!(u32).range(..=365))]

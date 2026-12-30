@@ -147,6 +147,11 @@ pub fn api_router() -> Router<AppState> {
         .route("/api/v4/look-back", get(look_back::list_findings))
         .route("/api/v4/look-back/open", get(look_back::count_open))
         .route("/api/v4/look-back/ask", post(look_back::ask))
+        .route("/api/v4/look-back/many-files", get(crate::many_files::list))
+        .route(
+            "/api/v4/look-back/many-files/{id}",
+            get(crate::many_files::read).post(crate::many_files::review),
+        )
         .route("/api/v4/look-back/{id}", post(look_back::close_finding))
         // Stores in the cloud whose files are scanned where they are
         .route(

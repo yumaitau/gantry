@@ -98,3 +98,19 @@ pub struct LookBackFinding {
     #[serde(default)]
     pub reviews: Vec<LookBackReview>,
 }
+
+/// Somebody sent out more files in a short time than people usually do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManyFiles {
+    pub id: i64,
+    pub username: String,
+    /// Files count from here.
+    pub since: DateTime<Utc>,
+    pub found_at: DateTime<Utc>,
+    pub last_at: DateTime<Utc>,
+    pub files: u64,
+    /// Who has looked into it. Missing while it is open.
+    pub reviewed_by: Option<String>,
+    pub reviewed_at: Option<DateTime<Utc>>,
+    pub note: Option<String>,
+}

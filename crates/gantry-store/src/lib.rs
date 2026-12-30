@@ -14,6 +14,7 @@ mod hunts;
 pub mod log_checks;
 pub mod look_back;
 mod looks;
+mod many_files;
 mod passkeys;
 pub mod query;
 mod query_dates;
