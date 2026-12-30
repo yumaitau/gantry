@@ -146,7 +146,9 @@ fn cef_escaping_and_rfc5424_format_maps_sentinel_fields() {
         "expected RFC 5424 PRI <162>1, got: {line}"
     );
     assert!(line.contains(" gantry-node-01 Gantry "));
-    assert!(line.contains(" ALERT_CREATED - CEF:0|Gantry|FileTriage|0.1.2|YARA_001|"));
+    let version = env!("CARGO_PKG_VERSION");
+    let head = format!(" ALERT_CREATED - CEF:0|Gantry|FileTriage|{version}|YARA_001|");
+    assert!(line.contains(&head), "{line}");
     // Pipe, backslash, and newline in filename escaped in CEF header
     assert!(
         line.contains("invoice\\|2026\\\\test=1 line2.docm|10|"),

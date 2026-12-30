@@ -18,7 +18,8 @@ None of these faults released a file by itself. A reviewer could have decided ab
 1. **Tell people.** Gantry is away for the time of a restart. Mail servers wait and try again.
 2. **Make a backup and wait until it is complete.** [How to](../BACKUP_AND_DR.md). The files that nobody could open are in it too. Keep the keys at hand: they are not in the backup.
 3. **Look at the disk.** The files from partners are checked again after the update, and Gantry writes a cleaned copy of each. Have at least as much room free as these files need.
-4. **Check your settings** for the [new ones below](#new-settings). All have defaults, so you need not set any.
+4. **Be able to read the audit log.** That needs the highest clearance, also for administrators.
+5. **Check your settings** for the [new ones below](#new-settings). All have defaults, so you need not set any.
 
 ## Update
 
@@ -32,7 +33,7 @@ Set the new version where you set the old one, and install it as always:
 
 The database is changed at the first start, without anything to do for you.
 
-**Files from partners are recovered by themselves.** In the background, Gantry checks each of them again with the rules that you have now, and makes a transfer of it. Those who made the links get one mail, and so do the administrators, if [mails are set up](../reference/CONFIGURATION.md#gantry_notify_smtp_addr-and-gantry_notify_smtp_from). If Gantry is stopped meanwhile, it goes on at the next start.
+**Files from partners are recovered by themselves.** In the background, Gantry checks each of them again with the rules that you have now, and makes a transfer of it. Those who made the links get one mail, and so do the administrators, if [mails are set up](../reference/CONFIGURATION.md#gantry_notify_smtp_addr-and-gantry_notify_smtp_from). If Gantry is stopped meanwhile, it goes on at the next start. If the antivirus does not answer yet, or the disk is full, Gantry tries again by itself, first after half a minute, and later once an hour.
 
 ## After the update
 
@@ -43,13 +44,13 @@ The database is changed at the first start, without anything to do for you.
 | Outcome | Meaning |
 | :--- | :--- |
 | `approved_released` | It passed again, and can be opened |
-| `pending_review` | It waits for a reviewer, because a rule of today holds it |
-| `rejected` | A rule of today refuses it |
-| `gone` | The content is not on the disk any more. Ask the partner for the file |
+| `pending_review` | It waits for a reviewer, because a rule of today holds it, or because the link or its Gatekeeper profile is deleted, so that nobody knows how strict the check had to be |
+| `rejected` | A rule of today refuses it. Its content goes with the next clean-up, and is then only in the backup from before |
+| `gone`, `damaged` | The content is not on the disk any more, or was changed there. Ask the partner for the file |
 
-- **How to open them:** under **Transfers → External shares**, click the name of a file below its link. Whoever made the link can download it, and so can approvers and administrators. If the link itself is deleted already, the file is under **Quarantine** only. The transfer says when the file came.
+- **How to open them:** under **Transfers → External shares**, click the name of a file below its link. Whoever made the link can download it, and so can approvers and administrators. A link lists its last 200 files. Older ones, and those of deleted links, are under **Quarantine** only. The transfer says when the file came.
 - **How long they stay:** as long as the link says (**Days to keep files**, 30 if nobody changed it), counted **from the update**, because nobody could get them before. Without a number of days, they stay until somebody takes the release back. If you must not keep them that long, take the release back, and the content is deleted after `GANTRY_REJECTED_DAYS`.
-- **If files are missing from the log,** look for `a file from a partner still cannot be opened` in the log of the program. The line says why, such as a full disk. Correct that, and restart Gantry: it tries them again.
+- **If files are missing from the audit log,** look for `a file from a partner still cannot be opened` in the log of the program. The line says why, such as an antivirus that does not answer. Correct that. Gantry tries again by itself, and at each start.
 
 ### 2. Accounts that may be active again
 
@@ -58,7 +59,7 @@ The database is changed at the first start, without anything to do for you.
 3. Turn the account off again under **Users**. Its old API keys and links had ended when it was first turned off, and did not come back.
 4. If an account was active that should not have been, enter its name in the same field, and read what it did.
 
-The same can have happened to rules. Enter `directional_policy.save`, `dlp_policy.save`, `gatekeeper_profile.save`, and `connector.save`, and look for two administrators who changed the same thing within minutes. The first change to a DLP policy that came with Gantry is in the old log as a new policy, without what was changed: compare it with what you want.
+The same can have happened to rules. Enter `directional_policy.save`, `dlp_policy.save`, `gatekeeper_profile.save`, `cdr.policy.save`, `connector.save`, and `sso.save`, and look for two administrators who changed the same thing shortly after one another. The same goes for `service.`, `signature.`, and `workflow.` The first change to a DLP policy that came with Gantry is in the old log as a new policy, without what was changed: compare it with what you want.
 
 ### 3. Decisions about the wrong file
 
@@ -66,7 +67,7 @@ An auditor or administrator goes through them:
 
 1. Open **Transfers → Report**, leave **Partner** empty, choose the days since you have used Gantry, and click **Show**.
 2. Read the reasons under **Who decided, and why**. Look for a reason that breaks off, begins in the middle, or is about something else than the file.
-3. If a file was released by mistake, [take it back](../guides/05-review-held-files.md#take-back-a-release). If one was rejected by mistake, a reviewer can put it back for 7 days.
+3. If a file was released by mistake, [take it back](../guides/05-review-held-files.md#take-back-a-release). If one was rejected by mistake under 0.1.2, a reviewer can put it back for 7 days. What was rejected under 0.1.0 or 0.1.1 is deleted, so ask for the file again.
 
 ### 4. Links that ended
 

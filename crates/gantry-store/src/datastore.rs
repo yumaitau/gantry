@@ -7456,13 +7456,15 @@ impl Datastore {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Say in the list of a link which transfer an upload has become, if the list still has the upload.
+    /// Say in the list of a link which transfer an upload has become, and what the check said, if the list still has the
+    /// upload.
     pub fn note_transfer_of_upload(
         &self,
         share: &str,
         sha256: &str,
         filename: &str,
         transfer: &str,
+        said: &str,
     ) -> StoreResult<()> {
         self.in_transaction(|tx| {
             let query = "SELECT data FROM external_shares WHERE id = ?1";
@@ -7478,6 +7480,7 @@ impl Datastore {
             };
             if let Some(upload) = share_now.uploaded_files.iter_mut().find(is_it) {
                 upload.quarantine_id = Some(transfer.to_string());
+                upload.gatekeeper_action = said.to_string();
                 tx.execute(
                     "UPDATE external_shares SET data = ?2 WHERE id = ?1",
                     params![share, serde_json::to_string(&share_now)?],

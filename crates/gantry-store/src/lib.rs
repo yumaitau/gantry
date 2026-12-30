@@ -163,9 +163,12 @@ impl Storage {
         Ok(deleted)
     }
 
-    /// Delete the content of a file with the next clean-up, if nothing uses it.
-    pub fn delete_if_unused(&self, sha256: &str) -> StoreResult<()> {
-        if !self.db.is_blob_referenced(sha256)? {
+    /// Delete the content of a file if nothing uses it. One that was stored just now goes with a later clean-up.
+    pub async fn delete_if_unused(&self, sha256: &str) -> StoreResult<()> {
+        if self.db.is_blob_referenced(sha256)? {
+            return Ok(());
+        }
+        if !self.filestore.delete_unless_recent(sha256).await? {
             self.filestore.defer_delete(sha256.to_string());
         }
         Ok(())

@@ -4771,6 +4771,8 @@ pub(crate) struct KeptUpload {
     /// Its entry in the audit log.
     pub entry: i64,
     pub received_at: DateTime<Utc>,
+    /// The link or its Gatekeeper profile is deleted, so nobody knows how strict the check had to be.
+    pub is_profile_unknown: bool,
 }
 
 /// Key in `gatekeeper_summary` for the entry of the audit log that such an upload has.
@@ -4783,6 +4785,33 @@ pub(crate) struct TakenUpload {
     action: String,
     is_allowed: bool,
     scan: Value,
+}
+
+impl TakenUpload {
+    /// What the list of the link says about it.
+    pub(crate) fn in_short(&self) -> String {
+        match self.item.status != QuarantineStatus::ApprovedReleased && self.is_allowed {
+            true => "quarantine".to_string(),
+            false => self.action.clone(),
+        }
+    }
+}
+
+/// Write to the audit log what a transfer of a kept upload was when it came. Without that, nobody gets it.
+pub(crate) fn note_kept_arrival(
+    state: &AppState,
+    share: &str,
+    item: &TransferQuarantineItem,
+    received_at: DateTime<Utc>,
+) -> ApiResult<()> {
+    state.db().append_audit_log(
+        &item.submitter,
+        "transfer.submit",
+        &item.id,
+        item.status.as_str(),
+        with_arrival(json!({ "share": share, "received_at": received_at }), item),
+    )?;
+    Ok(())
 }
 
 /// Check a file that came through a link, and make a transfer of it.
@@ -4915,7 +4944,14 @@ pub(crate) async fn take_upload(
         || !gk_eval.decision.allowed
         || scan.hold_reason.is_some()
         || decrypt_failed_reason.is_some()
-        || content_hold_required;
+        || content_hold_required
+        || kept.is_some_and(|it| it.is_profile_unknown);
+    // It has waited for long. It need not be held because an antivirus is just starting.
+    if kept.is_some() && scan.retryable {
+        return Err(ApiError::ServiceUnavailable(
+            "the antivirus does not answer yet".to_string(),
+        ));
+    }
     // It is a transfer in any case. Otherwise nobody could find it or get it, and Look back would not know it.
     let q_item = {
         let (mut reasons, mut reason_details) =
@@ -4933,6 +4969,13 @@ pub(crate) async fn take_upload(
                  it was checked again",
                 kept.received_at.format("%-d %B %Y at %H:%M UTC")
             ));
+        }
+        if kept.is_some_and(|it| it.is_profile_unknown) {
+            push_unique_reason(&mut reasons, QuarantineReason::ManualHold);
+            reason_details.push(
+                "Its link or the Gatekeeper profile of that is deleted, so nobody knows how strict the check had to be"
+                    .to_string(),
+            );
         }
         // Nobody could get a file that was kept, so its days begin now.
         let expires_at = share
@@ -4989,16 +5032,18 @@ pub(crate) async fn take_upload(
         };
         note_contents(state, &q_item.sha256, &scan);
         state.db().put_quarantine_item(&q_item)?;
-        let _ = state.db().append_audit_log(
-            &external_actor,
-            "transfer.submit",
-            &q_item.id,
-            q_item.status.as_str(),
-            with_arrival(
-                json!({ "share": share.id, "received_at": kept.map(|it| it.received_at) }),
-                &q_item,
-            ),
-        );
+        match kept {
+            Some(kept) => note_kept_arrival(state, &share.id, &q_item, kept.received_at)?,
+            None => {
+                let _ = state.db().append_audit_log(
+                    &external_actor,
+                    "transfer.submit",
+                    &q_item.id,
+                    q_item.status.as_str(),
+                    with_arrival(json!({ "share": share.id }), &q_item),
+                );
+            }
+        }
         q_item
     };
     Ok(TakenUpload {
@@ -5017,6 +5062,7 @@ async fn receive_share_upload(
 ) -> ApiResult<Response> {
     let size = bytes.len() as u64;
     let taken = take_upload(&state, &share, filename.as_deref(), bytes, None).await?;
+    let said = taken.in_short();
     let q_item = taken.item;
     let external_actor = &q_item.submitter;
     // The partner does not learn the number of one that passed.
@@ -5028,11 +5074,7 @@ async fn receive_share_upload(
         sha256: q_item.sha256.clone(),
         size,
         uploaded_at: q_item.created_at,
-        gatekeeper_action: if quarantine_id.is_some() && taken.is_allowed {
-            "quarantine".to_string()
-        } else {
-            taken.action.clone()
-        },
+        gatekeeper_action: said,
         quarantine_id: Some(q_item.id.clone()),
     };
     state

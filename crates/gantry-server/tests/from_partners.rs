@@ -178,6 +178,9 @@ async fn a_link_that_ends_with_a_rejection_is_in_the_audit_log() {
     );
 }
 
+/// The checksum of `The copy of the older version`
+const OLD_COPY: &str = "dac59a5755d859b9a9d8e0e6367a76d7c725b0bc6aef299036185533f2db7350";
+
 /// Put a file there as version 0.1.2 left it: the content, a line in the list of the link, and an entry in the log.
 async fn as_before(
     server: &Server,
@@ -201,7 +204,7 @@ async fn as_before(
         "gatekeeper_action": "allow", "quarantine_id": null });
     db.append_external_share_upload(id, serde_json::from_value(upload).unwrap())
         .unwrap();
-    let detail = json!({ "entity_name": "Pilots", "filename": name, "sha256": sha256, "clean_sha256": null,
+    let detail = json!({ "entity_name": "Pilots", "filename": name, "sha256": sha256, "clean_sha256": OLD_COPY,
         "size": content.len(), "gatekeeper_action": "allow", "quarantine_id": null });
     db.append_audit_log(
         "external:Pilots",
@@ -234,7 +237,7 @@ async fn files_that_an_older_version_kept_closed_can_be_opened_after_the_update(
     // One from now is no such file.
     upload(&server, &link, "new.txt", "Berth 4").await;
 
-    let recover = || gantry_server::kept_uploads::recover(&server.state);
+    let recover = || gantry_server::kept_uploads::recover(&server.state, true);
     let found = recover().await.unwrap();
     assert_eq!(
         (found.opened, found.held, found.gone),
@@ -252,6 +255,11 @@ async fn files_that_an_older_version_kept_closed_can_be_opened_after_the_update(
     let (first, second) = (transfer(0).unwrap(), transfer(1).unwrap());
     assert_ne!(first, second, "each upload is one of its own");
     assert!(transfer(3).is_none(), "{files:?}");
+    let said: Vec<&str> = files
+        .iter()
+        .map(|it| it["gatekeeper_action"].as_str().unwrap())
+        .collect();
+    assert_eq!(said[..3], ["allow", "allow", "quarantine"]);
     let path = |id: &str| format!("/api/v4/transfer/quarantine/{id}");
     let get = async |who: &str, id: &str| {
         server
@@ -298,12 +306,141 @@ async fn a_kept_file_is_found_without_its_link() {
     .unwrap();
     link["share"]["id"] = json!(other);
     let sha256 = as_before(&server, &link, "tides.txt", "High tide 06:12", true).await;
-    let found = gantry_server::kept_uploads::recover(&server.state)
+    let found = gantry_server::kept_uploads::recover(&server.state, true)
         .await
         .unwrap();
-    assert_eq!(found.opened, 1, "{found:?}");
+    // Nobody knows how strict the check of that link was.
+    assert_eq!((found.opened, found.held), (0, 1), "{found:?}");
     let item = &db.quarantine_items_for_file(&sha256).unwrap()[0];
     assert_eq!(item.sponsor.as_deref(), Some("amira"));
-    let path = format!("/api/v4/transfer/quarantine/{}/download", item.id);
-    assert_eq!(server.call(&amira, "get", &path, &Value::Null).await.0, 200);
+    let path = format!("/api/v4/transfer/quarantine/{}", item.id);
+    let dana = person(&server, "dana", &["approver"]);
+    let approve = json!({ "action": "approve", "justification": "Only a tide table" });
+    let (status, why) = call(&server, &dana, "post", &format!("{path}/review"), approve).await;
+    assert_eq!(status, 200, "{why}");
+    let download = format!("{path}/download");
+    assert_eq!(
+        server.call(&amira, "get", &download, &Value::Null).await.0,
+        200
+    );
+}
+
+#[tokio::test]
+async fn a_kept_file_whose_profile_is_deleted_waits_for_a_reviewer() {
+    let server = Server::new();
+    let (root, amira) = (server.person("root", true), person(&server, "amira", &[]));
+    let (_, all) = call(
+        &server,
+        &root,
+        "get",
+        "/api/v4/gatekeeper/profile",
+        Value::Null,
+    )
+    .await;
+    let mut profile = all["items"][0].clone();
+    profile["name"] = json!("ours");
+    let path = "/api/v4/gatekeeper/profile/ours";
+    assert_eq!(call(&server, &root, "put", path, profile).await.0, 200);
+    let ask = json!({ "entity_name": "Pilots", "mode": "write_only", "max_uses": 9, "classification": "TLP:CLEAR",
+        "profile_name": "ours" });
+    let (status, link) = call(&server, &amira, "post", "/api/v4/shares", ask).await;
+    assert_eq!(status, 200, "{link}");
+    as_before(&server, &link, "tides.txt", "High tide 06:12", true).await;
+    assert_eq!(
+        call(&server, &root, "delete", path, Value::Null).await.0,
+        200
+    );
+    let found = gantry_server::kept_uploads::recover(&server.state, true)
+        .await
+        .unwrap();
+    assert_eq!((found.opened, found.held), (0, 1), "{found:?}");
+}
+
+/// The antivirus needs longer to start than Gantry. The file is no worse for that.
+#[tokio::test]
+async fn kept_files_are_tried_again_until_the_antivirus_answers() {
+    use gantry_services::ClamAvService;
+    let server = Server::new();
+    let amira = person(&server, "amira", &[]);
+    let link = link(&server, &amira).await;
+    let registry = server.engine.registry();
+    registry.register_native(std::sync::Arc::new(ClamAvService::with_addr_fail_closed(
+        "127.0.0.1:1",
+        true,
+    )));
+    let sha256 = as_before(&server, &link, "tides.txt", "High tide 06:12", true).await;
+    let recover = || gantry_server::kept_uploads::recover(&server.state, true);
+    let found = recover().await.unwrap();
+    assert_eq!((found.left, found.held), (1, 0), "{found:?}");
+    assert!(server
+        .engine
+        .db()
+        .quarantine_items_for_file(&sha256)
+        .unwrap()
+        .is_empty());
+    registry.register_native(std::sync::Arc::new(ClamAvService::new()));
+    let found = recover().await.unwrap();
+    assert_eq!((found.opened, found.left), (1, 0), "{found:?}");
+}
+
+#[tokio::test]
+async fn a_stop_in_the_middle_and_damaged_content_do_no_harm() {
+    use gantry_store::BlobStore;
+    let server = Server::new();
+    let amira = person(&server, "amira", &[]);
+    let link = link(&server, &amira).await;
+    let (db, files) = (server.engine.db(), &server.engine.storage().filestore);
+    files
+        .put(OLD_COPY, b"The copy of the older version")
+        .await
+        .unwrap();
+    let recover = || gantry_server::kept_uploads::recover(&server.state, true);
+    let sha256 = as_before(&server, &link, "tides.txt", "High tide 06:12", true).await;
+    recover().await.unwrap();
+    files.forget_recent_puts();
+
+    // The transfer of the second one is there already, without its entries in the log.
+    as_before(&server, &link, "tides.txt", "High tide 06:12", true).await;
+    let entry = db
+        .audit_logs_of("share.external_upload")
+        .unwrap()
+        .pop()
+        .unwrap();
+    let mut item = db.quarantine_items_for_file(&sha256).unwrap().remove(0);
+    item.id = "tx-stopped-in-between".into();
+    item.gatekeeper_summary["kept_entry"] = json!(entry.id);
+    db.put_quarantine_item(&item).unwrap();
+    // Somebody or something changed this one on the disk.
+    let damaged = as_before(&server, &link, "plan.txt", "Berth 4", true).await;
+    std::fs::write(files.shard_path(&damaged).unwrap(), "Berth 5").unwrap();
+
+    let found = recover().await.unwrap();
+    assert_eq!(
+        (found.opened, found.gone, found.left),
+        (1, 1, 0),
+        "{found:?}"
+    );
+    assert_eq!(
+        db.quarantine_items_for_file(&sha256).unwrap().len(),
+        2,
+        "no third one"
+    );
+    let path = "/api/v4/transfer/quarantine/tx-stopped-in-between/download";
+    let (status, got) = server.call(&amira, "get", path, &Value::Null).await;
+    assert_eq!((status, got.as_str()), (200, "High tide 06:12"));
+    let outcome = db
+        .audit_logs_of("share.upload_recovered")
+        .unwrap()
+        .pop()
+        .unwrap()
+        .outcome;
+    assert_eq!(outcome, "damaged");
+    assert!(
+        !files.exists(OLD_COPY).await.unwrap(),
+        "the old copy leads nowhere"
+    );
+    // The mails were about each file once.
+    let told = db.audit_logs_of("share.recovery_told").unwrap();
+    let opened: Vec<_> = told.iter().map(|it| it.detail["opened"].clone()).collect();
+    assert_eq!(opened, [json!(1), json!(1)]);
 }

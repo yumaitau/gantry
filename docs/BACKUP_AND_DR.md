@@ -198,8 +198,10 @@ Then put the keys into the new volume. The image has no shell, so another one do
 
 ```bash
 docker run --rm -v gantry_restored:/data -v /escrow:/escrow:ro alpine sh -c \
-  'cd /escrow && for key in gantry.master.key agency_signing_key.pem; do [ ! -f $key ] || install -m 0600 -o 65532 -g 65532 $key /data/; done'
+  'cd /escrow && for key in gantry.master.key agency_signing_key.pem; do [ ! -f $key ] || install -m 0600 -o 65532 -g 65532 $key /data/; done; ls -l /data'
 ```
+
+**Look whether the list has your keys.** If Docker runs in a virtual machine, it may not see the folder `/escrow`, and then nothing is copied. Without the right key, Gantry does not start, and its log names the key that is missing.
 
 Compose puts the name of the project in front of the names of its volumes. `docker volume ls` shows the right one. Use it for `/data` in `docker-compose.yml`, as `external: true`, and start Gantry.
 

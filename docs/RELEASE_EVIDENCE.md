@@ -1,24 +1,24 @@
-# What was tested for versions 0.1.0 to 0.1.2
+# What was tested for versions 0.1.0 to 0.1.3
 
-On 29 and 30 December 2026, by the makers of Gantry. This table is for 0.1.2, with commit `27f09d1`. What came after it are documents: `git diff 27f09d1 v0.1.2` shows that. Rows that say so were tested with `9dcc95f`, on 29 December. Nobody outside has tested it.
+From 29 to 31 December 2026, by the makers of Gantry. This table is for 0.1.3, with the commit of the release. A release is only made if all of it passed for that commit. Rows that say so were tested with older commits. Nobody outside has tested it.
 
 The proofs and the tests of the console ran on a Mac, and everything else in a virtual machine with Docker (Ubuntu 24.04, ARM) that was made for this. It is still used for later tests, and will be deleted after them. GitHub repeats the rows with a star on Intel/AMD for every push to `main`, also for the commit of the release.
 
 | What | How | Result |
 | :--- | :--- | :--- |
-| Code * | Lint, 1,256 tests of the server | Passed |
+| Code * | Lint, and all tests of the server | Passed |
 | Proofs * | The [verified parts](ASSURANCE.md), and the account of what they rely on | Passed |
-| Console | 95 tests in a browser | Passed |
+| Console | 103 tests in a browser | 102 passed. One is skipped, because it needs a model that is not part of Gantry |
 | Sandbox * | Five attempts to break out, in the kernel of Linux | Each was stopped or refused |
 | Install with Docker Compose * | [`compose.sh`](../packaging/test/compose.sh), by the [administrator guide](ADMIN_GUIDE.md#option-a-docker-compose-recommended), and the [example with keys as files](reference/CONFIGURATION.md#23-example-minimal-production-configuration) by hand | Passed. The example was wrong, and is corrected |
-| Install as a Linux service * | [`systemd.sh`](../packaging/test/systemd.sh) on AlmaLinux 10, Debian 12, and Ubuntu 24.04, without a network. With updates that fail half-way | Passed: AlmaLinux with `27f09d1`, all three with `9dcc95f`. GitHub tries AlmaLinux only |
+| Install as a Linux service * | [`systemd.sh`](../packaging/test/systemd.sh) on AlmaLinux 10, Debian 12, and Ubuntu 24.04, without a network. With updates that fail half-way | Passed: AlmaLinux with 0.1.3, all three with `9dcc95f`. GitHub tries AlmaLinux only |
 | Install on Kubernetes * | [`kubernetes.sh`](../packaging/test/kubernetes.sh) in a cluster made with kind, with the strictest standard for pods: a wrong setting, a rollback, TLS, ingress, backup, and restore | Passed |
 | Without internet * | The [archive](LINUX_AND_OFFLINE.md#without-a-network) made, unpacked, compared with its checksums, and its image loaded | Passed |
 | Everything together * | [`end-to-end.py`](../packaging/test/end-to-end.py), with ClamAV and a mail server | 103 of 103 checks passed |
 
 `end-to-end.py` does this:
 
-- **Upgrade from the version before with data,** back to it, and again. For 0.1.2 that was `0.1.1`, for 0.1.1 it was `0.1.0`, and for 0.1.0 it was `0.1.0-rc.2`. Accounts, files, held transfers, results, and the audit log are there each time.
+- **Upgrade from the version before with data,** back to it, and again. For 0.1.3 that was `0.1.2`, for 0.1.2 it was `0.1.1`, for 0.1.1 it was `0.1.0`, and for 0.1.0 it was `0.1.0-rc.2`. Accounts, files, held transfers, results, and the audit log are there each time.
 - **Samples:** all of the [acceptance test](ACCEPTANCE_TEST.md), as transfers and as mails. It also makes sure that the test notices a rule that is too weak.
 - **Roles:** who may see, approve, and change what. Nobody approves their own file.
 - **Mail:** held, approved, and delivered once. Rejected mail goes to nobody.
@@ -180,6 +180,17 @@ A review of these corrections by somebody who had not made them found nine more 
 The review of the pull request found nine more, and all are corrected, with a test for each part on the server. The weightiest of them: more than 200 mails that waited for a stopped partner kept all others from being sent, such mails expired if the stop lasted long, a stop did not count for a mail that was just arriving or a visitor who was already at a station, and a colleague's change was lost if it came while somebody saved a new password for the same account. A look at those corrections led to one that is older: at a station, a file whose check ended after the next visitor had begun counted as theirs, and they could have got it. Now each file keeps the visit that it came with. Files from before the update go by the list that the station had made for the visit, and by the time if they are not on it. That can pick the wrong visit, if the next one had begun before the check ended.
 
 A second look by the same reviewer found four small points in that, also corrected: a link keeps the names of its last 200 uploads only, so older ones could miss a stop that goes by the title of the link, and a very large Office file could count as thousands of files.
+
+**The update from 0.1.2,** by [its page](admin/upgrade-to-0.1.3.md), with the published 0.1.2, encryption, mail, and made-up data of some first days: 217 files from partners, files and a mail that waited, open links, a new rule, and an account that an old form had turned on again.
+
+| What | Result |
+| :--- | :--- |
+| The 216 files that nobody could open | All recovered in 14 seconds. 215 were opened with the right content. One waits, because a rule that was new since then holds it |
+| Waiting files, the held mail, links, accounts, and the audit log | All there, and the chain of the log is whole |
+| The account that was turned on again | The search that the page gives finds it, and only that one |
+| Back to 0.1.2 from the backup | It runs, with everything as it was before the update |
+
+A review of the recovery found twelve points before the release, and all are corrected. The weightiest: a file could have been checked with a looser profile, if the one of its link was deleted. Now such a file waits for a reviewer.
 
 **Not done in this round:** the planned second part, attempts by an insider, by an administrator who weakens a rule for ten minutes, with an old backup, and with a flood of large files. What is known about these without having tried them again:
 

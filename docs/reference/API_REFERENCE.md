@@ -6129,8 +6129,8 @@ The detailed Gatekeeper decision is deliberately left out.
   - `submitter` `external:<entity_name>`, `sponsor` = share creator
   - `status` `rejected` if content inspection recommends blocking, otherwise `pending_review`
   - `expires_at` from the share's `retention_days`, `retention_purpose` from the share
-- Accepted uploads create no quarantine item.
-- **Record and audit.** A `ShareUploadedFile` entry is appended to the share. Audit action `share.external_upload` (actor `external:<entity_name>`, result `quarantined` or `accepted`), details `{entity_name, filename, sha256, clean_sha256, size, gatekeeper_action, quarantine_id}`.
+- **Each upload becomes a transfer,** also one that is accepted. The answer does not have the ID of an accepted one. Before version 0.1.3, those had none.
+- **Record and audit.** A `ShareUploadedFile` entry is appended to the share. Audit action `share.external_upload` (actor `external:<entity_name>`, result `quarantined` or `accepted`), details `{entity_name, filename, sha256, clean_sha256, size, gatekeeper_action, transfer, quarantine_id}`.
 - **No callbacks, notifications or sink events** are emitted.
 - **CSRF.** Under `--no-auth`, or if a `gantry_session` cookie is sent, a disallowed `Origin` header causes the global CSRF middleware to return 403.
 
@@ -6170,7 +6170,7 @@ curl -sS -X POST "$GANTRY/api/v4/public/share/$TOKEN/upload" \
   - `"Share link has no file attached for download"`
   - `"Shared file blob '<sha>' not found"`
 
-**Uploads that versions before 0.1.3 let pass** had no transfer. After an update, the server checks them again and makes one for each. It writes `share.upload_recovered` to the audit log, with the link as target, the outcome (`approved_released`, `pending_review`, `rejected`, or `gone`), and `entry` (the entry of the upload), `received_at`, `filename`, `sha256`, and `transfer`. Webhook event: `share.recovered`.
+**Uploads that versions before 0.1.3 let pass** had no transfer. After an update, the server checks them again and makes one for each. It writes `share.upload_recovered` to the audit log, with the link as target, the outcome (`approved_released`, `pending_review`, `rejected`, `gone`, or `damaged`), and `entry` (the entry of the upload), `received_at`, `filename`, `sha256`, `transfer`, and `owner`. `share.recovery_told` says that the mails about them have gone out. Webhook event: `share.recovered`.
 
 **A download that breaks off** gives the browser that started it up to three more tries for the same use. The browser is known by the cookie `gantry_link` (`HttpOnly`, `SameSite=Strict`, only for `/api/v4/public/share`, 30 days), which the first download sets. A program has to keep that cookie to use the tries. Without it, each request is a new use.
 
