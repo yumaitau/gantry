@@ -175,6 +175,8 @@ On 31 December, version `0.1.2` ran again with made-up people, companies, and fi
 
 What held in all of that: nobody approved their own file, a decision that was asked about went to the file that was shown in the question, two people who decided at the same time got a clear answer, and nothing left without a decision.
 
+A review of these corrections by somebody who had not made them found nine more points and some small ones, and all are corrected. The weightiest of them: a folder whose name does not say whose it is went on delivering to a stopped partner, an approved mail that waited was given up when its partner was stopped, a form that stayed open could still turn an account on again, and the hold after many files ended by itself after a day. All four have tests now.
+
 **Not done in this round:** the planned second part, attempts by an insider, by an administrator who weakens a rule for ten minutes, with an old backup, and with a flood of large files. What is known about these without having tried them again:
 
 - **An insider who hides something on purpose** in the choice of words, in a picture without text, or in small pieces over weeks is not found. The limit for many files does not help against patient people.
