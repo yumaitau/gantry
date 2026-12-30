@@ -2379,7 +2379,7 @@ pub async fn get_quarantine(
         .last()
         .is_some_and(|it| it.action == "withdraw");
     if was_withdrawn && (caller_can_approve(&caller) || caller_can_audit(&caller)) {
-        answer["had_left_to"] = json!(who_has_it(&state, &item, &[])?);
+        answer["had_left_to"] = json!(who_has_it(&state, &item)?);
     }
     ok(answer)
 }
@@ -2543,7 +2543,7 @@ async fn withdraw_release(
     let detail = json!({
         "filename": item.filename, "sha256": item.sha256, "action": "withdraw",
         "submitter": item.submitter, "justification": justification,
-        "had_left_to": who_has_it(state, &item, &[])?,
+        "had_left_to": who_has_it(state, &item)?,
     });
     let done = state.db().decide_about_quarantine_item(
         &item.id,
@@ -2559,8 +2559,25 @@ async fn withdraw_release(
     }
     // Without an approval, others may share the same file for reasons of their own.
     let links = state.db().revoke_shares_of(&item.id, had_approval)?;
+    if !links.is_empty() {
+        // Links for the same file do not say later that they ended with this transfer.
+        let ended: Vec<_> = links
+            .iter()
+            .map(|it| {
+                let was_used = may_have_got_it(it);
+                json!({ "id": it.id, "who": it.entity_name, "was_used": was_used, "at": it.last_accessed_at })
+            })
+            .collect();
+        state.db().append_audit_log(
+            &user.username,
+            LINKS_ENDED,
+            &item.id,
+            "success",
+            json!({ "links": ended }),
+        )?;
+    }
     // Only now, so that a download that was under way is in it. One that comes later is refused.
-    let left = who_has_it(state, &item, &links)?;
+    let left = who_has_it(state, &item)?;
     let event = gantry_core::SinkEvent::from_transfer(
         "transfer_review",
         &item,
@@ -2578,23 +2595,29 @@ async fn withdraw_release(
     ok(answer)
 }
 
+const LINKS_ENDED: &str = "transfer.links_ended";
+
 /// Entries of the audit log that say that a file was handed out.
-const HANDED_OUT: [&str; 4] = [
+const HANDED_OUT: [&str; 5] = [
+    LINKS_ENDED,
     "transfer.download",
     "transfer.receipt.issue",
     "connector.delivery",
     "transfer.submit",
 ];
 
-/// Everybody and everything that got the file of a transfer from Gantry, as far as Gantry knows. `ended` are links that
-/// ended with the release.
-fn who_has_it(
-    state: &AppState,
-    item: &TransferQuarantineItem,
-    ended: &[ExternalShare],
-) -> ApiResult<Vec<Value>> {
+/// Everybody and everything that got the file of a transfer from Gantry, as far as Gantry knows.
+fn who_has_it(state: &AppState, item: &TransferQuarantineItem) -> ApiResult<Vec<Value>> {
     let mut left = Vec::new();
+    let own = state.db().shares_for_quarantine(&item.id)?;
     for entry in state.db().audit_logs_about(&item.id, &HANDED_OUT)? {
+        if entry.action == LINKS_ENDED {
+            let links = entry.detail["links"].as_array().into_iter().flatten();
+            let others = links.filter(|it| own.iter().all(|own| it["id"] != own.id));
+            let used = others.filter(|it| it["was_used"] == true);
+            left.extend(used.map(|it| json!({ "who": it["who"], "at": it["at"] })));
+            continue;
+        }
         let connector = entry.detail["connector"].as_str();
         let who = match entry.action.as_str() {
             "transfer.download" if entry.outcome == "success" => entry.actor.clone(),
@@ -2621,18 +2644,15 @@ fn who_has_it(
     for (import, who, at) in state.db().drives_with(&item.id)? {
         left.push(json!({ "who": format!("the drive of import {import} ({who})"), "at": at }));
     }
-    // Links for the same file can have ended with it.
-    let own = state.db().shares_for_quarantine(&item.id)?;
-    let others = ended
-        .iter()
-        .filter(|it| own.iter().all(|own| own.id != it.id));
-    for share in own.iter().chain(others) {
-        // Nobody knows how much of a download that broke off has arrived.
-        if (share.use_count > 0 || share.broken_off > 0) && share.mode != ShareMode::WriteOnly {
-            left.push(json!({ "who": share.entity_name, "at": share.last_accessed_at }));
-        }
+    for share in own.iter().filter(|it| may_have_got_it(it)) {
+        left.push(json!({ "who": share.entity_name, "at": share.last_accessed_at }));
     }
     Ok(left)
+}
+
+/// Whether a partner used a link to get a file. Nobody knows how much of a download that broke off has arrived.
+fn may_have_got_it(share: &ExternalShare) -> bool {
+    (share.use_count > 0 || share.broken_off > 0) && share.mode != ShareMode::WriteOnly
 }
 
 /// Why only an administrator can release a transfer, with an urgent override.

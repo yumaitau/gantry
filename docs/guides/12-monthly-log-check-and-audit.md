@@ -57,6 +57,7 @@ Auditors and administrators. An auditor is the better choice, because nobody can
 | --- | --- |
 | `auth` | Signing in, second factors, and API keys |
 | `transfer.review` | Decisions about held files |
+| `transfer.links_ended` | Which links ended when somebody took a release back, and which of them had been used |
 | `user` | Changes to accounts and roles |
 | `share` | Links for partners |
 | `change.` | Changes that two administrators made |

@@ -482,4 +482,10 @@ async fn whoever_got_the_file_through_another_link_is_named() {
     let reply = &reply["api_response"];
     assert_eq!(reply["links_ended"], 1);
     assert_eq!(reply["had_left_to"][0]["who"], "Harbour Supplies");
+    // Whoever opens the transfer later sees it as well.
+    let path = "/api/v4/transfer/quarantine/tx-1";
+    let (_, later) = call(&server, &admin, "get", path, Value::Null).await;
+    let later = &later["api_response"]["had_left_to"];
+    assert_eq!(later, &reply["had_left_to"]);
+    assert_eq!(later.as_array().unwrap().len(), 1);
 }
