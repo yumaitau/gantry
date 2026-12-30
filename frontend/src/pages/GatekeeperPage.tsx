@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { STAGE_NAMES } from '../lib/holdReasons';
 import { Tabs } from '../components/Tabs';
-import { apiRequest, revisionFor } from '../api/client';
+import { apiRequest, revisionOf } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { classificationChoices, getTlpStyle } from '../lib/classification';
@@ -629,7 +629,7 @@ function GatekeeperProfilesTab({
 
   const openEditEditor = (profile: GatekeeperProfile) => {
     setIsCreatingNew(false);
-    seen.current = revisionFor(`/api/v4/gatekeeper/profile/${profile.name}`);
+    seen.current = revisionOf(profile);
     setEditingProfile({ ...profile });
   };
 

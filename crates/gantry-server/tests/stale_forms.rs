@@ -236,3 +236,63 @@ async fn only_what_others_changed_counts() {
     assert_eq!(status, 409, "{why}");
     assert!(why.to_string().contains("tomas has changed this"), "{why}");
 }
+
+/// The log had only the new password, and an old form turned the account on again.
+#[tokio::test]
+async fn what_is_changed_together_with_a_password_counts() {
+    let server = Server::new();
+    let (priya, tomas) = (server.person("priya", true), server.person("tomas", true));
+    server.person("kofi", false);
+    let kofi = "/api/v4/user/kofi";
+    let (_, opened, _) = ask(
+        &server,
+        &priya,
+        "GET",
+        "/api/v4/user/list",
+        None,
+        &Value::Null,
+    )
+    .await;
+    let off = json!({ "is_active": false, "password": "seven grey herons at dawn" });
+    assert_eq!(ask(&server, &tomas, "POST", kofi, None, &off).await.0, 200);
+    let on = json!({ "is_active": true });
+    let (status, _, why) = ask(&server, &priya, "POST", kofi, Some(opened), &on).await;
+    assert_eq!(status, 409, "{why}");
+}
+
+/// A new password takes a while, and the colleague saves in the meantime.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_is_being_made_does_not_undo_another_one() {
+    let server = Server::new();
+    let (priya, tomas) = (server.person("priya", true), server.person("tomas", true));
+    server.person("kofi", false);
+    let kofi = "/api/v4/user/kofi";
+    let (_, opened, _) = ask(
+        &server,
+        &priya,
+        "GET",
+        "/api/v4/user/list",
+        None,
+        &Value::Null,
+    )
+    .await;
+    let form = json!({ "is_active": true, "password": "seven grey herons at dawn" });
+    let off = json!({ "is_active": false });
+    let later = async {
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+        ask(&server, &tomas, "POST", kofi, None, &off).await.0
+    };
+    let (saved, turned_off) = tokio::join!(
+        ask(&server, &priya, "POST", kofi, Some(opened), &form),
+        later
+    );
+    assert_eq!(turned_off, 200);
+    let is_active = server
+        .engine
+        .db()
+        .get_user("kofi")
+        .unwrap()
+        .unwrap()
+        .is_active;
+    assert!(!is_active, "{} {}", saved.0, saved.2);
+}

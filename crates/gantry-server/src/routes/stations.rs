@@ -106,6 +106,27 @@ pub(crate) fn visit_now(state: &AppState, station: &Station) -> ApiResult<Option
     Ok(import.filter(is_now))
 }
 
+/// Refuse a visitor from a partner that somebody has stopped, also in the middle of their visit.
+pub(crate) fn ensure_visitor_not_stopped(
+    state: &AppState,
+    station: &Station,
+    visitor: &Visitor,
+) -> ApiResult<()> {
+    let Some(stop) = stop_of(state.db(), [visitor.organisation.as_str()])? else {
+        return Ok(());
+    };
+    note_turned_away(
+        state.db(),
+        &station.username(),
+        &stop,
+        "a visitor at a station",
+    )?;
+    // The visitor reads this, and need not learn why.
+    Err(ApiError::Forbidden(
+        "This station cannot take your files now. Ask whom you visit".to_string(),
+    ))
+}
+
 /// Whether a transfer is of the visitor who is at the station now, if the caller is a station.
 pub(crate) fn is_of_visit(
     state: &AppState,
@@ -502,15 +523,7 @@ pub async fn visit(
         },
         station: station.name.clone(),
     };
-    let who = [visitor.organisation.as_str()];
-    if let Some(stop) = stop_of(state.db(), who)? {
-        let by = station.username();
-        note_turned_away(state.db(), &by, &stop, "a visitor at a station")?;
-        // The visitor reads this, and need not learn why.
-        return Err(ApiError::Forbidden(
-            "This station cannot take your drive now. Ask whom you visit".to_string(),
-        ));
-    }
+    ensure_visitor_not_stopped(&state, &station, &visitor)?;
     let import = DriveImport {
         id: new_import_id(),
         label: format!("Drive of {}, {}", visitor.name, visitor.organisation),

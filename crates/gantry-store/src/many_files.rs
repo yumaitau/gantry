@@ -34,9 +34,10 @@ const OUTGOING: &str = "
         AND COALESCE(json_extract(q.data, '$.direction'), '')
             NOT IN ('low_to_high', 'one_way_low_to_high', 'external_ingress')";
 
-/// Parts that an Office file or an e-book is made of. Nobody would call them files.
-fn is_part_of_a_document(name: &str) -> bool {
-    const FOLDERS: [&str; 14] = [
+/// How many files somebody would say that an archive has, by the names in it. The parts that an Office file or an e-book
+/// is made of are none. A folder of an ordinary archive can have the same name as one of theirs, such as `Pictures`.
+fn files_in(names: &[String]) -> u64 {
+    const OFFICE: [&str; 10] = [
         "word/",
         "xl/",
         "ppt/",
@@ -46,14 +47,13 @@ fn is_part_of_a_document(name: &str) -> bool {
         "docmetadata/",
         "_rels/",
         "_xmlsignatures/",
+        "[content_types].xml",
+    ];
+    const OPEN_DOCUMENT: [&str; 10] = [
         "meta-inf/",
         "pictures/",
         "thumbnails/",
         "configurations2/",
-        "oebps/",
-    ];
-    const FILES: [&str; 7] = [
-        "[content_types].xml",
         "mimetype",
         "content.xml",
         "styles.xml",
@@ -61,8 +61,24 @@ fn is_part_of_a_document(name: &str) -> bool {
         "settings.xml",
         "manifest.rdf",
     ];
-    let name = name.to_ascii_lowercase();
-    FOLDERS.iter().any(|it| name.starts_with(it)) || FILES.contains(&name.as_str())
+    const BOOK: [&str; 3] = ["meta-inf/", "oebps/", "mimetype"];
+    let names: Vec<String> = names.iter().map(|it| it.to_ascii_lowercase()).collect();
+    let has = |name: &str| names.iter().any(|it| it == name);
+    let mut parts: Vec<&str> = Vec::new();
+    if has("[content_types].xml") {
+        parts.extend(OFFICE);
+    }
+    if has("mimetype") && has("content.xml") {
+        parts.extend(OPEN_DOCUMENT);
+    }
+    if has("mimetype") && has("meta-inf/container.xml") {
+        parts.extend(BOOK);
+    }
+    let is_part = |name: &str| {
+        (parts.iter()).any(|it| name == *it || (it.ends_with('/') && name.starts_with(it)))
+    };
+    let files = names.iter().filter(|it| !it.ends_with('/') && !is_part(it));
+    files.count() as u64
 }
 
 fn found(row: &Row<'_>) -> rusqlite::Result<[Option<String>; 6]> {
@@ -105,10 +121,7 @@ impl Datastore {
         for sha256 in &outer {
             let names = inside.query_map([sha256], |r| r.get::<_, String>(0))?;
             let names: Vec<String> = names.collect::<Result<_, _>>()?;
-            let files = names
-                .iter()
-                .filter(|it| !it.ends_with('/') && !is_part_of_a_document(it));
-            count += files.count().max(1) as u64;
+            count += files_in(&names).max(1);
         }
         Ok(count)
     }
@@ -241,5 +254,35 @@ impl Datastore {
             params![id, by, fmt_dt(Utc::now()), note],
         )?;
         Ok(changed > 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::files_in;
+
+    #[test]
+    fn a_document_is_one_file_and_a_folder_of_pictures_is_many() {
+        let files = |fixed: &[&str], folder: &str| {
+            let many = (0..200).map(|n| format!("{folder}/{n}.jpg"));
+            let names: Vec<String> = fixed.iter().map(|it| it.to_string()).chain(many).collect();
+            files_in(&names)
+        };
+        assert_eq!(
+            files(&["[Content_Types].xml", "word/document.xml"], "word/media"),
+            0
+        );
+        assert_eq!(
+            files(&["mimetype", "content.xml", "styles.xml"], "Pictures"),
+            0
+        );
+        for folder in ["Pictures", "pictures", "word", "images"] {
+            assert_eq!(files(&[], folder), 200, "{folder}");
+        }
+        // One document among the pictures does not hide them.
+        assert_eq!(
+            files(&["[Content_Types].xml", "word/document.xml"], "Pictures"),
+            200
+        );
     }
 }

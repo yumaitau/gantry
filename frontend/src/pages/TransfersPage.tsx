@@ -26,7 +26,7 @@ import { Tabs } from '../components/Tabs';
 import { PartnerStops } from '../components/PartnerStops';
 import { BusyButton } from '../components/BusyButton';
 import { useDraft } from '../lib/drafts';
-import { ApiError, apiRequest } from '../api/client';
+import { ApiError, apiRequest, asOldAs } from '../api/client';
 import type { FileSignature, LogChecks as LogChecksOverview } from '../api/types';
 import { FileSignatures } from '../components/FileSignatures';
 import { useAuth } from '../context/AuthContext';
@@ -3442,7 +3442,7 @@ export function TransfersPage() {
     setLoadingPolicies(true);
     try {
       const raw = await apiRequest<unknown>('/api/v4/transfer/policy');
-      setPolicies(extractRawList(raw).map(readTransferPolicy));
+      setPolicies(extractRawList(raw).map((it) => asOldAs(it, readTransferPolicy(it))));
       setLoadError(null);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Failed loading directional policies');

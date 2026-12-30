@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pencil, Plus, Trash2, X } from 'lucide-react';
-import { apiRequest, revisionFor } from '../api/client';
+import { apiRequest, asOldAs, revisionOf } from '../api/client';
 import { useToast } from '../context/ToastContext';
 import { useConfirm } from '../hooks/useConfirm';
 import { idOfName } from '../lib/format';
@@ -246,7 +246,7 @@ export function SingleSignOn() {
     setLoadingSso(true);
     try {
       const raw = await apiRequest<unknown>('/api/v4/auth/sso/providers');
-      setSsoProviders(extractRawList(raw).map(normalizeOidcProvider));
+      setSsoProviders(extractRawList(raw).map((it) => asOldAs(it, normalizeOidcProvider(it))));
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'The providers could not be loaded');
@@ -262,7 +262,7 @@ export function SingleSignOn() {
   /** The state that the form was filled in with. The list can be loaded again meanwhile. */
   const seen = useRef<number | undefined>(undefined);
   const edit = (provider: OidcProviderConfig) => {
-    seen.current = revisionFor(`/api/v4/auth/sso/providers/${provider.id}`);
+    seen.current = revisionOf(provider);
     setEditing(provider.id);
     setSsoDraft({ ...provider, kind: provider.kind === 'oauth2' ? 'oauth2' : 'oidc' });
     setSsoScopesText(provider.scopes.join(', '));

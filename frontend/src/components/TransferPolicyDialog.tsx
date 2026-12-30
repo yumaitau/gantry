@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Plus, X } from 'lucide-react';
-import { apiRequest, revisionFor } from '../api/client';
+import { apiRequest, revisionOf } from '../api/client';
 import type { TrustedSigner } from '../api/types';
 import { useToast } from '../context/ToastContext';
 import { linesOf } from '../lib/records';
@@ -43,7 +43,7 @@ export function TransferPolicyDialog({
   onSaved: (saved: TransferPolicy) => void;
 }) {
   const toast = useToast();
-  const [seen] = useState(() => (policy ? revisionFor(`/api/v4/transfer/policy/${policy.name}`) : undefined));
+  const [seen] = useState(() => (policy ? revisionOf(policy) : undefined));
   const [draft, setDraft] = useState<TransferPolicy>(
     () =>
       policy ?? {

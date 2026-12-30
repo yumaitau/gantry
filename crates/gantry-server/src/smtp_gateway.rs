@@ -775,8 +775,13 @@ async fn handle_smtp_session(
             }
             // The address that people see can be another one than the one on the envelope.
             let from = addresses_of(&raw_header(&raw_msg, "from").unwrap_or_default());
-            let from = from.iter().map(String::as_str);
-            match is_stopped(&engine, &metrics, peer, &sender, from) {
+            // The others were asked about before, and somebody can have stopped a partner since.
+            let all = from
+                .iter()
+                .chain(&rcpt_to)
+                .chain([&sender])
+                .map(String::as_str);
+            match is_stopped(&engine, &metrics, peer, &sender, all) {
                 Ok(false) => {}
                 stopped => {
                     let reply = stopped.map_or(CANNOT_TELL, |_| PARTNER_IS_STOPPED);
@@ -1828,6 +1833,11 @@ pub(crate) async fn process_and_relay_message(
             summary,
         });
     }
+    // Checking can take minutes. The sender tries again, and hears then that it is stopped. A mail that was held waits.
+    let all = recipients.iter().map(String::as_str).chain([sender]);
+    if let Some(stop) = crate::partner_stops::stop_of(&storage.db, all)? {
+        bail!("{} was stopped while this mail was checked", stop.name);
+    }
     let refused = forward_smtp_message(
         upstream,
         sender,
@@ -2489,6 +2499,41 @@ pub(crate) mod tests {
             send_raw_smtp(&addr, "bo@pilots.test", "b@y.test", &mail("bo@pilots.test")).await;
         assert!(reply.starts_with("250"), "{reply}");
         assert_eq!(delivered.lock().await.len(), 2);
+    }
+
+    /// The recipient was asked about before somebody stopped the partner.
+    #[tokio::test]
+    async fn a_stop_counts_for_a_mail_that_is_just_arriving() {
+        let (upstream, delivered) = start_mock_upstream_exchange().await;
+        let (addr, dir) = gateway(Some(upstream), &[]).await;
+        let (r, mut w) = TcpStream::connect(&addr).await.unwrap().into_split();
+        let mut reader = BufReader::new(r);
+        read_smtp_reply(&mut reader).await.unwrap();
+        for command in [
+            "EHLO x.test",
+            "MAIL FROM:<a@x.test>",
+            "RCPT TO:<bo@pilots.test>",
+            "DATA",
+        ] {
+            w.write_all(format!("{command}\r\n").as_bytes())
+                .await
+                .unwrap();
+            let (code, reply) = read_smtp_reply(&mut reader).await.unwrap();
+            assert!(code < 400, "{command}: {reply}");
+        }
+        let stop = serde_json::json!({ "id": "s1", "name": "Pilots", "words": [], "mail_domains": ["pilots.test"],
+            "reason": "Test", "stopped_by": "dana", "stopped_at": Utc::now() });
+        let stop = serde_json::from_value(stop).unwrap();
+        test_engine(dir.path())
+            .db()
+            .add_partner_stop(&stop)
+            .unwrap();
+        w.write_all(format!("{HEAD}\r\nhello\r\n.\r\n").as_bytes())
+            .await
+            .unwrap();
+        let (code, reply) = read_smtp_reply(&mut reader).await.unwrap();
+        assert_eq!(code, 550, "{reply}");
+        assert!(delivered.lock().await.is_empty());
     }
 
     #[tokio::test]

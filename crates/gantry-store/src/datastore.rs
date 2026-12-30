@@ -5691,9 +5691,11 @@ impl Datastore {
         rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
     }
 
-    /// Approved items that are part of a mail which has not reached its recipients yet, longest ago first.
+    /// Approved items that are part of a mail which has not reached its recipients yet, longest ago first, without the
+    /// first `skip` of them.
     pub fn approved_mail_to_deliver(
         &self,
+        skip: usize,
         limit: usize,
     ) -> StoreResult<Vec<TransferQuarantineItem>> {
         let conn = self.conn()?;
@@ -5701,9 +5703,10 @@ impl Datastore {
             "SELECT data FROM transfer_quarantine
              WHERE status = 'approved_released' AND json_extract(data, '$.mail') IS NOT NULL
                AND COALESCE(json_extract(data, '$.mail.delivery.state'), 'waiting') = 'waiting'
-             ORDER BY updated_at LIMIT ?1",
+             ORDER BY updated_at, id LIMIT ?1 OFFSET ?2",
         )?;
-        let rows = stmt.query_map(params![limit as i64], |r| r.get::<_, String>(0))?;
+        let page = params![limit as i64, skip as i64];
+        let rows = stmt.query_map(page, |r| r.get::<_, String>(0))?;
         rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
     }
 
@@ -5977,6 +5980,23 @@ impl Datastore {
         )?;
         let rows = stmt.query_map([sha256], |r| r.get::<_, String>(0))?;
         rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
+    }
+
+    /// The link of `owner` that a transfer came through.
+    pub fn link_of_upload(
+        &self,
+        owner: &str,
+        transfer: &str,
+    ) -> StoreResult<Option<ExternalShare>> {
+        let found: Option<String> = (self.conn()?)
+            .query_row(
+                "SELECT data FROM external_shares WHERE created_by = ?1 AND EXISTS(
+                     SELECT 1 FROM json_each(data, '$.uploaded_files') WHERE value ->> '$.quarantine_id' = ?2)",
+                params![owner, transfer],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(found.map(|data| serde_json::from_str(&data)).transpose()?)
     }
 
     /// The links that rest on the release of a transfer.

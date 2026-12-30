@@ -368,3 +368,35 @@ async fn whoever_ends_one_of_two_stops_hears_about_the_other() {
     }
     assert_eq!(still, [json!("Pilots"), Value::Null]);
 }
+
+/// The title of a link can say whose it is, and the name on it somebody else's.
+#[tokio::test]
+async fn a_file_that_came_through_a_link_with_their_title_is_stopped_too() {
+    let server = Server::new();
+    let (root, sam) = (server.person("root", true), person(&server, "sam", &[]));
+    let ask = json!({ "entity_name": "Port Office", "folder_label": "Harbour Pilots", "mode": "write_only",
+        "classification": "TLP:CLEAR" });
+    let (_, link) = call(&server, &sam, "post", "/api/v4/shares", ask).await;
+    let form = "--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"tides.txt\"\r\n\r\nTides\r\n--B--\r\n";
+    let request = Request::post(format!("{}/upload", link["api_url"].as_str().unwrap()))
+        .header("content-type", "multipart/form-data; boundary=B")
+        .body(Body::from(form));
+    let answer = server.app.clone().oneshot(request.unwrap()).await.unwrap();
+    assert_eq!(answer.status().as_u16(), 200);
+    let (_, list) = call(
+        &server,
+        &sam,
+        "get",
+        "/api/v4/transfer/quarantine",
+        Value::Null,
+    )
+    .await;
+    let path = format!(
+        "/api/v4/transfer/quarantine/{}/download",
+        list["items"][0]["id"].as_str().unwrap()
+    );
+    assert_eq!(server.call(&sam, "get", &path, &Value::Null).await.0, 200);
+    let ask = json!({ "name": "Pilots", "words": ["harbour pilots"], "reason": "Test" });
+    assert_eq!(call(&server, &root, "post", STOPS, ask).await.0, 200);
+    assert_eq!(server.call(&sam, "get", &path, &Value::Null).await.0, 403);
+}

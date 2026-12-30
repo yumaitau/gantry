@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { apiRequest, revisionFor, userApi } from '../api/client';
+import { apiRequest, revisionOf, userApi } from '../api/client';
 import type { User } from '../api/types';
 import { useToast } from '../context/ToastContext';
 import { classificationChoices } from '../lib/classification';
@@ -31,7 +31,7 @@ export function AccountDialog({
   );
   const isOwn = account?.username === me?.username;
   /** The fields are from then, also if the list is loaded again while this is open. */
-  const [seen] = useState(() => (account ? revisionFor(`/api/v4/user/${account.username}`) : undefined));
+  const [seen] = useState(() => (account ? revisionOf(account) : undefined));
 
   const [username, setUsername] = useState('');
   const [name, setName] = useState(account?.name ?? '');

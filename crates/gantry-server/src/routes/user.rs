@@ -533,6 +533,22 @@ pub async fn save_user(
                 "must_change_password": state.db().is_password_change_due(&updated_user.username)?,
             }), Some(&existing_snapshot), &updated_user),
         );
+                // A new password says nothing about the rest. Whoever has an old form open has to hear of that.
+                let mut other = existing_snapshot.clone();
+                other.password_hash.clone_from(&updated_user.password_hash);
+                if password_changed && json!(other) != json!(updated_user) {
+                    let _ = state.db().append_audit_log(
+                        &caller.user.username,
+                        "user.update",
+                        &updated_user.username,
+                        "success",
+                        with_changes(
+                            json!({ "is_active": updated_user.is_active, "with_password": true }),
+                            Some(&other),
+                            &updated_user,
+                        ),
+                    );
+                }
                 ok(json!({ "success": true }))
             }
         };

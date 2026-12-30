@@ -85,6 +85,19 @@ impl Datastore {
         Ok(found.flatten())
     }
 
+    /// The import that `username` had begun last by then. At a station, that is the visit of the time.
+    pub fn drive_import_at(
+        &self,
+        username: &str,
+        at: DateTime<Utc>,
+    ) -> StoreResult<Option<DriveImport>> {
+        let conn = self.conn()?;
+        let sql = "SELECT id, data, copied_at FROM drive_imports
+             WHERE username = ?1 AND started_at <= ?2 ORDER BY started_at DESC LIMIT 1";
+        let found = conn.query_row(sql, params![username, fmt_dt(at)], import);
+        Ok(found.optional()?.flatten())
+    }
+
     /// The newest imports, of everybody or of `username`, with what became of their files.
     pub fn drive_imports(
         &self,

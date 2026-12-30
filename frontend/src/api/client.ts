@@ -69,7 +69,7 @@ export interface RequestOptions {
   body?: unknown;
   headers?: Record<string, string>;
   signal?: AbortSignal;
-  /** From `revisionFor`, when the form was opened. */
+  /** From `revisionOf` the row that the form was filled in with. */
   seen?: number;
   /** Set on a request that only tells the server somebody is at the screen. */
   reportsInput?: boolean;
@@ -109,11 +109,27 @@ function seenOf(url: string): number {
   return newest;
 }
 
+/** The same for each row that the server sent, so that a form can say which state its fields are from. */
+const rowRevisions = new WeakMap<object, number>();
+
+function rememberRows(answer: unknown, revision: number) {
+  const items = (answer as { items?: unknown } | null)?.items;
+  const rows = Array.isArray(answer) ? answer : Array.isArray(items) ? items : [answer];
+  for (const row of rows) if (typeof row === 'object' && row !== null) rowRevisions.set(row, revision);
+}
+
 /**
- * The state that a form is filled in with. Take it when the form opens, and send it as `seen` when it is saved: the list
- * behind the form can be loaded again meanwhile, and the form does not have what changed.
+ * For `seen`, when a form about `row` is saved. The list behind the form can be loaded again meanwhile, and the form does
+ * not have what changed.
  */
-export const revisionFor = seenOf;
+export const revisionOf = (row: object): number | undefined => rowRevisions.get(row);
+
+/** `copy` was made from what the server sent, and is as old. */
+export function asOldAs<T extends object>(row: unknown, copy: T): T {
+  const revision = typeof row === 'object' && row !== null ? rowRevisions.get(row) : undefined;
+  if (revision !== undefined) rowRevisions.set(copy, revision);
+  return copy;
+}
 
 export async function apiRequest<T>(url: string, opts: RequestOptions = {}): Promise<T> {
   const { method = 'GET', body, headers: extraHeaders, signal } = opts;
@@ -173,8 +189,6 @@ export async function apiRequest<T>(url: string, opts: RequestOptions = {}): Pro
   }
 
   if (res.ok) activity.succeeded();
-  const revision = Number(res.headers.get('x-gantry-revision'));
-  if (res.ok && revision > 0) revisions.set(pathOf(url), revision);
   if (res.status === 401 && !url.includes('/auth/login')) {
     window.dispatchEvent(new Event(SIGN_IN_NEEDED_EVENT));
   }
@@ -204,6 +218,11 @@ export async function apiRequest<T>(url: string, opts: RequestOptions = {}): Pro
       window.dispatchEvent(new Event(CHANGE_WAITS_EVENT));
       // It is not done, and it is no mistake either. The page of the changes says the rest.
       throw new ApiError(202, '', envelope);
+    }
+    const revision = Number(res.headers.get('x-gantry-revision'));
+    if (revision > 0) {
+      revisions.set(pathOf(url), revision);
+      rememberRows(envelope.api_response, revision);
     }
     return envelope.api_response;
   }

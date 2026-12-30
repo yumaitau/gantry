@@ -9,7 +9,7 @@ use axum::extract::{Path, State};
 use chrono::Utc;
 use gantry_models::{
     user_can_approve, user_can_audit, ExternalShare, PartnerStop, QuarantineStatus,
-    TransferConnector, TransferQuarantineItem, User,
+    TransferConnector, TransferQuarantineItem, User, STATION_PREFIX,
 };
 use gantry_store::datastore::Datastore;
 use gantry_store::StoreResult;
@@ -123,7 +123,16 @@ pub(crate) fn names_in(
     item: &TransferQuarantineItem,
 ) -> StoreResult<Vec<String>> {
     let mut names = vec![item.source_domain.clone(), item.target_domain.clone()];
-    names.extend(item.submitter.strip_prefix("external:").map(str::to_string));
+    if let Some(name) = item.submitter.strip_prefix("external:") {
+        names.push(name.to_string());
+        let owner = item.sponsor.as_deref().unwrap_or_default();
+        // A stop can be about the title of the link too.
+        names.extend((state.db().link_of_upload(owner, &item.id)?).map(|it| it.folder_label));
+    }
+    if item.submitter.starts_with(STATION_PREFIX) {
+        let visit = (state.db()).drive_import_at(&item.submitter, item.created_at)?;
+        names.extend(visit.and_then(|it| it.visitor).map(|it| it.organisation));
+    }
     if let Some(id) = item.submitter.strip_prefix("connector:") {
         names.push(id.to_string());
         names.extend(state.db().get_transfer_connector(id)?.map(|it| it.name));

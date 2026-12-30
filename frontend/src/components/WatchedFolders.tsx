@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pencil, Plus, Trash2, X } from 'lucide-react';
-import { apiRequest, revisionFor } from '../api/client';
+import { apiRequest, asOldAs, revisionOf } from '../api/client';
 import { useToast } from '../context/ToastContext';
 import { useConfirm } from '../hooks/useConfirm';
 import { formatRelativeTime, idOfName, inWords } from '../lib/format';
@@ -140,7 +140,7 @@ export function WatchedFolders({
     try {
       const raw = await apiRequest<unknown>('/api/v4/transfer/connectors');
       setConnectors(
-        extractRawList(raw).map((item) => normalizeConnector(item, defaultClassification))
+        extractRawList(raw).map((item) => asOldAs(item as object, normalizeConnector(item, defaultClassification)))
       );
       setError(null);
     } catch (err) {
@@ -382,7 +382,7 @@ export function WatchedFolders({
                       <button
                         type="button"
                         onClick={() => {
-                          seen.current = revisionFor(`/api/v4/transfer/connectors/${c.id}`);
+                          seen.current = revisionOf(c);
                           setConnectorDraft({ ...c });
                         }}
                         className="g-btn-ghost h-7! w-7! p-0!"

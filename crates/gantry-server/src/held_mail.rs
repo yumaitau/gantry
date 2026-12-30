@@ -77,7 +77,7 @@ pub(crate) fn hold_after_restore(state: &AppState) -> Result<usize> {
         return Ok(0);
     };
     let action = crate::routes::log_checks::HELD_AFTER_RESTORE;
-    for mut item in state.db().approved_mail_to_deliver(MOST_AFTER_RESTORE)? {
+    for mut item in state.db().approved_mail_to_deliver(0, MOST_AFTER_RESTORE)? {
         let before = item.updated_at;
         // If the start before broke off after this one, somebody may have approved it again. The times do not show that:
         // people decide while a backup is made, and clocks differ.
@@ -232,18 +232,42 @@ pub(crate) fn send_now(
     Ok(item)
 }
 
-pub(crate) async fn deliver_due(state: &AppState, now: DateTime<Utc>) {
-    let waiting = match state.db().approved_mail_to_deliver(200) {
-        Ok(waiting) => waiting,
-        Err(err) => return warn!(error = %err, "could not look for approved mail"),
+fn is_due(state: &AppState, item: &TransferQuarantineItem, now: DateTime<Utc>) -> bool {
+    let last = item.mail.as_ref().and_then(|mail| mail.delivery.as_ref());
+    let Some(last) = last else {
+        return true;
     };
-    let due = waiting.into_iter().filter(|item| {
-        let last = item.mail.as_ref().and_then(|mail| mail.delivery.as_ref());
-        last.is_none_or(|last| {
-            let minutes = 1i64 << last.tries.min(6);
-            now >= last.at + chrono::Duration::minutes(minutes)
-        })
-    });
+    // While its partner is stopped, there is only something to do now and then, so that it does not expire.
+    let is_kept = item.expires_at.is_none_or(|end| end > now + LONGEST);
+    if last.tries == 0 && is_kept && is_stopped(state, item) {
+        return false;
+    }
+    let minutes = 1i64 << last.tries.min(6);
+    now >= last.at + chrono::Duration::minutes(minutes)
+}
+
+fn is_stopped(state: &AppState, item: &TransferQuarantineItem) -> bool {
+    let names = crate::partner_stops::names_in(state, item).unwrap_or_default();
+    let stop = crate::partner_stops::stop_of(state.db(), names.iter().map(String::as_str));
+    stop.is_ok_and(|it| it.is_some())
+}
+
+pub(crate) async fn deliver_due(state: &AppState, now: DateTime<Utc>) {
+    const PAGE: usize = 200;
+    // Those that cannot go yet must not keep the others from their turn, however many they are.
+    let mut due = Vec::new();
+    for page in 0.. {
+        let waiting = match state.db().approved_mail_to_deliver(page * PAGE, PAGE) {
+            Ok(waiting) => waiting,
+            Err(err) => return warn!(error = %err, "could not look for approved mail"),
+        };
+        let is_last = waiting.len() < PAGE;
+        due.extend(waiting.into_iter().filter(|item| is_due(state, item, now)));
+        if is_last || due.len() >= PAGE {
+            break;
+        }
+    }
+    let due = due.into_iter();
     // One that takes minutes does not stop the others.
     futures::stream::iter(due)
         .for_each_concurrent(
@@ -275,6 +299,15 @@ async fn deliver(state: &AppState, id: &str) {
         Err(why) => {
             let why = why.to_string();
             let is_new = (mail.delivery.as_ref()).is_none_or(|it| it.detail.as_ref() != Some(&why));
+            // However long that takes, it has days to go after that.
+            let soon = Utc::now() + LONGEST + chrono::Duration::days(1);
+            if item.expires_at.is_some_and(|end| end <= soon) {
+                let mut kept = item.clone();
+                kept.expires_at = Some(soon + LONGEST);
+                if let Err(err) = state.db().put_quarantine_item(&kept) {
+                    warn!(transfer_id = id, error = %err, "could not keep an approved mail for longer");
+                }
+            }
             let waits = MailDelivery {
                 state: MailDeliveryState::Waiting,
                 detail: Some(why),
@@ -595,9 +628,35 @@ mod tests {
         assert!(send_now(&state, "kim", get(&state, &held.id)).is_err());
         assert!(delivered.lock().await.is_empty());
 
-        assert!(state.db().end_partner_stop("s1", "root", "Back").unwrap());
+        // The stop lasts, and the time that the mail would have been kept is nearly over.
+        let mut item = get(&state, &held.id);
+        item.expires_at = Some(Utc::now() + chrono::Duration::hours(1));
+        state.db().put_quarantine_item(&item).unwrap();
+        // Many others wait for the same reason, and are older than one that can go.
+        for n in 0..250 {
+            let mut other = get(&state, &held.id);
+            other.id = format!("tx-stopped-{n}");
+            other.updated_at = Utc::now() - chrono::Duration::days(1);
+            other.expires_at = Some(Utc::now() + chrono::Duration::days(30));
+            state.db().put_quarantine_item(&other).unwrap();
+        }
+        let mut free = get(&state, &held.id);
+        free.id = "tx-free".into();
+        free.source_domain = "SMTP:a@z.test".into();
+        let mail = free.mail.as_mut().unwrap();
+        (mail.sender, mail.from, mail.from_addresses) = ("a@z.test".into(), None, Vec::new());
+        mail.delivery = None;
+        state.db().put_quarantine_item(&free).unwrap();
         deliver_due(&state, Utc::now() + chrono::Duration::hours(1)).await;
-        assert_eq!(delivered.lock().await.len(), 1, "by itself");
+        let gone = get(&state, "tx-free").mail.unwrap().delivery.unwrap();
+        assert!(gone.tries > 0, "it had its turn: {gone:?}");
+        let kept = get(&state, &held.id).expires_at.unwrap();
+        assert!(kept > Utc::now() + LONGEST, "{kept}");
+        let before = delivered.lock().await.len();
+
+        assert!(state.db().end_partner_stop("s1", "root", "Back").unwrap());
+        deliver(&state, &held.id).await;
+        assert_eq!(delivered.lock().await.len(), before + 1);
     }
 
     #[tokio::test]

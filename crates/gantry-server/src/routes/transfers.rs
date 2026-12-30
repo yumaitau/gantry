@@ -1658,6 +1658,9 @@ pub async fn submit_transfer(
         if visit.is_none() {
             return Err(ApiError::Forbidden("Nobody is at this station".to_string()));
         }
+        if let Some(visitor) = visit.as_ref().and_then(|it| it.visitor.as_ref()) {
+            stations::ensure_visitor_not_stopped(&state, station, visitor)?;
+        }
     }
     let is_station = station.is_some();
     let settings = match visit {

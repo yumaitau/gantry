@@ -420,3 +420,25 @@ async fn changes_of_a_station_count_from_the_next_visitor_on() {
     let of_kim = transfer(&server, &ada, &sent).await;
     assert_eq!(of_kim["target_classification"], "TLP:AMBER");
 }
+
+/// Their organisation is stopped while they stand there.
+#[tokio::test]
+async fn a_visitor_from_a_stopped_partner_goes_no_further() {
+    let (server, ada, gate) = ready().await;
+    done(&server, &gate, "post", "station/visit", visit("Jo")).await;
+    let file = |name: &str| json!({ "filename": name, "content": name });
+    let sent = done(&server, &gate, "post", "transfer/submit", file("one.txt")).await;
+    let organisation = visit("Jo")["organisation"].clone();
+    let stop = json!({ "name": "Theirs", "words": [organisation], "reason": "Test" });
+    done(&server, &ada, "post", "partners/stops", stop).await;
+    let (status, why) = call(&server, &gate, "post", "transfer/submit", file("two.txt")).await;
+    assert_eq!(status, 403, "{why}");
+    assert!(!why.to_string().contains("Theirs"), "{why}");
+    let (status, _) = call(&server, &gate, "post", "station/visit", visit("Kim")).await;
+    assert_eq!(status, 403);
+    // What they had brought before does not go on either.
+    let id = sent["transfer"]["id"].as_str().unwrap();
+    let path = format!("/api/v4/transfer/quarantine/{id}/download");
+    let (status, why) = server.call(&ada, "get", &path, &Value::Null).await;
+    assert_eq!(status, 403, "{why}");
+}

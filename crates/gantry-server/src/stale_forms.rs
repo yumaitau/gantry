@@ -4,10 +4,13 @@
 //! Each answer with accounts or rules says how far the audit log had got. Whoever saves sends that number back, and is
 //! refused if somebody else has changed the same thing since. Programs that send no number save as before.
 
+use std::hash::{Hash, Hasher};
+
 use axum::extract::{FromRequestParts, Request, State};
 use axum::http::{HeaderName, HeaderValue, Method};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use tokio::sync::Mutex;
 
 use crate::auth::CallerAuth;
 use crate::error::ApiError;
@@ -52,6 +55,14 @@ fn thing(path: &str) -> Option<(String, &'static str)> {
     Some((name.trim().to_string(), prefix))
 }
 
+/// One of a few locks. Two things can have the same one, and then wait a moment for one another.
+fn turn_of(name: &str, prefix: &str) -> &'static Mutex<()> {
+    static TURNS: [Mutex<()>; 64] = [const { Mutex::const_new(()) }; 64];
+    let mut hasher = std::hash::DefaultHasher::new();
+    (name.to_lowercase(), prefix).hash(&mut hasher);
+    &TURNS[(hasher.finish() % 64) as usize]
+}
+
 pub(crate) async fn refuse_stale_forms(
     State(state): State<AppState>,
     request: Request,
@@ -73,10 +84,17 @@ pub(crate) async fn refuse_stale_forms(
     // Before the answer is made, so that a change in between counts as unseen.
     let before = state.db().newest_audit_id().ok();
     let (mut parts, body) = request.into_parts();
-    if let (false, Some(seen), Some((name, prefix))) = (is_reading, seen, &about) {
-        // The refusal names a colleague, so it is only for those who could have saved.
+    let mut _turn = None;
+    if let (false, Some((name, prefix))) = (is_reading, &about) {
+        // The refusal names a colleague, so it is only for those who could have saved. Nobody else can make others wait.
         let caller = CallerAuth::from_request_parts(&mut parts, &state).await;
-        if let Some(caller) = caller.ok().filter(CallerAuth::is_effective_admin) {
+        let caller = caller.ok().filter(CallerAuth::is_effective_admin);
+        // Saving can take a while, such as for a new password. A colleague's change to the same thing comes before or
+        // after that, and not in between. Runs of a folder or a workflow take minutes, and change nothing.
+        if caller.is_some() && !path.trim_end_matches('/').ends_with("/run") {
+            _turn = Some(turn_of(name, prefix).lock().await);
+        }
+        if let (Some(caller), Some(seen)) = (caller, seen) {
             let me = &caller.user.username;
             match (state.db()).change_since(me, name, prefix, &NO_CHANGES, seen) {
                 Ok(Some(entry)) => {
