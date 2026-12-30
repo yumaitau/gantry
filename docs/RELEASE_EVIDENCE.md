@@ -1,17 +1,17 @@
 # What was tested for versions 0.1.0 and 0.1.1
 
-On 29 and 30 December 2026, by the makers of Gantry. This table is for 0.1.1, with commit `57bcb92`. What came after it are documents: `git diff 57bcb92 v0.1.1` shows that. Rows that say so were tested with `9dcc95f`, earlier on 29 December. Nobody outside has tested it.
+On 29 and 30 December 2026, by the makers of Gantry. This table is for 0.1.1, with commit `4c46ea8`. What came after it are documents: `git diff 4c46ea8 v0.1.1` shows that. Rows that say so were tested with `9dcc95f`, earlier on 29 December. Nobody outside has tested it.
 
 The proofs and the tests of the console ran on a Mac, and everything else in a virtual machine with Docker (Ubuntu 24.04, ARM) that was made for this. It is still used for later tests, and will be deleted after them. GitHub repeats the rows with a star on Intel/AMD for every push to `main`, also for the commit of the release.
 
 | What | How | Result |
 | :--- | :--- | :--- |
-| Code * | Lint, 1,223 tests of the server | Passed |
+| Code * | Lint, 1,227 tests of the server | Passed |
 | Proofs * | The [verified parts](ASSURANCE.md), and the account of what they rely on | Passed |
-| Console | 94 tests in a browser | Passed |
+| Console | 95 tests in a browser | Passed |
 | Sandbox * | Five attempts to break out, in the kernel of Linux | Each was stopped or refused |
 | Install with Docker Compose * | [`compose.sh`](../packaging/test/compose.sh), by the [administrator guide](ADMIN_GUIDE.md#option-a-docker-compose-recommended), and the [example with keys as files](reference/CONFIGURATION.md#23-example-minimal-production-configuration) by hand | Passed. The example was wrong, and is corrected |
-| Install as a Linux service * | [`systemd.sh`](../packaging/test/systemd.sh) on AlmaLinux 10, Debian 12, and Ubuntu 24.04, without a network. With updates that fail half-way | Passed: AlmaLinux with `57bcb92`, all three with `9dcc95f`. GitHub tries AlmaLinux only |
+| Install as a Linux service * | [`systemd.sh`](../packaging/test/systemd.sh) on AlmaLinux 10, Debian 12, and Ubuntu 24.04, without a network. With updates that fail half-way | Passed: AlmaLinux with `4c46ea8`, all three with `9dcc95f`. GitHub tries AlmaLinux only |
 | Install on Kubernetes * | [`kubernetes.sh`](../packaging/test/kubernetes.sh) in a cluster made with kind, with the strictest standard for pods: a wrong setting, a rollback, TLS, ingress, backup, and restore | Passed |
 | Without internet * | The [archive](LINUX_AND_OFFLINE.md#without-a-network) made, unpacked, compared with its checksums, and its image loaded | Passed |
 | Everything together * | [`end-to-end.py`](../packaging/test/end-to-end.py), with ClamAV and a mail server | 103 of 103 checks passed |
@@ -105,7 +105,7 @@ What held: with the mail server away for a night, an upgrade from `0.1.0` in bet
 | Somebody who can write to the database points a release to a held file, adds an approval, or sets a rejected file to released | Found by the [log check](LOG_CHECKS.md) only, which is monthly | Not handed out, and the administrators are told |
 | A process that reads files was taken over | It has no way to files, keys, or the network. It can lie about its own file | A program in place of a document is refused |
 
-A review of these corrections by somebody who had not made them found eight more points, among them ways past the comparison with the audit log, and files from a diode that it refused. They are corrected too. The review of the pull request found nineteen, and all are corrected. The weightiest: a download that was under way got the file although the release was just taken back, only a part of a very long record was compared, and a restore could also hold what people had approved after it. For these, there are new tests, and the trials above were not done again.
+A review of these corrections by somebody who had not made them found eight more points, among them ways past the comparison with the audit log, and files from a diode that it refused. They are corrected too. The review of the pull request found nineteen, and all are corrected. The weightiest: a download that was under way got the file although the release was just taken back, only a part of a very long record was compared, and a restore could also hold what people had approved after it. The first and the last have new tests, the second has none, and the trials above were not done again.
 
 ## What is not tested
 
