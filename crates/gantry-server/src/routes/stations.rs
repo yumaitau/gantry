@@ -26,6 +26,7 @@ use crate::routes::auth::{attach_no_store_headers, request_is_https, MaybeClient
 use crate::routes::drives::{new_import_id, text, ImportInShort};
 use crate::state::AppState;
 use gantry_store::SecondFactor;
+use gantry_store::StoreResult;
 
 /// A role that no account can have.
 const ROLE_STATION: &str = "station";
@@ -127,6 +128,20 @@ pub(crate) fn ensure_visitor_not_stopped(
     ))
 }
 
+/// Key in `gatekeeper_summary` for the visit that a transfer belongs to. Those from before version 0.1.3 have none.
+pub(crate) const VISIT: &str = "visit";
+
+/// The visit that a transfer of a station belongs to.
+pub(crate) fn visit_of(
+    state: &AppState,
+    item: &TransferQuarantineItem,
+) -> StoreResult<Option<DriveImport>> {
+    match item.gatekeeper_summary[VISIT].as_str() {
+        Some(id) => state.db().get_drive_import(id),
+        None => (state.db()).drive_import_at(&item.submitter, item.created_at),
+    }
+}
+
 /// Whether a transfer is of the visitor who is at the station now, if the caller is a station.
 pub(crate) fn is_of_visit(
     state: &AppState,
@@ -137,9 +152,10 @@ pub(crate) fn is_of_visit(
         return Ok(true);
     };
     let visit = visit_now(state, &station)?;
-    Ok(visit.is_some_and(|visit| {
-        item.submitter == station.username() && item.created_at >= visit.started_at
-    }))
+    // Its time is when it was checked, and that can be after the next visitor has come.
+    let theirs = visit_of(state, item)?;
+    Ok(item.submitter == station.username()
+        && visit.is_some_and(|visit| theirs.is_some_and(|it| it.id == visit.id)))
 }
 
 fn this_station(state: &AppState, caller: &CallerAuth) -> ApiResult<Station> {

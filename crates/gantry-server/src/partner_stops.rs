@@ -130,7 +130,7 @@ pub(crate) fn names_in(
         names.extend((state.db().link_of_upload(owner, &item.id)?).map(|it| it.folder_label));
     }
     if item.submitter.starts_with(STATION_PREFIX) {
-        let visit = (state.db()).drive_import_at(&item.submitter, item.created_at)?;
+        let visit = crate::routes::stations::visit_of(state, item)?;
         names.extend(visit.and_then(|it| it.visitor).map(|it| it.organisation));
     }
     if let Some(id) = item.submitter.strip_prefix("connector:") {

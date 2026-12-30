@@ -1663,6 +1663,7 @@ pub async fn submit_transfer(
         }
     }
     let is_station = station.is_some();
+    let visit_id = visit.as_ref().map(|it| it.id.clone());
     let settings = match visit {
         // Whoever is at a station does not choose the rules for their files. If an administrator changes the station,
         // that is for the next visitor: all files of one import follow the same rules.
@@ -1697,6 +1698,7 @@ pub async fn submit_transfer(
         idempotency_key,
         returns_file: !answers_at_once,
         says_why: !is_station,
+        visit: visit_id,
     };
     // It goes on to the end even if the connection drops. The transfer is in the list then.
     let check = asked_from(origin(), check_and_send(state, caller, sent));
@@ -1764,6 +1766,8 @@ struct SentFile {
     returns_file: bool,
     /// Whether the reply says what was found. Visitors could use that to try what gets through.
     says_why: bool,
+    /// The visit at a station that it belongs to. By the time that it is checked, somebody else can stand there.
+    visit: Option<String>,
 }
 
 async fn check_and_send(
@@ -1780,6 +1784,7 @@ async fn check_and_send(
         idempotency_key,
         returns_file,
         says_why,
+        visit,
     } = sent;
     let TransferSettings {
         policy: policy_name,
@@ -2132,6 +2137,10 @@ async fn check_and_send(
         QuarantineStatus::PendingReview
     };
 
+    let mut summary = gatekeeper_summary_json(&gk_eval, &scan, was_decrypted);
+    if let Some(visit) = visit {
+        summary[stations::VISIT] = json!(visit);
+    }
     let item = TransferQuarantineItem {
         mail: None,
         id: format!("tx-{}", &Uuid::new_v4().simple().to_string()[..16]),
@@ -2167,7 +2176,7 @@ async fn check_and_send(
             .clamp(1, gantry_models::MAX_REQUIRED_APPROVALS),
         approvals: Vec::new(),
         earlier_decisions: Vec::new(),
-        gatekeeper_summary: gatekeeper_summary_json(&gk_eval, &scan, was_decrypted),
+        gatekeeper_summary: summary,
         quarantine_file_rel: None,
     };
 

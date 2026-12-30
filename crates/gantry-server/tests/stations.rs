@@ -442,3 +442,31 @@ async fn a_visitor_from_a_stopped_partner_goes_no_further() {
     let (status, why) = server.call(&ada, "get", &path, &Value::Null).await;
     assert_eq!(status, 403, "{why}");
 }
+
+/// A file has the time at which it was checked. That can take minutes, and by then the next visitor is there.
+#[tokio::test]
+async fn a_file_stays_with_the_visitor_who_brought_it() {
+    let (server, ada, gate) = ready().await;
+    done(&server, &gate, "post", "station/visit", visit("Jo")).await;
+    let jos = json!({ "filename": "jo.txt", "content": "Pumps" });
+    let sent = done(&server, &gate, "post", "transfer/submit", jos).await;
+    let id = sent["transfer"]["id"].as_str().unwrap();
+    let mut kim = visit("Kim");
+    kim["organisation"] = json!("Port Office");
+    done(&server, &gate, "post", "station/visit", kim).await;
+    let db = server.engine.db();
+    let mut item = db.get_quarantine_item(id).unwrap().unwrap();
+    item.created_at = chrono::Utc::now();
+    db.put_quarantine_item(&item).unwrap();
+
+    let path = format!("/api/v4/transfer/quarantine/{id}/download");
+    let (status, got) = server.call(&gate, "get", &path, &Value::Null).await;
+    assert_ne!(status, 200, "Kim gets what Jo brought: {got}");
+    let stop = json!({ "name": "Pumps", "words": ["pump works"], "reason": "Test" });
+    done(&server, &ada, "post", "partners/stops", stop).await;
+    let (status, why) = server.call(&ada, "get", &path, &Value::Null).await;
+    assert!(
+        status == 403 && why.contains("Nothing goes to or comes from Pumps"),
+        "{why}"
+    );
+}

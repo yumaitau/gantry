@@ -46,6 +46,7 @@ What a fourth round of using Gantry like its users found in 0.1.2.
 - **The first change to a DLP policy that comes with Gantry** was in the audit log as a new policy, without what was changed.
 - **The audit log had changes of the highest marking of a policy** that nobody had made.
 - The report about a partner has what connectors delivered to them.
+- **At a station,** a file whose check ended after the next visitor had begun counted as theirs, and they could have got it.
 - When somebody takes back a colleague's release, the colleague hears about it.
 - Two accounts could differ only in capital letters, and an email address could be anything.
 

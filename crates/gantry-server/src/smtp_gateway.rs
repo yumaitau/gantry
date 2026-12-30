@@ -1834,7 +1834,12 @@ pub(crate) async fn process_and_relay_message(
         });
     }
     // Checking can take minutes. The sender tries again, and hears then that it is stopped. A mail that was held waits.
-    let all = recipients.iter().map(String::as_str).chain([sender]);
+    let from = addresses_of(&raw_header(received, "from").unwrap_or_default());
+    let all = recipients
+        .iter()
+        .chain(&from)
+        .map(String::as_str)
+        .chain([sender]);
     if let Some(stop) = crate::partner_stops::stop_of(&storage.db, all)? {
         bail!("{} was stopped while this mail was checked", stop.name);
     }
@@ -2533,6 +2538,45 @@ pub(crate) mod tests {
             .unwrap();
         let (code, reply) = read_smtp_reply(&mut reader).await.unwrap();
         assert_eq!(code, 550, "{reply}");
+        assert!(delivered.lock().await.is_empty());
+    }
+
+    /// Just before it is passed on, all addresses are looked at once more, also the one that people see.
+    #[tokio::test]
+    async fn a_mail_is_not_passed_on_if_a_partner_was_stopped_while_it_was_checked() {
+        let (upstream, delivered) = start_mock_upstream_exchange().await;
+        let dir = tempfile::tempdir().unwrap();
+        let engine = test_engine(dir.path());
+        let config = SmtpGatewayConfig {
+            upstream: Some(MailServer::plain(upstream)),
+            cdr_sandbox: false,
+            ..SmtpGatewayConfig::default()
+        };
+        let stop = serde_json::json!({ "id": "s1", "name": "Pilots", "words": [], "mail_domains": ["pilots.test"],
+            "reason": "Test", "stopped_by": "dana", "stopped_at": Utc::now() });
+        (engine
+            .db()
+            .add_partner_stop(&serde_json::from_value(stop).unwrap()))
+        .unwrap();
+        for (sender, to, from) in [
+            ("bo@pilots.test", "b@y.test", "a@x.test"),
+            ("a@x.test", "bo@pilots.test", "a@x.test"),
+            ("a@x.test", "b@y.test", "Bo <bo@pilots.test>"),
+        ] {
+            let message = format!(
+                "From: {from}\r\nTo: {to}\r\nSubject: t\r\nMIME-Version: 1.0\r\n\r\nhello\r\n"
+            );
+            let arrived = Arrived {
+                sender,
+                recipients: &[to.to_string()],
+                trace: "Received: from x.test\r\n",
+                message: message.as_bytes(),
+                approved: &[],
+            };
+            let sent = process_and_relay_message(&engine, &config, &arrived).await;
+            let why = sent.err().expect("it is not passed on").to_string();
+            assert!(why.contains("was stopped while"), "{why}");
+        }
         assert!(delivered.lock().await.is_empty());
     }
 
