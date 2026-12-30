@@ -227,7 +227,13 @@ fn lines(
     let mut lines = Vec::new();
     let mut above = 0;
     for item in &items {
-        let is_for_them = is_theirs(&item.target_domain);
+        // A folder or a server for a partner has their name, and not always the domain.
+        let connector = item
+            .submitter
+            .strip_prefix("connector:")
+            .unwrap_or_default();
+        let is_for_them =
+            is_theirs(&item.target_domain) || (!connector.is_empty() && is_theirs(connector));
         let mut own = links_of.remove(item.id.as_str()).unwrap_or_default();
         own.retain(|it| is_for_them || is_theirs(&it.partner));
         if !is_for_them && own.is_empty() {

@@ -5325,7 +5325,8 @@ impl Datastore {
         let mut stmt = conn.prepare(&format!(
             "SELECT created_at, id, data FROM transfer_quarantine
              WHERE (?1 IS NULL OR status = ?1) {and}
-               AND (?2 IS NULL OR LOWER(submitter) = LOWER(?2))
+               AND (?2 IS NULL OR LOWER(submitter) = LOWER(?2)
+                    OR LOWER(COALESCE(json_extract(data, '$.sponsor'), '')) = LOWER(?2))
                AND (?3 IS NULL OR (created_at, id) < (?3, ?4))
              ORDER BY created_at DESC, id DESC LIMIT ?5"
         ))?;
@@ -6071,11 +6072,8 @@ impl Datastore {
                     .flatten()
                     .map(|s| s.trim().to_ascii_lowercase())
                     .any(|s| target_shas.contains(&s) && !approved_shas.contains(&s));
-            let matches_upload = share
-                .uploaded_files
-                .iter()
-                .any(|u| u.quarantine_id.as_deref() == Some(quarantine_id));
-            if matches_direct_qid || matches_sha || matches_upload {
+            // A link for sending files goes on, whatever becomes of one of them. Whoever wants to end it does that.
+            if matches_direct_qid || matches_sha {
                 share.revoked = true;
                 share.revoked_at.get_or_insert_with(Utc::now);
                 let updated_json = serde_json::to_string(&share)?;

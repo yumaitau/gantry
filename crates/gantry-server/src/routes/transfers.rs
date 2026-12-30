@@ -790,6 +790,8 @@ fn caller_can_view_quarantine_item(caller: &CallerAuth, item: &TransferQuarantin
     caller_can_approve(caller)
         || caller_can_audit(caller)
         || item.submitter.eq_ignore_ascii_case(&caller.user.username)
+        // Whoever made the link that a partner sent it through is waiting for it.
+        || item.sponsor.as_deref().is_some_and(|it| it.eq_ignore_ascii_case(&caller.user.username))
 }
 
 /// Whether a transfer is listed for `caller`: for reviewers, and whoever sent it, within all markings.
@@ -2784,29 +2786,19 @@ async fn withdraw_release(
         ));
     }
     // Without an approval, others may share the same file for reasons of their own.
-    let links = state.db().revoke_shares_of(&item.id, had_approval)?;
-    // Links for the same file do not say later that they ended with this transfer, and old links are deleted one day,
-    // also those that somebody had ended before.
-    let own = state.db().shares_for_quarantine(&item.id)?;
-    let before = own
-        .iter()
-        .filter(|it| links.iter().all(|link| link.id != it.id));
-    let ended: Vec<_> = links
-        .iter()
-        .chain(before)
-        .map(|it| {
-            let was_used = may_have_got_it(it);
-            json!({ "id": it.id, "who": it.entity_name, "was_used": was_used, "at": it.last_accessed_at })
-        })
-        .collect();
-    if !ended.is_empty() {
-        state.db().append_audit_log(
-            &user.username,
-            LINKS_ENDED,
-            &item.id,
-            "success",
-            json!({ "links": ended }),
-        )?;
+    let links = end_links(state, user, &item, had_approval)?;
+    if !is_theirs(&item.submitter) {
+        let text = format!(
+            "{} has taken back a file that you had sent. Nobody can get it from Gantry any more. Open Transfers to see why: {}",
+            user.name, item.id
+        );
+        tell_the_owner(
+            state,
+            &item.submitter,
+            "transfer.taken_back",
+            "Your file was taken back",
+            text,
+        );
     }
     // Only now, so that a download that was under way is in it. One that comes later is refused.
     let left = who_has_it(state, &item)?;
@@ -2837,6 +2829,59 @@ async fn withdraw_release(
 }
 
 const LINKS_ENDED: &str = "transfer.links_ended";
+
+/// End the links that rest on a transfer, note which those were, and tell the people who made them.
+fn end_links(
+    state: &AppState,
+    user: &User,
+    item: &TransferQuarantineItem,
+    also_same_file: bool,
+) -> ApiResult<Vec<ExternalShare>> {
+    let links = state.db().revoke_shares_of(&item.id, also_same_file)?;
+    // Links for the same file do not say later that they ended with this transfer, and old links are deleted one day,
+    // also those that somebody had ended before.
+    let own = state.db().shares_for_quarantine(&item.id)?;
+    let before = own
+        .iter()
+        .filter(|it| links.iter().all(|link| link.id != it.id));
+    let ended: Vec<_> = links
+        .iter()
+        .chain(before)
+        .map(|it| {
+            let was_used = may_have_got_it(it);
+            json!({ "id": it.id, "who": it.entity_name, "was_used": was_used, "at": it.last_accessed_at })
+        })
+        .collect();
+    if !ended.is_empty() {
+        state.db().append_audit_log(
+            &user.username,
+            LINKS_ENDED,
+            &item.id,
+            "success",
+            json!({ "links": ended }),
+        )?;
+    }
+    let owners: BTreeSet<&str> = links.iter().map(|it| it.created_by.as_str()).collect();
+    for owner in owners
+        .into_iter()
+        .filter(|it| !it.eq_ignore_ascii_case(&user.username))
+    {
+        let count = links.iter().filter(|it| it.created_by == owner).count();
+        let text = format!(
+            "{} has ended {count} of your links for partners, because the file may not go out any more. Open Transfers to \
+             see why: {}",
+            user.name, item.id
+        );
+        tell_the_owner(
+            state,
+            owner,
+            "share.ended",
+            "Your link for a partner has ended",
+            text,
+        );
+    }
+    Ok(links)
+}
 
 /// Entries of the audit log that say that a file was handed out.
 const HANDED_OUT: [&str; 5] = [
@@ -3232,7 +3277,7 @@ pub async fn review_quarantine(
         item.status,
         QuarantineStatus::Rejected | QuarantineStatus::Remediated
     ) {
-        let _ = state.db().revoke_shares_for_quarantine(&item.id);
+        end_links(&state, &user, &item, true)?;
     }
     if item.status == QuarantineStatus::ApprovedReleased {
         deliver_approved_connector_item(&state, &item).await;
@@ -4771,7 +4816,6 @@ async fn receive_share_upload(
         .engine
         .hold_if_listed_since(&mut scan, &orig_sha, clean);
     let now = Utc::now();
-    let mut quarantine_id = None;
     let content_hold_required =
         !content_report.hold_reasons.is_empty() || content_report.block_recommended;
     let hold_in_quarantine = !dir_eval.allowed
@@ -4780,7 +4824,8 @@ async fn receive_share_upload(
         || scan.hold_reason.is_some()
         || decrypt_failed_reason.is_some()
         || content_hold_required;
-    if hold_in_quarantine {
+    // It is a transfer in any case. Otherwise nobody could find it or get it, and Look back would not know it.
+    let q_item = {
         let (mut reasons, mut reason_details) =
             collect_quarantine_reasons(&gk_eval, Some(&dir_eval), false, None);
         note_hold_of_scan(&scan, &mut reasons, &mut reason_details);
@@ -4815,8 +4860,10 @@ async fn receive_share_upload(
             sponsor: Some(share.created_by.clone()),
             status: if content_report.block_recommended {
                 QuarantineStatus::Rejected
-            } else {
+            } else if hold_in_quarantine {
                 QuarantineStatus::PendingReview
+            } else {
+                QuarantineStatus::ApprovedReleased
             },
             reasons,
             reason_details,
@@ -4844,8 +4891,9 @@ async fn receive_share_upload(
             q_item.status.as_str(),
             with_arrival(json!({ "share": share.id }), &q_item),
         );
-        quarantine_id = Some(q_item.id);
-    }
+        q_item
+    };
+    let quarantine_id = hold_in_quarantine.then(|| q_item.id.clone());
 
     let uploaded_record = ShareUploadedFile {
         filename: final_filename.clone(),
@@ -4857,7 +4905,7 @@ async fn receive_share_upload(
         } else {
             gk_eval.decision.final_action.as_str().to_string()
         },
-        quarantine_id: quarantine_id.clone(),
+        quarantine_id: Some(q_item.id.clone()),
     };
     state
         .db()
@@ -4902,10 +4950,11 @@ async fn receive_share_upload(
     };
     let news = match quarantine_id {
         Some(_) => "It is held, and a reviewer has to look at it. You made the link, so that has to be somebody else.",
-        None => "It passed the checks, and is released.",
+        None => "It passed the checks, and is released. You can download it.",
     };
     let text = format!(
-        "Somebody sent a file through a link that you made. {news} You find it under Transfers, External shares."
+        "Somebody sent a file through a link that you made. {news} You find it under Transfers: {}",
+        q_item.id
     );
     tell_the_owner(
         &state,
