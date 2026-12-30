@@ -38,6 +38,7 @@ test('a marked file goes to a partner after somebody else released it', async ({
   const theirs = await browser.newPage();
   await signIn(theirs, reviewer, password);
   await theirs.goto(`/transfers?id=${transfer.id}`);
+  await expect(theirs.getByRole('heading', { name })).toBeVisible();
   await expect(theirs.getByRole('button', { name: 'Share with a partner' })).toHaveCount(0);
   await theirs.getByLabel('Reason for your decision').fill('Agreed with the harbour master');
   await theirs.getByRole('button', { name: 'Approve and release' }).click();
@@ -77,11 +78,11 @@ test('a marked file goes to a partner after somebody else released it', async ({
   await expect(partner.getByText('Share link unavailable')).toBeVisible();
 
   await page.goto(`/transfers?id=${transfer.id}`);
-  await expect(page.getByText('Agreed with the harbour master')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Take back the release' })).toHaveCount(0);
   // Also for whoever opens it later.
   await expect(page.getByText('The release is taken back. It had gone to these before.')).toBeVisible();
   await expect(page.getByRole('listitem').filter({ hasText: 'Harbour Supplies' })).toBeVisible();
+  await expect(page.getByText('Agreed with the harbour master')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Take back the release' })).toHaveCount(0);
 });
 
 test('a partner sees what a file is after the passphrase, and before they take it', async ({ page, browser }) => {

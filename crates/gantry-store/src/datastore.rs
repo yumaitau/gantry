@@ -5623,6 +5623,8 @@ impl Datastore {
     ) -> StoreResult<bool> {
         let data = serde_json::to_string(updated)?;
         let outcome = updated.status.as_str();
+        // Whether the entry could not be written, or only the change.
+        let mut is_changed = false;
         let written = self.write_with_entry(actor, action, id, outcome, detail, |tx| {
             let changed = tx.execute(
                 "UPDATE transfer_quarantine
@@ -5638,9 +5640,13 @@ impl Datastore {
                     fmt_dt(expected_updated_at),
                 ],
             )?;
-            Ok(changed == 1)
-        })?;
-        Ok(written.is_some())
+            is_changed = changed == 1;
+            Ok(is_changed)
+        });
+        if is_changed {
+            self.note_audit_write(written.as_ref().err(), (actor, action, id, outcome));
+        }
+        Ok(written?.is_some())
     }
 
     /// Expired and rejected items whose files and share links have not been removed yet, longest ago
@@ -7137,12 +7143,21 @@ impl Datastore {
         detail: serde_json::Value,
     ) -> StoreResult<AuditLogEntry> {
         let written = self.write_audit_entry(actor, action, target, outcome, detail);
-        if let Err(error) = &written {
+        self.note_audit_write(written.as_ref().err(), (actor, action, target, outcome));
+        written
+    }
+
+    /// Remember whether the newest entry could be written, for the status and for automatic releases.
+    fn note_audit_write(
+        &self,
+        error: Option<&StoreError>,
+        (actor, action, target, outcome): (&str, &str, &str, &str),
+    ) {
+        if let Some(error) = error {
             self.audit_write_failures.fetch_add(1, Ordering::Relaxed);
             tracing::error!(actor, action, target, outcome, %error, "could not write to the audit log");
         }
-        self.audit_broken.store(written.is_err(), Ordering::Relaxed);
-        written
+        self.audit_broken.store(error.is_some(), Ordering::Relaxed);
     }
 
     /// Check before an automatic release that it can be recorded. This only has work to do if the
@@ -7266,6 +7281,14 @@ impl Datastore {
             listener(&entry);
         }
         Ok(Some(entry))
+    }
+
+    /// How many transfers the audit log says were held after the restore of a backup.
+    pub fn transfers_held_after(&self, action: &str, backup: &str) -> StoreResult<usize> {
+        let count = "SELECT COUNT(DISTINCT target) FROM audit_log
+                     WHERE action = ?1 AND json_extract(detail_json, '$.backup') = ?2";
+        let found: i64 = (self.conn()?).query_row(count, params![action, backup], |r| r.get(0))?;
+        Ok(usize::try_from(found).unwrap_or_default())
     }
 
     /// What the audit log says about a transfer with one of these actions, the oldest first. All of it: what is missing

@@ -2501,13 +2501,10 @@ async fn withdraw_release(
             "This transfer is not released, so there is nothing to take back".to_string(),
         ));
     }
-    let has_mail = item.mail.is_some();
-    let claim = crate::held_mail::Claim::on(&item.id).filter(|_| has_mail);
-    if has_mail {
-        // It can have been sent since it was read. While this holds the claim, nobody sends it.
-        let now = state.db().get_quarantine_item(&item.id)?;
-        item = now.ok_or_else(|| ApiError::NotFound("The transfer is gone".to_string()))?;
-    }
+    let claim = crate::held_mail::Claim::on(&item.id);
+    // It can have been sent since it was read. While this holds the claim, nobody sends it.
+    let now = state.db().get_quarantine_item(&item.id)?;
+    item = now.ok_or_else(|| ApiError::NotFound("The transfer is gone".to_string()))?;
     if let Some(mail) = &mut item.mail {
         let is_gone = mail.delivery.as_ref().is_some_and(|it| {
             matches!(
@@ -2526,6 +2523,12 @@ async fn withdraw_release(
     }
     if item.status != QuarantineStatus::ApprovedReleased {
         return Err(already_decided(&item));
+    }
+    if claim.is_none() {
+        return Err(ApiError::Conflict(
+            "A connector is just delivering this file. Try again in a minute. Gantry then says where it went"
+                .to_string(),
+        ));
     }
     let had_approval = item.approvals.iter().any(|it| it.action == "approve");
     let now = Utc::now();
@@ -2559,15 +2562,21 @@ async fn withdraw_release(
     }
     // Without an approval, others may share the same file for reasons of their own.
     let links = state.db().revoke_shares_of(&item.id, had_approval)?;
-    if !links.is_empty() {
-        // Links for the same file do not say later that they ended with this transfer.
-        let ended: Vec<_> = links
-            .iter()
-            .map(|it| {
-                let was_used = may_have_got_it(it);
-                json!({ "id": it.id, "who": it.entity_name, "was_used": was_used, "at": it.last_accessed_at })
-            })
-            .collect();
+    // Links for the same file do not say later that they ended with this transfer, and old links are deleted one day,
+    // also those that somebody had ended before.
+    let own = state.db().shares_for_quarantine(&item.id)?;
+    let before = own
+        .iter()
+        .filter(|it| links.iter().all(|link| link.id != it.id));
+    let ended: Vec<_> = links
+        .iter()
+        .chain(before)
+        .map(|it| {
+            let was_used = may_have_got_it(it);
+            json!({ "id": it.id, "who": it.entity_name, "was_used": was_used, "at": it.last_accessed_at })
+        })
+        .collect();
+    if !ended.is_empty() {
         state.db().append_audit_log(
             &user.username,
             LINKS_ENDED,
@@ -3778,11 +3787,26 @@ fn marking_of_file(state: &AppState, sha256: &str) -> ApiResult<Option<String>> 
         return Ok(Some(file.classification));
     }
     let transfers = state.db().quarantine_items_for_file(sha256)?;
-    let markings = transfers.iter().map(|it| {
-        let found = it.highest_detected_marking.as_deref();
-        effective_source_classification(state, &it.classification, found)
-    });
-    Ok(markings.reduce(|a, b| effective_source_classification(state, &a, Some(&b))))
+    let mut highest: Option<String> = None;
+    for it in &transfers {
+        let found = it.highest_detected_marking.as_deref().map(str::trim);
+        for marking in [
+            Some(it.classification.as_str()),
+            found.filter(|it| !it.is_empty()),
+        ] {
+            let Some(marking) = marking else { continue };
+            highest = Some(match highest {
+                None => marking.to_string(),
+                // Either of the two alone would leave out who else must not see it.
+                Some(so_far) => (state.markings().max_classification(&so_far, marking)).map_err(|_| {
+                    ApiError::Conflict(
+                        "The transfers of this file have markings that do not fit together, so nobody can say how it is marked. It cannot be shared".to_string(),
+                    )
+                })?,
+            });
+        }
+    }
+    Ok(highest)
 }
 
 /// What is missing before a file with a marking can go to a partner, and what to do.
@@ -5271,7 +5295,19 @@ async fn deliver_approved_connector_item(state: &AppState, item: &TransferQuaran
     let Some(conn_id) = item.submitter.strip_prefix("connector:") else {
         return;
     };
-    let outcome: Result<Option<String>, String> = async {
+    let outcome: Result<(Option<String>, crate::held_mail::Claim), String> = async {
+        // Until it is there, and the audit log says so, nobody can take the release back. Whoever does that now is done
+        // in a moment.
+        let mut claim = crate::held_mail::Claim::on(&item.id);
+        for _ in 0..100 {
+            if claim.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            claim = crate::held_mail::Claim::on(&item.id);
+        }
+        let claim = claim.ok_or("somebody else is changing this transfer")?;
+        refuse_if_taken_back(state, &item.id).map_err(|e| e.to_string())?;
         let conn = state
             .db()
             .get_transfer_connector(conn_id)
@@ -5301,14 +5337,17 @@ async fn deliver_approved_connector_item(state: &AppState, item: &TransferQuaran
             &item.sha256[..8],
             safe_name(item.released_filename(), "download.bin")
         );
-        deliver_connector_release(state, &conn, &output_dir, &out_name, &bytes).await
+        let push = deliver_connector_release(state, &conn, &output_dir, &out_name, &bytes).await?;
+        Ok((push, claim))
     }
     .await;
+    let mut _claim = None;
     let (status, detail) = match outcome {
-        Ok(push) => (
-            "success",
-            json!({ "connector": conn_id, "remote_push": push }),
-        ),
+        Ok((push, claim)) => {
+            _claim = Some(claim);
+            let detail = json!({ "connector": conn_id, "remote_push": push });
+            ("success", detail)
+        }
         Err(reason) => {
             tracing::warn!(transfer_id = %item.id, %reason, "delivering approved connector item failed");
             ("failed", json!({ "connector": conn_id, "reason": reason }))

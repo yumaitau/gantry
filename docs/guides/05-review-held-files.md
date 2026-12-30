@@ -119,6 +119,7 @@ A rejection cannot be undone, because the held copy is deleted. Ask the sender t
 | `The policy does not allow this to go. …` | The same. Somebody may have changed the policy since the file was sent. |
 | `Policy '<name>' prohibits high-to-low release; …` | This policy never lets files go down. Reject the file. |
 | `This file is known as malicious, and its scan did not say so. …` | Reject it. Tell your SOC. |
+| `A connector is just delivering this file. …` | Click **Take back** again in a minute. The page then says where the file went, so that you can delete it there. |
 | `<name> has released this transfer already. …` or `… rejected …` | A colleague was faster. Only their decision counts. |
 | `The record of this transfer does not fit the audit log, …` | Somebody changed the database without Gantry. Tell an administrator at once, and release nothing. |
 | `Reviewer '<name>' has already approved transfer …` | You approved it before. Another person has to approve now. |

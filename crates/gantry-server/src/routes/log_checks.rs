@@ -339,6 +339,9 @@ fn differences(
                 && entry.detail["action"]
                     .as_str()
                     .is_none_or(|it| it == decision.action)
+                && entry.detail["urgent_override"]
+                    .as_bool()
+                    .is_none_or(|it| it == decision.urgent_override)
         });
         if !is_logged {
             problems.push(format!("The audit log does not have the decision of {who}"));

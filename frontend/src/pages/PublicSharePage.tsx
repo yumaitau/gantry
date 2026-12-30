@@ -313,6 +313,7 @@ export function PublicSharePage() {
                       onChange={(e) => setPassphrase(e.target.value)}
                       className="g-input"
                       placeholder="Enter passphrase provided by sender"
+                      disabled={checking}
                       autoComplete="off"
                     />
                   </div>

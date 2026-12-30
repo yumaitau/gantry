@@ -1395,6 +1395,7 @@ function QuarantineQueueTab({
                         key={selectedItem.id}
                         id={selectedItem.id}
                         onDone={async (transfer) => {
+                          onSelectId(selectedItem.id);
                           setTakenBack({ id: selectedItem.id, answer: transfer });
                           await onRefresh(transfer);
                         }}

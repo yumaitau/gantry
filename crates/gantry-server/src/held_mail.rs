@@ -74,7 +74,6 @@ pub(crate) fn hold_after_restore(state: &AppState) -> Result<usize> {
     let Some(made_at) = crate::backup::restored_from(&data_dir)? else {
         return Ok(0);
     };
-    let mut held = 0;
     let action = crate::routes::log_checks::HELD_AFTER_RESTORE;
     for mut item in state.db().approved_mail_to_deliver(MOST_AFTER_RESTORE)? {
         let before = item.updated_at;
@@ -100,8 +99,9 @@ pub(crate) fn hold_after_restore(state: &AppState) -> Result<usize> {
         let changed =
             (state.db()).decide_about_quarantine_item(&item.id, released, before, &item, entry)?;
         anyhow::ensure!(changed, "the mail {} changed meanwhile", item.id);
-        held += 1;
     }
+    // Also those that a start before held, if it broke off after that.
+    let held = state.db().transfers_held_after(action, &made_at)?;
     state.db().append_audit_log(
         "system",
         "system.restored",
@@ -109,7 +109,6 @@ pub(crate) fn hold_after_restore(state: &AppState) -> Result<usize> {
         "success",
         json!({ "backup": made_at, "mails_held": held }),
     )?;
-    crate::backup::forget_restore(&data_dir)?;
     if held > 0 {
         warn!(
             held,
@@ -121,8 +120,16 @@ pub(crate) fn hold_after_restore(state: &AppState) -> Result<usize> {
              and approve those that are missing."
         );
         let subject = "Approved mails wait after a restore";
-        crate::notices::tell_administrators(state, "mail.after_restore", subject, text)?;
+        // The mails are in the queue whether or not this works, so it must not stop the others.
+        let told = crate::notices::tell_administrators(state, "mail.after_restore", subject, text);
+        if let Err(err) = told {
+            error!(
+                error = format!("{err:#}"),
+                "nobody was told about the mails from the backup"
+            );
+        }
     }
+    crate::backup::forget_restore(&data_dir)?;
     Ok(held)
 }
 
@@ -397,6 +404,41 @@ mod tests {
     const HEAD: &str =
         "From: a@x.test\r\nTo: b@y.test\r\nSubject: New starter\r\nMIME-Version: 1.0\r\n";
 
+    /// Otherwise the answer would not say that the file has just gone there.
+    #[tokio::test]
+    async fn a_release_is_not_taken_back_while_a_connector_delivers_the_file() {
+        use axum::http::{header, Request, StatusCode};
+        use tower::ServiceExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path(), "127.0.0.1:1");
+        let item = json!({
+            "id": "tx-under-way", "filename": "plan.txt", "sha256": "ab".repeat(32), "submitter": "connector:drop",
+            "status": "approved_released", "direction": "lateral", "policy_name": "default",
+            "classification": "TLP:CLEAR", "target_classification": "TLP:CLEAR",
+        });
+        let db = state.db();
+        db.put_quarantine_item(&serde_json::from_value(item).unwrap())
+            .unwrap();
+        let kim = json!({ "username": "kim", "name": "Kim", "classification": "TLP:RED", "is_admin": true,
+            "is_active": true, "roles": ["user"], "password_hash": "x", "created": Utc::now() });
+        db.put_user(&serde_json::from_value(kim).unwrap()).unwrap();
+        let session = db.create_session("kim", 3600).unwrap().token;
+        let app = crate::build_router(state.clone());
+        let take_back = async || {
+            let body = json!({ "action": "withdraw", "justification": "The wrong file" });
+            let request = Request::post("/api/v4/transfer/quarantine/tx-under-way/review")
+                .header(header::COOKIE, format!("gantry_session={session}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(axum::body::Body::from(body.to_string()));
+            let answer = app.clone().oneshot(request.unwrap()).await.unwrap();
+            answer.status()
+        };
+        let claim = Claim::on("tx-under-way").unwrap();
+        assert_eq!(take_back().await, StatusCode::CONFLICT);
+        drop(claim);
+        assert_eq!(take_back().await, StatusCode::OK);
+    }
+
     /// The restore can be a test, or the mail can have arrived since the backup.
     #[tokio::test]
     async fn a_mail_that_waited_in_a_backup_is_not_sent_again_by_itself() {
@@ -429,7 +471,15 @@ mod tests {
         decide(&state, &held.id, QuarantineStatus::ApprovedReleased);
         // The start before broke off after this one. What people have decided since then stays.
         std::fs::write(&note, "2026-12-29T18:00:00Z").unwrap();
-        assert_eq!(hold_after_restore(&state).unwrap(), 0);
+        assert_eq!(
+            hold_after_restore(&state).unwrap(),
+            1,
+            "counted, and left alone"
+        );
+        assert_eq!(
+            get(&state, &held.id).status,
+            QuarantineStatus::ApprovedReleased
+        );
         deliver_due(&state, Utc::now()).await;
         assert_eq!(delivered.lock().await.len(), 1);
     }

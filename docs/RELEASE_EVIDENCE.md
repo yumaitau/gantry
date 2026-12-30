@@ -6,7 +6,7 @@ The proofs and the tests of the console ran on a Mac, and everything else in a v
 
 | What | How | Result |
 | :--- | :--- | :--- |
-| Code * | Lint, 1,227 tests of the server | Passed |
+| Code * | Lint, 1,230 tests of the server | Passed |
 | Proofs * | The [verified parts](ASSURANCE.md), and the account of what they rely on | Passed |
 | Console | 95 tests in a browser | Passed |
 | Sandbox * | Five attempts to break out, in the kernel of Linux | Each was stopped or refused |
@@ -105,7 +105,7 @@ What held: with the mail server away for a night, an upgrade from `0.1.0` in bet
 | Somebody who can write to the database points a release to a held file, adds an approval, or sets a rejected file to released | Found by the [log check](LOG_CHECKS.md) only, which is monthly | Not handed out, and the administrators are told |
 | A process that reads files was taken over | It has no way to files, keys, or the network. It can lie about its own file | A program in place of a document is refused |
 
-A review of these corrections by somebody who had not made them found eight more points, among them ways past the comparison with the audit log, and files from a diode that it refused. They are corrected too. The review of the pull request found nineteen, and all are corrected. The weightiest: a download that was under way got the file although the release was just taken back, only a part of a very long record was compared, and a restore could also hold what people had approved after it. The first and the last have new tests, the second has none, and the trials above were not done again.
+A review of these corrections by somebody who had not made them found eight more points, among them ways past the comparison with the audit log, and files from a diode that it refused. They are corrected too. The review of the pull request found nineteen, and all are corrected. The weightiest of them: a download that was under way got the file although the release was just taken back, only a part of a very long record was compared, and a restore could also hold what people had approved after it. The first and the last have new tests, the second has none. A last look found eleven more in what was new, corrected too: a connector could still deliver a file whose release was just taken back, and a file with two markings that do not fit together could be shared with only one of them. Both have tests that fail without the correction. The trials above were not done again.
 
 ## What is not tested
 

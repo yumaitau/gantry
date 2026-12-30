@@ -149,6 +149,8 @@ async fn a_record_that_was_changed_in_the_database_lets_nothing_out() {
 
     let mut forged = good.clone();
     forged.approvals[0].reviewer = "lee".to_string();
+    let mut overridden = good.clone();
+    overridden.approvals[0].urgent_override = true;
     let mut unapproved = good.clone();
     unapproved.approvals.clear();
     // The log knows this file, but not this transfer.
@@ -164,6 +166,7 @@ async fn a_record_that_was_changed_in_the_database_lets_nothing_out() {
     unknown.reasons.clear();
     for (item, what) in [
         (&forged, "does not have the decision of lee"),
+        (&overridden, "does not have the decision of kim"),
         (&unapproved, "left with 0 of 1 approvals"),
         (&unknown, "does not have this transfer"),
         (&same_file, "does not have this transfer"),
@@ -205,6 +208,11 @@ async fn a_decision_that_cannot_be_recorded_does_not_count() {
     let approve = json!({ "action": "approve", "justification": "Agreed" });
     let (status, _) = call(&server, &admin, "post", REVIEW, approve.clone()).await;
     assert!(status >= 500, "{status}");
+    let db = server.engine.db();
+    assert_eq!(
+        (db.audit_log_works(), db.audit_write_failures()),
+        (false, 1)
+    );
     let now = server
         .engine
         .db()
@@ -476,16 +484,58 @@ async fn whoever_got_the_file_through_another_link_is_named() {
     let mut other = db.get_external_share_by_id(id).unwrap().unwrap();
     (other.quarantine_id, other.use_count) = (None, 1);
     db.put_external_share(&other).unwrap();
+    // This one belongs to the transfer, and somebody has ended it before.
+    let mut old = other.clone();
+    (old.id, old.token_hash, old.entity_name) = ("shr-old".into(), "old".into(), "Pilots".into());
+    (old.quarantine_id, old.revoked) = (Some("tx-1".into()), true);
+    db.put_external_share(&old).unwrap();
     let back = json!({ "action": "withdraw", "justification": "The wrong file" });
     let (status, reply) = call(&server, &admin, "post", REVIEW, back).await;
     assert_eq!(status, 200, "{reply}");
     let reply = &reply["api_response"];
     assert_eq!(reply["links_ended"], 1);
     assert_eq!(reply["had_left_to"][0]["who"], "Harbour Supplies");
-    // Whoever opens the transfer later sees it as well.
+    assert_eq!(reply["had_left_to"][1]["who"], "Pilots");
+    // Whoever opens the transfer later sees it as well, also when the old links are deleted.
+    let disk = rusqlite::Connection::open(server.database()).unwrap();
+    disk.execute_batch("DELETE FROM external_shares").unwrap();
     let path = "/api/v4/transfer/quarantine/tx-1";
     let (_, later) = call(&server, &admin, "get", path, Value::Null).await;
     let later = &later["api_response"]["had_left_to"];
     assert_eq!(later, &reply["had_left_to"]);
-    assert_eq!(later.as_array().unwrap().len(), 1);
+    assert_eq!(later.as_array().unwrap().len(), 2);
+}
+
+/// With one of two markings that do not fit together, a file would look open to people who must not see it.
+#[tokio::test]
+async fn a_file_with_markings_that_do_not_fit_together_is_not_shared() {
+    let markings =
+        gantry_markings::ClassificationEngine::new(gantry_markings::au_pspf_ism_config());
+    let server = Server::with_markings(markings.unwrap(), false);
+    let admin = server.person("alice", true);
+    let db = server.engine.db();
+    let mut alice = db.get_user("alice").unwrap().unwrap();
+    alice.classification = "PROTECTED//REL FVEY".into();
+    db.put_user(&alice).unwrap();
+    let sha = store(&server, b"Plan\n").await;
+    let mut older = released(&sha);
+    older.classification = "PROTECTED//REL FVEY".into();
+    older.target_classification = "OFFICIAL".into();
+    server.put_transfer(&older);
+    let mut newer = older.clone();
+    (newer.id, newer.classification) = ("tx-2".into(), "SECRET//AUSTEO".into());
+    newer.approvals.clear();
+    newer.status = gantry_models::QuarantineStatus::PendingReview;
+    newer.created_at += chrono::Duration::seconds(1);
+    server.put_transfer(&newer);
+    let share = json!({ "entity_name": "Harbour Supplies", "mode": "read_only", "file_sha256": sha,
+        "classification": older.classification, "max_uses": 5 });
+    let (status, reply) = call(&server, &admin, "post", "/api/v4/shares", share).await;
+    let said = reply["api_error_message"].as_str().unwrap();
+    assert!(
+        status == 409 && said.contains("do not fit together"),
+        "{reply}"
+    );
+    // It does not say which markings.
+    assert!(!said.contains("SECRET"));
 }

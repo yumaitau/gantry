@@ -65,9 +65,16 @@ struct WorkerMeta {
     decryption_passwords: Vec<String>,
 }
 
+/// Whether a cleaned copy runs when it is opened, and the file did not. Its name can do that too.
+fn became_program(was_program: bool, name: &str, copy: &[u8], name_of_copy: &str) -> bool {
+    use gantry_services::cdr::file_name::runs_code;
+    (!was_program && is_program(copy, name_of_copy))
+        || (!runs_code(name) && runs_code(name_of_copy))
+}
+
 /// Whether a file runs when it is opened.
-fn is_program(bytes: &[u8]) -> bool {
-    gantry_services::cdr::is_program(&identify_lightweight_file_type(bytes, ""))
+fn is_program(bytes: &[u8], name: &str) -> bool {
+    gantry_services::cdr::is_program(&identify_lightweight_file_type(bytes, name))
 }
 
 fn identify_lightweight_file_type(bytes: &[u8], filename: &str) -> String {
@@ -398,7 +405,7 @@ pub async fn protect_bytes_with_isolation(
 
     let orig_sha = hex::encode(Sha256::digest(&bytes));
     let orig_len = bytes.len();
-    let was_program = is_program(&bytes);
+    let was_program = is_program(&bytes, &filename);
 
     let exe = own_program()?;
     let meta_json = serde_json::to_vec(&WorkerMeta {
@@ -595,7 +602,9 @@ pub async fn protect_bytes_with_isolation(
 
     match stdout_parsed {
         // Cleaning makes no programs. A process that a file has taken over could.
-        Ok((_, Some(copy))) if !was_program && is_program(&copy) => {
+        Ok((report, Some(copy)))
+            if became_program(was_program, &filename, &copy, &report.sanitized_filename) =>
+        {
             warn!(filename = %filename, "isolated CDR worker returned a program for a file that is none; failing closed");
             Ok((
                 build_sandbox_disallowed_report(
@@ -1159,7 +1168,7 @@ mod tests {
                 // Shorter ones are none.
                 program.resize(256, 0);
             }
-            assert!(is_program(&program), "{:?}", &program[..4]);
+            assert!(is_program(&program, ""), "{:?}", &program[..4]);
         }
         for document in [
             &b"%PDF-1.7\n1 0 obj"[..],
@@ -1167,10 +1176,30 @@ mod tests {
             b"PK\x03\x04",
         ] {
             assert!(
-                !is_program(document),
+                !is_program(document, "a.txt"),
                 "{}",
                 String::from_utf8_lossy(document)
             );
         }
+    }
+
+    #[test]
+    fn a_copy_does_not_become_a_program_by_its_name() {
+        let script = b"var x = 1;\n";
+        assert!(became_program(false, "notes.txt", script, "notes.js"));
+        assert!(became_program(
+            false,
+            "notes.txt",
+            b"<p>Hello</p>",
+            "notes.hta"
+        ));
+        assert!(!became_program(false, "notes.txt", script, "notes.txt"));
+        assert!(!became_program(true, "menu.js", script, "menu.js"));
+        assert!(!became_program(
+            false,
+            "plan.docm",
+            b"PK\x03\x04",
+            "plan.docx"
+        ));
     }
 }

@@ -102,6 +102,7 @@ After an upload, they read one of these:
 | `File '<number>' not found` | Gantry has no submission with this file. Submit it first (step 10), or send it as a transfer. |
 | `The file is marked '…', and the share only '…'. …` | Choose the marking of the file under **Marking of the file**. |
 | `A file marked '…' can only be shared after a transfer …` | The end of the message says what is missing. See [Share a marked file](#share-a-marked-file). |
+| `The transfers of this file have markings that do not fit together, …` | The file was sent more than once, for example as `SECRET//AUSTEO` and as `PROTECTED//REL FVEY`. Ask the people who sent it which marking is right. Gantry shares no file whose marking is not clear, so send it another way. |
 | `This file is held or was rejected in transfer review and cannot be shared` | A reviewer has to release it first, or said no. |
 | `The name cannot go out` | The name that you gave the file has a marking, a word that the policy blocks, or sensitive data. Leave the field empty, or choose another name. |
 | You lost the link | Revoke the share, and make a new one. |

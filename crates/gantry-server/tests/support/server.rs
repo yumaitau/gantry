@@ -24,8 +24,15 @@ impl Server {
 
     /// With or without `GANTRY_REQUIRE_MFA`.
     pub fn with_policy(require_mfa: bool) -> Self {
+        Self::with_markings(Default::default(), require_mfa)
+    }
+
+    pub fn with_markings(
+        markings: gantry_markings::ClassificationEngine,
+        require_mfa: bool,
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let storage = Storage::open(dir.path(), Default::default()).unwrap();
+        let storage = Storage::open(dir.path(), markings).unwrap();
         let engine = GantryEngine::new(storage, EngineConfig::default());
         engine.bootstrap().unwrap();
         let state =
@@ -64,7 +71,8 @@ impl Server {
         db.append_audit_log(&item.submitter, "transfer.submit", &item.id, status, sent)
             .unwrap();
         for decision in &item.approvals {
-            let what = json!({ "action": decision.action });
+            let what =
+                json!({ "action": decision.action, "urgent_override": decision.urgent_override });
             db.append_audit_log(
                 &decision.reviewer,
                 "transfer.review",

@@ -294,6 +294,27 @@ async fn connector_records_releases_and_delivers_files_approved_later() {
     let after = std::fs::read_dir(base.join("out")).unwrap().count();
     assert_eq!(after, before + 1, "approved file was never delivered");
 
+    // Somebody takes the release back right after the approval, before the connector has begun.
+    std::fs::write(base.join("in/late.txt"), "an old note for a reviewer\n").unwrap();
+    let path = "/api/v4/transfer/connectors/drop/run";
+    let (_, run) = env.call("admin", "POST", path, json!({})).await;
+    let held = run["results"][0]["quarantine_id"].as_str();
+    let held = held.unwrap_or_else(|| panic!("{run}"));
+    let disk = rusqlite::Connection::open(env.dir.path().join("gantry.db")).unwrap();
+    disk.execute_batch(
+        "CREATE TRIGGER meanwhile AFTER INSERT ON audit_log WHEN NEW.action = 'transfer.review' BEGIN
+         UPDATE transfer_quarantine SET status = 'rejected', data = json_set(data, '$.status', 'rejected')
+         WHERE id = NEW.target; END;",
+    )
+    .unwrap();
+    let path = format!("/api/v4/transfer/quarantine/{held}/review");
+    let approve = json!({ "action": "approve", "justification": "read it" });
+    let (st, r) = env.call("carol", "POST", &path, approve).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    disk.execute_batch("DROP TRIGGER meanwhile").unwrap();
+    let there = std::fs::read_dir(base.join("out")).unwrap().count();
+    assert_eq!(there, after, "it was delivered all the same");
+
     // If the connector goes somewhere else by the time of the approval, the file goes nowhere.
     let connector = json!({
         "id": "drop", "name": "drop", "kind": "watched_folder", "enabled": true,

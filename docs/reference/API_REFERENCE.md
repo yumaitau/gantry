@@ -5730,7 +5730,7 @@ With `"action": "withdraw"`, a transfer that is `approved_released` becomes `rej
 | `had_left_to` | array | To whom or what: `{ who, at }`. Missing for callers who are no approver, auditor, or effective admin. `GET /api/v4/transfer/quarantine/{id}` has it later too, for the same people. |
 | `links_ended` | number | How many links were revoked. The audit log names them in an entry `transfer.links_ended`. Those for the same file that do not rest on this transfer only end if somebody had approved it. |
 
-It is a 409 if the transfer is not released, or if the mail server has taken the mail already.
+It is a 409 if the transfer is not released, or if the mail server has taken the mail already. It is one too while a connector delivers the file: try again after that.
 
 **Response:** `api_response` = the updated TransferQuarantineItem, with the new `ApprovalDecision` appended to `approvals`.
 
