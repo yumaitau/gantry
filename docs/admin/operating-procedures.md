@@ -41,6 +41,8 @@ It sees a problem at night, and also if Gantry itself does not run any more. `/r
 | `gantry_malware_definitions_age_seconds > 7 * 86400` | Newer malware is not recognised | Look why `freshclam` gets no updates. Without internet, copy the definitions |
 | `increase(gantry_audit_write_failures_total[10m]) > 0` | Entries are missing from the audit log, and files are not released | The disk, and the log of Gantry |
 | `time() - gantry_backup_last_success_timestamp_seconds > 172800` | No good backup for two days | **Status** says why |
+| `gantry_transfers_waiting{for="decision"} > 0` for longer than you agreed | Files or mails wait for a reviewer | Who reviews today? |
+| `gantry_transfers_waiting{for="mail_given_up"} > 0` | An approved mail did not arrive | **Transfers → Mail not delivered** says why. **Send now** tries again |
 | `increase(gantry_smtp_messages_total{result="error"}[15m]) > 5` | The antivirus or the mail server does not answer | [The antivirus](#5-antivirus-does-not-answer), and the mail server |
 | `increase(gantry_smtp_messages_total{result="refused"}[15m]) > 20` | Many mails are turned away unread: a setting is wrong, or somebody tries to use Gantry as a relay | **Last problem** under **Status → Connections** |
 | `gantry_smtp_messages_total` does not grow for an hour of a working day | No mail arrives here any more | The way from your filter to Gantry |

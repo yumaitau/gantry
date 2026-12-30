@@ -8,7 +8,7 @@ Cleaning does not repair or convert a file. It writes a new one of the same kind
 | :--- | :--- | :--- | :--- |
 | **PDF**, also with thousands of pages | Pages, text, and pictures | Scripts, actions, forms, attached files, links, signatures, author and program | Locked files. Files whose fonts do not say which letters they show |
 | **Scans** (PDF of an office scanner, TIFF) | Every page. Black and white pages dot for dot, colour ones as JPEG | Damaged parts, which the report lists | |
-| **Word, Excel, PowerPoint** (`.docx`, `.xlsx`, `.pptx`) | Text, tables, formulas, pictures, video and sound | Macros, ActiveX, embedded files, links to the outside, comments, tracked changes, hidden sheets, author. `.docm` becomes `.docx` | Files with macros that count as a threat: a reviewer gets the cleaned copy if the profile says `Quarantine` |
+| **Word, Excel, PowerPoint** (`.docx`, `.xlsx`, `.pptx`) | Text, tables, formulas, pictures, video and sound | Macros, ActiveX, embedded files, links to the outside, comments, tracked changes, hidden sheets, author, and what no program shows: data of forms (`customXml`), remarks in the XML, and parts that nothing in the document refers to. Fields that showed such data keep the text that is in them. `.docm` becomes `.docx` | Files with macros that count as a threat: a reviewer gets the cleaned copy if the profile says `Quarantine` |
 | **Old Office** (`.doc`, `.xls`, `.ppt`), **RTF** | Text and layout | Macros and embedded files | RTF with an embedded file |
 | **OpenDocument, EPUB** | As for Office | As for Office | |
 | **Pictures** | The picture | Place, time, camera, notes, and what is hidden behind the end | |

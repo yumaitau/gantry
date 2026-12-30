@@ -26,6 +26,9 @@ The tab says **due** if there are transfers that nobody checked for 31 days.
 | A held file that left with too few approvals | The rules were not followed. |
 | Somebody who approved their own transfer | The same |
 | A file that is marked higher than where it went | The same, unless an administrator made an exception |
+| Another date than in the audit log, by more than an hour | Somebody moved the transfer to another month |
+
+A transfer that was rejected and then **put back for review** also always has to be looked at.
 
 An exception by an administrator (**Urgent override**) is allowed, but always has to be looked at. The check also lists every change to transfer, cleaning, and DLP policies and to Gatekeeper profiles in that time: who made it, and what each setting was before and after. The audit log leaves out words and patterns that a policy looks for, so the check says only that they changed.
 
@@ -44,7 +47,7 @@ Files that came through a diode under version `0.1.0` have a shorter entry: only
 
 ## The report
 
-Under **Earlier checks**, open one and click **Signed report**. That gives two files: the check as JSON, with every transfer that was looked at, by whom, and what they said, and its Ed25519 signature with the public key. Keep both for an assessment. Somebody who is not cleared for every transfer in the report cannot have it. To check the signature later:
+Under **Earlier checks**, open one and click **Signed report**. That gives two files: the check as JSON, with every transfer that was looked at, by whom, and what they said, and its Ed25519 signature with the public key. Keep both for an assessment. Somebody who is not cleared for every transfer in the report cannot have it. To check the signature later, you need OpenSSL 3. The `openssl` that comes with macOS is LibreSSL and cannot do it: `brew install openssl@3`, and use `$(brew --prefix openssl@3)/bin/openssl`.
 
 ```bash
 jq -r .public_key_pem lc-0123456789ab.signature.json > gantry.pem
@@ -53,6 +56,10 @@ openssl pkeyutl -verify -pubin -inkey gantry.pem -rawin -in lc-0123456789ab.json
 ```
 
 Compare the public key with one that you got from your Gantry in another way, for example with `GET /api/v4/drive/public-key`.
+
+The [report about a partner](guides/12-monthly-log-check-and-audit.md#show-what-went-to-a-partner) is signed in the same way. If you get it from the API, save `payload` without a new line at the end, with `jq -j` and not `jq -r`, or the signature does not fit.
+
+**What somebody from outside needs to believe it:** the report, its signature, the public key from another source than the report, and a copy of the audit log for that time from a system that the administrators of Gantry cannot change. Keep exports there each month. What was never kept elsewhere can only be checked with Gantry's own word.
 
 ## What it does not do
 

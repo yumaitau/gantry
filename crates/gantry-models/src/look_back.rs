@@ -48,7 +48,11 @@ pub enum Received {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Receiver {
     pub name: String,
+    /// How often they got it.
     pub times: u64,
+    /// How often a transfer released it for them. Whether they took it is another matter.
+    #[serde(default)]
+    pub released: u64,
     /// The worst that they got.
     pub received: Received,
 }

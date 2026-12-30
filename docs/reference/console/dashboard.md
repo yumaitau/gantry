@@ -16,6 +16,17 @@ Both calls behind it need only a signed-in user.
 
 Title **Overview** and two buttons: **Refresh** (its icon spins during the first load) and **Submit file** (link to `/submit`).
 
+### What waits for you
+
+Only for approvers and administrators, and only if there is something:
+
+- **files and mails wait for your decision**, without your own, and without what is marked above your clearance. If some come from a restored backup, it says so, because they may have arrived already
+- **approved mails did not arrive**: Gantry has given them up
+- **approved mails wait for the mail server**
+- for administrators: **transfers wait, and nobody else is cleared to decide**
+
+Each leads to the list. The number next to **Transfers** in the menu is the first two together.
+
 ### Recent submissions (left column)
 
 Header **Recent submissions** with an **All submissions →** link to `/submissions`.

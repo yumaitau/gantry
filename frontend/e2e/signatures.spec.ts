@@ -73,6 +73,8 @@ test('a file that does not match the checksum of its sender is refused', async (
   await page.getByLabel('Text to transfer').fill('Minutes');
   await page.getByLabel('Transfer policy').selectOption('external-exchange');
   await page.getByLabel('Why the file is needed').fill('Test');
+  await page.getByLabel('Marking of the file').selectOption('TLP:CLEAR');
+  await page.getByLabel('To', { exact: true }).fill('Harbour Supplies');
   await page.getByText('More options').click();
   const checksum = page.getByLabel('SHA-256 checksum from the sender');
   await checksum.fill('ab'.repeat(32));

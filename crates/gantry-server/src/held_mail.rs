@@ -100,6 +100,18 @@ pub(crate) fn hold_after_restore(state: &AppState) -> Result<usize> {
             (state.db()).decide_about_quarantine_item(&item.id, released, before, &item, entry)?;
         anyhow::ensure!(changed, "the mail {} changed meanwhile", item.id);
     }
+    // Those that waited for a decision then can have been decided and sent since, too.
+    for mut item in state.db().transfers_for_somebody()? {
+        let is_told = item
+            .reason_details
+            .iter()
+            .any(|it| it == AFTER_RESTORE || it == DECIDED_SINCE);
+        if item.status != QuarantineStatus::PendingReview || item.mail.is_none() || is_told {
+            continue;
+        }
+        item.reason_details.insert(0, DECIDED_SINCE.to_string());
+        state.db().put_quarantine_item(&item)?;
+    }
     // Also those that a start before held, if it broke off after that.
     let held = state.db().transfers_held_after(action, &made_at)?;
     state.db().append_audit_log(
@@ -138,6 +150,14 @@ const MOST_AFTER_RESTORE: usize = 1_000_000;
 
 const AFTER_RESTORE: &str = "This mail was approved before, and waited to be sent when the backup was made. It may have arrived since. Ask the recipients before you approve it again";
 
+const DECIDED_SINCE: &str = "This mail comes from a restored backup. Somebody may have decided about it since, and it may have arrived. Ask the recipients before you approve it";
+
+/// Whether a restored backup brought it back, so that it may have arrived.
+pub(crate) fn is_from_backup(item: &TransferQuarantineItem) -> bool {
+    let mut details = item.reason_details.iter();
+    details.any(|it| it == AFTER_RESTORE || it == DECIDED_SINCE)
+}
+
 /// Send approved mails that could not be sent at once, also those from before a restart.
 pub fn spawn_deliveries(state: AppState, mut shutdown: watch::Receiver<bool>) {
     if let Err(err) = hold_after_restore(&state) {
@@ -151,6 +171,8 @@ pub fn spawn_deliveries(state: AppState, mut shutdown: watch::Receiver<bool>) {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(TICK);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // Whoever restarts Gantry has often just repaired what they waited for, so none waits for its next turn.
+        let mut now_or_later = Utc::now() + LONGEST;
         loop {
             tokio::select! {
                 changed = shutdown.changed() => {
@@ -158,10 +180,53 @@ pub fn spawn_deliveries(state: AppState, mut shutdown: watch::Receiver<bool>) {
                         break;
                     }
                 }
-                _ = ticker.tick() => deliver_due(&state, Utc::now()).await,
+                _ = ticker.tick() => {
+                    deliver_due(&state, now_or_later.max(Utc::now())).await;
+                    now_or_later = Utc::now();
+                }
             }
         }
     });
+}
+
+/// Try at once to send an approved mail that waits, or that Gantry has given up, for example after the mail server was
+/// repaired. It was approved, so nobody has to decide again, and everything is checked again on the way.
+pub(crate) fn send_now(
+    state: &AppState,
+    who: &str,
+    item: TransferQuarantineItem,
+) -> Result<TransferQuarantineItem, ApiError> {
+    let conflict = |why: &str| Err(ApiError::Conflict(why.to_string()));
+    let _claim = match Claim::on(state, &item.id) {
+        Some(claim) => claim,
+        None => return conflict("The mail is just being sent. Look again in a minute"),
+    };
+    // It can have arrived since it was read.
+    let mut item = (state.db().get_quarantine_item(&item.id)?)
+        .ok_or_else(|| ApiError::NotFound("The transfer is gone".to_string()))?;
+    let Some(mail) = item.mail.as_mut() else {
+        return conflict("This is a file and not a mail, so there is nothing to send");
+    };
+    if item.status != QuarantineStatus::ApprovedReleased {
+        return conflict("Somebody has to approve the mail before it is sent");
+    }
+    match mail.delivery.as_mut() {
+        Some(it) if it.state == MailDeliveryState::Failed => it.state = MailDeliveryState::Waiting,
+        Some(it) if it.state != MailDeliveryState::Waiting => {
+            return conflict("The mail has gone to the mail server already");
+        }
+        _ => {}
+    }
+    state.db().append_audit_log(
+        who,
+        "transfer.mail.send_now",
+        &item.id,
+        "success",
+        json!({ "recipients": mail.recipients }),
+    )?;
+    state.db().put_quarantine_item(&item)?;
+    deliver_soon(state, &item);
+    Ok(item)
 }
 
 pub(crate) async fn deliver_due(state: &AppState, now: DateTime<Utc>) {
@@ -439,6 +504,45 @@ mod tests {
         assert_eq!(take_back().await, StatusCode::OK);
     }
 
+    /// The administrator has repaired the mail server, or takes Gantry out and wants to know that nothing is left.
+    #[tokio::test]
+    async fn a_mail_that_waits_or_was_given_up_can_be_sent_at_once() {
+        let (upstream, delivered) = start_mock_upstream_exchange().await;
+        let dir = tempfile::tempdir().unwrap();
+        let away = state(dir.path(), "127.0.0.1:1");
+        let message = format!("{HEAD}Content-Type: text/plain\r\n\r\nTFN 123 456 782\r\n");
+        let held = hold(&away, &message).await;
+        let send = |state: &AppState| send_now(state, "kim", get(state, &held.id));
+        send(&away).unwrap_err();
+        decide(&away, &held.id, QuarantineStatus::ApprovedReleased);
+        deliver_due(&away, Utc::now()).await;
+        let mut item = get(&away, &held.id);
+        let delivery = item.mail.as_mut().unwrap().delivery.as_mut().unwrap();
+        delivery.state = MailDeliveryState::Failed;
+        away.db().put_quarantine_item(&item).unwrap();
+
+        let back = state(dir.path(), &upstream);
+        deliver_due(&back, Utc::now() + LONGEST).await;
+        assert!(delivered.lock().await.is_empty(), "it was given up");
+        send(&back).unwrap();
+        for _ in 0..100 {
+            if !delivered.lock().await.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(delivered.lock().await.len(), 1);
+        while Claim::on(&back, &held.id).is_none() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        send(&back).unwrap_err();
+        assert_eq!(delivered.lock().await.len(), 1, "nobody gets it twice");
+        let entries = back
+            .db()
+            .audit_logs_about(&held.id, &["transfer.mail.send_now"]);
+        assert_eq!(entries.unwrap()[0].actor, "kim");
+    }
+
     /// The restore can be a test, or the mail can have arrived since the backup.
     #[tokio::test]
     async fn a_mail_that_waited_in_a_backup_is_not_sent_again_by_itself() {
@@ -451,7 +555,10 @@ mod tests {
         )
         .await;
         decide(&state, &held.id, QuarantineStatus::ApprovedReleased);
+        let other = format!("{HEAD}Content-Type: text/plain\r\n\r\nAnother TFN 123 456 782\r\n");
+        let undecided = hold(&state, &other).await;
         assert_eq!(hold_after_restore(&state).unwrap(), 0, "a usual start");
+        assert!(!is_from_backup(&get(&state, &undecided.id)));
 
         // The backup began before the approval, which is in it all the same.
         let note = state.data_dir().join("restored");
@@ -462,6 +569,8 @@ mod tests {
         let item = get(&state, &held.id);
         assert_eq!(item.status, QuarantineStatus::PendingReview);
         assert!(item.approvals.is_empty() && item.reason_details[0].contains("may have arrived"));
+        // Somebody may have approved this one after the backup.
+        assert!(is_from_backup(&get(&state, &undecided.id)));
         assert_eq!(hold_after_restore(&state).unwrap(), 0, "only once");
         // Something is there, and cannot be read.
         std::fs::create_dir(&note).unwrap();

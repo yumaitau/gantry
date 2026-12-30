@@ -148,8 +148,7 @@ export function AuditLog() {
       systemApi.audit({
         limit: PAGE,
         offset,
-        // Without a star, the server only finds actions with exactly this name.
-        action: filter ? `${filter.replace(/\*+$/, '')}*` : undefined,
+        text: filter || undefined,
       }),
     [filter]
   );
@@ -263,7 +262,9 @@ export function AuditLog() {
       let after: number | null = null;
       do {
         const page: { payload: string; next_after_id: number | null } = await apiRequest(
-          `/api/v4/system/audit/export?format=csv${after === null ? '' : `&after_id=${after}`}`
+          `/api/v4/system/audit/export?format=csv${filter ? `&text=${encodeURIComponent(filter)}` : ''}${
+            after === null ? '' : `&after_id=${after}`
+          }`
         );
         // Each part starts with the names of the columns.
         parts.push(parts.length ? page.payload.slice(page.payload.indexOf('\n') + 1) : page.payload);
@@ -283,7 +284,7 @@ export function AuditLog() {
   };
 
   const isAll = entries.length >= total;
-  const about = filter ? ` with actions starting "${filter}"` : '';
+  const about = filter ? ` with "${filter}"` : '';
   const newCount = waiting ? waiting.total - total : 0;
 
   return (
@@ -317,9 +318,9 @@ export function AuditLog() {
                 type="text"
                 value={typed}
                 onChange={(e) => setTyped(e.target.value)}
-                placeholder="Action starts with, e.g. auth"
+                placeholder="Person, partner, file, or action"
                 className="g-input h-7 w-full sm:w-56 pl-7 text-[11px]"
-                aria-label="Show actions starting with"
+                aria-label="Show entries with"
               />
             </form>
             <button

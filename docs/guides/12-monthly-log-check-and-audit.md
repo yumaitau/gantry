@@ -1,6 +1,6 @@
 # Guide 12: Monthly log check and audit
 
-At the end of this guide, you have checked the transfers since the last check, written down what you found, and saved a signed report. You can also find an entry in the audit log.
+At the end of this guide, you have checked the transfers since the last check, written down what you found, and saved a signed report. You can also find an entry in the audit log, and show an inspector what went to a partner.
 
 ## Who this is for
 
@@ -22,7 +22,7 @@ Auditors and administrators. An auditor is the better choice, because nobody can
 2. **Choose the Transfers to look at:**
    - **Those that stand out, and one in ten of the others.** Gantry picks at least 10 and at most 100 by chance.
    - **All of them.**
-3. **Click Start the check.** The check covers every transfer since the last one, so no day is left out.
+3. **Click Start the check.** The check covers every transfer since the last one, so no day is left out. You cannot choose a month. If you need one, use [the report](#show-what-went-to-a-partner), or the monthly report of the [API](../reference/API_REFERENCE.md), whose months are in UTC.
 
 ### Read what Gantry found
 
@@ -31,7 +31,7 @@ Auditors and administrators. An auditor is the better choice, because nobody can
 
 ### Judge each transfer
 
-6. **Start with Stand out.** Here, something does not fit, or an administrator used an urgent override. Then go through **Picked by chance**.
+6. **Start with Stand out.** Here, something does not fit, an administrator used an urgent override, or somebody put a rejected file back for review. Then go through **Picked by chance**.
 7. **Read each entry.** It says who sent the file, when, from where to where, with which markings, why it was held, and who approved it with what reason. Click the name to open the transfer in a new tab.
 8. **Ask yourself these questions:**
    - Does this person normally send such files to this place, at this time?
@@ -48,15 +48,31 @@ Auditors and administrators. An auditor is the better choice, because nobody can
 13. **Click Finish the check.** After that, nobody can change it.
 14. **Save the report.** Under **Earlier checks**, click the check, and then **Signed report**. You get two files: the check, and its signature. Keep both together, outside of Gantry.
 
+### Show what went to a partner
+
+An inspector asks: what did you give Harbour Supplies from October to December, who approved it, and can you show that nobody changed the record?
+
+1. **Open Clean & transfer → Transfers, and then the tab Report.**
+2. **Fill in Partner.** A part of the name is enough. Leave it empty for everybody. Set **Sent from** and **to**, and click **Show**.
+3. **Read the lines.** Each has when it was sent and by whom, the file, its marking and the one that it was released under, who decided and why, and whether the partner took it. `The policy let it go. No person decided.` is also an answer. A line in red does not fit the audit log: tell your security officer.
+4. **Save it.** **Spreadsheet (CSV)** is for reading. **Signed report** gives two files: the report, and its signature. [How to check the signature](../LOG_CHECKS.md#the-report).
+
+![The report about a partner: what went out, under which marking, who decided, and when it was downloaded](../assets/screenshots/16-partner-report.png)
+
+The report leaves out transfers above your clearance, and says how many. Mail and web traffic that nobody held is not in it. It is under [Look back](10-look-back-and-hunt.md).
+
+**What the signature proves,** and what not: the report comes from this Gantry, and nobody changed it since. It does not prove that nobody changed the records before. For that, compare it with the copy of the audit log in your SIEM, which the administrators of Gantry cannot change.
+
 ### Look something up in the audit log
 
 15. **Open System → Status, and then the tab Audit log.**
-16. **Type the start of an action** in the search field, and press Enter:
+16. **Type a word** in the search field, and press Enter: a person, a partner, the name of a file, the ID of a transfer, or the start of an action:
 
 | Type this | To see |
 | --- | --- |
 | `auth` | Signing in, second factors, and API keys |
 | `transfer.review` | Decisions about held files |
+| `transfer.reopen` | Rejected files that somebody put back for review |
 | `transfer.links_ended` | Which links ended when somebody took a release back, and which of them had been used |
 | `user` | Changes to accounts and roles |
 | `share` | Links for partners |
@@ -64,7 +80,7 @@ Auditors and administrators. An auditor is the better choice, because nobody can
 | `lookback` | Files that turned out to be malicious after they went out |
 
 17. **Click a row for its details.** For a changed setting, you see the value before and after. Entries in red were refused or failed.
-18. **Load older entries** goes further back. **Download CSV** saves all entries as a table, for example to show who let a file through: the row `transfer.review` has the name of the file, who decided, and why.
+18. **Load older entries** goes further back. **Download CSV** saves the entries that you searched for, or all, as a table. The row `transfer.review` has the name of the file, who decided, and why.
 
 ### Check that nobody changed the log
 

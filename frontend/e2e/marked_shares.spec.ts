@@ -59,7 +59,9 @@ test('a marked file goes to a partner after somebody else released it', async ({
 
   const partner = await (await browser.newContext()).newPage();
   await partner.goto(link);
-  await expect(partner.getByText('Marking: TLP:AMBER')).toBeVisible();
+  // It was released as TLP:CLEAR. What it was before is not their business.
+  await expect(partner.getByText('Marking: TLP:CLEAR')).toBeVisible();
+  await expect(partner.getByText('TLP:AMBER')).toHaveCount(0);
   const [file] = await Promise.all([partner.waitForEvent('download'), partner.getByRole('button', { name: /Download/ }).click()]);
   expect(file.suggestedFilename()).toBe(name);
   expect(readFileSync(await file.path(), 'utf8')).toBe(`Plan of the harbour ${stamp}\n`);
@@ -71,8 +73,8 @@ test('a marked file goes to a partner after somebody else released it', async ({
   await theirs.getByLabel('Why the release is taken back').fill('An old version of the plan');
   await theirs.getByRole('button', { name: 'Take back', exact: true }).click();
   await expect(theirs.getByText('The release is taken back. One link has ended. It had gone to these before.')).toBeVisible();
-  await expect(theirs.getByRole('listitem').filter({ hasText: 'Harbour Supplies' })).toBeVisible();
-  await expect(theirs.getByText(/took the release back, .*: An old version of the plan/)).toBeVisible();
+  await expect(theirs.getByRole('listitem').filter({ hasText: /^Harbour Supplies, / })).toBeVisible();
+  await expect(theirs.getByRole('listitem').filter({ hasText: /took it back, .*An old version of the plan/ })).toBeVisible();
   await expect(theirs.getByRole('button', { name: 'Share with a partner' })).toHaveCount(0);
   await partner.goto(link);
   await expect(partner.getByText('Share link unavailable')).toBeVisible();
@@ -80,8 +82,9 @@ test('a marked file goes to a partner after somebody else released it', async ({
   await page.goto(`/transfers?id=${transfer.id}`);
   // Also for whoever opens it later.
   await expect(page.getByText('The release is taken back. It had gone to these before.')).toBeVisible();
-  await expect(page.getByRole('listitem').filter({ hasText: 'Harbour Supplies' })).toBeVisible();
-  await expect(page.getByText('Agreed with the harbour master')).toHaveCount(0);
+  await expect(page.getByRole('listitem').filter({ hasText: /^Harbour Supplies, / })).toBeVisible();
+  // The approval stays on record next to its end.
+  await expect(page.getByText('Agreed with the harbour master')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Take back the release' })).toHaveCount(0);
 });
 

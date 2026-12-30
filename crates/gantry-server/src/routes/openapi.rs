@@ -873,6 +873,27 @@ fn transfer_share_and_identity_paths() -> Value {
                 "responses": { "200": { "description": "Transfer status and remediation steps" } }
             }
         },
+        "/api/v4/transfer/waiting": {
+            "get": {
+                "tags": ["Cross-Domain Transfers & Shares"],
+                "summary": "What waits for the caller: decisions, and approved mails that have not arrived (approvers and administrators)",
+                "responses": { "200": { "description": "Numbers, without anything above the caller's clearance" } }
+            }
+        },
+        "/api/v4/transfer/report": {
+            "get": {
+                "tags": ["Cross-Domain Transfers & Shares"],
+                "summary": "What went out to a partner, who decided about it, and whether it was downloaded (JSON or CSV, optionally Ed25519-signed) (auditors and administrators)",
+                "parameters": [
+                    { "name": "partner", "in": "query", "required": false, "schema": { "type": "string" } },
+                    { "name": "from", "in": "query", "required": false, "schema": { "type": "string", "format": "date-time" } },
+                    { "name": "to", "in": "query", "required": false, "schema": { "type": "string", "format": "date-time" } },
+                    { "name": "format", "in": "query", "required": false, "schema": { "type": "string", "enum": ["json", "csv"] } },
+                    { "name": "sign", "in": "query", "required": false, "schema": { "type": "boolean" } }
+                ],
+                "responses": { "200": { "description": "Signed or unsigned report" } }
+            }
+        },
         "/api/v4/transfer/report/monthly": {
             "get": {
                 "tags": ["Cross-Domain Transfers & Shares"],

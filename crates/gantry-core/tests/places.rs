@@ -422,6 +422,31 @@ fn places(word: &str) -> Vec<(String, Vec<u8>)> {
             ),
         ),
         (
+            "a.docx: a part that the document does not show",
+            zip(
+                "",
+                &[
+                    ("[Content_Types].xml", b"<Types/>"),
+                    ("customXml/item1.xml", fill("<a><b>@</b></a>").as_bytes()),
+                    ("word/document.xml", b"<x><w:t>-</w:t></x>"),
+                ],
+            ),
+        ),
+        (
+            "a.docx: text among the styles",
+            zip(
+                "",
+                &[
+                    ("[Content_Types].xml", b"<Types/>"),
+                    (
+                        "word/styles.xml",
+                        fill("<w:styles><b>@</b></w:styles>").as_bytes(),
+                    ),
+                    ("word/document.xml", b"<x><w:t>-</w:t></x>"),
+                ],
+            ),
+        ),
+        (
             "a.ics: attached document",
             format!(
                 "BEGIN:VCALENDAR\r\nATTACH;ENCODING=BASE64;VALUE=BINARY:{}\r\nEND:VCALENDAR\r\n",

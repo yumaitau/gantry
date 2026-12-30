@@ -228,55 +228,225 @@ async fn a_decision_that_cannot_be_recorded_does_not_count() {
     );
 }
 
+/// Whoever has the link, and breaks their downloads off just before the end, must not get more copies than the link allows.
 #[tokio::test]
-async fn a_download_that_breaks_off_does_not_use_the_link_up_three_times() {
+async fn after_a_download_that_broke_off_only_the_same_browser_may_try_again() {
     let server = Server::new();
     let admin = server.person("alice", true);
     let content = b"One line of a long report\n".repeat(20_000);
     let sha = store(&server, &content).await;
     server.put_transfer(&released(&sha));
     let share = json!({ "entity_name": "Partner", "mode": "read_only", "file_sha256": sha,
-        "classification": "TLP:AMBER", "max_uses": 2 });
-    let encoding = std::cell::Cell::new("identity");
+        "classification": "TLP:AMBER", "max_uses": 1 });
     let (_, link) = call(&server, &admin, "post", "/api/v4/shares", share).await;
-    let link = format!(
-        "{}/download",
-        link["api_response"]["api_url"].as_str().unwrap()
-    );
-    let get = async |pieces: usize| {
-        let request = Request::get(&link).header("accept-encoding", encoding.get());
+    let link = link["api_response"]["api_url"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let encoding = std::cell::Cell::new("identity");
+    let get = async |path: &str, cookie: &str, pieces: usize| {
+        let request = Request::get(format!("{link}{path}")).header("cookie", cookie);
+        let request = request.header("accept-encoding", encoding.get());
         let request = request.body(Body::empty()).unwrap();
         let answer = server.app.clone().oneshot(request).await.unwrap();
-        let (status, length) = (
-            answer.status(),
-            answer.headers().get("content-length").cloned(),
-        );
+        let header = |name: &str| {
+            let value = answer.headers().get(name);
+            value.map(|it| it.to_str().unwrap().to_string())
+        };
+        let (status, length) = (answer.status().as_u16(), header("content-length"));
+        let cookie = header("set-cookie").unwrap_or_default();
         let got = answer.into_body().into_data_stream().take(pieces);
         let got: Vec<_> = got.map(Result::unwrap).collect().await;
-        (status.as_u16(), length, got.concat())
+        (status, length, cookie, got.concat())
     };
+    // The page of the partner gets the number, and nobody else.
+    let (_, _, cookie, _) = get("", "", 9).await;
+    assert!(
+        cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"),
+        "{cookie}"
+    );
+    let partner = cookie.split(';').next().unwrap().to_string();
+    assert_eq!(get("/download", &partner, 1).await.0, 200);
+    for stranger in [
+        "",
+        "gantry_link=0123456789012345678901234567890123456789012",
+    ] {
+        assert_eq!(get("/download", stranger, 1).await.0, 403);
+        assert_eq!(get("", stranger, 9).await.0, 403);
+    }
+    let (_, _, _, page) = get("", &partner, 9).await;
+    let page: Value = serde_json::from_slice(&page).unwrap();
+    assert_eq!(page["api_response"]["tries_left"], 3);
+    assert_eq!(page["api_response"]["remaining_uses"], 0);
+    for _ in 0..2 {
+        assert_eq!(get("/download", &partner, 1).await.0, 200);
+    }
     // As browsers ask for it. The content is so regular that all of it fits into the first piece.
     encoding.set("gzip");
-    let (status, length, got) = get(usize::MAX).await;
+    let (status, length, _, got) = get("/download", &partner, usize::MAX).await;
     assert_eq!((status, length), (200, None));
     assert!(got.starts_with(&[0x1f, 0x8b]) && got.len() < content.len());
-    encoding.set("identity");
-    for _ in 0..3 {
-        assert_eq!(get(1).await.0, 200);
-    }
-    let (status, length, got) = get(usize::MAX).await;
-    assert_eq!((status, got), (200, content));
-    assert_eq!(length.unwrap(), "520000");
-    assert_eq!(get(1).await.0, 403, "it was used");
+    assert_eq!(get("/download", &partner, 1).await.0, 403, "it has arrived");
     let (log, _) = server
         .engine
         .db()
         .list_audit_logs(9, 0, Some("share.external_download"))
         .unwrap();
-    assert_eq!(
-        log.iter().filter(|it| it.outcome == "broken_off").count(),
-        3
+    let broken = log.iter().filter(|it| it.outcome == "broken_off");
+    let left: Vec<_> = broken
+        .map(|it| it.detail["tries_left"].as_u64().unwrap())
+        .collect();
+    assert_eq!(left, [1, 2, 3]);
+}
+
+#[tokio::test]
+async fn a_browser_that_breaks_off_again_and_again_gets_no_more_tries() {
+    let server = Server::new();
+    let admin = server.person("alice", true);
+    let content = b"One line of a long report\n".repeat(20_000);
+    let sha = store(&server, &content).await;
+    server.put_transfer(&released(&sha));
+    let share = json!({ "entity_name": "Partner", "mode": "read_only", "file_sha256": sha,
+        "classification": "TLP:AMBER", "max_uses": 1 });
+    let (_, link) = call(&server, &admin, "post", "/api/v4/shares", share).await;
+    let link = format!(
+        "{}/download",
+        link["api_response"]["api_url"].as_str().unwrap()
     );
+    let mut answers = Vec::new();
+    for _ in 0..6 {
+        let cookie = "gantry_link=0123456789012345678901234567890123456789012";
+        let request = Request::get(&link).header("cookie", cookie);
+        let answer = server
+            .app
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap());
+        let answer = answer.await.unwrap();
+        answers.push(answer.status().as_u16());
+        let _ = answer.into_body().into_data_stream().take(1).count().await;
+    }
+    assert_eq!(answers, [200, 200, 200, 200, 403, 403]);
+}
+
+/// A partner who treats a file by the wrong marking does harm. The one that it had inside is nobody's business outside.
+#[tokio::test]
+async fn a_partner_sees_the_marking_that_a_file_was_released_under() {
+    let server = Server::new();
+    let admin = server.person("alice", true);
+    let sha = store(&server, b"Plan\n").await;
+    server.put_transfer(&released(&sha));
+    let share = json!({ "entity_name": "Partner", "mode": "read_write", "file_sha256": sha,
+        "classification": "TLP:AMBER", "max_uses": 5 });
+    let (_, made) = call(&server, &admin, "post", "/api/v4/shares", share).await;
+    let made = &made["api_response"];
+    let link = made["api_url"].as_str().unwrap();
+    for path in [link.to_string(), format!("{link}/download")] {
+        let request = Request::get(&path).body(Body::empty()).unwrap();
+        let answer = server.app.clone().oneshot(request).await.unwrap();
+        let headers = format!("{:?}", answer.headers());
+        let body = axum::body::to_bytes(answer.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(
+            !body.contains("AMBER") && !headers.contains("AMBER"),
+            "{headers} {body}"
+        );
+        assert!(body.contains("TLP:CLEAR") || body == "Plan\n", "{body}");
+    }
+    // Whoever made the link sees both.
+    let (_, list) = call(&server, &admin, "get", "/api/v4/shares", Value::Null).await;
+    for share in [&made["share"], &list["api_response"]["items"][0]] {
+        assert_eq!(share["classification"], "TLP:AMBER");
+        assert_eq!(share["partner_sees"], "TLP:CLEAR");
+    }
+    let db = server.engine.db();
+    for action in ["share.create", "share.external_download"] {
+        let (log, _) = db.list_audit_logs(1, 0, Some(action)).unwrap();
+        assert_eq!(log[0].detail["released_as"], "TLP:CLEAR", "{action}");
+    }
+}
+
+/// The wrong button on a Friday evening must not lose the file.
+#[tokio::test]
+async fn a_rejection_by_mistake_can_be_put_back_for_review() {
+    let server = Server::new();
+    let admin = server.person("alice", true);
+    let db = server.engine.db();
+    let reviewer = |name: &str| {
+        let session = server.person(name, false);
+        let mut user = db.get_user(name).unwrap().unwrap();
+        user.classification = "TLP:RED".into();
+        user.roles.push("approver".into());
+        db.put_user(&user).unwrap();
+        session
+    };
+    let (tom, rae, sam) = (reviewer("tom"), reviewer("rae"), reviewer("sam"));
+    let sha = store(&server, b"Plan\n").await;
+    let mut item = released(&sha);
+    (item.id, item.status) = (
+        "tx-friday".into(),
+        gantry_models::QuarantineStatus::PendingReview,
+    );
+    (item.approvals, item.required_approvals) = (Vec::new(), 2);
+    server.put_transfer(&item);
+    let review = "/api/v4/transfer/quarantine/tx-friday/review";
+    let act = async |who: &str, action: &str| {
+        let body = json!({ "action": action, "justification": "x" });
+        call(&server, who, "post", review, body).await
+    };
+    // The clean-up deletes a file as soon as nothing needs it.
+    let stays = || db.is_blob_referenced(&sha).unwrap();
+    assert_eq!(act(&rae, "approve").await.0, 200);
+    assert_eq!(act(&rae, "reopen").await.0, 409, "it waits already");
+    let (_, rejected) = act(&tom, "reject").await;
+    assert!(
+        rejected["api_response"]["reopen_until"].is_string(),
+        "{rejected}"
+    );
+    assert!(stays(), "it would be deleted at once");
+    assert_eq!(
+        act(&sam, "reopen").await.0,
+        403,
+        "nobody decides about their own"
+    );
+    let (status, reply) = act(&tom, "reopen").await;
+    assert_eq!(status, 200, "{reply}");
+    let reply = &reply["api_response"];
+    assert_eq!(reply["status"], "pending_review");
+    assert_eq!(reply["approvals"], json!([]), "it needs all of them again");
+    let earlier: Vec<_> = reply["earlier_decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|it| &it["action"])
+        .collect();
+    assert_eq!(earlier, ["approve", "reject", "reopen"]);
+    let download = "/api/v4/transfer/quarantine/tx-friday/download";
+    let get = async || call(&server, &admin, "get", download, Value::Null).await.0;
+    assert_ne!(
+        act(&rae, "approve").await.1["api_response"]["status"],
+        "approved_released"
+    );
+    assert_ne!(get().await, 200);
+    assert_eq!(
+        act(&tom, "approve").await.1["api_response"]["status"],
+        "approved_released"
+    );
+    assert_eq!(get().await, 200, "the record has to fit the log");
+
+    // It is not there for ever, and an administrator can want it gone at once.
+    let back = json!({ "action": "withdraw", "justification": "x" });
+    assert_eq!(call(&server, &admin, "post", review, back).await.0, 200);
+    db.keep_rejected_for(0);
+    assert_eq!(act(&tom, "reopen").await.0, 409);
+    assert!(!stays());
+    let files = &server.engine.storage().filestore;
+    assert!(files.delete(&sha).await.unwrap());
+    db.keep_rejected_for(7);
+    let (status, reply) = act(&tom, "reopen").await;
+    assert_eq!(status, 409, "{reply}");
+    assert!(reply.to_string().contains("deleted already"), "{reply}");
 }
 
 #[tokio::test]

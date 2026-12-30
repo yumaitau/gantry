@@ -502,9 +502,41 @@ fn classify_ooxml_part(
                 "customXml part containing external payload or DataMashup",
             ));
         }
+        // Fields that showed it are cut off from it, so after that nobody sees it.
+        if !path_lower.contains("/_rels/") {
+            return Some((
+                OoxmlRuleKind::Metadata,
+                "OOXML-CUSTOMXML",
+                "low",
+                "customXml part, which the document does not show",
+            ));
+        }
     }
 
     None
+}
+
+/// An XML part without its comments and instructions, if it has any. What cannot be read is refused later.
+fn without_remarks(path_lower: &str, data: &[u8]) -> Option<Vec<u8>> {
+    let is_xml = [".xml", ".rels", ".vml"]
+        .iter()
+        .any(|it| path_lower.ends_with(it));
+    let (text, _) = is_xml.then(|| decode_xml_bytes(data))?;
+    let declaration = text.trim_start().starts_with("<?xml ");
+    if !text.contains("<!--") && text.matches("<?").count() <= usize::from(declaration) {
+        return None;
+    }
+    let mut reader = Reader::from_str(&text);
+    let mut writer = Writer::new(Vec::new());
+    let mut is_changed = false;
+    loop {
+        match reader.read_event().ok()? {
+            Event::Eof => break,
+            Event::Comment(_) | Event::PI(_) => is_changed = true,
+            event => writer.write_event(event).ok()?,
+        }
+    }
+    is_changed.then(|| writer.into_inner())
 }
 
 /// Streaming `quick-xml` scrubber for `docProps/core.xml` and `docProps/app.xml`.
@@ -4307,6 +4339,24 @@ pub(crate) fn protect_ooxml_with_budget(
         refuse_binary_workbook(&mut collector, safe_name);
     }
 
+    // Only a file that says which part is the document says it of the others too.
+    let mut declared_types = ct_map.defaults.values().chain(ct_map.overrides.values());
+    let names_its_document = declared_types.any(|ct| ct.to_ascii_lowercase().contains(".main+xml"));
+    // Some programs open what another part points to, whatever its type is, and what has its usual name.
+    let relations: String = kept_entries
+        .iter()
+        .filter(|(name, _)| name.to_ascii_lowercase().ends_with(".rels"))
+        .map(|(_, data)| decode_xml_bytes(data).0.to_ascii_lowercase())
+        .collect();
+    let is_opened = |lower: &str| {
+        let leaf = lower.rsplit('/').next().unwrap_or(lower);
+        let has_usual_name = ["xl/sharedstrings.xml", "xl/styles.xml", "word/styles.xml"];
+        let has_usual_place = ["xl/worksheets/sheet", "ppt/slides/slide"];
+        relations.contains(leaf)
+            || has_usual_name.contains(&lower)
+            || has_usual_place.iter().any(|it| lower.starts_with(it))
+    };
+
     // Pre-Pass-2 filter: enforce Content_Types classification, altChunk stripping, and drop
     // unrecognized non-XML binary parts outside media/embeddings/fonts BEFORE rewriting `.rels`
     // and `[Content_Types].xml` so all dangling references are cleanly pruned.
@@ -4329,12 +4379,53 @@ pub(crate) fn protect_ooxml_with_budget(
                 break;
             }
             let lower = name.to_ascii_lowercase();
-            if lower == "[content_types].xml" || lower.ends_with(".rels") {
+            let resolved_ct = ct_map.resolve(&lower);
+            let is_about_parts = lower == "[content_types].xml" || lower.ends_with(".rels");
+            let data = match without_remarks(&lower, &data) {
+                Some(rest) => {
+                    collector.record_remedy(
+                        2007,
+                        "OOXML-META",
+                        OoxmlRuleKind::Metadata.category(),
+                        &name,
+                        "Removed XML comments or instructions, which no program shows",
+                        "low",
+                    );
+                    collector.modified = true;
+                    rest
+                }
+                None => data,
+            };
+            if is_about_parts {
                 filtered_entries.push((name, data));
                 continue;
             }
+            // Every part that a program uses says what it is for, or another one points to it. Data of forms is only
+            // "XML" too, and was dealt with before.
+            let is_just_xml = names_its_document
+                && !is_opened(&lower)
+                && resolved_ct.is_some_and(|ct| {
+                    let kind = ct.split(';').next().unwrap_or_default().trim();
+                    ["application/xml", "text/xml"]
+                        .iter()
+                        .any(|it| kind.eq_ignore_ascii_case(it))
+                });
+            if is_just_xml
+                && !lower.starts_with("customxml/")
+                && lower != security_labels::LABEL_INFO
+            {
+                collector.record_remedy(
+                    2015,
+                    "OOXML-NONSPEC",
+                    "ooxml.structure",
+                    &name,
+                    "Dropped an XML part that no other part points to, and that does not say what it is for",
+                    "low",
+                );
+                removed_parts_lower.insert(lower);
+                continue;
+            }
 
-            let resolved_ct = ct_map.resolve(&lower);
             if !allowed_parts_lower.contains(&lower) {
                 if let Some(ct) = resolved_ct {
                     if let Some((rule, code, sev)) = classify_bad_content_type(ct) {

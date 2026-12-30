@@ -618,6 +618,8 @@ export interface SystemStatusResponse {
   certificates?: Array<{ used_for: 'web' | 'mail' | 'icap'; not_after: string; days_left: number; is_ending: boolean }>;
   /** Of ClamAV, if it is used and says so. Administrators only. */
   definitions?: { made_at: string; is_old: boolean } | null;
+  /** Mails are set up, and no administrator has an address for them. Administrators only. */
+  notices_reach_no_administrator?: boolean;
   /** Backups that Gantry makes by itself, if it does. Administrators only. */
   backups?: {
     every_hours: number;

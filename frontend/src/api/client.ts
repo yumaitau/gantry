@@ -581,7 +581,7 @@ export const systemApi = {
       `/api/v4/system/sinks/${encodeURIComponent(id)}/test/`,
       { method: 'POST' }
     ),
-  audit: (params?: { limit?: number; offset?: number; action?: string }) =>
+  audit: (params?: { limit?: number; offset?: number; action?: string; text?: string }) =>
     apiRequest<{ items: AuditLogEntry[]; total: number }>(
       '/api/v4/system/audit/' + buildQuery(params ?? {})
     ),

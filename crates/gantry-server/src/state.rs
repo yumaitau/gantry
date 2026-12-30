@@ -112,6 +112,8 @@ pub struct AppState {
     pub unused_days: u32,
     /// How old the malware definitions of ClamAV can get before the administrators hear about it. 0 is any age.
     pub definitions_days: u32,
+    /// Reviewers get at most one mail in so many minutes about what waits for them. 0 never sends any.
+    pub notify_reviewers_minutes: u32,
     /// Days after which roles end unless somebody confirms them. 0 never does that.
     pub confirm_roles_days: u32,
     /// What people read before they sign in.
@@ -189,6 +191,7 @@ impl AppState {
             password_rules: Arc::new(PasswordRules::default()),
             unused_days: 0,
             definitions_days: 0,
+            notify_reviewers_minutes: 0,
             confirm_roles_days: 0,
             sign_in_notice: None,
             oidc_allow_loopback: false,
@@ -254,6 +257,11 @@ impl AppState {
 
     pub fn with_definitions_days(mut self, days: u32) -> Self {
         self.definitions_days = days;
+        self
+    }
+
+    pub fn with_mails_to_reviewers(mut self, minutes: u32) -> Self {
+        self.notify_reviewers_minutes = minutes;
         self
     }
 

@@ -20,13 +20,13 @@ Everybody with an account. The marking of the file must be within your clearance
 
 1. **Open the form.** Click **Clean & transfer → Transfers**, and then the tab **Send a file**.
 2. **Choose the file.** Click **Upload file**, and then **Choose file**. For a short text, you can click **Paste text** instead.
-3. **Choose the Transfer policy.** It says which way files may go and who has to approve. **From** and **To** fill in by themselves. They are names for the record.
+3. **Choose the Transfer policy.** It says which way files may go and who has to approve. `external-exchange` is chosen at first, for partners. **From** and **To** are names for the record. If **To** is empty, write who gets the file.
 4. **Choose the Gatekeeper profile.** It says how the file is checked. Keep `default` if nobody told you another one.
-5. **Set the two markings.** **Marking of the file** is what the file has now. **Marking where it goes** is what the other system may hold. These two decide whether the file goes up or down.
+5. **Set the two markings.** **Marking of the file** is what the file has now. You have to choose it, because nobody else knows. **Marking where it goes** is what the other system may hold. These two decide whether the file goes up or down.
 6. **Fill in Why the file is needed.** Write a sentence that a reviewer can understand.
 7. **Tick Urgent only if somebody has to look at it soon.** An urgent file always waits for a reviewer, also if it would pass without one.
 8. **Open More options if you need them:**
-   - **Password of the file** opens a locked ZIP, 7z, or PDF file. Locked Office files cannot be opened. Take off the password before you send them.
+   - **Password of the file** opens a locked ZIP, 7z, or PDF file. Locked Office files cannot be opened. Take off the password before you send them. **What leaves has no password any more,** and the page says so. If the partner needs one, protect the way instead: a link with a passphrase.
    - **SHA-256 checksum from the sender** makes Gantry compare. If the file is damaged or was changed, Gantry refuses it.
 9. **Click Send file.** Large files take a while. You can leave the page. Files that are still being checked are next to the form when you come back.
 
@@ -36,11 +36,13 @@ Everybody with an account. The marking of the file must be within your clearance
 
 | Outcome | What it means | What to do |
 | --- | --- | --- |
-| **Released** | The file passed. | Click **Download cleaned file** or **Download**. |
+| **Released** | The file passed. **Nobody has got it yet.** | For a partner: a reviewer opens the transfer and clicks **Share with a partner**. The page says so, and has the button if you are one. For yourself: click **Download cleaned file** or **Download**. |
 | **Held for review** | A person has to decide. | Click **Open transfer** to see why. Then wait, or tell a reviewer. |
-| **Blocked** | Gantry refused the file. | Read **Checks**. Correct the problem, and send the file again. |
+| **Blocked** | Gantry refused the file, and nobody has to decide about it. | Read what is wrong and what you can do about it. Then send the file again. |
 
 11. **Get a file that was held.** Open **Transfers → Quarantine**. When the file says **Released**, click **Download**. Pass on that file, and not your original. On this page, Gantry does not carry the file to the other system by itself.
+
+12. **See whether your partner has it.** Open the transfer. **Links for partners** says who made a link for whom, and when the file was downloaded.
 
 ```mermaid
 flowchart TD
@@ -53,6 +55,10 @@ flowchart TD
   D -->|Solved in another way| F[Remediated]
   C --> G[You download the clean copy]
 ```
+
+### Call it off
+
+You sent the wrong file, and it still waits. Open it under **Quarantine**, click **Call it off**, write why, and click **Call off**. Nobody has to decide about it any more. If it was released already, there is **Take back the release** instead: see [Guide 05](05-review-held-files.md#take-back-a-release).
 
 ## What "held" means
 
@@ -71,7 +77,7 @@ Held does not mean that you did something wrong. The page shows the ID of the tr
 | **Does not match its checksum** | Get the file from the sender again. |
 | **A kind of file that is not allowed** | Ask your administrator which kinds the policy allows. |
 
-A status of **Remediated** means that the reviewer did not release the file, because the problem was solved in another way. **Rejected** means no. In both cases, the held copy is deleted. Read the reviewer's reason in the transfer before you send a new file.
+A status of **Remediated** means that the reviewer did not release the file, because the problem was solved in another way. **Rejected** means no. Read the reviewer's reason in the transfer before you send a new file. If it was a mistake, tell the reviewer: they can [put it back](05-review-held-files.md#a-rejection-was-a-mistake) for 7 days, and you need not send it again.
 
 ## What good looks like
 
@@ -87,6 +93,9 @@ A status of **Remediated** means that the reviewer did not release the file, bec
 | `Insufficient classification clearance` | One of the markings is above your clearance. Somebody with that clearance has to send the file. |
 | The file is held each time | Open it, and read all points under **Why it is held**. Correct each one. |
 | It has been held for a long time | Give the **Transfer ID** to a reviewer. It starts with `tx-`. |
+| `Only an administrator can let it go like this, as an exception. …` | It is quicker to correct the file. The page says how. |
+| `Nobody can let it go like this: …` | Correct the file, or ask your administrator for another policy. Waiting does not help. |
+| The file is marked higher than you chose | Gantry knows the same file from before, with a higher marking, and keeps that one. The page says so. If the old marking was wrong, ask your administrator. |
 | A released file cannot be downloaded any more | Its policy was changed or deleted, or the file became known as malicious. The message says which. Ask an administrator. |
 | The file from Gantry looks different | It is the cleaned copy. See [Guide 03](03-clean-a-file.md) for what is taken out. |
 

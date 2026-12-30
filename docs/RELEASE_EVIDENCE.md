@@ -1,4 +1,4 @@
-# What was tested for versions 0.1.0 and 0.1.1
+# What was tested for versions 0.1.0 to 0.1.2
 
 On 29 and 30 December 2026, by the makers of Gantry. This table is for 0.1.1, with commit `c6792fd`. What came after it are documents: `git diff c6792fd v0.1.1` shows that. Rows that say so were tested with `9dcc95f`, earlier on 29 December. Nobody outside has tested it.
 
@@ -106,6 +106,43 @@ What held: with the mail server away for a night, an upgrade from `0.1.0` in bet
 | A process that reads files was taken over | It has no way to files, keys, or the network. It can lie about its own file | A program in place of a document is refused |
 
 A review of these corrections by somebody who had not made them found eight more points, among them ways past the comparison with the audit log, and files from a diode that it refused. They are corrected too. The review of the pull request found nineteen, and all are corrected. The weightiest of them: a download that was under way got the file although the release was just taken back, only a part of a very long record was compared, and a restore could also hold what people had approved after it. The first and the last have new tests, the second has none. A last look found eleven more in what was new, corrected too: a connector could still deliver a file whose release was just taken back, and a file with two markings that do not fit together could be shared with only one of them. Both have tests that fail without the correction. Six small ones came after that, and are corrected as well. The trials above were not done again.
+
+## The third round, after 0.1.1
+
+On 30 December, version `0.1.1` ran again with made-up people, companies, and files. What went wrong is corrected in `0.1.2`. The attempts against it were repeated with that.
+
+**As its users:** an administrator who puts Gantry between two mail servers and takes it out again with nothing but the guides, an employee with a deadline and three awkward files, and an auditor who has to show an inspector what one partner got in three months.
+
+| What went wrong for them | Now |
+| :--- | :--- |
+| Eleven mails were held, and no reviewer was told | They get a mail, and see the number in the menu and on **Overview** |
+| A reviewer with a low clearance saw an empty list, and no reason | The page says what it does not show, and administrators read if nobody is cleared |
+| An approved mail that had not arrived was called **Released** | It says where it is, and **Send now** tries again |
+| No guide said how to take Gantry out of the way of the mail | [The steps](EMAIL.md#exchange-server-or-postfix), and **Overview** says when nothing is left |
+| The settings of the mail gateway did nothing in `.env`, and keys in a restored volume had the wrong owner | The guides have the file and the command |
+| "Released" was the end for the employee, and nobody could say whether the partner had the file | The page says what comes next, and when the file was downloaded |
+| A rejection by mistake could not be undone | For 7 days, it can |
+| The auditor had to put the answer for one partner together from hundreds of entries, and links from before 30 days were gone | A report, and links stay on record for a year |
+| Taking a release back said that nobody had got the file, although a partner had | It knows all links to the same file |
+
+What held: of 17 mails that Gantry had accepted, all 17 arrived, also with the mail server away, a wrong certificate, a full disk, and either server killed during the delivery. Mail went around Gantry within a second of the change. The chain of the audit log, the signatures, and all approvals fitted together in the three months of the auditor.
+
+**Against it:**
+
+| Tried | Held | Corrected |
+| :--- | :--- | :--- |
+| Files with two meanings: a PDF or a picture that is also an archive, an archive that says it is a document, two entries with one name, data behind the end | All | |
+| Markings in letters of other alphabets, spread out, on two lines, hidden, in properties, comments, and names | All | |
+| Text in parts of an Office file that no program shows | Numbers in them | Markings in them were not found, and the parts stayed in the cleaned copy without the reviewer knowing |
+| Names that read backwards, have line breaks, or another ending than the content | All | |
+| Card numbers and tax file numbers in another way of writing | With spaces and dashes | With dots |
+| Mails with line ends that two servers read differently, doubled headers, unclear boundaries, parts after the end, nesting, and addresses with a way around | All | Sensitive data before the first and after the last part. Two different senders or subjects |
+| A reviewer who approves what they sent, with their account or a key | All files, and mails from their address | |
+| Many small files to one partner in a second | Each is checked and on record | |
+
+**Still possible, and in the guides:** a reviewer can send a mail with a false address, and approve it, if the mail server in front lets them. Many files from one person raise no alarm. Whoever hides something on purpose, in the choice of words or in technical lines of a mail, is not found.
+
+In the first round, this page said that hidden text before and after the parts of a mail had held. That was so for markings, and not for sensitive data.
 
 ## What is not tested
 

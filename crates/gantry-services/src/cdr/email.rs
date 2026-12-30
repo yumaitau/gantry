@@ -260,6 +260,17 @@ fn parse_message(bytes: &[u8]) -> Result<ParsedMessage<'_>, &'static str> {
     })
 }
 
+/// Whether a mail says twice who wrote it or what it is about, and not the same. Gantry shows the first to the reviewer,
+/// and the mail program of the recipient can show another one.
+fn contradicts_itself(headers: &[ParsedHeader]) -> bool {
+    ["from", "sender", "subject"].iter().any(|name| {
+        let is_it = |it: &&ParsedHeader| it.name.eq_ignore_ascii_case(name);
+        let mut all = headers.iter().filter(is_it);
+        let first = all.next();
+        all.any(|it| first.is_some_and(|first| first.value != it.value))
+    })
+}
+
 /// Parse one part of a multipart body. Unlike a top-level message, a part may have no header block
 /// at all (RFC 2046 §5.1) or no body.
 fn parse_body_part(bytes: &[u8]) -> Result<ParsedMessage<'_>, &'static str> {
@@ -528,7 +539,7 @@ fn find_signed_parts<'a>(
     let mut signed = None;
     if kind.starts_with("multipart/") {
         let boundary = get_param(&params, "boundary").ok_or("multipart without a boundary")?;
-        let (_, parts) = split_multipart_body(parsed.body, boundary)?;
+        let (_, parts, _) = split_multipart_body(parsed.body, boundary)?;
         if let ("multipart/signed", [content, signature]) = (kind.as_str(), &parts[..]) {
             let signature = parse_body_part(signature)?;
             if let Some(is_pgp) = kind_of_signature(&signature.headers)? {
@@ -603,7 +614,7 @@ fn without_signature(
     let mut inner = None;
     if kind.starts_with("multipart/") {
         let boundary = get_param(&params, "boundary").ok_or("multipart without a boundary")?;
-        let (preamble, parts) = split_multipart_body(parsed.body, boundary)?;
+        let (preamble, parts, _) = split_multipart_body(parsed.body, boundary)?;
         if let ("multipart/signed", [content, signature]) = (kind.as_str(), &parts[..]) {
             if kind_of_signature(&parse_body_part(signature)?.headers)? == Some(false) {
                 inner = Some(content.to_vec());
@@ -797,6 +808,9 @@ fn walk_mime(
     } else {
         parse_body_part(raw)?
     };
+    if is_message && contradicts_itself(&parsed.headers) {
+        return Err("it says twice who wrote it or what it is about, and not the same");
+    }
     let mut headers = parsed.headers;
     let (mut ct, ct_params) = parse_mime_header_params_strict(
         find_header(&headers, "content-type").unwrap_or("text/plain"),
@@ -822,9 +836,13 @@ fn walk_mime(
 
     if ct.starts_with("multipart/") {
         let boundary = get_param(&ct_params, "boundary").ok_or("multipart without a boundary")?;
-        let (preamble, parts) = split_multipart_body(parsed.body, boundary)?;
+        let (mut preamble, parts, epilogue) = split_multipart_body(parsed.body, boundary)?;
         let mut rebuilt = Vec::with_capacity(parts.len());
-        let mut changed = false;
+        // No mail program shows what is around the parts, and no check looks at it. So nothing leaves there.
+        let mut changed = !says_nothing(&preamble) || !says_nothing(epilogue);
+        if !says_nothing(&preamble) {
+            preamble.clear();
+        }
         for part in parts {
             let new = walk_mime(part, false, depth + 1, visit)?;
             changed |= new.is_some();
@@ -1357,10 +1375,30 @@ fn is_unclear_boundary(line: &[u8], delim: &[u8]) -> bool {
     })
 }
 
-fn split_multipart_body<'a>(
-    body: &'a [u8],
-    boundary: &str,
-) -> Result<(Vec<u8>, Vec<&'a [u8]>), &'static str> {
+/// What programs write in front of the parts, for mail programs from before 1993.
+const USUAL_PREAMBLES: [&str; 6] = [
+    "this is a multi-part message in mime format.",
+    "this is a multipart message in mime format.",
+    "this is a mime-encapsulated message",
+    "this is a cryptographically signed message in mime format.",
+    "this is an openpgp/mime signed message (rfc 4880 and 3156)",
+    "this message is in mime format.",
+];
+
+/// Whether the text around the parts of a mail is empty, or a sentence that says nothing about this mail.
+fn says_nothing(around: &[u8]) -> bool {
+    let words: Vec<String> = String::from_utf8_lossy(around)
+        .split_ascii_whitespace()
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let text = words.join(" ");
+    text.is_empty() || USUAL_PREAMBLES.contains(&text.as_str())
+}
+
+/// The text before the first part, the parts, and the text after the last one.
+type Split<'a> = (Vec<u8>, Vec<&'a [u8]>, &'a [u8]);
+
+fn split_multipart_body<'a>(body: &'a [u8], boundary: &str) -> Result<Split<'a>, &'static str> {
     if boundary.is_empty()
         || boundary.len() > 128
         || boundary.starts_with(' ')
@@ -1381,6 +1419,7 @@ fn split_multipart_body<'a>(
     let mut parts: Vec<&'a [u8]> = Vec::new();
     let mut current_start: Option<usize> = None;
     let mut saw_close = false;
+    let mut epilogue: &[u8] = &[];
 
     let mut pos = 0usize;
     while pos < body.len() {
@@ -1413,6 +1452,7 @@ fn split_multipart_body<'a>(
                 parts.push(&body[pstart..pend]);
             }
             saw_close = true;
+            epilogue = &body[next_start..];
         } else if line_trimmed == delim_bytes {
             if let Some(pstart) = current_start {
                 if parts.len() >= MAX_MIME_PARTS {
@@ -1436,7 +1476,7 @@ fn split_multipart_body<'a>(
     if parts.is_empty() {
         return Err("MIME multipart container contains no parts");
     }
-    Ok((preamble, parts))
+    Ok((preamble, parts, epilogue))
 }
 
 fn bytes_contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
@@ -1949,7 +1989,7 @@ impl MimeWalker {
             let boundary = get_param(&ct_params, "boundary")
                 .filter(|b| !b.is_empty())
                 .ok_or("MIME multipart Content-Type missing boundary parameter")?;
-            let (_preamble, parts) = split_multipart_body(body, boundary)?;
+            let (_preamble, parts, _) = split_multipart_body(body, boundary)?;
             let first = self.parts.len();
             let is_signed = content_type == "multipart/signed" && parts.len() == 2;
             for (number, part) in parts.into_iter().enumerate() {
@@ -2304,7 +2344,7 @@ fn process_mime_entity(
             return Err(());
         }
 
-        let (mut preamble, parts) = match split_multipart_body(parsed.body, boundary) {
+        let (mut preamble, parts, _) = match split_multipart_body(parsed.body, boundary) {
             Ok(split) => split,
             Err(err) => {
                 ctx.collector.record_issue(
@@ -3200,6 +3240,52 @@ pub(crate) fn protect_eml(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A program can read there what no person sees, and what no check looked at.
+    #[test]
+    fn nothing_leaves_around_the_parts_of_a_mail() {
+        let mail = |before: &str, inside: &str, after: &str| {
+            format!(
+                "From: a@x.test\r\nSubject: s\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=B\r\n\r\n\
+                 {before}--B\r\nContent-Type: multipart/alternative; boundary=C\r\n\r\n{inside}--C\r\n\r\nHello\r\n\
+                 --C--\r\n{inside}--B--\r\n{after}"
+            )
+        };
+        let through = |mail: &str| {
+            let sent = replace_mime_leaves(mail.as_bytes(), &Default::default()).unwrap();
+            String::from_utf8(sent).unwrap()
+        };
+        let secret = "card 4111 1111 1111 1111\r\n";
+        for (before, inside, after) in [(secret, "", ""), ("", secret, ""), ("", "", secret)] {
+            let sent = through(&mail(before, inside, after));
+            assert!(!sent.contains("4111") && sent.contains("Hello"), "{sent}");
+            assert_eq!(collect_mime_leaves(sent.as_bytes()).unwrap().len(), 1);
+        }
+        // What most programs write there stays, so that the signature of the sending server still fits.
+        let usual = "This is a multi-part message in MIME format.\r\n";
+        for before in [usual, "\r\n", ""] {
+            let mail = mail(before, "", "\r\n");
+            assert_eq!(through(&mail), mail);
+        }
+    }
+
+    /// The reviewer sees one, and the mail program of the recipient can show the other.
+    #[test]
+    fn a_mail_says_once_who_wrote_it() {
+        for (more, is_read) in [
+            ("From: boss@agency.test", false),
+            ("SUBJECT: another", false),
+            ("From: a@x.test", true),
+            ("X-Note: another", true),
+        ] {
+            let mail = format!("From: a@x.test\r\nSubject: s\r\n{more}\r\n\r\nHello\r\n");
+            assert_eq!(
+                collect_mime_leaves(mail.as_bytes()).is_ok(),
+                is_read,
+                "{more}"
+            );
+        }
+    }
 
     /// Quotes are gone once a header is read, so what they hid would change it when written back.
     #[test]

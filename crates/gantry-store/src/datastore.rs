@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::RwLock;
 use std::time::Duration;
 
@@ -150,6 +150,14 @@ pub struct DeletedSubmission {
     /// Files that another submission, a transfer, or a share still uses, or that are evidence.
     pub kept_files: Vec<String>,
 }
+
+/// Mails that somebody approved, and that have not arrived.
+const UNDELIVERED: &str =
+    "(status = 'approved_released' AND json_extract(data, '$.mail') IS NOT NULL
+    AND COALESCE(json_extract(data, '$.mail.delivery.state'), 'waiting') IN ('waiting', 'failed'))";
+
+/// For how many days the file of a rejected transfer stays, unless somebody sets it.
+pub const DEFAULT_REJECTED_DAYS: u32 = 7;
 
 /// Genesis `prev_hash` for the first entry in the tamper-evident `audit_log` hash chain.
 pub const AUDIT_GENESIS_HASH: &str =
@@ -1180,6 +1188,8 @@ pub struct Datastore {
     audit_write_failures: AtomicU64,
     /// The newest audit entry could not be written.
     audit_broken: AtomicBool,
+    rejected_days: AtomicU32,
+    shares_days: AtomicU32,
 }
 
 type AuditListener = Box<dyn Fn(&AuditLogEntry) + Send + Sync>;
@@ -1243,6 +1253,8 @@ impl Datastore {
             audit_listener: RwLock::default(),
             audit_write_failures: AtomicU64::new(0),
             audit_broken: AtomicBool::new(false),
+            rejected_days: AtomicU32::new(DEFAULT_REJECTED_DAYS),
+            shares_days: AtomicU32::new(30),
         };
         store.run_migrations()?;
         restrict_sqlite_files_0600(path);
@@ -1351,6 +1363,8 @@ impl Datastore {
             audit_listener: RwLock::default(),
             audit_write_failures: AtomicU64::new(0),
             audit_broken: AtomicBool::new(false),
+            rejected_days: AtomicU32::new(DEFAULT_REJECTED_DAYS),
+            shares_days: AtomicU32::new(30),
         };
         store.run_migrations()?;
         Ok(store)
@@ -1460,6 +1474,8 @@ impl Datastore {
             audit_listener: RwLock::default(),
             audit_write_failures: AtomicU64::new(0),
             audit_broken: AtomicBool::new(false),
+            rejected_days: AtomicU32::new(DEFAULT_REJECTED_DAYS),
+            shares_days: AtomicU32::new(30),
         })
     }
 
@@ -1795,7 +1811,8 @@ impl Datastore {
             existed: tx.execute("DELETE FROM submissions WHERE sid = ?1", params![sid])? > 0,
             ..Default::default()
         };
-        let now = fmt_dt(Utc::now());
+        let now = Utc::now();
+        let (now, rejected_since) = (fmt_dt(now), self.rejected_since(now));
         for sha256 in files {
             let is_in_a_submission: bool = tx.query_row(
                 "SELECT EXISTS (
@@ -1805,7 +1822,9 @@ impl Datastore {
                 params![&sha256],
                 |r| r.get(0),
             )?;
-            if is_evidence || is_in_a_submission || is_blob_handed_over_on_conn(&tx, &sha256, &now)?
+            if is_evidence
+                || is_in_a_submission
+                || is_blob_handed_over_on_conn(&tx, &sha256, &now, &rejected_since)?
             {
                 deleted.kept_files.push(sha256);
                 continue;
@@ -5297,14 +5316,19 @@ impl Datastore {
         let status = status
             .map(str::trim)
             .filter(|s| !s.is_empty() && *s != "all");
+        // Not a status of its own: approved mails that have not arrived.
+        let (status, and) = match status {
+            Some("undelivered") => (None, format!("AND {UNDELIVERED}")),
+            _ => (status, String::new()),
+        };
         let conn = self.conn()?;
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare(&format!(
             "SELECT created_at, id, data FROM transfer_quarantine
-             WHERE (?1 IS NULL OR status = ?1)
+             WHERE (?1 IS NULL OR status = ?1) {and}
                AND (?2 IS NULL OR LOWER(submitter) = LOWER(?2))
                AND (?3 IS NULL OR (created_at, id) < (?3, ?4))
-             ORDER BY created_at DESC, id DESC LIMIT ?5",
-        )?;
+             ORDER BY created_at DESC, id DESC LIMIT ?5"
+        ))?;
         let rows = stmt.query_map(
             params![
                 status,
@@ -5628,7 +5652,7 @@ impl Datastore {
         let written = self.write_with_entry(actor, action, id, outcome, detail, |tx| {
             let changed = tx.execute(
                 "UPDATE transfer_quarantine
-             SET status = ?1, expires_at = ?2, updated_at = ?3, data = ?4
+             SET status = ?1, expires_at = ?2, updated_at = ?3, data = ?4, cleaned_up = 0
              WHERE id = ?5 AND status = ?6 AND updated_at = ?7",
                 params![
                     updated.status.as_str(),
@@ -5679,6 +5703,48 @@ impl Datastore {
         )?;
         let rows = stmt.query_map(params![limit as i64], |r| r.get::<_, String>(0))?;
         rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
+    }
+
+    /// Transfers that a person has to do something about: decide, or see why an approved mail does not arrive.
+    pub fn transfers_for_somebody(&self) -> StoreResult<Vec<TransferQuarantineItem>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT data FROM transfer_quarantine WHERE status = 'pending_review' OR {UNDELIVERED} ORDER BY updated_at"
+        ))?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
+    }
+
+    /// Those that wait for a decision, and approved mails that Gantry has given up, of which the reviewers have not
+    /// heard. A transfer that comes back to them is new again.
+    pub fn not_told_yet(&self) -> StoreResult<Vec<String>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT q.id FROM transfer_quarantine q
+             WHERE (q.status = 'pending_review' OR (q.status = 'approved_released'
+                    AND json_extract(q.data, '$.mail.delivery.state') = 'failed'))
+               AND NOT EXISTS (SELECT 1 FROM reviewers_told t WHERE t.transfer_id = q.id AND t.at = q.updated_at)",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn note_told(&self, ids: &[String]) -> StoreResult<()> {
+        self.in_transaction(|tx| {
+            for id in ids {
+                tx.execute(
+                    "INSERT OR REPLACE INTO reviewers_told (transfer_id, at)
+                     SELECT id, updated_at FROM transfer_quarantine WHERE id = ?1",
+                    [id],
+                )?;
+            }
+            tx.execute(
+                "DELETE FROM reviewers_told WHERE transfer_id NOT IN
+                 (SELECT id FROM transfer_quarantine WHERE status IN ('pending_review', 'approved_released'))",
+                [],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn mark_quarantine_item_cleaned_up(&self, id: &str) -> StoreResult<()> {
@@ -5900,6 +5966,17 @@ impl Datastore {
         Ok(count as u64)
     }
 
+    /// Links to a file, or to a cleaned copy of it, whatever they rest on.
+    pub fn shares_of_file(&self, sha256: &str) -> StoreResult<Vec<ExternalShare>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT data FROM external_shares
+             WHERE json_extract(data, '$.file_sha256') = ?1 OR json_extract(data, '$.original_sha256') = ?1",
+        )?;
+        let rows = stmt.query_map([sha256], |r| r.get::<_, String>(0))?;
+        rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
+    }
+
     /// The links that rest on the release of a transfer.
     pub fn shares_for_quarantine(&self, quarantine_id: &str) -> StoreResult<Vec<ExternalShare>> {
         let conn = self.conn()?;
@@ -5916,8 +5993,8 @@ impl Datastore {
         Ok(self.revoke_shares_of(quarantine_id, true)?.len())
     }
 
-    /// The same, and returns them. Without `also_same_file`, links stay that share the same file without resting on this
-    /// transfer.
+    /// The same, and returns them. Without `also_same_file`, links to the same file stay that were there before the
+    /// transfer, and do not rest on it.
     pub fn revoke_shares_of(
         &self,
         quarantine_id: &str,
@@ -5933,8 +6010,10 @@ impl Datastore {
             )
             .optional()?;
         let mut target_shas: BTreeSet<String> = BTreeSet::new();
+        let mut sent_at = None;
         if let Some(raw) = q_raw {
             if let Ok(item) = serde_json::from_str::<TransferQuarantineItem>(&raw) {
+                sent_at = Some(item.created_at);
                 if !item.sha256.trim().is_empty() {
                     target_shas.insert(item.sha256.trim().to_ascii_lowercase());
                 }
@@ -5978,7 +6057,8 @@ impl Datastore {
             let matches_direct_qid = share.quarantine_id.as_deref() == Some(quarantine_id);
             // A share that names its own approval stands or falls with that item. Matching by hash is
             // only for shares without one, and not when another approval covers the same file.
-            let matches_sha = also_same_file
+            let is_later = sent_at.is_some_and(|at| share.created_at >= at);
+            let matches_sha = (also_same_file || is_later)
                 && share.quarantine_id.is_none()
                 && [&share.file_sha256, &share.original_sha256]
                     .into_iter()
@@ -6086,17 +6166,67 @@ impl Datastore {
         Ok(Some(share))
     }
 
-    /// Undo one [`Self::reserve_external_share_use`], because a download broke off. That happens `most` times for a link,
-    /// so that nobody gets a file as often as they like by never taking the end of it.
-    pub fn give_back_broken_download(&self, share_id: &str, most: u32) -> StoreResult<bool> {
-        let changed = self.conn()?.execute(
+    /// Remember that a download broke off. The use stays used, so that nobody else gets it: only `browser` may take the
+    /// file again, `most` times. Returns how often it still may.
+    pub fn note_broken_download(
+        &self,
+        share_id: &str,
+        browser: Option<&str>,
+        most: u32,
+    ) -> StoreResult<u32> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute(
             "UPDATE external_shares
-             SET data = json_set(data, '$.use_count', max(0, (data ->> '$.use_count') - 1),
-                 '$.broken_off', COALESCE(data ->> '$.broken_off', 0) + 1)
-             WHERE id = ?1 AND revoked = 0 AND COALESCE(data ->> '$.broken_off', 0) < ?2",
-            params![share_id, most],
+             SET data = json_set(data, '$.broken_off', COALESCE(data ->> '$.broken_off', 0) + 1) WHERE id = ?1",
+            [share_id],
+        )?;
+        let left = match browser {
+            None => 0,
+            Some(browser) => {
+                tx.execute(
+                    "INSERT OR IGNORE INTO share_retries (share_id, browser, tries_left) VALUES (?1, ?2, ?3)",
+                    params![share_id, browser, most],
+                )?;
+                tx.query_row(
+                    "SELECT tries_left FROM share_retries WHERE share_id = ?1 AND browser = ?2",
+                    params![share_id, browser],
+                    |r| r.get(0),
+                )?
+            }
+        };
+        tx.commit()?;
+        Ok(left)
+    }
+
+    /// How often this browser may take the file of a link again, because its download broke off.
+    pub fn tries_left(&self, share_id: &str, browser: &str) -> StoreResult<u32> {
+        let left = self.conn()?.query_row(
+            "SELECT tries_left FROM share_retries WHERE share_id = ?1 AND browser = ?2",
+            params![share_id, browser],
+            |r| r.get(0),
+        );
+        Ok(left.optional()?.unwrap_or(0))
+    }
+
+    /// Use one of [`Self::tries_left`], if there is one, and the link still works.
+    pub fn take_again(&self, share_id: &str, browser: &str) -> StoreResult<bool> {
+        let changed = self.conn()?.execute(
+            "UPDATE share_retries SET tries_left = tries_left - 1
+             WHERE share_id = ?1 AND browser = ?2 AND tries_left > 0
+               AND EXISTS (SELECT 1 FROM external_shares WHERE id = ?1 AND revoked = 0 AND expires_at > ?3)",
+            params![share_id, browser, fmt_dt(Utc::now())],
         )?;
         Ok(changed == 1)
+    }
+
+    /// The file has arrived, so there is nothing to try again.
+    pub fn forget_tries(&self, share_id: &str, browser: &str) -> StoreResult<()> {
+        self.conn()?.execute(
+            "DELETE FROM share_retries WHERE share_id = ?1 AND browser = ?2",
+            params![share_id, browser],
+        )?;
+        Ok(())
     }
 
     /// Undo one [`Self::reserve_external_share_use`].
@@ -7442,6 +7572,7 @@ impl Datastore {
         from_ts: Option<&str>,
         to_ts: Option<&str>,
         action_filter: Option<&str>,
+        text: Option<&str>,
         limit: u64,
     ) -> StoreResult<(Vec<AuditLogEntry>, bool)> {
         let conn = self.conn()?;
@@ -7458,6 +7589,8 @@ impl Datastore {
         };
         let (from, to) = (parse(from_ts), parse(to_ts));
         let action = action_filter.map(str::trim).filter(|s| !s.is_empty());
+        let text = text.map(|it| it.trim().to_lowercase());
+        let text = text.filter(|it| !it.is_empty());
 
         let mut out = Vec::new();
         for entry in stmt.query_map(params![after_id], row_to_audit_entry)? {
@@ -7468,7 +7601,12 @@ impl Datastore {
                 Some(prefix) => entry.action.starts_with(prefix),
                 None => entry.action == action,
             });
-            if !(in_range && is_wanted) {
+            let has_text = text.as_ref().is_none_or(|text| {
+                let fields = [&entry.actor, &entry.action, &entry.target, &entry.outcome];
+                let mut fields = fields.into_iter().chain([&entry.detail_json_raw]);
+                fields.any(|it| it.to_lowercase().contains(text))
+            });
+            if !(in_range && is_wanted && has_text) {
                 continue;
             }
             if out.len() == limit {
@@ -7499,71 +7637,61 @@ impl Datastore {
         offset: u64,
         action_filter: Option<&str>,
     ) -> StoreResult<(Vec<AuditLogEntry>, u64)> {
+        self.find_audit_logs(limit, offset, action_filter, None)
+    }
+
+    /// The same, of entries that have `text` in them: in the name of who did it, the action, what it was about, or the
+    /// details.
+    pub fn find_audit_logs(
+        &self,
+        limit: u64,
+        offset: u64,
+        action_filter: Option<&str>,
+        text: Option<&str>,
+    ) -> StoreResult<(Vec<AuditLogEntry>, u64)> {
         let conn = self.conn()?;
-        let limit_i64 = limit.clamp(1, 500) as i64;
-        let offset_i64 = offset as i64;
-
-        let filter = action_filter.map(str::trim).filter(|s| !s.is_empty());
-        let (total, rows_vec): (i64, Vec<AuditLogEntry>) = if let Some(act) = filter {
-            if let Some(prefix) = act.strip_suffix('*') {
-                let pattern = format!("{prefix}%");
-                let total: i64 = conn.query_row(
-                    "SELECT COUNT(*) FROM audit_log WHERE action LIKE ?1",
-                    params![&pattern],
-                    |r| r.get(0),
-                )?;
-                let mut stmt = conn.prepare(
-                    "SELECT id, ts, actor, action, target, outcome, detail_json, prev_hash, entry_hash
-                     FROM audit_log
-                     WHERE action LIKE ?1
-                     ORDER BY id DESC
-                     LIMIT ?2 OFFSET ?3",
-                )?;
-                let mapped =
-                    stmt.query_map(params![&pattern, limit_i64, offset_i64], row_to_audit_entry)?;
-                let mut out = Vec::new();
-                for r in mapped {
-                    out.push(r?);
-                }
-                (total, out)
-            } else {
-                let total: i64 = conn.query_row(
-                    "SELECT COUNT(*) FROM audit_log WHERE action = ?1",
-                    params![act],
-                    |r| r.get(0),
-                )?;
-                let mut stmt = conn.prepare(
-                    "SELECT id, ts, actor, action, target, outcome, detail_json, prev_hash, entry_hash
-                     FROM audit_log
-                     WHERE action = ?1
-                     ORDER BY id DESC
-                     LIMIT ?2 OFFSET ?3",
-                )?;
-                let mapped =
-                    stmt.query_map(params![act, limit_i64, offset_i64], row_to_audit_entry)?;
-                let mut out = Vec::new();
-                for r in mapped {
-                    out.push(r?);
-                }
-                (total, out)
-            }
-        } else {
-            let total: i64 = conn.query_row("SELECT COUNT(*) FROM audit_log", [], |r| r.get(0))?;
-            let mut stmt = conn.prepare(
-                "SELECT id, ts, actor, action, target, outcome, detail_json, prev_hash, entry_hash
-                 FROM audit_log
-                 ORDER BY id DESC
-                 LIMIT ?1 OFFSET ?2",
-            )?;
-            let mapped = stmt.query_map(params![limit_i64, offset_i64], row_to_audit_entry)?;
-            let mut out = Vec::new();
-            for r in mapped {
-                out.push(r?);
-            }
-            (total, out)
+        let limit = limit.clamp(1, 500) as i64;
+        let action = action_filter.map(str::trim).filter(|it| !it.is_empty());
+        let (exactly, prefix) = match action.map(|it| (it, it.strip_suffix('*'))) {
+            Some((_, Some(prefix))) => (None, Some(format!("{}%", for_like(prefix)))),
+            Some((action, None)) => (Some(action), None),
+            None => (None, None),
         };
+        let text = text.map(str::trim).filter(|it| !it.is_empty());
+        let text = text.map(|it| format!("%{}%", for_like(it)));
+        let wanted = "FROM audit_log WHERE (?1 IS NULL OR action = ?1) AND (?2 IS NULL OR action LIKE ?2 ESCAPE '\\')
+             AND (?3 IS NULL OR actor LIKE ?3 ESCAPE '\\' OR action LIKE ?3 ESCAPE '\\'
+                  OR target LIKE ?3 ESCAPE '\\' OR outcome LIKE ?3 ESCAPE '\\' OR detail_json LIKE ?3 ESCAPE '\\')";
+        let total: i64 = conn.query_row(
+            &format!("SELECT COUNT(*) {wanted}"),
+            params![exactly, prefix, text],
+            |r| r.get(0),
+        )?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT id, ts, actor, action, target, outcome, detail_json, prev_hash, entry_hash {wanted}
+             ORDER BY id DESC LIMIT ?4 OFFSET ?5"
+        ))?;
+        let rows = stmt.query_map(
+            params![exactly, prefix, text, limit, offset as i64],
+            row_to_audit_entry,
+        )?;
+        let rows = rows.collect::<Result<_, _>>()?;
+        Ok((rows, total.max(0) as u64))
+    }
 
-        Ok((rows_vec, total.max(0) as u64))
+    /// All entries with this action since then, the oldest first.
+    pub fn audit_logs_since(
+        &self,
+        action: &str,
+        since: Option<DateTime<Utc>>,
+    ) -> StoreResult<Vec<AuditLogEntry>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, ts, actor, action, target, outcome, detail_json, prev_hash, entry_hash
+             FROM audit_log WHERE action = ?1 AND (?2 IS NULL OR ts >= ?2) ORDER BY id",
+        )?;
+        let rows = stmt.query_map(params![action, since.map(fmt_dt)], row_to_audit_entry)?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     // ------------------------------------------------------------------------
@@ -8440,8 +8568,27 @@ impl Datastore {
     /// `external_shares` row (`file_sha256`).
     pub fn is_blob_referenced(&self, sha256: &str) -> StoreResult<bool> {
         let conn = self.conn()?;
-        let now_s = fmt_dt(Utc::now());
-        is_blob_referenced_on_conn(&conn, sha256, &now_s)
+        let now = Utc::now();
+        is_blob_referenced_on_conn(&conn, sha256, &fmt_dt(now), &self.rejected_since(now))
+    }
+
+    /// For how many days the file of a rejected transfer stays, so that somebody can put it back for review.
+    pub fn keep_rejected_for(&self, days: u32) {
+        self.rejected_days.store(days, Ordering::Relaxed);
+    }
+
+    /// For how many days links that are over stay on record. Never less than 30.
+    pub fn keep_shares_for(&self, days: u32) {
+        self.shares_days.store(days, Ordering::Relaxed);
+    }
+
+    pub fn rejected_days(&self) -> u32 {
+        self.rejected_days.load(Ordering::Relaxed)
+    }
+
+    /// Files that were rejected after this are still there.
+    fn rejected_since(&self, now: DateTime<Utc>) -> String {
+        fmt_dt(now - ChronoDuration::days(i64::from(self.rejected_days())))
     }
 
     /// Delete all expired records (`expiry_ts <= now`) across submissions, files, results,
@@ -8456,6 +8603,7 @@ impl Datastore {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let now_s = fmt_dt(now);
+        let rejected_since = self.rejected_since(now);
 
         // Collect expired submission IDs so we also clean up submission_files & ontologies.
         let expired_sids: Vec<String> = {
@@ -8580,18 +8728,24 @@ impl Datastore {
             "DELETE FROM oidc_states WHERE expires_at <= ?1",
             params![&now_s],
         )?;
-        let share_purge_cutoff = fmt_dt(now - ChronoDuration::days(30));
+        // Whoever has to show what a partner got needs the links as long as the record of what went out.
+        let days = self.shares_days.load(Ordering::Relaxed).max(30);
+        let share_purge_cutoff = fmt_dt(now - ChronoDuration::days(i64::from(days)));
         tx.execute(
             "DELETE FROM external_shares
              WHERE expires_at <= ?1 OR (revoked = 1 AND created_at <= ?1)",
             params![&share_purge_cutoff],
+        )?;
+        tx.execute(
+            "DELETE FROM share_retries WHERE share_id NOT IN (SELECT id FROM external_shares)",
+            [],
         )?;
 
         // Only return blobs that have NO remaining active reference across files,
         // transfer_quarantine, and external_shares.
         let mut expired_file_sha256s = Vec::new();
         for sha in candidate_shas {
-            if !is_blob_referenced_on_conn(&tx, &sha, &now_s)? {
+            if !is_blob_referenced_on_conn(&tx, &sha, &now_s, &rejected_since)? {
                 expired_file_sha256s.push(sha);
             }
         }
@@ -9006,10 +9160,18 @@ fn revoke_shares_for_creator_in_tx(
     Ok(revoked)
 }
 
+/// `text` for the inside of a `LIKE` with `ESCAPE '\'`.
+fn for_like(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
 fn is_blob_referenced_on_conn(
     conn: &rusqlite::Connection,
     sha256: &str,
     now_s: &str,
+    rejected_since: &str,
 ) -> StoreResult<bool> {
     let sha_lower = sha256.trim().to_ascii_lowercase();
     if sha_lower.is_empty() {
@@ -9023,21 +9185,26 @@ fn is_blob_referenced_on_conn(
         params![&sha_lower, now_s],
         |r| r.get(0),
     )?;
-    Ok(has_record || is_blob_handed_over_on_conn(conn, &sha_lower, now_s)?)
+    Ok(has_record || is_blob_handed_over_on_conn(conn, &sha_lower, now_s, rejected_since)?)
 }
 
-/// Whether a transfer or an external share that is still open uses this file.
+/// Whether a transfer or an external share that is still open uses this file, or a transfer that somebody rejected
+/// after `rejected_since`, and can still put back for review.
 fn is_blob_handed_over_on_conn(
     conn: &rusqlite::Connection,
     sha_lower: &str,
     now_s: &str,
+    rejected_since: &str,
 ) -> StoreResult<bool> {
     let handed_over: bool = conn.query_row(
         "SELECT (
             EXISTS (
                 SELECT 1 FROM transfer_quarantine
-                WHERE status NOT IN ('rejected', 'remediated', 'expired')
-                  AND (expires_at IS NULL OR expires_at > ?2)
+                WHERE (
+                      (status NOT IN ('rejected', 'remediated', 'expired') AND (expires_at IS NULL OR expires_at > ?2))
+                      OR (status IN ('rejected', 'remediated') AND updated_at > ?3
+                          AND json_array_length(data, '$.approvals') > 0)
+                  )
                   AND (
                       LOWER(COALESCE(json_extract(data, '$.sha256'), '')) = ?1
                       OR LOWER(COALESCE(json_extract(data, '$.clean_sha256'), '')) = ?1
@@ -9054,7 +9221,7 @@ fn is_blob_handed_over_on_conn(
                   AND LOWER(COALESCE(json_extract(data, '$.file_sha256'), '')) = ?1
             )
         )",
-        params![sha_lower, now_s],
+        params![sha_lower, now_s, rejected_since],
         |r| r.get(0),
     )?;
     Ok(handed_over)
@@ -10029,6 +10196,20 @@ CREATE INDEX IF NOT EXISTS idx_quarantine_status ON transfer_quarantine(status);
 CREATE INDEX IF NOT EXISTS idx_quarantine_created ON transfer_quarantine(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_quarantine_sha256 ON transfer_quarantine(json_extract(data, '$.sha256'));
 CREATE INDEX IF NOT EXISTS idx_quarantine_clean_sha256 ON transfer_quarantine(json_extract(data, '$.clean_sha256'));
+
+-- Transfers that the reviewers got a mail about, and when those had changed last by then.
+CREATE TABLE IF NOT EXISTS reviewers_told (
+    transfer_id TEXT PRIMARY KEY,
+    at TEXT NOT NULL
+);
+
+-- Browsers that may take the file of a link again, because their download broke off.
+CREATE TABLE IF NOT EXISTS share_retries (
+    share_id TEXT NOT NULL,
+    browser TEXT NOT NULL,
+    tries_left INTEGER NOT NULL,
+    PRIMARY KEY (share_id, browser)
+);
 
 CREATE TABLE IF NOT EXISTS external_shares (
     id TEXT PRIMARY KEY,

@@ -25,6 +25,8 @@ interface PublicShareMeta {
   has_passphrase: boolean;
   remaining_uses: number | null;
   max_file_size: number;
+  /** How often this browser may download the file again, because a download broke off. */
+  tries_left?: number;
 }
 
 interface PublicUploadReceipt {
@@ -71,6 +73,8 @@ export function PublicSharePage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<PublicUploadReceipt | null>(null);
   const [checking, setChecking] = useState(false);
+  /** The name of the file that has arrived. The link may be used up after that, which is no problem any more. */
+  const [arrived, setArrived] = useState<string | null>(null);
 
   /** The details of the share. With a passphrase, also those that the server only tells whoever knows it. */
   const askForShare = useCallback(
@@ -203,19 +207,23 @@ export function PublicSharePage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = meta?.filename || nameOfDownload(res) || 'shared-file';
+      const name = meta?.filename || nameOfDownload(res) || 'shared-file';
+      a.download = name;
       document.body.appendChild(a);
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      void loadShare(passphrase.trim());
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Download failed');
+      setArrived(name);
+      // What is left of the link. If nothing is, the page stays as it is.
+      askForShare(passphrase.trim()).then(setMeta, () => setMeta((was) => was && { ...was, remaining_uses: 0, tries_left: 0 }));
+    } catch {
+      setActionError('The download broke off. Click Download to try again. This works in this browser only.');
     } finally {
       setDownloading(false);
     }
   };
 
+  const isUsedUp = meta?.remaining_uses === 0 && !(meta.tries_left ?? 0);
   const isLocked = Boolean(meta?.has_passphrase && meta.classification === undefined);
   const canUpload = !isLocked && (meta?.mode === 'write_only' || meta?.mode === 'read_write');
   const canDownload = !isLocked && (meta?.mode === 'read_only' || meta?.mode === 'read_write');
@@ -331,7 +339,22 @@ export function PublicSharePage() {
                 </div>
               )}
 
-              {canDownload && (
+              {arrived && (
+                <p role="status" className="flex items-start gap-2 text-xs text-[var(--verdict-safe)]">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                  <span className="[overflow-wrap:anywhere]">
+                    {arrived} has arrived. Look in your downloads.
+                    {isUsedUp && ' The link is used up now. If you need the file again, ask whoever sent you the link.'}
+                  </span>
+                </p>
+              )}
+              {!arrived && (meta.tries_left ?? 0) > 0 && (
+                <p role="status" className="text-xs text-[var(--color-ink-2)]">
+                  Your last download broke off. You can try again{' '}
+                  {meta.tries_left === 1 ? 'once' : `${meta.tries_left} times`}, in this browser only.
+                </p>
+              )}
+              {canDownload && !isUsedUp && (
                 <div className="flex items-center justify-between gap-3 py-3 border-y border-[var(--color-rule)]">
                   <div className="min-w-0">
                     <div className="text-xs font-medium text-[var(--color-ink)]">

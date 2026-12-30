@@ -37,9 +37,11 @@ With an API key, administration also needs the `E` permission, and a share for d
 
 ## Quarantine
 
-The list has those that wait for a decision first, then the newest. **All**, **Pending review**, **Released**, **Rejected**, **Remediated**, and **Expired** narrow it, and so does the text field (name, subject, submitter, domain, ID, or reason). Both only look at the transfers that are loaded. **Load older transfers** gets more.
+The list has those that wait for a decision first, then the newest. **All**, **Pending review**, **Released**, **Rejected**, **Remediated**, and **Expired** narrow it, and **Mail not delivered** while there is any, and so does the text field (name, subject, submitter, domain, ID, or reason). Both only look at the transfers that are loaded. **Load older transfers** gets more.
 
-Each entry says from where to where the file goes, its marking, who sent it, and, while it waits, why it is held and when it expires. Released ones have **Download**.
+Each entry says from where to where the file goes, its marking, who sent it, and, while it waits, why it is held and when it expires. Released ones have **Download**. A transfer whose release was taken back says **Taken back**, and one that its sender called off **Called off**. An approved mail says whether it was **Delivered**. The list loads again every 20 seconds.
+
+Reviewers see transfers up to their clearance. If there are higher ones, the page does not say so. Administrators read on **Overview** if nobody is cleared for one.
 
 A click shows the transfer on the right, or below on a narrow screen: the submitter, direction, domains, marking, policy, profile, ID, SHA-256, purpose, how long it is kept, who signed the file before it came ([Signed files](../../SIGNED_FILES.md)), and **Why it is held**.
 
@@ -74,14 +76,18 @@ Only administrators see which word of the policy a file matched.
 1. Select a transfer that is **Pending review**. If you sent it, it says "You sent this file, so somebody else has to approve it.", and there are no buttons. If you are not a reviewer, it says "Only an approver or an administrator can decide."
 2. Read what leaves if you approve. It is the cleaned copy, with its new name if that changes, or the file as it was sent.
 3. Click **Look at the content** and read to the end. Some policies ask for this before you approve. Next to the button it then says "You read it to the end."
-4. If it says "Only an administrator can release this one", you can still reject it, or ask an administrator.
+4. Read who can release it: a reviewer, only an administrator, or nobody. You can still reject it. The sender reads the same, with what they can do.
 5. Enter a **Reason for your decision**. It is required.
 6. Make your decision:
    - **Approve and release**. If the policy needs more people, this records your approval, and the file is released when all have approved. The panel says who has.
-   - **Mark remediated**, if it was solved in another way. The file is not released, and the copy that is held is deleted.
-   - **Reject**. The file is not released, and the copy that is held is deleted.
+   - **Mark remediated**, if it was solved in another way. The file is not released.
+   - **Reject**. The file is not released.
 
-**Take back the release** is on a released transfer, for reviewers, administrators, and whoever sent it. It asks why. Nobody can get the file through this transfer after that, and its links end. Other transfers of the same file that were released stay released. The page lists where it had gone before: people, links, drives, connectors, and diodes. Reviewers and auditors see that list later too. Whoever only sent it reads in how many ways it had gone out. Copies that are out already stay where they are. If nobody had approved the transfer, links that others made for the same file stay too. The transfer is **Rejected** then. It is not there for a mail that the mail server has taken already.
+**After a rejection,** the copy that is held stays for 7 days (`GANTRY_REJECTED_DAYS`), and is deleted then. Until then, a reviewer who did not send the file has **Put back for review**, with a reason. The transfer waits again and needs all approvals again. **Decided before** has the old decisions, and whoever had decided gets a mail. What Gantry itself refused cannot be put back.
+
+**Call it off** is for whoever sent a file that still waits.
+
+**Take back the release** is on a released transfer, for reviewers, administrators, and whoever sent it. It asks why. Nobody can get the file through this transfer after that, and its links end. Other transfers of the same file that were released stay released. Links that somebody made with the SHA-256 of the file after it was sent end too. The page lists where it had gone before: people, links, drives, connectors, and diodes. Reviewers and auditors see that list later too. Whoever only sent it reads in how many ways it had gone out. Copies that are out already stay where they are. Links that others had made for the same file before stay too, and the page says how many. The transfer is **Taken back** then, and keeps the approval and its reason. It is not there for a mail that the mail server has taken already.
 
 Gantry asks before it records a decision. If it refuses one, the reason stays above the buttons. A decided transfer shows who decided, when, why, and whether they had read the content to the end.
 
@@ -123,17 +129,17 @@ For approvers and administrators, if the [mail gateway](../../EMAIL.md) runs. A 
 | **The mail is being sent.** | It takes a few seconds | Wait |
 | **The mail was delivered** | Your mail server took it. If it refused some of the recipients, their addresses are named. | Tell the sender, who has heard that it was refused |
 | **The mail was not delivered yet. Another part of it has to be decided too** | Something else was found | Click the link, and decide about that |
-| **The mail was not delivered yet.** …**Gantry tries again for up to five days.** | Your mail server or the antivirus does not answer | Tell an administrator |
-| **The mail was not delivered, and Gantry does not try again.** | The mail server refused it, or the rules do not allow it any more | Ask the sender for another way, such as a [share](#external-shares) |
+| **The mail was not delivered yet.** …**Gantry tries again after 2, 4, 8 minutes and so on** | Your mail server or the antivirus does not answer | Tell an administrator. When it works again, click **Send now**, or wait |
+| **The mail was not delivered, and Gantry does not try again.** | The mail server refused it, or the rules do not allow it any more | Correct what the mail server says and click **Send now**, or ask the sender for another way, such as a [share](#external-shares) |
 
 [Guide 13](../../guides/13-email-and-web-gateways.md#deal-with-a-held-mail) goes through it step by step.
 
 ## Send a file
 
 1. Choose **Upload file** or **Paste text**.
-2. Choose the **Transfer policy**. **From** and **To** come from it, and can be changed. They are names for the record. What decides the direction is the markings.
+2. Choose the **Transfer policy**. `external-exchange` is chosen at first. **From** and **To** come from it, and can be changed. They are names for the record. With `external-exchange`, **To** is empty: enter who gets the file. What decides the direction is the markings.
 3. Choose the **Gatekeeper profile** that checks the file.
-4. Set **Marking of the file** and **Marking where it goes**.
+4. Set **Marking of the file**, which nobody else knows and is empty at first, and **Marking where it goes**.
 5. Say **Why the file is needed**. It is required.
 6. Tick **Urgent** if somebody should look at it soon. The file is then always held for a reviewer.
 7. Click **Send file**. Large files take a while. You can leave the page meanwhile: files that are still being checked are next to the form when you come back, and under **Quarantine** once they are done.
@@ -151,9 +157,11 @@ The outcome is next to the form.
 
 | Outcome | Meaning |
 | --- | --- |
-| **Released** | It passed. **Download cleaned file** has the result if the file was changed. |
+| **Released** | It passed, and nobody has got it yet. **Download cleaned file** has the result if the file was changed. For a partner, a reviewer makes a link with **Share with a partner**. |
 | **Held for review** | Somebody has to decide. **Open transfer** shows it in **Quarantine**. If it is urgent, give a reviewer the ID that is shown. |
 | **Blocked** | It was refused, and is stored as rejected |
+
+If Gantry knows the same file with a higher marking, it keeps that one and says so. If a password was taken off, it says that the copy opens without one. If the page is closed while the file is sent, the browser asks first.
 
 Below it are the threat score, how much sensitive data was found, whether the file was cleaned, and what each of the **Checks** said.
 
@@ -229,9 +237,9 @@ Directions, the highest classification, and more approvals also count for transf
 ### Let somebody send or download files
 
 1. Say **Who it is for**, and give the share a **Title (optional)** that they see.
-2. Under **They can**, choose `send files`, `download a file`, or `do both`. Under **Marking of the file**, choose how the file is marked, or how highly marked the files may be that they send. People see the marking behind the link. For a download, enter the **SHA-256 of the file**, which has to be in Gantry. **Name that they see (optional)** is the name of the file for them. It cannot change what kind of file it is, and Gantry checks it for markings, words that the policy blocks, and sensitive data.
+2. Under **They can**, choose `send files`, `download a file`, or `do both`. Under **Marking of the file**, choose how the file is marked, or how highly marked the files may be that they send. People see the marking behind the link: the one that the file was released under, if it was released as something else. The list has both. For a download, enter the **SHA-256 of the file**, which has to be in Gantry. **Name that they see (optional)** is the name of the file for them. It cannot change what kind of file it is, and Gantry checks it for markings, words that the policy blocks, and sensitive data.
 3. Choose the **Gatekeeper profile** that checks what they send.
-4. Set **Hours until it expires** (24 at first, at most 8,760) and **How often it can be used** (1 at first). A download that breaks off does not count, up to three times for each link.
+4. Set **Hours until it expires** (24 at first, at most 8,760) and **How often it can be used** (1 at first). If a download breaks off, the same browser can try again up to three times without a new use.
 5. A **Passphrase (optional)** is a good idea. Send it another way than the link. After 10 wrong ones, the link ends, and whoever made it gets a mail.
 6. Set **Days to keep files** and **Why they are kept**.
 7. Click **Create share**, and then **Copy link**. Gantry does not keep the link, and cannot show it again.
@@ -265,7 +273,7 @@ The share ends with the release at the latest, and at once if the release is tak
 
 ### The list
 
-**All**, **Active**, and **Revoked** narrow it. An entry says if the share is revoked, expired, or used up, what people can do with it, how often it was used, when it expires, and which files they sent. **Revoke** stops the link at once and for good.
+**All**, **Active**, and **Revoked** narrow it. An entry says if the share is revoked, expired, or used up, what people can do with it, how often it was used and when last, when it expires, who made it, which marking the partner sees, and which files they sent. **Revoke** stops the link at once and for good. It is there for whoever made the link, and for administrators. Links stay in the list for as long as Gantry remembers what went out (`GANTRY_LOOK_BACK_DAYS`, a year), and at least 30 days.
 
 ## Watched folders
 
@@ -292,7 +300,9 @@ SFTP and SMB servers, S3, Azure Blob, and SharePoint are set up through the [API
 | --- | --- | --- |
 | GET | `/api/v4/transfer/quarantine`, `/{id}` | The list, and a transfer from a link |
 | GET | `/api/v4/transfer/quarantine/{id}/content` | **Look at the content** |
-| POST | `/api/v4/transfer/quarantine/{id}/review` | The decisions |
+| POST | `/api/v4/transfer/quarantine/{id}/review` | The decisions, **Take back**, **Put back for review**, **Call it off**, and **Send now** |
+| GET | `/api/v4/transfer/waiting` | The number in the menu, and **Overview** |
+| GET | `/api/v4/transfer/report` | **Report** |
 | GET | `/api/v4/transfer/quarantine/{id}/download` | **Download** |
 | POST | `/api/v4/transfer/submit` | **Send file** |
 | GET | `/api/v4/transfer/checks`, `/{id}` | Files that are still being checked |
@@ -301,11 +311,15 @@ SFTP and SMB servers, S3, Azure Blob, and SharePoint are set up through the [API
 | GET, PUT, DELETE | `/api/v4/transfer/connectors`, `/{id}` | Watched folders |
 | POST | `/api/v4/transfer/connectors/{id}/run` | **Run now** |
 
+## Report
+
+For auditors and administrators. **Partner** and the two dates give all files that went out to somebody in that time: when, by whom, the markings, who decided and why, the links, and when the partner downloaded them. **Spreadsheet (CSV)** and **Signed report** save it. [Guide 12](../../guides/12-monthly-log-check-and-audit.md#show-what-went-to-a-partner) goes through it.
+
 Not in the console: receipts, the status of one transfer, and the monthly report (`/api/v4/transfer/quarantine/{id}/receipt`, `/api/v4/transfer/status/{id}`, `/api/v4/transfer/report/monthly`). The [API reference](../API_REFERENCE.md) has all fields and messages.
 
 ## Log checks
 
-**Start the check** compares every transfer since the last check with the audit log, and then shows the transfers that somebody has to look at: **Stand out** has those where something does not fit or an administrator made an exception, and **Picked by chance** has one in ten of the others, at least 10 and at most 100. Before the start, somebody can choose to look at all of them.
+**Start the check** compares every transfer since the last check with the audit log, and then shows the transfers that somebody has to look at: **Stand out** has those where something does not fit, an administrator made an exception, or a rejected file was put back for review, and **Picked by chance** has one in ten of the others, at least 10 and at most 100. Before the start, somebody can choose to look at all of them.
 
 Each transfer has **As it should be** and **Not right**. The second one asks what is not right, and so does the first one if something does not fit. **Change** takes a judgement back. **Finish the check** shows up when all are looked at.
 

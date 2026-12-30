@@ -75,7 +75,7 @@ Put a copy of both into the safe. Without the master key, nobody can read the st
 The same drawing and the same rules as variant 1. Use the image of a release, by its digest:
 
 ```bash
-docker pull ghcr.io/yumaitau/gantry:0.1.1
+docker pull ghcr.io/yumaitau/gantry:0.1.2
 ```
 
 [`docker-compose.yml`](../../docker-compose.yml) has the safe defaults: no root, no capabilities, no new rights, and a port that only the machine itself can reach. Add your settings as environment variables, the keys as files, and a volume for backups on another disk. The [administrator guide](../ADMIN_GUIDE.md#option-a-docker-compose-recommended) has each step.

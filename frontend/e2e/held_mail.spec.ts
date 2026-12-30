@@ -30,9 +30,20 @@ const items = [
 ];
 
 test('reviewers see whose mail it is, and what became of it', async ({ page }) => {
+  let sent = 0;
+  await page.route('**/api/v4/transfer/quarantine/tx-no*', async (route) => {
+    await route.fulfill({ json: { api_status_code: 200, api_response: items[4] } });
+  });
+  await page.route('**/api/v4/transfer/quarantine/tx-no/review', async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ action: 'send' });
+    sent += 1;
+    items[4] = item('tx-no', 'approved_released', { state: 'delivered', tries: 2, at: '2026-12-29T04:05:00Z' });
+    await route.fulfill({ json: { api_status_code: 200, api_response: items[4] } });
+  });
   await page.route('**/api/v4/transfer/quarantine?*', async (route) => {
     const status = new URL(route.request().url()).searchParams.get('status');
-    const matching = items.filter((it) => !status || it.status === status);
+    const isAway = (it: (typeof items)[0]) => /waiting|failed/.test(JSON.stringify(it.mail.delivery ?? ''));
+    const matching = items.filter((it) => !status || it.status === status || (status === 'undelivered' && isAway(it)));
     await route.fulfill({ json: { api_status_code: 200, api_response: { items: matching, has_more: false } } });
   });
   await page.goto('/login');
@@ -49,13 +60,26 @@ test('reviewers see whose mail it is, and what became of it', async ({ page }) =
   await expect(page.getByText('If you approve this part, Gantry checks the mail again and sends it on.')).toBeVisible();
   for (const [id, news] of [
     ['tx-sent', 'The mail was delivered, '],
-    ['tx-later', 'The mail server or a check does not answer. Gantry tries again for up to five days.'],
+    ['tx-later', 'The mail server or a check does not answer. Gantry tries again after 2, 4, 8 minutes'],
     ['tx-no', 'Gantry does not try again. The mail server refused it.'],
     ['tx-rejected', 'The mail does not go to anybody.'],
   ]) {
     await open(id);
     await expect(page.getByText(news)).toBeVisible();
   }
+  // Only those that have not arrived, whatever else is in the list.
+  await page.goto('/transfers?show=undelivered');
+  await expect(page.getByText('tx-later.txt').first()).toBeVisible();
+  await expect(page.getByText('tx-sent.txt')).toHaveCount(0);
+  await open('tx-no');
+  await expect(page.getByText('Gantry does not try again. The mail server refused it.')).toBeVisible();
+  await page.getByRole('button', { name: 'Send now' }).click();
+  // It says so, although the mail is no longer in this list.
+  await expect(page.getByText('The mail was delivered, ')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Send now' })).toHaveCount(0);
+  expect(sent).toBe(1);
+
+  await page.getByRole('button', { name: /^All/ }).click();
   await open('tx-again');
   await page.getByRole('button', { name: 'open tx-waits' }).click();
   await expect(page.getByText('If you approve this part, Gantry checks the mail again and sends it on.')).toBeVisible();

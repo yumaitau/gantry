@@ -74,7 +74,11 @@ const dateOf = (iso: string) => new Date(iso).toLocaleDateString(undefined, { da
 function names(receivers: Receiver[]): string {
   const shown = receivers
     .slice(0, MOST_NAMES)
-    .map((r) => (r.times > 1 ? `${r.name} (${r.times.toLocaleString()} times)` : r.name));
+    .map((r) => {
+      // A release alone does not say that somebody took the file.
+      if (r.times === 0) return `${r.name} (released for them, no download on record)`;
+      return r.times > 1 ? `${r.name} (${r.times.toLocaleString()} times)` : r.name;
+    });
   const more = receivers.length - shown.length;
   return shown.join(', ') + (more > 0 ? `, and ${more.toLocaleString()} more` : '');
 }
@@ -279,7 +283,8 @@ function Outcomes({ who, called = 'malicious file' }: { who: WhoGotIt; called?: 
     <div className="space-y-0.5 text-xs [overflow-wrap:anywhere]">
       {bad.length > 0 && (
         <p className="font-medium text-[var(--verdict-critical)]">
-          {plural(bad.length, 'receiver', 'receivers')} got the {called}: {names(bad)}
+          {plural(bad.length, 'receiver', 'receivers')} {bad.some((r) => r.times > 0) ? 'got' : 'may have got'} the {called}:{' '}
+          {names(bad)}
         </p>
       )}
       {unknown.length > 0 && (

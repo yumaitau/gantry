@@ -217,6 +217,15 @@ pub async fn prometheus_metrics(
         .count();
 
     let mut out = String::with_capacity(2048);
+    if let Ok(waiting) = crate::waiting::for_metrics(&state) {
+        out.push_str("# HELP gantry_transfers_waiting Transfers that wait for a decision or for the mail server, and approved mails that were given up.\n");
+        out.push_str("# TYPE gantry_transfers_waiting gauge\n");
+        for (what, count) in waiting {
+            out.push_str(&format!(
+                "gantry_transfers_waiting{{for=\"{what}\"}} {count}\n"
+            ));
+        }
+    }
     out.push_str("# HELP gantry_uptime_seconds Gantry server uptime in seconds.\n");
     out.push_str("# TYPE gantry_uptime_seconds gauge\n");
     out.push_str(&format!("gantry_uptime_seconds {uptime}\n"));
@@ -468,6 +477,9 @@ pub struct AuditLogQuery {
     pub offset: Option<u64>,
     #[serde(default)]
     pub action: Option<String>,
+    /// Only entries that have this anywhere: a person, a partner, a file, a transfer.
+    #[serde(default)]
+    pub text: Option<String>,
 }
 
 /// Somebody who may read the audit log: an administrator, or an auditor with the highest clearance.
@@ -507,9 +519,12 @@ pub async fn list_audit_logs(
 ) -> ApiResult<ApiJson<Value>> {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     let offset = query.offset.unwrap_or(0);
-    let (items, total) = state
-        .db()
-        .list_audit_logs(limit, offset, query.action.as_deref())?;
+    let (items, total) = state.db().find_audit_logs(
+        limit,
+        offset,
+        query.action.as_deref(),
+        query.text.as_deref(),
+    )?;
     ok(json!({
         "items": items,
         "total": total,
@@ -548,6 +563,8 @@ pub struct AuditExportQuery {
     pub sign: Option<bool>,
     #[serde(default)]
     pub action: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
     #[serde(default)]
     pub from: Option<String>,
     #[serde(default)]
@@ -609,6 +626,7 @@ pub async fn export_audit_logs(
     let from_opt = query.from.clone();
     let to_opt = query.to.clone();
     let action_opt = query.action.clone();
+    let text_opt = query.text.clone();
     let db = state.db().clone();
 
     let after_id = query.after_id.unwrap_or(0);
@@ -619,6 +637,7 @@ pub async fn export_audit_logs(
             from_opt.as_deref(),
             to_opt.as_deref(),
             action_opt.as_deref(),
+            text_opt.as_deref(),
             limit,
         )?;
         Ok::<_, gantry_store::StoreError>((verification, exported))
@@ -846,6 +865,7 @@ pub async fn system_status(
             "disk": DiskSpace::at(&state.data_dir()),
             "certificates": crate::dates_watch::certificates(chrono::Utc::now()),
             "definitions": crate::dates_watch::definitions(),
+            "notices_reach_no_administrator": crate::notices::reach_no_administrator(&state)?,
             "counts": counts,
         }))
     } else {

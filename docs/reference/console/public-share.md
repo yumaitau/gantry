@@ -24,7 +24,7 @@ Access rules enforced by the server (`crates/gantry-server/src/routes/transfers.
    - the share details:
      - heading: the entity name, and next to it what the link is for (`You can send files`, `You can download a file`, or `You can send and download files`);
      - `Folder: <label>` if a folder label is set;
-     - `Marking: <marking>` of the file, or `For files up to <marking>` if they can only send;
+     - `Marking: <marking>` that the file was released under, or `For files up to <marking>` if they can only send;
      - `Expires <timestamp>` and `Uses remaining: <n>` (or `Unlimited`);
      - for a share with a passphrase, first only **Passphrase needed**, the **Passphrase** field, and **Continue**. The rest comes after the right one;
      - error box (after a failed action);
@@ -97,7 +97,8 @@ Uploads are screened before being accepted: Gatekeeper profile, directional tran
 1. Open the link.
 2. If **Passphrase needed** is shown, enter it, and click **Continue**. Check the name and the marking of the file.
 3. Click **Download**.
-   - Success: the browser saves the file, and **Uses remaining** is refreshed.
+   - Success: the browser saves the file, and the page says `<name> has arrived. Look in your downloads.` If the link is used up after that, it says that too, and shows no error.
+   - It broke off: click **Download** again, in the same browser. That works up to three times without a new use. In another browser, it is a new use.
    - Failure: the server message appears in the error box.
 
 ### Open a passphrase-protected share

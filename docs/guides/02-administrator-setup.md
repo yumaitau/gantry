@@ -26,6 +26,8 @@ Keep this order. Later steps depend on earlier ones.
 
 ### Add administrators and turn on the second factor
 
+**Give yourself an email address first.** Open **System → Users**, click `admin`, and replace `admin@gantry.local`, which gets no mail. Then set `GANTRY_NOTIFY_SMTP_ADDR` to your mail server ([how](../reference/CONFIGURATION.md#gantry_notify_smtp_addr-and-gantry_notify_smtp_from)). Without both, only the log says when the disk is full, a backup failed, or a file waits for a reviewer.
+
 5. **Set up your own second factor.** Follow [Guide 01](01-getting-started.md). For passkeys, first set `GANTRY_PUBLIC_URL` to the address that people enter in the browser.
 6. **Create the other administrators.** Open **System → Users**, and click **Create user**. Fill in **Username**, **Email**, **Clearance**, and **First password**. Tick **Administrator**. Leave **Ask for a new password at first sign-in** ticked. Click **Create user**.
 7. **Let them sign in** and set up their second factor.

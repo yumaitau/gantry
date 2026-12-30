@@ -51,7 +51,7 @@ test('a rule is tried on stored files, and then saved as a signature', async ({ 
   await expect(page.getByRole('button', { name: out, pressed: true })).toBeVisible();
   await page.goBack();
   await found.getByRole('link', { name: 'See who got it' }).click();
-  await expect(page.getByText('1 receiver got the file: Partner agency')).toBeVisible();
+  await expect(page.getByText('1 receiver may have got the file: Partner agency')).toBeVisible();
   await page.goBack();
   await expect(rules).toHaveValue(new RegExp(`rule ${name}`));
 

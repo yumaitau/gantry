@@ -1,0 +1,386 @@
+//! What went out to a partner, and everything that somebody has to show about it: one line for each file and link, put
+//! together from the transfers and from the audit log.
+
+use std::collections::HashMap;
+
+use axum::extract::{Query, State};
+use chrono::{DateTime, Utc};
+use gantry_models::{ApprovalDecision, QuarantineStatus, TransferQuarantineItem};
+use gantry_store::AuditLogEntry;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use super::log_checks::what_was_changed;
+use super::system::{csv_escape_field, AuditReader};
+use crate::error::{ApiError, ApiResult};
+use crate::response::{ok, ApiJson};
+use crate::state::AppState;
+
+#[derive(Debug, Deserialize)]
+pub struct ReportQuery {
+    /// A part of the name of the partner. Everybody without it.
+    #[serde(default)]
+    pub partner: Option<String>,
+    /// When the files were sent, with the time zone.
+    pub from: DateTime<Utc>,
+    pub to: DateTime<Utc>,
+    /// `json` or `csv`
+    #[serde(default)]
+    pub format: Option<String>,
+    #[serde(default)]
+    pub sign: bool,
+}
+
+/// A link that somebody made for the partner, and what became of it.
+#[derive(Debug, Clone, Serialize)]
+struct Link {
+    id: String,
+    partner: String,
+    made_by: String,
+    made_at: DateTime<Utc>,
+    /// Downloads to the end.
+    taken_at: Vec<DateTime<Utc>>,
+    broke_off_at: Vec<DateTime<Utc>>,
+    /// Which transfer it rests on. A file with the lowest marking needs none.
+    #[serde(skip)]
+    transfer: Option<String>,
+    #[serde(skip)]
+    sha256: String,
+    #[serde(skip)]
+    filename: String,
+    #[serde(skip)]
+    marking: String,
+}
+
+#[derive(Debug, Serialize)]
+struct Decision {
+    who: String,
+    action: String,
+    at: DateTime<Utc>,
+    why: String,
+    /// When they had read the content to its end.
+    read_at: Option<DateTime<Utc>>,
+    /// Somebody put the transfer back for review after this, so it does not count any more.
+    is_over: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct Line {
+    sent_at: DateTime<Utc>,
+    file: String,
+    /// Its name when it left, if cleaning made another kind of file of it.
+    left_as: Option<String>,
+    transfer_id: Option<String>,
+    sent_by: String,
+    purpose: Option<String>,
+    from: String,
+    to: String,
+    marking: String,
+    /// The marking that the partner sees.
+    released_as: String,
+    outcome: &'static str,
+    released_at: Option<DateTime<Utc>>,
+    /// Nobody decided: the policy lets such files go.
+    released_by_policy: bool,
+    decisions: Vec<Decision>,
+    links: Vec<Link>,
+    sha256: String,
+    sha256_of_copy: Option<String>,
+    /// What does not fit the audit log. It is empty if all does.
+    misfits: Vec<String>,
+}
+
+/// `GET /api/v4/transfer/report`: what was sent to a partner in a period, who decided about it and why, and whether the
+/// partner took it. For auditors and administrators.
+pub async fn report(
+    State(state): State<AppState>,
+    AuditReader(reader): AuditReader,
+    Query(query): Query<ReportQuery>,
+) -> ApiResult<ApiJson<Value>> {
+    let format = query
+        .format
+        .as_deref()
+        .unwrap_or("json")
+        .to_ascii_lowercase();
+    if !["json", "csv"].contains(&format.as_str()) {
+        let message = "Invalid 'format'; expected 'json' or 'csv'";
+        return Err(ApiError::BadRequest(message.to_string()));
+    }
+    if query.from > query.to {
+        return Err(ApiError::BadRequest(
+            "The first day is after the last one".to_string(),
+        ));
+    }
+    let partner = query
+        .partner
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_string();
+    let (from, to, name) = (query.from, query.to, partner.clone());
+    let lines = {
+        let state = state.clone();
+        tokio::task::spawn_blocking(move || lines(&state, &name, from, to))
+            .await
+            .map_err(|e| ApiError::Internal(format!("The report failed: {e}")))??
+    };
+    let total = lines.len();
+    let (content_type, payload) = match format.as_str() {
+        "csv" => ("text/csv", in_csv(&lines)),
+        _ => {
+            let report = json!({
+                "report_type": "partner_report", "partner": partner, "from": from, "to": to,
+                "generated_at": Utc::now(), "generated_by": reader.username,
+                "gantry_version": env!("CARGO_PKG_VERSION"), "lines": lines,
+            });
+            ("application/json", serde_json::to_string(&report)?)
+        }
+    };
+    let signature = query.sign.then(|| {
+        json!({
+            "algorithm": "Ed25519",
+            "key_id": state.signing_key.key_id(),
+            "public_key_pem": state.signing_key.public_key_pem(),
+            "signature_b64": state.signing_key.sign_bytes(payload.as_bytes()),
+        })
+    });
+    let _ = state.db().append_audit_log(
+        &reader.username,
+        "transfer.report.partner",
+        if partner.is_empty() {
+            "everybody"
+        } else {
+            &partner
+        },
+        "success",
+        json!({ "from": from, "to": to, "format": format, "signed": query.sign, "lines": total }),
+    );
+    ok(json!({
+        "format": format, "content_type": content_type, "total": total, "payload": payload, "signature": signature,
+    }))
+}
+
+fn lines(
+    state: &AppState,
+    partner: &str,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> ApiResult<Vec<Line>> {
+    let partner = partner.to_lowercase();
+    let is_theirs = |name: &str| name.to_lowercase().contains(&partner);
+    let links = links(state, from)?;
+    let mut lines = Vec::new();
+    let mut shown: Vec<&str> = Vec::new();
+    let items = state
+        .db()
+        .quarantine_items_in_period(Some(from), Some(to))?;
+    for item in &items {
+        let of_it = |link: &&Link| match &link.transfer {
+            Some(id) => *id == item.id,
+            // One without a transfer belongs to the last time before it that the file was sent.
+            None => {
+                let has_file = |it: &TransferQuarantineItem| {
+                    link.sha256 == it.sha256 || Some(&link.sha256) == it.clean_sha256.as_ref()
+                };
+                let before =
+                    |it: &&TransferQuarantineItem| has_file(it) && it.created_at <= link.made_at;
+                let last = items.iter().filter(before).max_by_key(|it| it.created_at);
+                last.is_some_and(|it| it.id == item.id)
+            }
+        };
+        let is_for_them = is_theirs(&item.target_domain);
+        let own = links.iter().filter(of_it);
+        let own: Vec<&Link> = own
+            .filter(|it| is_for_them || is_theirs(&it.partner))
+            .collect();
+        if !is_for_them && own.is_empty() {
+            continue;
+        }
+        shown.extend(own.iter().map(|it| it.id.as_str()));
+        lines.push(line(state, item, own.into_iter().cloned().collect())?);
+    }
+    for link in &links {
+        let is_in_time = link.made_at <= to && link.transfer.is_none();
+        if is_in_time && is_theirs(&link.partner) && !shown.contains(&link.id.as_str()) {
+            lines.push(Line {
+                sent_at: link.made_at,
+                file: link.filename.clone(),
+                left_as: None,
+                transfer_id: None,
+                sent_by: link.made_by.clone(),
+                purpose: None,
+                from: String::new(),
+                to: link.partner.clone(),
+                marking: link.marking.clone(),
+                released_as: link.marking.clone(),
+                outcome: "Shared without a transfer",
+                released_at: Some(link.made_at),
+                released_by_policy: true,
+                decisions: Vec::new(),
+                links: vec![link.clone()],
+                sha256: link.sha256.clone(),
+                sha256_of_copy: None,
+                misfits: Vec::new(),
+            });
+        }
+    }
+    lines.sort_by_key(|it| it.sent_at);
+    Ok(lines)
+}
+
+/// The links that were made since then, from the audit log: old ones are deleted from the list of links.
+fn links(state: &AppState, since: DateTime<Utc>) -> ApiResult<Vec<Link>> {
+    let mut downloads: HashMap<String, Vec<AuditLogEntry>> = HashMap::new();
+    for entry in state
+        .db()
+        .audit_logs_since("share.external_download", Some(since))?
+    {
+        downloads
+            .entry(entry.target.clone())
+            .or_default()
+            .push(entry);
+    }
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+    let mut links = Vec::new();
+    for entry in state.db().audit_logs_since("share.create", Some(since))? {
+        // Links for sending in have no file.
+        if entry.outcome != "success" || !entry.detail["sha256"].is_string() {
+            continue;
+        }
+        let (mut taken_at, mut broke_off_at) = (Vec::new(), Vec::new());
+        for download in downloads.remove(&entry.target).unwrap_or_default() {
+            match download.outcome.as_str() {
+                "success" => taken_at.push(download.ts),
+                // This is about the one that began before it.
+                "broken_off" => {
+                    taken_at.pop();
+                    broke_off_at.push(download.ts);
+                }
+                _ => {}
+            }
+        }
+        links.push(Link {
+            partner: text(&entry.detail["entity_name"]),
+            made_by: entry.actor,
+            made_at: entry.ts,
+            taken_at,
+            broke_off_at,
+            transfer: entry.detail["quarantine_id"].as_str().map(str::to_string),
+            sha256: text(&entry.detail["sha256"]),
+            filename: text(&entry.detail["filename"]),
+            marking: text(&entry.detail["classification"]),
+            id: entry.target,
+        });
+    }
+    Ok(links)
+}
+
+fn line(state: &AppState, item: &TransferQuarantineItem, links: Vec<Link>) -> ApiResult<Line> {
+    let last = item.approvals.last().map(|it| it.action.as_str());
+    let outcome = match item.status {
+        QuarantineStatus::PendingReview => "Waits for a decision",
+        QuarantineStatus::ApprovedReleased => "Sent out",
+        QuarantineStatus::Rejected if last == Some("withdraw") => "Taken back",
+        QuarantineStatus::Rejected => "Rejected",
+        QuarantineStatus::Remediated => "Remediated",
+        QuarantineStatus::Expired => "Expired",
+    };
+    let was_released = matches!(outcome, "Sent out" | "Taken back" | "Expired");
+    let approvals = item.approvals.iter().filter(|it| it.action == "approve");
+    let approved_at = approvals.map(|it| it.decided_at).max();
+    let by_policy = was_released && approved_at.is_none() && item.reasons.is_empty();
+    let decision = |it: &ApprovalDecision, is_over| Decision {
+        who: it.reviewer.clone(),
+        action: it.action.clone(),
+        at: it.decided_at,
+        why: it.justification.clone(),
+        read_at: it.looked_at,
+        is_over,
+    };
+    let earlier = item.earlier_decisions.iter().map(|it| decision(it, true));
+    let decisions = earlier.chain(item.approvals.iter().map(|it| decision(it, false)));
+    Ok(Line {
+        sent_at: item.created_at,
+        file: item.filename.clone(),
+        left_as: item.clean_filename.clone(),
+        transfer_id: Some(item.id.clone()),
+        sent_by: item.submitter.clone(),
+        purpose: item.retention_purpose.clone(),
+        from: item.source_domain.clone(),
+        to: item.target_domain.clone(),
+        marking: item.classification.clone(),
+        released_as: item.target_classification.clone(),
+        outcome,
+        released_at: approved_at.or_else(|| by_policy.then_some(item.created_at)),
+        released_by_policy: by_policy,
+        decisions: decisions.collect(),
+        links,
+        sha256: item.sha256.clone(),
+        sha256_of_copy: item.clean_sha256.clone(),
+        misfits: what_was_changed(state, item)?,
+    })
+}
+
+/// One row for each link, and one for a file without any. Times are in UTC.
+fn in_csv(lines: &[Line]) -> String {
+    let mut csv = String::from(
+        "sent_at_utc,file,left_as,marking,released_as,from,to,outcome,sent_by,purpose,released_at_utc,decisions,link_for,\
+         link_made_by,link_made_at_utc,taken_at_utc,broke_off_at_utc,transfer_id,sha256,sha256_of_copy,misfits\n",
+    );
+    let time = |at: &DateTime<Utc>| at.format("%Y-%m-%d %H:%M:%S").to_string();
+    let times = |all: &[DateTime<Utc>]| all.iter().map(time).collect::<Vec<_>>().join("; ");
+    for line in lines {
+        let decisions: Vec<String> = line
+            .decisions
+            .iter()
+            .map(|it| {
+                let read = it.read_at.map_or(String::new(), |at| {
+                    format!(", read to the end {}", time(&at))
+                });
+                format!(
+                    "{} {} {}{read}: {}",
+                    it.who,
+                    it.action,
+                    time(&it.at),
+                    it.why
+                )
+            })
+            .collect();
+        let decisions = match line.released_by_policy {
+            true if decisions.is_empty() => "released by the policy, without a person".to_string(),
+            _ => decisions.join(" | "),
+        };
+        let none = vec![None];
+        let links: Vec<Option<&Link>> = line.links.iter().map(Some).collect();
+        for link in if links.is_empty() { none } else { links } {
+            let of_link = |get: &dyn Fn(&Link) -> String| link.map(get).unwrap_or_default();
+            let fields = [
+                time(&line.sent_at),
+                line.file.clone(),
+                line.left_as.clone().unwrap_or_default(),
+                line.marking.clone(),
+                line.released_as.clone(),
+                line.from.clone(),
+                line.to.clone(),
+                line.outcome.to_string(),
+                line.sent_by.clone(),
+                line.purpose.clone().unwrap_or_default(),
+                line.released_at.as_ref().map(time).unwrap_or_default(),
+                decisions.clone(),
+                of_link(&|it| it.partner.clone()),
+                of_link(&|it| it.made_by.clone()),
+                of_link(&|it| time(&it.made_at)),
+                of_link(&|it| times(&it.taken_at)),
+                of_link(&|it| times(&it.broke_off_at)),
+                line.transfer_id.clone().unwrap_or_default(),
+                line.sha256.clone(),
+                line.sha256_of_copy.clone().unwrap_or_default(),
+                line.misfits.join("; "),
+            ];
+            let fields: Vec<String> = fields.iter().map(|it| csv_escape_field(it)).collect();
+            csv.push_str(&fields.join(","));
+            csv.push('\n');
+        }
+    }
+    csv
+}

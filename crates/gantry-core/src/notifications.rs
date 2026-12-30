@@ -56,56 +56,74 @@ pub struct TransferNotificationPayload {
     pub timestamp: DateTime<Utc>,
 }
 
-/// Map structured `QuarantineReason` values into clear, non-jargon remediation instructions
-/// for submitters and approvers.
+/// What whoever sent a file can do about it, in plain words. What they cannot change is only said if there is nothing else.
 pub fn remediation_steps_for_reasons(reasons: &[QuarantineReason]) -> Vec<String> {
-    let mut steps = Vec::new();
-    for reason in reasons {
+    let only_waits = |reason: &QuarantineReason| {
+        matches!(
+            reason,
+            QuarantineReason::HighToLowRelease | QuarantineReason::ManualHold
+        )
+    };
+    // A policy also refuses a file that could not be cleaned or has sensitive data. Then that is what counts.
+    let is_only_blocked =
+        |reason: &QuarantineReason| *reason == QuarantineReason::DirectionalBlocked;
+    let to_do = reasons
+        .iter()
+        .filter(|it| !only_waits(it) && !is_only_blocked(it));
+    let mut shown: Vec<&QuarantineReason> = to_do.collect();
+    if shown.is_empty() {
+        shown.extend(reasons.iter().filter(|it| is_only_blocked(it)));
+    }
+    if shown.is_empty() {
+        shown.extend(reasons.iter().take(1));
+    }
+    let mut steps: Vec<String> = Vec::new();
+    for reason in shown {
         let step = match reason {
             QuarantineReason::HighToLowRelease => {
-                "Transfer moves from a higher classification to a lower domain. A second authorised reviewer (not the submitter) must approve release in the Quarantine queue."
+                "It goes to a lower marking, so somebody else than the sender has to approve it. You need to do nothing."
             }
             QuarantineReason::MarkingMismatch => {
-                "An embedded protective marking inside the file exceeds the declared or target classification. Verify the document banner/headers/footers, re-classify accurately, or obtain formal declassification review."
+                "The file has a marking in it that is higher than the one you chose, or than where it goes. If the marking in the file is right, choose it. If it is out of date, change it in the file, and send it again."
             }
             QuarantineReason::MipLabelMismatch => {
-                "The Microsoft Purview (MIP) sensitivity label on this file exceeds the target domain limit. Re-label the document in Microsoft 365 if appropriate or route to the matching domain."
+                "The sensitivity label of the file is too high for where it goes. If the label is out of date, change it in Office, and send the file again."
             }
             QuarantineReason::RmsProtected => {
-                "This file is encrypted with Microsoft Purview RMS / Information Rights Management and cannot be inspected. Remove RMS protection or export an unprotected copy before re-submitting."
+                "The file is encrypted by Microsoft Purview, so Gantry cannot look inside, and nobody can approve it. Save a copy without protection, and send that."
             }
             QuarantineReason::DirtyWordMatch => {
-                "One or more policy-restricted keywords were detected in the file text. Remove restricted references or request an authorised policy exception review."
+                "The policy does not let a word or name out that is in the file. Take it out, and send the file again."
             }
             QuarantineReason::CaveatBlocked => {
-                "A restricted handling caveat (such as AUSTEO, AGAO, or REL) was detected. Remove caveat-restricted material or obtain formal release authority before cross-domain transfer."
+                "The file has a caveat, such as AUSTEO or REL, which does not allow this receiver. Take that part out, or ask whoever owns the content."
             }
             QuarantineReason::EncryptedArchive => {
-                "The archive or PDF is password-encrypted and could not be decrypted. Re-submit with the decryption password via the controlled prompt or upload an unencrypted copy."
+                "The file is locked, and Gantry could not open it: the password is missing or wrong. Send it again, and enter the password under More options."
             }
             QuarantineReason::DlpViolation => {
-                "Sensitive personal or secret data (such as TFN, ABN, Medicare number, or credentials) was detected. Redact the sensitive fields or use a policy profile that permits controlled redaction."
+                "There is sensitive data in the file, such as a tax file number, a card number, or a password. Take it out, and send the file again."
             }
             QuarantineReason::CdrDisallowed => {
-                "Deep CDR could not safely rebuild this file (corrupt structure, unsupported format, or prohibited active content). Re-export the document cleanly from its source application (e.g. Print to PDF / Save As DOCX) and re-submit."
+                "Gantry could not write a clean copy of the file. Save it again with the program that made it, as a kind without macros, such as .docx, .xlsx, or PDF, and send that."
             }
             QuarantineReason::ThreatScoreExceeded => {
-                "Malware or high-risk active indicators exceeded the policy threshold. Do not retry unchanged; escalate to the Security Operations team for review."
+                "Something in the file looks dangerous, such as a macro or a script. If the receiver does not need that, let Gantry take it out under Clean file, or save the file as a kind without macros, and send that. If you do not know where it comes from, tell your security team."
             }
             QuarantineReason::UnsupportedFileType => {
-                "This file format is not permitted on the selected transfer channel. Convert the content to an approved business format (PDF, DOCX, XLSX, CSV, PNG/JPEG) and re-submit."
+                "The policy does not take this kind of file. Save it as another kind, such as PDF, and send that."
             }
             QuarantineReason::TypeMismatch => {
-                "The file extension does not match its true binary content (disguised file). Rename with the accurate extension or regenerate the file from a trusted source."
+                "The ending of the file name does not fit what the file is. Give it the right one, and send it again. If it came from somebody else, ask them."
             }
             QuarantineReason::CveGateBlocked => {
-                "The software archive or manifest contains known vulnerable dependencies exceeding policy limits. Upgrade affected packages and rebuild before transfer."
+                "The file lists software with known weaknesses. Update the packages, and send it again."
             }
             QuarantineReason::DirectionalBlocked => {
-                "The selected cross-domain policy prohibits transfers in this direction (e.g. one-way low-to-high diode). Submit under an approved bidirectional policy with dual-person review."
+                "The policy does not let files go this way. Look at the two markings that you chose, or choose another policy."
             }
             QuarantineReason::StructuredDataInvalid => {
-                "The XML, JSON, or CSV payload failed structured schema validation (disallowed element, missing field, or size limit). Fix schema errors and re-submit."
+                "The content does not have the form that the policy asks for. Correct the file, and send it again."
             }
             QuarantineReason::KindNotAllowed => {
                 "The policy lets only some kinds of files through, and this file is of another kind or has one in it. Send the content in an allowed kind, or leave that file out of the archive."
@@ -123,15 +141,15 @@ pub fn remediation_steps_for_reasons(reasons: &[QuarantineReason]) -> Vec<String
                 "The policy lets only files through that somebody signed whom it trusts. Have the file signed, and send it as it is after that."
             }
             QuarantineReason::ManualHold => {
-                "Held for routine human approval. An authorised reviewer will inspect and release or reject this transfer."
+                "Somebody else has to approve it. You need to do nothing."
             }
         };
-        if !steps.iter().any(|s: &String| s == step) {
+        if !steps.iter().any(|it| it == step) {
             steps.push(step.to_string());
         }
     }
     if steps.is_empty() {
-        steps.push("No remediation required; transfer passed all automated checks.".to_string());
+        steps.push("It passed all checks.".to_string());
     }
     steps
 }
@@ -190,6 +208,12 @@ pub struct Notice {
     pub classification: String,
     /// The addresses of those who may see it.
     pub recipients: Vec<String>,
+}
+
+/// Whether anybody can hear anything: by mail, or through the operator's webhook.
+pub fn notices_are_set_up() -> bool {
+    let is_set = |name| settings::text(&[name]).is_some();
+    is_set("GANTRY_NOTIFY_SMTP_ADDR") || is_set("GANTRY_NOTIFY_WEBHOOK_URL")
 }
 
 /// Send mails, and `event` to the operator's webhook, as far as they are set up.
@@ -464,12 +488,36 @@ mod tests {
             QuarantineReason::EncryptedArchive,
         ]);
         assert_eq!(steps.len(), 6);
-        assert!(steps[0].contains("protective marking"));
-        assert!(steps[1].contains("Microsoft Purview"));
-        assert!(steps[2].contains("RMS"));
-        assert!(steps[3].contains("keywords"));
+        assert!(steps[0].contains("marking in it that is higher"));
+        assert!(steps[1].contains("sensitivity label"));
+        assert!(steps[2].contains("Microsoft Purview"));
+        assert!(steps[3].contains("word or name"));
         assert!(steps[4].contains("AUSTEO"));
         assert!(steps[5].contains("password"));
+    }
+
+    /// Whoever reads it has a deadline. What they can do counts, and nothing may contradict it.
+    #[test]
+    fn the_advice_is_only_what_the_sender_can_do() {
+        let steps = remediation_steps_for_reasons(&[
+            QuarantineReason::HighToLowRelease,
+            QuarantineReason::DirectionalBlocked,
+            QuarantineReason::ThreatScoreExceeded,
+            QuarantineReason::ManualHold,
+        ]);
+        assert_eq!(steps.len(), 1, "{steps:?}");
+        assert!(steps[0].contains("Clean file"));
+        let waits = remediation_steps_for_reasons(&[QuarantineReason::ManualHold]);
+        assert!(waits[0].contains("You need to do nothing"));
+        let blocked = [
+            QuarantineReason::ManualHold,
+            QuarantineReason::DirectionalBlocked,
+        ];
+        let steps = remediation_steps_for_reasons(&blocked);
+        assert!(
+            steps[0].contains("does not let files go this way"),
+            "{steps:?}"
+        );
     }
 
     fn payload(filename: &str, classification: &str) -> TransferNotificationPayload {

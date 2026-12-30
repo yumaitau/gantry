@@ -9,6 +9,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-31
+
+What a third round of using Gantry like its users, and against them, found in 0.1.1. **Update if files or mails leave through Gantry:** some places in Office files and mails were not checked, and stayed in the copy that left.
+
+### Upgrade notes
+
+- **Rejected files stay for 7 days,** so that a reviewer can put them back. If your rules forbid that, set `GANTRY_REJECTED_DAYS=0`.
+- **Reviewers get mails.** If `GANTRY_NOTIFY_SMTP_ADDR` is set, everybody who may decide hears about what waits, at most once in 15 minutes. `GANTRY_NOTIFY_REVIEWERS_MINUTES=0` turns it off.
+- **Look at the address of the first administrator.** `admin@gantry.local` gets no mail, and Gantry does not try any more. **Status** says if no administrator has a real one.
+- **Programs that download from a link** have to keep the cookie `gantry_link` if they want to try again after a download broke off. Without it, each request is a new use.
+- **Partners see the marking of the release** in the page and in `classification` of `/api/v4/public/share/{token}`, and not the one that the file had before.
+- You can go back to 0.1.1. Transfers that were put back for review wait there too.
+
+### Added
+
+- **A rejection can be put back for review** for 7 days, with a reason. All approvals are needed again. [Guide](docs/guides/05-review-held-files.md#a-rejection-was-a-mistake).
+- **A file that still waits can be called off** by whoever sent it.
+- **A report about a partner,** for auditors: what went out in a period, under which marking, who decided and why, and whether it was downloaded, as a table or signed. [Guide](docs/guides/12-monthly-log-check-and-audit.md#show-what-went-to-a-partner).
+- **Reviewers hear when something waits,** by mail, in the menu, and on **Overview**. Administrators read there if nobody is cleared for a transfer.
+- **Send now** for approved mails that wait for the mail server, or that Gantry has given up. After a restart, it tries them at once.
+- **Whoever sent a file sees whether the partner has it.**
+- **The audit log can be searched** for a person, a partner, or a file, and the download has what was searched for.
+- The metric `gantry_transfers_waiting`.
+
+### Changed
+
+- **Files that the policy released without a person can be shared with one click** too, as their cleaned copy.
+- **Sending a file says what comes next,** who can release it, and what the sender can do about it. The marking of the file has to be chosen. If a password is taken off, the page says so.
+- **A transfer that was taken back says so,** and keeps the approval and its reason. Before, it looked like a rejection.
+- **Links stay on record for a year,** or as long as `GANTRY_LOOK_BACK_DAYS` says, and not for 30 days.
+- **An approved mail that has not arrived says so** in the list, and not **Released**.
+
+### Security
+
+- **Office files: what no program shows does not leave any more.** Data of forms (`customXml`), remarks in the XML, and parts that nothing refers to stayed in the cleaned copy. Reviewers did not see them, and markings in them were not found. Now they are read, and left out.
+- **Mails: text before the first and after the last part is left out.** It was not checked for sensitive data.
+- **Mails that name two different senders or subjects are held.** The reviewer saw one, and the mail program of the recipient could show the other.
+- **Partners do not learn how a file was marked before its release.**
+- **After a download broke off, only the same browser can try again.** Before, everybody with the link could, so one with a single use could give out up to four copies.
+- **Taking back a release also ends links that somebody made with the checksum of the file.**
+- **The monthly check notices if the date of a transfer was changed.**
+- **Card numbers and tax file numbers with dots** between the groups are found.
+
+### Fixed
+
+- **Taking back a release could say that nobody had got the file,** although a partner had downloaded it through another link.
+- **Look back said that a partner got a file** that was only released, and never downloaded.
+- **A partner saw an error after a download that used up the link.** The page now says that the file has arrived.
+- **After a restore,** mails that waited for a decision say too that they may have arrived since.
+- **The guides** now have the way back to a mail system without Gantry, the settings of the mail gateway for Docker Compose, the command to put keys into a new volume, and what else testers missed.
+
 ## [0.1.1] - 2026-12-30
 
 What a second round of using Gantry like its users, and against them, found in 0.1.0. **Update if you make backups:** a restore of 0.1.0 can send approved mails twice.

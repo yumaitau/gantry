@@ -8,8 +8,9 @@ People with the role **Approver**, and administrators. Others can see their own 
 
 ## Before you start
 
+- Have an email address in your account. Then Gantry tells you when something waits. Without one, look under **Transfers** each day: the number next to it says how many wait for you.
 - Sign in with your second factor. Your server may refuse decisions without it.
-- Your clearance must cover the marking of the file and of the place where it goes.
+- Your clearance must cover the marking of the file and of the place where it goes. You do not see what is marked higher, and the page does not say that there is something.
 - Know the rules of your organisation for files that go to a lower marking.
 - Take the time to read. You can [take a release back](#take-back-a-release), but not the copies that somebody has got by then.
 
@@ -47,8 +48,10 @@ This is called separation of duties. It also applies to administrators. If a fil
 | Button | What happens |
 | --- | --- |
 | **Approve and release** | The file is released. The sender can download it. |
-| **Mark remediated** | The problem was solved in another way. The file is not released, and the held copy is deleted. |
-| **Reject** | The file is not released, and the held copy is deleted. |
+| **Mark remediated** | The problem was solved in another way. The file is not released. |
+| **Reject** | The file is not released. |
+
+After **Reject** and **Mark remediated**, Gantry deletes the held copy after 7 days, or after as many as your administrator has set. Until then, you can [put it back for review](#a-rejection-was-a-mistake).
 
 ![A held file under Quarantine, with the reasons, the button Look at the content, and the buttons to decide](../assets/screenshots/09-transfers.png)
 
@@ -95,11 +98,19 @@ For reviewers, administrators, and whoever sent the file, when a release was a m
 
 ![A released file, with the buttons Share with a partner and Take back the release](../assets/screenshots/12-released.png)
 
-From then on, nobody can get the file through this transfer, and its links end at once. If the same file was released in another transfer too, that release stays, so take it back there as well. Whoever opens the transfer later sees where the file had gone too, if they review or audit. The transfer counts as rejected, and the audit log has who took it back, and who had it. To release the file after all, it has to be sent again.
+From then on, nobody can get the file through this transfer, and its links end at once. If the same file was released in another transfer too, that release stays, so take it back there as well. Whoever opens the transfer later sees where the file had gone too, if they review or audit. The transfer then says **Taken back**, still has the approval and its reason, and the audit log has who took it back, and who had it. To release the file after all, a reviewer [puts it back for review](#a-rejection-was-a-mistake) within 7 days, or it is sent again.
 
 A mail that has gone to the mail server cannot be taken back. One that still waits for the mail server can.
 
-A rejection cannot be undone, because the held copy is deleted. Ask the sender to send the file again.
+### A rejection was a mistake
+
+You rejected the wrong file on Friday evening. For 7 days, any reviewer who did not send it can put that right:
+
+1. Open the transfer under **Quarantine**. **Rejected** in the row of filters helps to find it. The page says until when it can be put back.
+2. Click **Put back for review**, write why, and click **Put back**.
+3. Decide again, or let a colleague do it. All approvals that the policy asks for are needed again.
+
+Nothing leaves by putting it back. **Decided before** keeps the old decisions, whoever had rejected it gets a mail, and the [monthly check](12-monthly-log-check-and-audit.md) always shows such a transfer. There is no button if Gantry itself refused the file, or if the 7 days are over. Then the sender has to send it again. An administrator can change the number of days with `GANTRY_REJECTED_DAYS`.
 
 ## What good looks like
 
@@ -124,9 +135,11 @@ A rejection cannot be undone, because the held copy is deleted. Ask the sender t
 | `The record of this transfer does not fit the audit log, …` | Somebody changed the database without Gantry. Tell an administrator at once, and release nothing. |
 | `Reviewer '<name>' has already approved transfer …` | You approved it before. Another person has to approve now. |
 | `Some of the file could not be shown.` | Read **Not shown here**. If you cannot judge the file, do not approve it. |
+| `The file is deleted already, so it has to be sent again` | The copy was deleted. Ask the sender. |
+| The list is empty, and the sender says that something waits | It may be marked above your clearance. An administrator sees that on **Overview**, and can give somebody the clearance. |
 | Your approval needs a second factor | Set it up under **Account**, then sign out and sign in again. |
 
-**A held mail is different.** Its subject is in the list. If you approve it, Gantry sends the whole mail on to its recipients. The page says to whom, and later whether it arrived. See [Guide 13](13-email-and-web-gateways.md).
+**A held mail is different.** Its subject is in the list. If you approve it, Gantry sends the whole mail on to its recipients. The list says whether it was **Delivered**, or **waits for the mail server**. See [Guide 13](13-email-and-web-gateways.md).
 
 ## Next
 

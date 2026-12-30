@@ -907,7 +907,7 @@ Some engines (OLE2, EPUB, iCalendar, vCard, XML, JSON, plain text and Markdown) 
 | `OLE2-VBA` | 2001 | CDR-1 (fallback) |
 | `OOXML-CONTENTTYPE` | 2001, 2015 | CDR-2 |
 | `OOXML-CORRUPT` | 2015 | CDR-1 (fallback) |
-| `OOXML-CUSTOMXML` | 2004 | None; CDR-2 if it was blocked |
+| `OOXML-CUSTOMXML` | 2004, 2007 | None; CDR-2 if it was blocked |
 | `OOXML-DUPENTRY` | 2015 | CDR-2 |
 | `OOXML-ENCRYPTED` | 2015 | CDR-1 (fallback) |
 | `OOXML-EXTLINK` | 2004 | CDR-2 |

@@ -1946,6 +1946,14 @@ fn extract_zip_or_office_container(
             }
             // The document itself can have any name, even that of a part with only settings.
             if is_housekeeping && !holds_document_text(&xml) {
+                // Office shows none of this, but it goes along, and any program can read it there.
+                let text = text_between_tags(&xml);
+                if !text.is_empty() {
+                    segments.push(ExtractedSegment {
+                        source: name.clone(),
+                        text,
+                    });
+                }
                 if lower.starts_with("customxml/") {
                     custom_xml.push((name, xml));
                 }
@@ -2179,6 +2187,38 @@ fn resolve_xml_entity(raw: &str) -> Option<String> {
             .and_then(char::from_u32)
             .map(|c| c.to_string()),
         _ => None,
+    }
+}
+
+/// What is between the tags of a part with settings, as one text and with a line for each element. The attributes have
+/// names of styles and kinds of data, which are no text.
+fn text_between_tags(xml: &str) -> String {
+    let mut reader = Reader::from_str(xml);
+    let (mut joined, mut apart) = (String::new(), String::new());
+    loop {
+        let piece = match reader.read_event() {
+            Ok(Event::Text(e)) => e.xml_content(quick_xml::XmlVersion::default()).into_owned(),
+            Ok(Event::GeneralRef(e)) => {
+                let name = e.xml_content(quick_xml::XmlVersion::default());
+                resolve_xml_entity(&name).unwrap_or_default().to_string()
+            }
+            Ok(Event::CData(e)) => AsRef::<str>::as_ref(&e).to_string(),
+            Ok(Event::Comment(e)) => AsRef::<str>::as_ref(&e).to_string(),
+            Ok(Event::Eof) => break,
+            // Another program may read on where this one cannot.
+            Err(_) => return xml.to_string(),
+            Ok(_) => {
+                apart.push('\n');
+                continue;
+            }
+        };
+        joined.push_str(&piece);
+        apart.push_str(&piece);
+    }
+    match (joined.trim().is_empty(), joined.trim() == apart.trim()) {
+        (true, _) => String::new(),
+        (_, true) => joined,
+        _ => format!("{joined}\n{apart}"),
     }
 }
 

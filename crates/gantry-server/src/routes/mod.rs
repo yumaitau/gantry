@@ -15,6 +15,7 @@ pub mod look_back;
 pub mod look_inside;
 pub mod mcp;
 pub mod openapi;
+pub mod partner_report;
 pub mod passkeys;
 pub mod safe_text;
 pub mod search;
@@ -258,6 +259,8 @@ pub fn api_router() -> Router<AppState> {
             "/api/v4/transfer/report/monthly",
             get(transfers::monthly_transfer_report),
         )
+        .route("/api/v4/transfer/waiting", get(crate::waiting::waiting))
+        .route("/api/v4/transfer/report", get(partner_report::report))
         // Diode-Friendly One-Way Transport (Priority 2 Item 8)
         .route(
             "/api/v4/diode/package",

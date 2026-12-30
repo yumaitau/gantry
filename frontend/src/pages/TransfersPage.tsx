@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HeldMailNote, type HeldMail } from '../components/HeldMail';
-import { TakeBack, WhereItHadGone } from '../components/TakeBack';
+import { TRANSFERS_CHANGED_EVENT } from '../hooks/useWaiting';
+import { PartnerReport } from '../components/PartnerReport';
+import { PartnerLinks, Undo, WhereItHadGone } from '../components/TakeBack';
+import type { PartnerLink } from '../components/TakeBack';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -64,7 +67,7 @@ type QuarantineStatus =
   | 'rejected'
   | 'remediated'
   | 'expired';
-type QuarantineFilter = 'all' | QuarantineStatus;
+type QuarantineFilter = 'all' | 'undelivered' | QuarantineStatus;
 type TransferDirection =
   | 'low_to_high'
   | 'high_to_low'
@@ -74,6 +77,32 @@ type TransferDirection =
   | 'external_ingress'
   | 'external_egress';
 type QuarantineReviewAction = 'approve' | 'remediate' | 'reject';
+
+/**
+ * Between which domains a policy lets files go. The one for partners works both ways, and whoever sends a file here sends it
+ * out. Who gets it is theirs to say: the record and the report name the partner by that.
+ */
+function domainsOf(policy: TransferPolicy): { from: string; to: string } {
+  if (policy.name === 'external-exchange') return { from: 'INTERNAL', to: '' };
+  return { from: policy.source_domain ?? '', to: policy.target_domain ?? '' };
+}
+
+/** What people do when nobody may let their file go. */
+const WHO_CAN_RELEASE = {
+  approver: 'Somebody else has to decide whether it goes. Nothing is sent until then.',
+  administrator:
+    'Only an administrator can let it go like this, as an exception. It is quicker to correct what is wrong with it, and to send it again.',
+  nobody:
+    'Nobody can let it go like this: the policy never allows it. Correct what is wrong with it and send it again, or choose another policy.',
+};
+
+/** The sender of a mail heard that it was refused, and has no account here. */
+const WHO_CAN_RELEASE_MAIL = {
+  approver: 'A reviewer has to decide whether it goes. The sender was told that it is held.',
+  administrator:
+    'Only an administrator can let it go like this, as an exception. The sender was told that it is held, and can also correct it and send it again.',
+  nobody: 'Nobody can let it go like this: the policy never allows it. Ask the sender to correct it and send it again.',
+};
 
 interface ApprovalDecisionRecord {
   reviewer: string;
@@ -94,6 +123,19 @@ interface TransferQuarantineItem {
   is_cleaned: boolean;
   /** Whether an approver is not enough to release it. */
   needs_administrator: boolean;
+  /** Who can let it go while it waits. Nobody can if the policy never allows it. */
+  who_can_release: 'approver' | 'administrator' | 'nobody' | null;
+  /** Whether a link for a partner can be made of it. */
+  can_be_shared: boolean;
+  /** Until when a rejection can be undone. Null if it cannot. */
+  reopen_until: string | null;
+  /** For how many days a rejected file stays. */
+  rejected_days: number;
+  /** The copy that leaves opens without the password that the file had. */
+  password_removed: boolean;
+  links: PartnerLink[] | null;
+  /** From before somebody put it back for review */
+  earlier_decisions: ApprovalDecisionRecord[];
   sha256: string;
   size_bytes: number;
   status: QuarantineStatus;
@@ -149,6 +191,12 @@ interface TransferSubmitOutcome {
   reasons: string[];
   stages: TransferStageOutcome[];
   sanitized: boolean;
+  /** What becomes of it, and who can decide */
+  transfer: TransferQuarantineItem;
+  /** The marking that was chosen, if Gantry knows the file by a higher one. */
+  stated_classification: string | null;
+  /** What whoever sent it can do about it */
+  remediation: string[];
   redacted: boolean;
   threat_score: number;
   dlp_matches: number;
@@ -173,6 +221,9 @@ interface ExternalShare {
   folder_label: string;
   mode: ShareMode;
   classification: string;
+  /** The marking on the page of the partner */
+  partner_sees: string;
+  last_accessed_at: string | null;
   profile_name: string;
   file_sha256: string | null;
   /** What people see as the name of the file that they can download. */
@@ -266,8 +317,7 @@ function isCleaningSkipped(item: Record<string, unknown>): boolean {
 
 function normalizeQuarantineItem(raw: unknown): TransferQuarantineItem {
   const o = asRecord(raw);
-  const rawApprovals = Array.isArray(o.approvals) ? o.approvals : [];
-  const approvals: ApprovalDecisionRecord[] = rawApprovals.map((a) => {
+  const decisions = (raw: unknown): ApprovalDecisionRecord[] => (Array.isArray(raw) ? raw : []).map((a) => {
     const ao = asRecord(a);
     return {
       reviewer: asString(ao.reviewer, 'unknown'),
@@ -278,6 +328,7 @@ function normalizeQuarantineItem(raw: unknown): TransferQuarantineItem {
       looked_at: asNullableString(ao.looked_at),
     };
   });
+  const approvals = decisions(o.approvals);
   const latestApproval = approvals.length > 0 ? approvals[approvals.length - 1] : null;
   return {
     id: asString(o.id, asString(o.quarantine_id, 'unknown')),
@@ -289,6 +340,13 @@ function normalizeQuarantineItem(raw: unknown): TransferQuarantineItem {
       // A profile can leave cleaning out. Then it is the file as it came, unless DLP took something out.
       !(isCleaningSkipped(o) && o.clean_sha256 === o.sha256),
     needs_administrator: asBoolean(o.needs_administrator, false),
+    who_can_release: asNullableString(o.who_can_release) as TransferQuarantineItem['who_can_release'],
+    can_be_shared: asBoolean(o.can_be_shared, false),
+    reopen_until: asNullableString(o.reopen_until),
+    rejected_days: asNumber(o.rejected_days, 0),
+    password_removed: asRecord(o.gatekeeper_summary).password_removed === true,
+    links: Array.isArray(o.links) ? (o.links as PartnerLink[]) : null,
+    earlier_decisions: decisions(o.earlier_decisions),
     sha256: asString(o.sha256, asString(o.file_sha256, '')),
     size_bytes: asNumber(o.size, asNumber(o.size_bytes, 0)),
     status: normalizeQuarantineStatus(o.status),
@@ -381,7 +439,14 @@ function normalizeTransferSubmitOutcome(
     idempotent_replay: asBoolean(o.idempotent_replay, false),
     reasons: uniqueReasons,
     stages,
-    sanitized: asBoolean(gk.sanitized, false),
+    // What cleaning would have taken out of a file that is blocked is not what leaves.
+    sanitized: Boolean(asNullableString(tx.clean_sha256)) && asBoolean(gk.sanitized, false),
+    transfer: normalizeQuarantineItem(tx),
+    stated_classification:
+      asNullableString(o.stated_classification) !== asNullableString(tx.classification)
+        ? asNullableString(o.stated_classification)
+        : null,
+    remediation: asStringArray(o.remediation_steps),
     redacted: asBoolean(gk.redacted, false),
     threat_score: asNumber(gk.threat_score, 0),
     dlp_matches: asNumber(gk.dlp_matches, 0),
@@ -416,9 +481,11 @@ function normalizeExternalShare(raw: unknown): ExternalShare {
   return {
     id: asString(o.id, 'unknown'),
     entity_name: asString(o.entity_name, 'External Entity'),
-    folder_label: asString(o.folder_label, 'Dropbox'),
+    folder_label: asString(o.folder_label, ''),
     mode,
     classification: asString(o.classification, ''),
+    partner_sees: asString(o.partner_sees, asString(o.classification, '')),
+    last_accessed_at: asNullableString(o.last_accessed_at),
     profile_name: asString(o.profile_name, asString(o.gatekeeper_profile, 'default')),
     file_sha256: asNullableString(o.file_sha256),
     filename: asNullableString(o.filename),
@@ -571,13 +638,52 @@ interface FileToShare {
   sha256: string;
   name: string;
   classification: string;
+  /** The marking that it was released under, which the partner sees */
+  released_as: string;
 }
 
-/** Whether a release lets a file go to a partner. The server has the last word, with more to look at. */
-function isReleasedToPartners(item: TransferQuarantineItem): boolean {
-  if (item.status !== 'approved_released' || item.mail || item.approvals.length === 0) return false;
-  const isOutward = item.direction === 'high_to_low' || item.direction === 'external_egress';
-  return isOutward || (item.direction === 'lateral' && item.policy_name === 'external-exchange');
+/** A transfer that somebody took back is no rejection, and one that was called off never went anywhere. */
+function statusOf(item: TransferQuarantineItem): ReturnType<typeof getQuarantineStatusMeta> {
+  const meta = getQuarantineStatusMeta(item.status);
+  if (item.mail && item.status === 'approved_released') {
+    const sent = item.mail.delivery?.state;
+    if (sent === 'delivered') return { ...meta, label: 'Delivered' };
+    if (sent === 'held_again') return { ...meta, label: 'Approved, but another part of the mail waits' };
+    const textClass = sent === 'failed' ? 'text-[var(--verdict-critical)]' : 'text-[var(--verdict-suspicious)]';
+    return { ...meta, textClass, label: sent === 'failed' ? 'Approved, but not delivered' : 'Approved, waits for the mail server' };
+  }
+  if (item.status !== 'rejected' || item.approvals.at(-1)?.action !== 'withdraw') return meta;
+  const wasReleased = item.approvals.some((it) => it.action === 'approve') || item.reasons.length === 0;
+  return { ...meta, label: wasReleased ? 'Taken back' : 'Called off' };
+}
+
+const DECISIONS: Record<string, string> = {
+  approve: 'approved it',
+  reject: 'rejected it',
+  remediate: 'marked it remediated',
+  withdraw: 'took it back',
+  reopen: 'put it back for review',
+};
+
+/** Who decided what, when, and why. */
+function Decisions({ of }: { of: ApprovalDecisionRecord[] }) {
+  return (
+    <ul className="space-y-1.5 text-[var(--color-muted)]">
+      {of.map((it, at) => (
+        <li key={at}>
+          <span className="text-[var(--color-ink)]">{it.reviewer}</span> {DECISIONS[it.action] ?? it.action},{' '}
+          {formatTimestamp(it.decided_at)}
+          {it.action === 'approve' &&
+            (it.looked_at
+              ? `, and had read the content to the end, ${formatTimestamp(it.looked_at)}`
+              : ', without a record of reading the content')}
+          {it.justification && (
+            <div className="text-[var(--color-ink-2)] whitespace-pre-wrap">{it.justification}</div>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 /** A mail that has gone to the mail server cannot be taken back. */
@@ -585,6 +691,8 @@ function canBeTakenBack(item: TransferQuarantineItem): boolean {
   const sent = item.mail?.delivery?.state;
   return item.status === 'approved_released' && sent !== 'delivered' && sent !== 'held_again';
 }
+
+const isUndelivered = (item: TransferQuarantineItem) => Boolean(item.mail) && canBeTakenBack(item);
 
 function QuarantineQueueTab({
   items,
@@ -595,6 +703,7 @@ function QuarantineQueueTab({
   onRefresh,
   onShare,
   onLoadOlder,
+  firstFilter,
 }: {
   items: TransferQuarantineItem[];
   policies: TransferPolicy[];
@@ -606,12 +715,14 @@ function QuarantineQueueTab({
   onShare: (file: FileToShare) => void;
   /** Missing when there is nothing older. Resolves to how many were added. */
   onLoadOlder?: () => Promise<number>;
+  firstFilter: QuarantineFilter;
 }) {
   const { user } = useAuth();
   const toast = useToast();
   const { confirm, confirmDialog } = useConfirm();
 
-  const [statusFilter, setStatusFilter] = useState<QuarantineFilter>('all');
+  const [statusFilter, setStatusFilter] = useState(firstFilter);
+  useEffect(() => setStatusFilter(firstFilter), [firstFilter]);
   const [searchTerm, setSearchTerm] = useState('');
   const [justification, setJustification] = useState('');
   const [urgentOverride, setUrgentOverride] = useState(false);
@@ -646,6 +757,7 @@ function QuarantineQueueTab({
   const counts = useMemo(() => {
     const map: Record<QuarantineFilter, number> = {
       all: items.length,
+      undelivered: items.filter(isUndelivered).length,
       pending_review: 0,
       approved_released: 0,
       rejected: 0,
@@ -661,7 +773,8 @@ function QuarantineQueueTab({
   const filteredItems = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return items.filter((item) => {
-      if (statusFilter !== 'all' && item.status !== statusFilter) return false;
+      if (statusFilter === 'undelivered' && !isUndelivered(item)) return false;
+      if (statusFilter !== 'all' && statusFilter !== 'undelivered' && item.status !== statusFilter) return false;
       if (!q) return true;
       return (
         item.filename.toLowerCase().includes(q) ||
@@ -750,6 +863,10 @@ function QuarantineQueueTab({
     const number = approvers.size + 1;
     const releases = number >= item.required_approvals;
     const file = <strong className="break-all">{item.filename}</strong>;
+    const undoFor =
+      item.rejected_days > 0
+        ? `For ${item.rejected_days === 1 ? 'one day' : `${item.rejected_days} days`}, a reviewer can put it back for review. After that, the copy that is held here is deleted.`
+        : 'The copy that is held here is deleted, so this cannot be undone.';
     const questions: Record<QuarantineReviewAction, Parameters<typeof confirm>[0]> = {
       approve: {
         title: releases ? 'Release this file?' : 'Record your approval?',
@@ -780,7 +897,7 @@ function QuarantineQueueTab({
         confirmLabel: 'Mark remediated',
         message: (
           <>
-            {file} is not released, and the copy that is held here is deleted. This cannot be undone.{' '}
+            {file} is not released. {undoFor}{' '}
             {item.submitter} has to submit the corrected file as a new transfer.
           </>
         ),
@@ -790,8 +907,7 @@ function QuarantineQueueTab({
         confirmLabel: 'Reject transfer',
         message: (
           <>
-            {file} is not released, and the copy that is held here is deleted. This cannot be undone.{' '}
-            {item.submitter} would have to submit it again.
+            {file} is not released. {undoFor}
           </>
         ),
       },
@@ -883,6 +999,10 @@ function QuarantineQueueTab({
     { id: 'all', label: 'All' },
     { id: 'pending_review', label: 'Pending review' },
     { id: 'approved_released', label: 'Released' },
+    // Only for mails, and only while there are any.
+    ...(counts.undelivered > 0 || statusFilter === 'undelivered'
+      ? [{ id: 'undelivered' as const, label: 'Mail not delivered' }]
+      : []),
     { id: 'rejected', label: 'Rejected' },
     { id: 'remediated', label: 'Remediated' },
     { id: 'expired', label: 'Expired' },
@@ -967,6 +1087,12 @@ function QuarantineQueueTab({
               {onLoadOlder && (
                 <p className="text-[11px] text-[var(--color-muted)]">Load older transfers to keep looking.</p>
               )}
+              {hasApproverRole && (
+                <p className="text-[11px] text-[var(--color-muted)]">
+                  You see transfers up to your clearance, {user?.classification}. What is marked higher waits for somebody
+                  else, and is not shown here.
+                </p>
+              )}
             </div>
           ) : (
             <div className="divide-y divide-[var(--color-rule)]">
@@ -998,9 +1124,7 @@ function QuarantineQueueTab({
                           >
                             {item.filename}
                           </button>
-                          <span className={getQuarantineStatusMeta(item.status).textClass}>
-                            {getQuarantineStatusMeta(item.status).label}
-                          </span>
+                          <span className={statusOf(item).textClass}>{statusOf(item).label}</span>
                           {item.urgent && (
                             <span className="font-medium text-[var(--verdict-critical)]">Urgent</span>
                           )}
@@ -1021,6 +1145,7 @@ function QuarantineQueueTab({
                           </span>
                           <span className="text-[var(--color-muted)]">
                             {selfOwned ? 'from you' : `from ${item.submitter}`}
+                            {item.created_at && `, ${formatTimestamp(item.created_at)}`}
                           </span>
                         </div>
                         {item.status === 'pending_review' && (
@@ -1176,7 +1301,22 @@ function QuarantineQueueTab({
                   isCleaned={selectedItem.is_cleaned}
                 />
                 {selectedItem.mail && (
-                  <HeldMailNote mail={selectedItem.mail} status={selectedItem.status} onOpen={onSelectId} />
+                  <HeldMailNote
+                    key={selectedItem.id}
+                    id={selectedItem.id}
+                    mail={selectedItem.mail}
+                    status={selectedItem.status}
+                    onOpen={onSelectId}
+                    onSent={
+                      hasApproverRole
+                        ? async (sent) => {
+                            // It says there that it arrived, also when the list no longer has it.
+                            onSelectId(selectedItem.id);
+                            await onRefresh(sent);
+                          }
+                        : undefined
+                    }
+                  />
                 )}
               </div>
 
@@ -1189,6 +1329,33 @@ function QuarantineQueueTab({
                         ? 'You sent this file, so somebody else has to approve it.'
                         : 'Only an approver or an administrator can decide.'}
                     </p>
+                  )}
+                  {selectedItem.who_can_release && selectedItem.who_can_release !== 'approver' && (
+                    <p className="text-xs text-[var(--color-ink-2)]">
+                      {selectedItem.mail
+                        ? WHO_CAN_RELEASE_MAIL[selectedItem.who_can_release]
+                        : WHO_CAN_RELEASE[selectedItem.who_can_release]}
+                    </p>
+                  )}
+                  {selectedItem.password_removed && (
+                    <p className="text-xs font-medium text-[var(--verdict-suspicious)]">
+                      The file had a password. The copy that leaves opens without one.
+                    </p>
+                  )}
+                  {selectedItem.earlier_decisions.length > 0 && (
+                    <div className="text-xs space-y-1.5">
+                      <h3 className="font-semibold text-[var(--color-ink)]">Decided before</h3>
+                      <Decisions of={selectedItem.earlier_decisions} />
+                    </div>
+                  )}
+                  {isSelfSubmitter && !selectedItem.mail && (
+                    <Undo
+                      key={`off-${selectedItem.id}`}
+                      kind="call-off"
+                      id={selectedItem.id}
+                      onAsk={() => onSelectId(selectedItem.id)}
+                      onDone={onRefresh}
+                    />
                   )}
 
                   {hasApproverRole && !isSelfSubmitter && !selectedItem.mail && (
@@ -1331,7 +1498,7 @@ function QuarantineQueueTab({
                   {/* Completed Review Audit Record */}
                   <div className="space-y-1.5 text-xs">
                     <div>
-                      {getQuarantineStatusMeta(selectedItem.status).label}
+                      {statusOf(selectedItem).label}
                       {selectedItem.reviewed_by && ` by ${selectedItem.reviewed_by}`}
                       {selectedItem.reviewed_at && (
                         <span className="text-[var(--color-muted)] tabular-nums">
@@ -1339,27 +1506,16 @@ function QuarantineQueueTab({
                         </span>
                       )}
                     </div>
-                    <ul className="text-[var(--color-muted)]">
-                      {selectedItem.approvals.map((decision, at) => (
-                        <li key={at}>
-                          <span className="text-[var(--color-ink)]">{decision.reviewer}</span>{' '}
-                          {decision.action === 'withdraw'
-                            ? `took the release back, ${formatTimestamp(decision.decided_at)}: ${decision.justification}`
-                            : decision.looked_at
-                            ? `read the content to the end, ${formatTimestamp(decision.looked_at)}`
-                            : 'decided without a record of reading the content'}
-                        </li>
-                      ))}
-                    </ul>
+                    {selectedItem.status === 'approved_released' && selectedItem.approvals.length === 0 && (
+                      <p className="text-[var(--color-ink-2)]">
+                        The policy lets such files go. No person decided about it.
+                      </p>
+                    )}
+                    <Decisions of={selectedItem.approvals} />
                     {selectedItem.urgent_override && (
                       <div className="text-[11px] font-medium text-[var(--verdict-suspicious)]">
                         Released with an urgent override
                       </div>
-                    )}
-                    {selectedItem.review_justification && (
-                      <p className="text-[var(--color-ink-2)] whitespace-pre-wrap pt-1">
-                        {selectedItem.review_justification}
-                      </p>
                     )}
                     {refusal && (
                       <p role="alert" className="text-[var(--verdict-critical)]">
@@ -1373,8 +1529,21 @@ function QuarantineQueueTab({
                         answer={takenBack?.id === selectedItem.id ? takenBack.answer : undefined}
                       />
                     )}
+                    <PartnerLinks
+                      key={`links-${selectedItem.id}`}
+                      id={selectedItem.id}
+                      links={selectedItem.links}
+                      isReleased={selectedItem.status === 'approved_released' && !selectedItem.mail}
+                      hasToAsk={!hasApproverRole && selectedItem.can_be_shared}
+                    />
+                    {selectedItem.reopen_until && (
+                      <p className="text-[var(--color-muted)]">
+                        A reviewer can put it back for review until {formatTimestamp(selectedItem.reopen_until)}. After that,
+                        the file is deleted.
+                      </p>
+                    )}
                     <div className="flex flex-wrap gap-2 pt-1">
-                    {hasApproverRole && !isSelfSubmitter && isReleasedToPartners(selectedItem) && (
+                    {hasApproverRole && !isSelfSubmitter && selectedItem.can_be_shared && (
                       <button
                         type="button"
                         onClick={() =>
@@ -1382,6 +1551,7 @@ function QuarantineQueueTab({
                             sha256: selectedItem.sha256,
                             name: selectedItem.released_name,
                             classification: selectedItem.classification,
+                            released_as: selectedItem.target_classification,
                           })
                         }
                         className="g-btn-secondary"
@@ -1391,8 +1561,9 @@ function QuarantineQueueTab({
                       </button>
                     )}
                     {(hasApproverRole || isSelfSubmitter) && canBeTakenBack(selectedItem) && (
-                      <TakeBack
-                        key={selectedItem.id}
+                      <Undo
+                        key={`back-${selectedItem.id}`}
+                        kind="take-back"
                         id={selectedItem.id}
                         // It stays open when it moves in the list, unless somebody opens another one meanwhile.
                         onAsk={() => onSelectId(selectedItem.id)}
@@ -1400,6 +1571,15 @@ function QuarantineQueueTab({
                           setTakenBack({ id: selectedItem.id, answer: transfer });
                           await onRefresh(transfer);
                         }}
+                      />
+                    )}
+                    {hasApproverRole && !isSelfSubmitter && selectedItem.reopen_until && (
+                      <Undo
+                        key={`reopen-${selectedItem.id}`}
+                        kind="put-back"
+                        id={selectedItem.id}
+                        onAsk={() => onSelectId(selectedItem.id)}
+                        onDone={onRefresh}
                       />
                     )}
                     </div>
@@ -1421,6 +1601,7 @@ function QuarantineQueueTab({
 function DirectionalTransferTab({
   part,
   isAdmin,
+  hasApproverRole,
   policies,
   loadingPolicies,
   gatekeeperProfiles,
@@ -1432,6 +1613,7 @@ function DirectionalTransferTab({
 }: {
   part: 'send' | 'policies';
   isAdmin: boolean;
+  hasApproverRole: boolean;
   policies: TransferPolicy[];
   loadingPolicies: boolean;
   gatekeeperProfiles: GatekeeperProfileOption[];
@@ -1449,11 +1631,12 @@ function DirectionalTransferTab({
   const [pasteFilename, setPasteFilename] = useState('briefing-summary.txt');
   const [pasteContent, setPasteContent] = useState(SYNTHETIC_TRANSFER_SAMPLES[0].content);
 
-  const [policyName, setPolicyName] = useState('one-way-low-to-high');
+  const [policyName, setPolicyName] = useState('external-exchange');
   const [gatekeeperProfile, setGatekeeperProfile] = useState('default');
   const [sourceDomain, setSourceDomain] = useState('');
   const [targetDomain, setTargetDomain] = useState('');
-  const [classification, setClassification] = useState(defaultClassification);
+  /** Nobody else knows how the file is marked, so there is no answer before somebody gives one. */
+  const [classification, setClassification] = useState('');
   const [targetClassification, setTargetClassification] = useState(defaultClassification);
   const [idempotencyKey, setIdempotencyKey] = useState('');
   const [callbackUrl, setCallbackUrl] = useState('');
@@ -1470,8 +1653,8 @@ function DirectionalTransferTab({
 
   useEffect(() => {
     if (classificationOptions.length > 0) {
-      if (!classificationOptions.includes(classification)) {
-        setClassification(defaultClassification);
+      if (classification && !classificationOptions.includes(classification)) {
+        setClassification('');
       }
       if (!classificationOptions.includes(targetClassification)) {
         setTargetClassification(defaultClassification);
@@ -1484,8 +1667,8 @@ function DirectionalTransferTab({
     const policy = policies.find((p) => p.name === policyName) ?? policies[0];
     setPolicyName(policy.name);
     // Somebody may have typed another one already.
-    setSourceDomain((typed) => typed || policy.source_domain || '');
-    setTargetDomain((typed) => typed || policy.target_domain || '');
+    setSourceDomain((typed) => typed || domainsOf(policy).from);
+    setTargetDomain((typed) => typed || domainsOf(policy).to);
   }, [policies, policyName]);
 
   useEffect(() => {
@@ -1496,6 +1679,22 @@ function DirectionalTransferTab({
       setGatekeeperProfile(gatekeeperProfiles[0].name);
     }
   }, [gatekeeperProfiles, gatekeeperProfile]);
+
+  // Closing the page now would lose the file without a word.
+  useEffect(() => {
+    if (!submitting || checkedSince) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [submitting, checkedSince]);
+
+  /** On a narrow screen, the answer is below the form, where nobody would see it. */
+  const answer = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (outcome && window.matchMedia('(max-width: 1279px)').matches) {
+      answer.current?.scrollIntoView({ block: 'start' });
+    }
+  }, [outcome]);
 
   const { confirm, confirmDialog } = useConfirm();
   const [editing, setEditing] = useState<TransferPolicy | 'new' | null>(null);
@@ -1540,8 +1739,9 @@ function DirectionalTransferTab({
   const choosePolicy = (name: string) => {
     setPolicyName(name);
     const policy = policies.find((p) => p.name === name);
-    if (policy?.source_domain) setSourceDomain(policy.source_domain);
-    if (policy?.target_domain) setTargetDomain(policy.target_domain);
+    if (!policy) return;
+    setSourceDomain(domainsOf(policy).from);
+    setTargetDomain(domainsOf(policy).to);
   };
 
   const handleSubmitTransfer = async (e: React.FormEvent) => {
@@ -1923,7 +2123,9 @@ function DirectionalTransferTab({
                   type="text"
                   value={targetDomain}
                   onChange={(e) => setTargetDomain(e.target.value)}
+                  placeholder="Who gets it"
                   className="g-input text-xs"
+                  required
                 />
               </Field>
             </div>
@@ -1935,7 +2137,11 @@ function DirectionalTransferTab({
                   value={classification}
                   onChange={(e) => setClassification(e.target.value)}
                   className="g-input font-mono text-xs"
+                  required
                 >
+                  <option value="" disabled>
+                    Choose…
+                  </option>
                   {classificationOptions.map((cls) => (
                     <option key={cls} value={cls}>
                       {cls}
@@ -1987,7 +2193,11 @@ function DirectionalTransferTab({
                 More options
               </summary>
             <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Field label="Password of the file" className="sm:col-span-2">
+              <Field
+                label="Password of the file"
+                hint="Gantry opens the file with it to look inside. The copy that leaves has no password any more."
+                className="sm:col-span-2"
+              >
                 <SecretInput
                   name="password of the file"
                   value={filePassword}
@@ -2052,7 +2262,12 @@ function DirectionalTransferTab({
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-2 pt-1">
+            <div className="flex items-center justify-end gap-3 pt-1">
+              {submitting && !checkedSince && (
+                <span role="status" className="text-xs text-[var(--color-ink-2)]">
+                  Keep this page open until the file has arrived.
+                </span>
+              )}
               <button type="submit" disabled={submitting} className="g-btn-primary">
                 {checkedSince ? 'Checking…' : submitting ? 'Sending…' : 'Send file'}
               </button>
@@ -2062,7 +2277,7 @@ function DirectionalTransferTab({
 
         <RunningChecks since={checkedSince} />
         {outcome && (
-        <section aria-label="Outcome" className="xl:col-span-5 g-surface overflow-hidden">
+        <section ref={answer} aria-label="Outcome" className="xl:col-span-5 g-surface overflow-hidden scroll-mt-14">
             <div className="p-4 space-y-4">
               {/* Verdict Banner */}
               <div
@@ -2087,14 +2302,61 @@ function DirectionalTransferTab({
                     <div className="text-xs">It was sent before. This is the decision from then.</div>
                   )}
                 </div>
-                {outcome.quarantine_id && (
+                {outcome.transfer_id && (
                   <button
                     type="button"
-                    onClick={() => onOpenQuarantineItem(outcome.quarantine_id ?? '')}
+                    onClick={() => onOpenQuarantineItem(outcome.transfer_id)}
                     className="g-btn-secondary h-7 px-2 text-[11px] shrink-0"
                   >
                     Open transfer
                   </button>
+                )}
+              </div>
+
+              {/* What happens next */}
+              <div className="space-y-2 text-xs text-[var(--color-ink-2)]">
+                {outcome.outcome === 'released' && (
+                  <p>
+                    It passed the checks, but nobody has got it yet. A partner gets it by a link.{' '}
+                    {hasApproverRole ? (
+                      <>
+                        Click <strong>Open transfer</strong>, and then <strong>Share with a partner</strong>.
+                      </>
+                    ) : (
+                      <>
+                        A reviewer makes that: ask one to open transfer {outcome.transfer_id} and to click{' '}
+                        <strong>Share with a partner</strong>. You see here under Quarantine when the partner has downloaded it.
+                      </>
+                    )}
+                  </p>
+                )}
+                {outcome.outcome === 'quarantined' && (
+                  <p>
+                    {WHO_CAN_RELEASE[outcome.transfer.who_can_release ?? 'approver']} You see the decision under Quarantine. If
+                    it is urgent, give a reviewer the transfer&apos;s ID: {outcome.quarantine_id}
+                  </p>
+                )}
+                {outcome.outcome === 'blocked' && (
+                  <p>It does not go, and nobody has to decide about it. Correct what is wrong with it, and send it again.</p>
+                )}
+                {outcome.remediation.length > 0 && outcome.outcome !== 'released' && (
+                  <ul className="list-disc pl-4 space-y-1">
+                    {outcome.remediation.map((it) => (
+                      <li key={it}>{it}</li>
+                    ))}
+                  </ul>
+                )}
+                {outcome.stated_classification && (
+                  <p className="font-medium text-[var(--verdict-suspicious)]">
+                    You marked it {outcome.stated_classification}, but Gantry knows this file as {outcome.classification}, from
+                    when it was submitted before. The higher one counts.
+                  </p>
+                )}
+                {outcome.transfer.password_removed && (
+                  <p className="font-medium text-[var(--verdict-suspicious)]">
+                    Gantry took the password off to look inside. The copy that leaves opens without one. If that must not be,
+                    call it off, and agree on another way.
+                  </p>
                 )}
               </div>
 
@@ -2131,13 +2393,6 @@ function DirectionalTransferTab({
                     {holdReasons(outcome.reasons)}
                   </p>
                 </div>
-              )}
-
-              {outcome.outcome === 'quarantined' && (
-                <p className="text-xs text-[var(--color-ink-2)]">
-                  Somebody else has to decide whether it goes. Nothing is sent until then. You see the decision under
-                  Quarantine. If it is urgent, give a reviewer the transfer's ID: {outcome.quarantine_id}
-                </p>
               )}
 
               {/* Stage Breakdown */}
@@ -2187,6 +2442,9 @@ function DirectionalTransferTab({
 // ============================================================================
 
 function ExternalSharesTab({
+  hasApproverRole,
+  isAdmin,
+  username,
   fileToShare,
   classificationOptions,
   defaultClassification,
@@ -2196,6 +2454,9 @@ function ExternalSharesTab({
   onRefreshShares,
   onLoadMoreShares,
 }: {
+  hasApproverRole: boolean;
+  isAdmin: boolean;
+  username: string;
   /** Chosen under Quarantine. */
   fileToShare: FileToShare | null;
   classificationOptions: string[];
@@ -2260,7 +2521,7 @@ function ExternalSharesTab({
     try {
       const payload: Record<string, unknown> = {
         entity_name: entityName.trim(),
-        folder_label: folderLabel.trim() || `${entityName.trim()} Dropbox`,
+        folder_label: folderLabel.trim(),
         mode,
         classification,
         profile_name: gatekeeperProfile,
@@ -2298,7 +2559,7 @@ function ExternalSharesTab({
         setCreatedBanner({
           id: asString(shareObj.id, asString(obj.id, '')),
           entity_name: entityName.trim(),
-          folder_label: folderLabel.trim() || `${entityName.trim()} Dropbox`,
+          folder_label: folderLabel.trim(),
           mode,
           token: rawToken,
           public_url: fullPublicUrl,
@@ -2483,8 +2744,8 @@ function ExternalSharesTab({
                   className="g-input text-xs"
                 >
                   <option value="write_only">send files</option>
-                  <option value="read_only">download a file</option>
-                  <option value="read_write">do both</option>
+                  {hasApproverRole && <option value="read_only">download a file</option>}
+                  {hasApproverRole && <option value="read_write">do both</option>}
                 </select>
               </Field>
 
@@ -2503,6 +2764,12 @@ function ExternalSharesTab({
               </Field>
             </div>
 
+            {!hasApproverRole && (
+              <p className="text-xs text-[var(--color-muted)]">
+                With your account, partners can send you files. If they have to get one from you, send it under{' '}
+                <strong>Send a file</strong>. A reviewer then makes the link.
+              </p>
+            )}
             <Field label={mode === 'write_only' ? 'Marking of what they send' : 'Marking of the file'}>
               <select
                 value={classification}
@@ -2516,6 +2783,12 @@ function ExternalSharesTab({
                 ))}
               </select>
             </Field>
+            {fileToShare && mode !== 'write_only' && fileToShare.released_as !== classification && (
+              <p className="text-xs text-[var(--color-muted)]">
+                The partner sees <span className="font-mono">{fileToShare.released_as}</span>, the marking that it was released
+                under.
+              </p>
+            )}
             {!fileToShare && mode !== 'write_only' && classification !== defaultClassification && (
               <p className="text-xs text-[var(--color-muted)]">
                 With this marking, a file can be shared after somebody else released it for partners in a transfer. Open the
@@ -2713,12 +2986,29 @@ function ExternalSharesTab({
 
                         <div className="flex flex-wrap items-center gap-x-5 gap-y-0.5 text-xs text-[var(--color-muted)]">
                           <span className="text-[var(--color-ink-2)]">{modeLabel}</span>
-                          {share.classification && <span className="font-mono">{share.classification}</span>}
+                          {share.classification && (
+                            <span>
+                              <span className="font-mono">{share.classification}</span>
+                              {share.partner_sees !== share.classification && (
+                                <>
+                                  , the partner sees <span className="font-mono">{share.partner_sees}</span>
+                                </>
+                              )}
+                            </span>
+                          )}
                           {share.filename && <span className="break-all">{share.filename}</span>}
                           <span className="tabular-nums">
                             Used {share.use_count}
                             {share.max_uses !== null && ` of ${share.max_uses}`} times
+                            {share.use_count > 0 &&
+                              share.last_accessed_at &&
+                              `, last ${formatTimestamp(share.last_accessed_at)}`}
                           </span>
+                          {share.created_at && (
+                            <span className="tabular-nums">
+                              Made by {share.created_by}, {formatTimestamp(share.created_at)}
+                            </span>
+                          )}
                           {share.expires_at && (
                             <span className="tabular-nums">Expires {formatTimestamp(share.expires_at)}</span>
                           )}
@@ -2726,7 +3016,7 @@ function ExternalSharesTab({
                         </div>
                       </div>
 
-                      {!share.revoked && (
+                      {!share.revoked && (isAdmin || share.created_by.toLowerCase() === username.toLowerCase()) && (
                         <button
                           type="button"
                           onClick={() => void handleRevokeShare(share)}
@@ -2816,6 +3106,7 @@ async function loadLinkedTransfer(id: string): Promise<unknown[]> {
 export function TransfersPage() {
   const { user } = useAuth();
   const isAdmin = Boolean(user?.is_admin);
+  const hasApproverRole = isAdmin || (user?.roles ?? []).some((role) => role.toLowerCase() === 'approver');
   const isAuditor = isAdmin || hasRole(user?.roles, 'auditor');
 
   const { options: classificationOptions, unrestricted: defaultClassification } = useMemo(
@@ -2827,6 +3118,8 @@ export function TransfersPage() {
   const [wantedTab, setActiveTab] = useUrlValue('tab', 'quarantine');
   // Another page can link to a transfer, which may be too old for the list.
   const linkedId = searchParams.get('id');
+  const show = searchParams.get('show');
+  const shownFirst: QuarantineFilter = show === 'pending_review' || show === 'undelivered' ? show : 'all';
   const [selectedQuarantineId, setSelectedQuarantineId] = useState<string | null>(linkedId);
   useEffect(() => {
     if (linkedId) setSelectedQuarantineId(linkedId);
@@ -2860,15 +3153,17 @@ export function TransfersPage() {
       // As many as were shown, so that a refresh does not take older ones away.
       const limit = Math.min(500, newestShown.current);
       // Everything still waiting is loaded, however long ago it arrived.
-      const [waiting, recent, linked] = await Promise.all([
+      const [waiting, undelivered, recent, linked] = await Promise.all([
         apiRequest<unknown>('/api/v4/transfer/quarantine?status=pending_review&limit=500'),
+        apiRequest<unknown>('/api/v4/transfer/quarantine?status=undelivered&limit=500'),
         apiRequest<unknown>(`/api/v4/transfer/quarantine?limit=${limit}`),
         linkedId ? loadLinkedTransfer(linkedId) : [],
       ]);
-      setQuarantineItems(mergeQuarantineItems([waiting, recent, linked, reviewed ? [reviewed] : []]));
+      setQuarantineItems(mergeQuarantineItems([waiting, undelivered, recent, linked, reviewed ? [reviewed] : []]));
       const hasMore = asBoolean(asRecord(recent).has_more, false);
       setOlderFrom(hasMore ? extractRawList(recent).length : null);
       setLoadError(null);
+      window.dispatchEvent(new Event(TRANSFERS_CHANGED_EVENT));
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Failed loading quarantine queue');
     } finally {
@@ -2967,6 +3262,15 @@ export function TransfersPage() {
     void loadGatekeeperProfiles();
   }, [loadQuarantine, loadPolicies, loadShares, loadGatekeeperProfiles]);
 
+  // Somebody else decides while the page is open. It must not say that the file still waits.
+  useEffect(() => {
+    if (wantedTab !== 'quarantine') return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void loadQuarantine();
+    }, 20_000);
+    return () => window.clearInterval(timer);
+  }, [loadQuarantine, wantedTab]);
+
   const [checkState, setCheckState] = useState('');
   const loadCheckDue = useCallback(() => {
     if (!isAuditor) return;
@@ -2998,6 +3302,7 @@ export function TransfersPage() {
     // The server answers these questions for administrators only.
     ...(isAdmin ? [{ id: 'folders', label: 'Watched folders' }] : []),
     ...(isAuditor ? [{ id: 'log', label: `Log checks${checkState}` }] : []),
+    ...(isAuditor ? [{ id: 'report', label: 'Report' }] : []),
   ];
   const activeTab = tabs.some((tab) => tab.id === wantedTab) ? wantedTab : 'quarantine';
 
@@ -3047,6 +3352,7 @@ export function TransfersPage() {
               loading={loadingQuarantine}
               selectedId={selectedQuarantineId}
               onSelectId={setSelectedQuarantineId}
+              firstFilter={shownFirst}
               onRefresh={loadQuarantine}
               onLoadOlder={olderFrom === null ? undefined : loadOlderQuarantine}
               onShare={(file) => {
@@ -3060,6 +3366,7 @@ export function TransfersPage() {
           <DirectionalTransferTab
             part={activeTab}
             isAdmin={isAdmin}
+            hasApproverRole={hasApproverRole}
             policies={policies}
             loadingPolicies={loadingPolicies}
             gatekeeperProfiles={gatekeeperProfiles}
@@ -3074,6 +3381,9 @@ export function TransfersPage() {
           <ExternalSharesTab
             // Another file starts the form again.
             key={fileToShare?.sha256}
+            hasApproverRole={hasApproverRole}
+            isAdmin={isAdmin}
+            username={user?.username ?? ''}
             fileToShare={fileToShare}
             classificationOptions={classificationOptions}
             defaultClassification={defaultClassification}
@@ -3085,6 +3395,7 @@ export function TransfersPage() {
           />
         )}
         {activeTab === 'log' && <LogChecks onChanged={loadCheckDue} />}
+        {activeTab === 'report' && <PartnerReport onOpen={handleOpenQuarantineItem} />}
         {activeTab === 'folders' && (
           <WatchedFolders
             policies={policies}

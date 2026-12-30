@@ -299,7 +299,7 @@ async fn a_held_transfer_counts_once_it_is_approved() {
 #[tokio::test]
 async fn what_was_known_about_a_released_file_is_no_news() {
     let now = Utc::now();
-    let ago = |hours: i64| now - chrono::Duration::hours(hours);
+    let ago = |times: i64| now - chrono::Duration::minutes(20 * times);
     let (original, copy, inside) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
     let named = |sha: &String| json!({ "complete": true, "score": 1000, "known_malware": true, "malware": [sha] });
     let points = |score: i32| json!({ "complete": true, "score": score, "known_malware": false });
@@ -668,7 +668,7 @@ async fn those_who_can_deal_with_it_get_a_mail() {
     for part in [
         "Subject: [Gantry] Malicious file went out: mailed.csv [TLP:CLEAR]",
         "On the badlist: ACSC says Emotet.",
-        "Partner agency got the malicious file.",
+        "Partner agency may have got the malicious file.",
     ] {
         assert!(text.contains(part), "{part} is not in {text}");
     }
@@ -708,7 +708,7 @@ async fn those_who_can_deal_with_it_get_a_mail() {
     };
     let text = again().await;
     assert!(
-        text.contains("Partner agency got the malicious file."),
+        text.contains("Partner agency may have got the malicious file."),
         "{text}"
     );
 }

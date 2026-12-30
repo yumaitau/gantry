@@ -7,11 +7,17 @@ import { formatRelativeTime, submissionName } from '../lib/format';
 import { useToast } from '../context/ToastContext';
 import { ClassificationBadge } from '../components/ClassificationBadge';
 import { SubmissionStateBadge, VerdictBadge } from '../components/VerdictBadge';
+import { WhatWaits } from '../components/WhatWaits';
+import { useAuth } from '../context/AuthContext';
 import { useLiveReload } from '../hooks/useLiveReload';
+import { useWaiting } from '../hooks/useWaiting';
+import { hasRole } from '../lib/roles';
 
 export function DashboardPage() {
   const navigate = useNavigate();
   const toast = useToast();
+  const { user } = useAuth();
+  const waiting = useWaiting(Boolean(user?.is_admin) || hasRole(user?.roles, 'approver'));
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [loading, setLoading] = useState(true);
@@ -89,6 +95,8 @@ export function DashboardPage() {
           </Link>
         </div>
       </div>
+
+      <WhatWaits waiting={waiting} />
 
       {/* Asymmetric 7/5 Workbench Split */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">

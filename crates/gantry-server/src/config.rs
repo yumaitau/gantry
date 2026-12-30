@@ -114,6 +114,15 @@ pub struct ServerConfig {
     #[arg(long, env = "GANTRY_DEFINITIONS_DAYS", default_value_t = 7)]
     pub definitions_days: u32,
 
+    /// Reviewers get a mail when files or mails wait for them, at most one in so many minutes. `0` never sends any.
+    #[arg(long, env = "GANTRY_NOTIFY_REVIEWERS_MINUTES", default_value_t = 15, value_parser = clap::value_parser!(u32).range(..=1440))]
+    pub notify_reviewers_minutes: u32,
+
+    /// For how many days the file of a rejected transfer stays, so that a reviewer can put it back for review. `0`
+    /// deletes it with the next clean-up.
+    #[arg(long, env = "GANTRY_REJECTED_DAYS", default_value_t = gantry_store::DEFAULT_REJECTED_DAYS, value_parser = clap::value_parser!(u32).range(..=365))]
+    pub rejected_days: u32,
+
     /// Turn off accounts that nobody used for this many days (ISM-1404 and ISM-1648 ask for 45). `0`
     /// never does.
     #[arg(long, env = "GANTRY_DISABLE_UNUSED_DAYS", default_value_t = 0)]

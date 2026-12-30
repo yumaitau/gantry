@@ -86,7 +86,7 @@ export const PAGES: DocPage[] = [
           { title: 'Enter the Reason for your decision', body: '' },
           {
             title: 'Choose Approve and release, Mark remediated, or Reject',
-            body: 'In the last two cases, the file that is held is deleted. Gantry asks before it does any of these.',
+            body: 'Gantry asks before it does any of these. After the last two, the file that is held stays for 7 days. If it was a mistake, a reviewer can click **Put back for review** in that time.',
           },
         ],
       },
@@ -113,7 +113,7 @@ export const PAGES: DocPage[] = [
           },
           { title: 'Choose the Gatekeeper profile that checks what they send', body: '' },
           { title: 'Choose the Marking of what they send', body: 'They see it on their page. Leave the lowest one unless you agreed on more.' },
-          { title: 'Set how long the link works, and how often', body: 'At first, that is 24 hours, and once. A download that breaks off does not count, three times at most. A file that they send counts as soon as Gantry has all of it.' },
+          { title: 'Set how long the link works, and how often', body: 'At first, that is 24 hours, and once. If a download breaks off, the same browser can try again without a new use, three times at most. A file that they send counts as soon as Gantry has all of it.' },
           {
             title: 'Add a passphrase',
             body: 'Use plain letters, digits, and signs. Send it another way than the link, such as by phone. After 10 wrong ones, the link ends, and you get a mail.',
@@ -396,7 +396,11 @@ export const PAGES: DocPage[] = [
           { title: 'Enter a Reason for your decision', body: 'It is required.' },
           {
             title: 'Make your decision',
-            body: '**Approve and release**. If the policy needs more people, this records your approval, and the file is released when all have approved. The panel says who has. **Mark remediated**, if it was solved in another way. The file is not released, and the copy that is held is deleted. **Reject**. The file is not released, and the copy that is held is deleted.',
+            body: '**Approve and release**. If the policy needs more people, this records your approval, and the file is released when all have approved. The panel says who has. **Mark remediated**, if it was solved in another way. The file is not released. **Reject**. The file is not released.',
+          },
+          {
+            title: 'If a rejection was a mistake, click Put back for review',
+            body: 'That works for 7 days (`GANTRY_REJECTED_DAYS`), for reviewers who did not send the file, and not for what Gantry itself refused. The transfer waits again and needs all approvals again. After that, the copy that is held is deleted. Whoever sent a file that still waits has **Call it off**.',
           },
         ],
       },
@@ -407,6 +411,7 @@ export const PAGES: DocPage[] = [
           'If the mail gateway runs, a held mail is a transfer like others. In the list, its subject stands below the name of the part that was the problem: an attachment, `body.txt` or `body.html` for the text, or `message.eml` for the whole mail. The search field finds the subject and the addresses too.',
           '**Part of a mail** says who sent it, to whom it goes, and the subject. If the mail itself names another sender than the one that it came from, both are shown.',
           'If you approve it, Gantry checks the whole mail again and sends it to all recipients. The approval covers only the problems that are listed: if anything else is found, the mail is held again, with a link to it. You cannot decide about a mail that came from your own address, which is the one in your account. After 30 days, a held mail expires.',
+          'Reviewers with an email address get a mail when something waits for them, at most one in 15 minutes. The number next to **Transfers** and **Overview** say it too. The list says whether an approved mail was **Delivered** or waits for the mail server. **Send now** tries again at once, for example after the mail server was repaired.',
         ],
         table: {
           headers: ['What it says after the approval', 'What to do'],
@@ -489,10 +494,13 @@ export const PAGES: DocPage[] = [
           { title: 'Choose Upload file or Paste text', body: '' },
           {
             title: 'Choose the Transfer policy',
-            body: '**From** and **To** come from it, and can be changed. They are names for the record. What decides the direction is the markings.',
+            body: '`external-exchange` is chosen at first. **From** and **To** can be changed. If **To** is empty, enter who gets the file. They are names for the record. What decides the direction is the markings.',
           },
           { title: 'Choose the Gatekeeper profile that checks the file', body: '' },
-          { title: 'Set Marking of the file and Marking where it goes', body: '' },
+          {
+            title: 'Set Marking of the file and Marking where it goes',
+            body: 'The first one is empty, because nobody else knows it. A partner later sees only the marking that the file was released under.',
+          },
           { title: 'Say Why the file is needed', body: 'It is required.' },
           {
             title: 'Tick Urgent if somebody should look at it soon',
@@ -750,6 +758,7 @@ export const PAGES: DocPage[] = [
         id: 'api',
         heading: 'API',
         paragraphs: [
+          '**Report**, for auditors and administrators, shows what went out to a partner in a period: the markings, who decided and why, the links, and whether the partner downloaded the file. **Spreadsheet (CSV)** and **Signed report** save it.',
           'Not in the console: receipts, the status of one transfer, and the monthly report (`/api/v4/transfer/quarantine/{id}/receipt`, `/api/v4/transfer/status/{id}`, `/api/v4/transfer/report/monthly`). The API reference has all fields and messages.',
         ],
         table: {
@@ -757,7 +766,9 @@ export const PAGES: DocPage[] = [
           rows: [
             { cells: ['GET', '`/api/v4/transfer/quarantine`, `/{id}`', 'The list, and a transfer from a link'] },
             { cells: ['GET', '`/api/v4/transfer/quarantine/{id}/content`', '**Look at the content**'] },
-            { cells: ['POST', '`/api/v4/transfer/quarantine/{id}/review`', 'The decisions'] },
+            { cells: ['POST', '`/api/v4/transfer/quarantine/{id}/review`', 'The decisions, **Take back**, **Put back for review**, **Call it off**, and **Send now**'] },
+            { cells: ['GET', '`/api/v4/transfer/waiting`', 'The number in the menu, and **Overview**'] },
+            { cells: ['GET', '`/api/v4/transfer/report`', '**Report**'] },
             { cells: ['GET', '`/api/v4/transfer/quarantine/{id}/download`', '**Download**'] },
             { cells: ['POST', '`/api/v4/transfer/submit`', '**Send file**'] },
             { cells: ['GET', '`/api/v4/transfer/checks`, `/{id}`', 'Files that are still being checked'] },

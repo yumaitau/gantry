@@ -29,6 +29,8 @@ test('a word that a policy names holds a file', async ({ page }) => {
   await page.getByRole('tab', { name: 'Send a file' }).click();
   await page.getByRole('combobox', { name: 'Transfer policy' }).selectOption(name);
   await page.getByLabel('Why the file is needed').fill('Browser test');
+  await page.getByLabel('Marking of the file').selectOption('TLP:CLEAR');
+  await page.getByLabel('To', { exact: true }).fill('Harbour Supplies');
   await page.getByRole('button', { name: 'Paste text' }).click();
   await page.getByLabel('Text to transfer').fill('Minutes of PROJECT  wattle, Tuesday');
   await page.getByRole('button', { name: 'Send file' }).click();
@@ -58,6 +60,8 @@ test('a policy lets only the chosen kinds of files through', async ({ page }) =>
   await page.getByRole('tab', { name: 'Send a file' }).click();
   await page.getByRole('combobox', { name: 'Transfer policy' }).selectOption(name);
   await page.getByLabel('Why the file is needed').fill('Browser test');
+  await page.getByLabel('Marking of the file').selectOption('TLP:CLEAR');
+  await page.getByLabel('To', { exact: true }).fill('Harbour Supplies');
   await page.getByRole('button', { name: 'Paste text' }).click();
   await page.getByLabel('Text to transfer').fill('Hello');
   await page.getByRole('button', { name: 'Send file' }).click();

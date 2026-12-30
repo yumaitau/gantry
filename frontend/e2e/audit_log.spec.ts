@@ -22,8 +22,8 @@ test('the audit log says what changed, and reaches back to the first entry', asy
   let log = entries(120);
   await page.route('**/api/v4/system/audit/?*', async (route) => {
     const query = new URL(route.request().url()).searchParams;
-    const start = query.get('action')?.replace('*', '') ?? '';
-    const matching = log.filter((entry) => entry.action.startsWith(start));
+    const text = query.get('text') ?? '';
+    const matching = log.filter((entry) => entry.action.includes(text));
     const from = Number(query.get('offset') ?? 0);
     const items = matching.slice(from, from + Number(query.get('limit')));
     await route.fulfill({
@@ -60,10 +60,10 @@ test('the audit log says what changed, and reaches back to the first entry', asy
   // Each once, and the open one has a second row.
   await expect(section.getByRole('button', { name: /^Details of/ })).toHaveCount(123);
 
-  await section.getByLabel('Show actions starting with').fill('auth');
-  await expect(section.getByText('Newest 50 of 61 with actions starting "auth"')).toBeVisible();
-  await section.getByLabel('Show actions starting with').fill('nothing');
-  await expect(section.getByText('No entries with actions starting "nothing".')).toBeVisible();
+  await section.getByLabel('Show entries with').fill('auth');
+  await expect(section.getByText('Newest 50 of 61 with "auth"')).toBeVisible();
+  await section.getByLabel('Show entries with').fill('nothing');
+  await expect(section.getByText('No entries with "nothing".')).toBeVisible();
 });
 
 test('the whole audit log can be downloaded, also if it comes in parts', async ({ page }) => {

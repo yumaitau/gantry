@@ -35,6 +35,8 @@ test('a file that takes long to check is followed, also after a reload', async (
     buffer: Buffer.from('Every site was looked at.'),
   });
   await page.getByLabel('Why the file is needed').fill('Browser test');
+  await page.getByLabel('Marking of the file').selectOption('TLP:CLEAR');
+  await page.getByLabel('To', { exact: true }).fill('Harbour Supplies');
   await page.getByRole('button', { name: 'Send file' }).click();
   const running = page.getByRole('region', { name: 'Being checked' });
   await expect(running.getByText(name)).toBeVisible();
@@ -60,6 +62,8 @@ test('a file that takes long to check is followed, also after a reload', async (
     buffer: Buffer.from('Every other site was looked at.'),
   });
   await page.getByLabel('Why the file is needed').fill('Browser test');
+  await page.getByLabel('Marking of the file').selectOption('TLP:CLEAR');
+  await page.getByLabel('To', { exact: true }).fill('Harbour Supplies');
   await page.getByRole('button', { name: 'Send file' }).click();
   await expect(running.getByText(`second-${name}`)).toBeVisible();
   isDone = true;

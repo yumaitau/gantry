@@ -104,7 +104,7 @@ The bundled [`docker-compose.yml`](../docker-compose.yml) already hardens the co
 
 ```bash
 mkdir gantry && cd gantry
-curl -fsSLO https://raw.githubusercontent.com/yumaitau/gantry/v0.1.1/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/yumaitau/gantry/v0.1.2/docker-compose.yml
 ```
 
    Then create a `.env` file next to it (never commit it). This makes new secrets for you:
@@ -112,7 +112,7 @@ curl -fsSLO https://raw.githubusercontent.com/yumaitau/gantry/v0.1.1/docker-comp
 ```bash
 umask 077
 cat <<EOF > .env
-GANTRY_IMAGE=ghcr.io/yumaitau/gantry:0.1.1
+GANTRY_IMAGE=ghcr.io/yumaitau/gantry:0.1.2
 GANTRY_BIND_HOST=127.0.0.1
 GANTRY_PORT=8080
 GANTRY_ADMIN_PASSWORD=$(openssl rand -hex 16)
@@ -689,7 +689,7 @@ Under the **Detection** section in the left rail:
 
 - **Liveness:** `GET /healthz` (unauthenticated — for a liveness probe; the [Helm chart](KUBERNETES.md) uses `gantry --healthcheck` instead, which works with client certificates too).
 - **Readiness:** `GET /readyz` (unauthenticated — verifies SQLite datastore + filestore accessibility; wire to load balancer & readiness probe).
-- **Prometheus Metrics:** `GET /metrics` — exposes `gantry_uptime_seconds`, `gantry_storage_bytes`, `gantry_disk_free_bytes`, `gantry_disk_size_bytes`, `gantry_certificate_not_after_seconds`, `gantry_malware_definitions_age_seconds`, `gantry_queue_depth`, `gantry_active_submissions`, `gantry_external_queue_depth`, `gantry_live_ws_subscribers`, `gantry_audit_write_failures_total`, `gantry_records_total{collection=...}`, and `gantry_icap_*` counters. Requires admin auth by default; set `GANTRY_METRICS_PUBLIC=true` only if `/metrics` is restricted to an internal scrape network.
+- **Prometheus Metrics:** `GET /metrics` — exposes `gantry_uptime_seconds`, `gantry_storage_bytes`, `gantry_disk_free_bytes`, `gantry_disk_size_bytes`, `gantry_certificate_not_after_seconds`, `gantry_malware_definitions_age_seconds`, `gantry_transfers_waiting{for=...}`, `gantry_queue_depth`, `gantry_active_submissions`, `gantry_external_queue_depth`, `gantry_live_ws_subscribers`, `gantry_audit_write_failures_total`, `gantry_records_total{collection=...}`, and `gantry_icap_*` counters. Requires admin auth by default; set `GANTRY_METRICS_PUBLIC=true` only if `/metrics` is restricted to an internal scrape network.
 - **JSON Logging:** Set `GANTRY_LOG_FORMAT=json` and `GANTRY_LOG_LEVEL=info` (or fine-grained `RUST_LOG=info,gantry_server=debug`) for log shippers. `RUST_LOG` takes precedence when set, and the container image and compose file always set it, so in Docker change `RUST_LOG` rather than `GANTRY_LOG_LEVEL`.
 - **Security Audit Log:** Inspect logins, MFA events, user/role changes, policy edits, quarantine decisions, and feed imports on **System → Status → Audit log** (`/status?tab=audit`) or via `GET /api/v4/system/audit?limit=50&action=auth.login` (administrators, and auditors with the highest clearance).
 - **When the disk gets full,** Gantry warns first: on **Status**, in the log, with `"disk":"low"` on `/readyz`, and by [mail](reference/CONFIGURATION.md#gantry_notify_smtp_addr-and-gantry_notify_smtp_from) to the administrators. With less than 50 MiB free, it takes no more files: uploads get `503`, and the senders of mail that would have to be held are told to try again. Ordinary mail and web traffic still get through, because nothing of them is stored. People can still sign in and make room, and the audit log goes on. See [The disk is full](admin/operating-procedures.md#6-the-disk-is-full).
@@ -786,6 +786,8 @@ Report the spill through your agency's incident process before you start. It may
 | `--session-hours` | `GANTRY_SESSION_HOURS` | `12` | Hours after which people sign in again |
 | `--ism-password-policy` | `GANTRY_ISM_PASSWORD_POLICY` | `false` | New passwords need 15 characters |
 | `--definitions-days` | `GANTRY_DEFINITIONS_DAYS` | `7` | Tell the administrators when the malware definitions of ClamAV are this many days old |
+| `--rejected-days` | `GANTRY_REJECTED_DAYS` | `7` | Days to keep the file of a rejected transfer, so that a reviewer can put it back for review (`0` deletes it at once) |
+| `--notify-reviewers-minutes` | `GANTRY_NOTIFY_REVIEWERS_MINUTES` | `15` | Mail reviewers about what waits for them, at most once in this many minutes (`0` never does) |
 | `--disable-unused-days` | `GANTRY_DISABLE_UNUSED_DAYS` | `0` | Turn off accounts that nobody used for this many days (`45` in the ISM) |
 | `--confirm-roles-days` | `GANTRY_CONFIRM_ROLES_DAYS` | `0` | Take the roles of administrators, approvers, and auditors after this many days unless another administrator confirms them (`365` in the ISM) |
 | `--two-administrators` | `GANTRY_TWO_ADMINISTRATORS` | `false` | A second administrator has to [approve each change to the rules](reference/console/changes.md) |

@@ -179,18 +179,21 @@ pub(crate) fn receivers<'a>(
 ) -> Vec<Receiver> {
     let mut all: Vec<Receiver> = Vec::new();
     for (passage, received) in deliveries {
+        let is_release = passage.channel == "transfer";
         let name = match passage.receiver.trim() {
             "" => "a receiver who is not on record",
             name => name,
         };
         match all.iter_mut().find(|r| r.name == name) {
             Some(known) => {
-                known.times += 1;
+                known.times += u64::from(!is_release);
+                known.released += u64::from(is_release);
                 known.received = known.received.min(*received);
             }
             None => all.push(Receiver {
                 name: name.to_string(),
-                times: 1,
+                times: u64::from(!is_release),
+                released: u64::from(is_release),
                 received: *received,
             }),
         }
@@ -286,12 +289,19 @@ fn open_again(state: &AppState, new: LookBackFinding) -> StoreResult<Option<Look
 fn in_words(receivers: &[Receiver]) -> String {
     const MOST: usize = 10;
     let of = |receiver: &Receiver| {
-        let got = match receiver.received {
-            Received::AsItWas => "got the malicious file",
-            Received::StillInside => "got a copy that still has it",
-            Received::Unknown => "got a copy, and it is not known what is in it",
-            Received::Cleaned => "got a cleaned copy without it",
+        let what = match receiver.received {
+            Received::AsItWas => "the malicious file",
+            Received::StillInside => "a copy that still has it",
+            Received::Unknown => "a copy, and it is not known what is in it",
+            Received::Cleaned => "a cleaned copy without it",
         };
+        // A release alone does not say that somebody took the file.
+        let got = if receiver.times > 0 {
+            "got"
+        } else {
+            "may have got"
+        };
+        let got = format!("{got} {what}");
         format!("{} {got}", receiver.name)
     };
     let mut said: Vec<String> = receivers.iter().take(MOST).map(of).collect();

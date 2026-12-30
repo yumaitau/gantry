@@ -258,7 +258,7 @@ impl ReleaseScan {
         let scan = &event.scan;
         let hold_reason = if !scan.complete {
             Some(format!(
-                "Malware scan incomplete ({}); held fail-closed for manual review",
+                "Malware scan incomplete ({}), so a person has to look at it",
                 scan.incomplete_reasons.join("; ")
             ))
         } else if scan.withheld_detection {
@@ -374,7 +374,7 @@ impl GantryEngine {
             Err(err) => {
                 warn!(%source, error = %err, "release scan failed");
                 let mut scan = ReleaseScan::not_run(format!(
-                    "Malware scan failed ({err}); held fail-closed for manual review"
+                    "Malware scan failed ({err}), so a person has to look at it"
                 ));
                 scan.retryable = matches!(
                     err,

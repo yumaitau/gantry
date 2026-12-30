@@ -27,6 +27,8 @@ If entries are missing from the audit log, an alert at the top says how many. Th
 | **Files waiting** | Only there when files wait to be scanned |
 | **Sandbox** | **On**, or in red **Off: files are opened in the server itself** |
 
+If Gantry sends mails and no administrator has an email address for them, an alert at the top says so. `admin@gantry.local`, which the first administrator starts with, does not count.
+
 **Antivirus and threat intelligence** has a row for each engine that is set up, with its version and the age of its definitions if they are known.
 
 - **Does not answer** means that Gantry cannot reach it. **Does not answer, so files are held** means that nothing is let through until it does.
@@ -125,8 +127,8 @@ Each with a button to copy it:
 
 Newest first. An auditor needs the highest clearance too, because entries can name files of any classification.
 
-- Type the start of an action to find it, such as `auth` for everything about signing in, or `user.update`.
-- **Download CSV** saves all entries as a table, for whoever has to show what happened. The download is in the log too. `GET /api/v4/system/audit/export?format=csv&sign=true` gives a signed one.
+- **Show entries with** finds a text anywhere in an entry: a person, a partner, a file, the ID of a transfer, or an action, such as `auth` for everything about signing in.
+- **Download CSV** saves the entries that you searched for, or all, as a table, for whoever has to show what happened. The download is in the log too. `GET /api/v4/system/audit/export?format=csv&sign=true` gives a signed one.
 - Click a row for its details: the exact time with the time zone, the number of the entry, and what else was recorded. For a changed setting, it has each field with its value before and after. That a secret changed is shown, but not what it was.
 - What was refused or went wrong is red.
 - **Load older entries** goes further back. Entries that are written in the meantime wait behind **Show … new entries**, so that rows stay in place while you read.
@@ -138,4 +140,4 @@ To check that nobody altered the log, or to export it, use `GET /api/v4/system/a
 - `GET /api/v4/system/status`, `/api/v4/system/icap`, `/api/v4/system/smtp`, `/api/v4/av/health`: for everybody, with less for those who are not administrators
 - `POST /api/v4/av/test`: test an engine
 - `GET`, `POST /api/v4/system/sinks`, `DELETE /api/v4/system/sinks/{id}`, `POST /api/v4/system/sinks/{id}/test`: destinations. The API also takes `sourcetype` and `source` for Splunk, and `token_url` for Defender.
-- `GET /api/v4/system/audit?limit=&offset=&action=`: the audit log
+- `GET /api/v4/system/audit?limit=&offset=&action=&text=`: the audit log

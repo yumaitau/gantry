@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
@@ -582,6 +583,19 @@ export function StatusPage() {
         >
           The malware definitions of ClamAV are from {formatTimestamp(status.definitions.made_at)}. Newer malware is not
           recognised. Check that freshclam still gets its updates.
+        </p>
+      )}
+
+      {status?.notices_reach_no_administrator && (
+        <p
+          role="alert"
+          className="g-surface px-4 py-2.5 text-xs text-[var(--verdict-critical)] border-[var(--verdict-critical)]"
+        >
+          Gantry sends mails about what goes wrong, but no administrator has an email address for them. Enter one under{' '}
+          <Link to="/users" className="underline">
+            Users
+          </Link>
+          .
         </p>
       )}
 

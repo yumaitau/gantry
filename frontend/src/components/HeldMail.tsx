@@ -1,3 +1,6 @@
+import { useState } from 'react';
+import { Loader2, Send } from 'lucide-react';
+import { apiRequest } from '../api/client';
 import { formatTimestamp } from '../lib/format';
 
 /** The mail that a held file is a part of. */
@@ -23,17 +26,49 @@ function namesSomebodyElse(from: string, sender: string): boolean {
   return addresses.length === 0 || addresses.some((it) => it !== sender.trim().toLowerCase());
 }
 
+/** While Gantry sends it, there is no detail yet. */
+const settled = (mail?: HeldMail) => mail?.delivery?.state !== 'waiting' || Boolean(mail.delivery.detail);
+
 /** Says what approving does to a mail, and what became of it. */
 export function HeldMailNote({
+  id,
   mail,
   status,
   onOpen,
+  onSent,
 }: {
+  id: string;
   mail: HeldMail;
   status: string;
   onOpen: (id: string) => void;
+  /** Missing for people who may not send it. */
+  onSent?: (transfer: unknown) => Promise<void>;
 }) {
   const { delivery } = mail;
+  const [isSending, setIsSending] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const waits = delivery?.state === 'failed' || (delivery?.state === 'waiting' && Boolean(delivery.detail));
+  const canSend = status === 'approved_released' && waits && onSent;
+
+  const send = async () => {
+    setIsSending(true);
+    setRefusal(null);
+    const path = `/api/v4/transfer/quarantine/${encodeURIComponent(id)}`;
+    try {
+      let transfer = await apiRequest<{ mail?: HeldMail }>(`${path}/review`, { method: 'POST', body: { action: 'send' } });
+      // It says why if it did not work again.
+      const before = delivery?.at;
+      for (let n = 0; n < 15 && (transfer.mail?.delivery?.at === before || !settled(transfer.mail)); n += 1) {
+        await new Promise((done) => window.setTimeout(done, 1000));
+        transfer = await apiRequest<{ mail?: HeldMail }>(path);
+      }
+      await onSent?.(transfer);
+    } catch (err) {
+      setRefusal(err instanceof Error ? err.message : 'The server did not answer. Look at the mail again.');
+    } finally {
+      setIsSending(false);
+    }
+  };
   let news = null;
   if (status === 'pending_review') {
     news = (
@@ -69,7 +104,7 @@ export function HeldMailNote({
       news = (
         <p>
           {delivery?.detail
-            ? `The mail was not delivered yet. ${delivery.detail}. Gantry tries again for up to five days.`
+            ? `The mail was not delivered yet. ${delivery.detail}. Gantry tries again after 2, 4, 8 minutes and so on, then each hour, for up to five days.`
             : 'The mail is being sent.'}
         </p>
       );
@@ -88,6 +123,21 @@ export function HeldMailNote({
       )}
       {mail.subject && <p>Subject: {mail.subject}</p>}
       <div role="status">{news}</div>
+      {canSend && (
+        <button type="button" onClick={() => void send()} disabled={isSending} className="g-btn-secondary">
+          {isSending ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+          ) : (
+            <Send className="w-3.5 h-3.5" strokeWidth={1.75} />
+          )}
+          Send now
+        </button>
+      )}
+      {refusal && (
+        <p role="alert" className="text-[var(--verdict-critical)]">
+          {refusal}
+        </p>
+      )}
     </div>
   );
 }

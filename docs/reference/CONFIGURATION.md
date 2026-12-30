@@ -272,7 +272,7 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 | `--trusted-proxies` | `GANTRY_TRUSTED_PROXIES` | Addresses and CIDR ranges, comma-separated | Unset | Load balancers and reverse proxies whose `X-Forwarded-For` header is believed. |
 | `--session-idle-minutes` | `GANTRY_SESSION_IDLE_MINUTES` | Minutes | `15` | Sign people out after this long without activity. `0` sets no limit. |
 | `--max-file-mib` | `GANTRY_MAX_FILE_MIB` | MiB, 1 to 2048 | `100` | Largest file that is taken. |
-| `--look-back-days` | `GANTRY_LOOK_BACK_DAYS` | Days | `365` | Remember this long which files went out, to tell people if one turns out to be malicious. `0` remembers nothing. |
+| `--look-back-days` | `GANTRY_LOOK_BACK_DAYS` | Days | `365` | Remember this long which files went out, to tell people if one turns out to be malicious. `0` remembers nothing. Links for partners stay on record as long, at least 30 days after they ended. |
 | `--backup-dir` | `GANTRY_BACKUP_DIR` | Folder | Unset | Make backups into this folder while Gantry runs. |
 | `--backup-every-hours` | `GANTRY_BACKUP_EVERY_HOURS` | Hours, 1 to 720 | `24` | Time between two backups. |
 | `--backup-keep` | `GANTRY_BACKUP_KEEP` | Number | `30` | How many backups to keep. `0` keeps all. |
@@ -284,6 +284,8 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 | `--password-blocklist` | `GANTRY_PASSWORD_BLOCKLIST` | File | Unset | More passwords that nobody may choose. The 10,000 most common ones are refused anyway. |
 | `--ism-password-policy` | `GANTRY_ISM_PASSWORD_POLICY` | Flag / `true`, `false` | `false` | Ask for at least 15 characters, as ISM-0421 does up to PROTECTED. |
 | `--definitions-days` | `GANTRY_DEFINITIONS_DAYS` | Days | `7` | Tell the administrators when the malware definitions of ClamAV are this old. `0` never does. |
+| `--rejected-days` | `GANTRY_REJECTED_DAYS` | Days | `7` | Keep the file of a rejected transfer this long, so that a reviewer can put it back for review. `0` deletes it at once. |
+| `--notify-reviewers-minutes` | `GANTRY_NOTIFY_REVIEWERS_MINUTES` | Minutes | `15` | Mail reviewers about what waits for them, at most once in this time. `0` never does. |
 | `--disable-unused-days` | `GANTRY_DISABLE_UNUSED_DAYS` | Days | `0` (never) | Turn off accounts that nobody used for this long. The ISM asks for `45`. |
 | `--confirm-roles-days` | `GANTRY_CONFIRM_ROLES_DAYS` | Days | `0` (never) | Take the roles of administrators, approvers, and auditors after this long, unless another administrator confirms them. The ISM asks for `365`. |
 | `--two-administrators` | `GANTRY_TWO_ADMINISTRATORS` | Flag / `true`, `false` | `false` | A second administrator has to approve each change to policies, accounts, single sign-on, and other rules. |
@@ -422,6 +424,22 @@ Put the new certificate and its key in the place of the old files, for the web p
 - `GANTRY_ADMIN_PASSWORD` is checked when Gantry makes the account and other computers can connect to it.
 - ISM-1595 asks for passwords to be changed on first use. The console asks for that when you create a user, and API requests can with `must_change_password: true`. Change the one in `GANTRY_ADMIN_PASSWORD` yourself after the first sign-in; Gantry does not force that.
 - Example: `GANTRY_ISM_PASSWORD_POLICY=true`
+
+### `--rejected-days` / `GANTRY_REJECTED_DAYS`
+
+- For how many days the file of a transfer stays after somebody rejected it, marked it remediated, called it off, or took it back. Until then, a reviewer can [put it back for review](../guides/05-review-held-files.md#a-rejection-was-a-mistake).
+- From 0 to 365. `0` deletes the file with the next clean-up, within the hour, as before version 0.1.2.
+- What Gantry itself refused is not kept for this.
+- If your rules say that rejected files must not be kept, set `0`. A week more of them also needs room on the disk.
+- Example: `GANTRY_REJECTED_DAYS=14`
+
+### `--notify-reviewers-minutes` / `GANTRY_NOTIFY_REVIEWERS_MINUTES`
+
+- Reviewers with an email address get a mail when files or mails wait for their decision, or when an approved mail was given up. New ones are collected, so that nobody gets more than one mail in this time.
+- From 0 to 1440. `0` never sends any. Nothing is sent without `GANTRY_NOTIFY_SMTP_ADDR` or `GANTRY_NOTIFY_WEBHOOK_URL`.
+- The mail has only numbers: no names, no subjects, and nothing about what the person is not cleared for. The webhook gets `transfer.waiting` with `new` and `total`.
+- Nobody is told about their own files, or about what they have approved already.
+- Example: `GANTRY_NOTIFY_REVIEWERS_MINUTES=60`
 
 ### `--definitions-days` / `GANTRY_DEFINITIONS_DAYS`
 
@@ -787,6 +805,8 @@ Source: `crates/gantry-core/src/directional.rs` (`validate_callback_url`, `deliv
 ### `GANTRY_NOTIFY_SMTP_ADDR` and `GANTRY_NOTIFY_SMTP_FROM`
 
 - Email is sent only if `GANTRY_NOTIFY_SMTP_ADDR` is set and the recipient has an email address. On submission the recipient is the submitting user; on review it is the original submitter.
+- Approvers and administrators get one when something [waits for their decision](#--notify-reviewers-minutes--gantry_notify_reviewers_minutes).
+- **The first administrator starts with the address `admin@gantry.local`, which gets no mail.** Enter a real one under **Users**. **Status** warns if no administrator has one.
 - Whoever made a link for a partner gets one when a file came through it, and when it ended after 10 wrong passphrases.
 - Administrators get one when the disk fills up, a backup fails, a certificate runs out in 30, 14, 7, or 1 days or has run out, the malware definitions are old, a record of a transfer was changed without Gantry, or approved mails wait after a restore. These mails do not go through the mail gateway of Gantry. If they go to the same mail server that is away, nobody gets them: watch the [metrics](../ADMIN_GUIDE.md) too.
 - Administrators with an email address are told if a [backup](../BACKUP_AND_DR.md#let-gantry-make-them) failed, and when they work again, and whose [roles](#--confirm-roles-days--gantry_confirm_roles_days) end within 30 and within 7 days. With [`GANTRY_TWO_ADMINISTRATORS`](#--two-administrators--gantry_two_administrators), they are also told that a change waits for them, at most every ten minutes for each person who asks. `GANTRY_NOTIFY_WEBHOOK_URL` gets these as `backup.failed`, `backup.works`, `roles.end_soon`, and `change.waits`.
@@ -1144,7 +1164,7 @@ Compose-only interpolation variables (read by Docker Compose, not by Gantry):
 | :--- | :--- | :--- |
 | `GANTRY_BIND_HOST` | `127.0.0.1` | Host interface for the published port. |
 | `GANTRY_PORT` | `8080` | Host port. |
-| `GANTRY_IMAGE` | `gantry:latest`, built from source | The image, such as `ghcr.io/yumaitau/gantry:0.1.1`. Use `docker compose up --no-build` with it. |
+| `GANTRY_IMAGE` | `gantry:latest`, built from source | The image, such as `ghcr.io/yumaitau/gantry:0.1.2`. Use `docker compose up --no-build` with it. |
 | `GANTRY_MEMORY` | `4g` | The most memory that the container gets. `/tmp` counts. Give a gateway 8 to 16 GiB. |
 | `GANTRY_TMP_SIZE` | `1g` | The most that `/tmp` can hold. |
 
@@ -1403,6 +1423,8 @@ Counts: 35 server flags (30 with environment variables; 4 hidden internal flags)
 | `--password-min-chars` / `GANTRY_PASSWORD_MIN_CHARS` | 5 |
 | `--password-blocklist` / `GANTRY_PASSWORD_BLOCKLIST` | 5 |
 | `--definitions-days` / `GANTRY_DEFINITIONS_DAYS` | 5 |
+| `--rejected-days` / `GANTRY_REJECTED_DAYS` | 5 |
+| `--notify-reviewers-minutes` / `GANTRY_NOTIFY_REVIEWERS_MINUTES` | 5 |
 | `--disable-unused-days` / `GANTRY_DISABLE_UNUSED_DAYS` | 5 |
 | `--backup-dir` / `GANTRY_BACKUP_DIR` | 5 |
 | `--backup-every-hours` / `GANTRY_BACKUP_EVERY_HOURS` | 5 |

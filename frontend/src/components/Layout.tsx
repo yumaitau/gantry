@@ -37,6 +37,7 @@ import {
 import { CHANGE_WAITS_EVENT } from '../api/client';
 import { useToast } from '../context/ToastContext';
 import { useOpenFindings } from '../hooks/useOpenFindings';
+import { useWaiting } from '../hooks/useWaiting';
 import { useWaitingChanges } from '../hooks/useWaitingChanges';
 import { hasRole, TRANSFER_ROLES } from '../lib/roles';
 import { useAuth } from '../context/AuthContext';
@@ -121,7 +122,12 @@ export function Layout() {
   const openFindings = useOpenFindings(isReviewer);
   const needsTwo = Boolean(user?.is_admin && user.two_administrators);
   const waitingChanges = useWaitingChanges(needsTwo);
-  const counts: Record<string, number> = { '/look-back': openFindings, '/changes': waitingChanges };
+  const waiting = useWaiting(Boolean(user?.is_admin) || hasRole(user?.roles, 'approver'));
+  const counts: Record<string, number> = {
+    '/look-back': openFindings,
+    '/changes': waitingChanges,
+    '/transfers': waiting ? waiting.to_decide + waiting.mails_failed : 0,
+  };
   const toast = useToast();
 
   useEffect(() => {

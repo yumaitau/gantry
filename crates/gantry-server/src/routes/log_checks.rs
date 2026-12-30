@@ -81,7 +81,7 @@ impl Log {
             let found =
                 state
                     .db()
-                    .export_audit_logs_ordered(after, Some(&from), None, None, 50_000);
+                    .export_audit_logs_ordered(after, Some(&from), None, None, None, 50_000);
             let (entries, has_more) = found?;
             for entry in entries {
                 after = entry.id;
@@ -177,6 +177,11 @@ impl Log {
 
 /// Written when a mail goes back into the queue after a restore.
 pub(crate) const HELD_AFTER_RESTORE: &str = "smtp.gateway.hold_after_restore";
+
+/// Written when somebody puts a rejected transfer back for review.
+pub(crate) const REOPENED: &str = "transfer.reopen";
+
+const WAITS_AGAIN: [&str; 2] = [HELD_AFTER_RESTORE, REOPENED];
 
 const DECISIONS: [&str; 2] = ["transfer.review", "transfer.approval_recorded"];
 
@@ -294,7 +299,7 @@ fn differences(
     let is_state = |entry: &&&AuditLogEntry| {
         let action = entry.action.as_str();
         entry.target == item.id
-            && (ARRIVALS.contains(&action) || is_decision(entry) || action == HELD_AFTER_RESTORE)
+            && (ARRIVALS.contains(&action) || is_decision(entry) || WAITS_AGAIN.contains(&action))
     };
     if let Some(last) = own.iter().filter(is_state).max_by_key(|entry| entry.id) {
         if is_released && last.outcome != QuarantineStatus::ApprovedReleased.as_str() {
@@ -304,6 +309,15 @@ fn differences(
     let is_arrival = |entry: &&&AuditLogEntry| ARRIVALS.contains(&entry.action.as_str());
     let arrived = own.iter().filter(is_arrival);
     for entry in arrived {
+        // The entry is written right after the record. Another date would move the transfer into another report.
+        if (item.created_at - entry.ts).abs() > Duration::hours(1) {
+            let day = |at: DateTime<Utc>| at.format("%-d %B %Y, %H:%M UTC").to_string();
+            problems.push(format!(
+                "It came on {} by the audit log, and on {} by the record",
+                day(entry.ts),
+                day(item.created_at)
+            ));
+        }
         let said = |name: &str| entry.detail[name].as_str().unwrap_or_default().to_string();
         if !said("sha256").is_empty() && said("sha256") != item.sha256 {
             problems.push("The audit log has another file for it than the record".to_string());
@@ -371,7 +385,7 @@ pub(crate) fn what_was_changed(
 ) -> ApiResult<Vec<String>> {
     let [submit, mail] = ARRIVALS;
     let [review, vote] = DECISIONS;
-    let about = [submit, mail, review, vote, HELD_AFTER_RESTORE];
+    let about = [submit, mail, review, vote, HELD_AFTER_RESTORE, REOPENED];
     let entries = state.db().audit_logs_about(&item.id, &about)?;
     let own: Vec<&AuditLogEntry> = entries.iter().collect();
     let has_state = own

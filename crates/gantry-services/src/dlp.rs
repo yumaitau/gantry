@@ -680,6 +680,8 @@ fn patterns() -> &'static DlpPatterns {
             r"(?:4[0-9]{3}|5[1-5][0-9]{2}|2(?:22[1-9]|2[3-9][0-9]|[3-6][0-9]{2}|7[01][0-9]|720)|6(?:011|5[0-9]{2}|4[4-9][0-9])|622(?:12[6-9]|1[3-9][0-9]|[2-8][0-9]{2}|9[01][0-9]|92[0-5]))-[0-9]{4}-[0-9]{4}-[0-9]{4}(?:-[0-9]{3})?",
             // Space-grouped 4-4-4-4( 3)
             r"|(?:4[0-9]{3}|5[1-5][0-9]{2}|2(?:22[1-9]|2[3-9][0-9]|[3-6][0-9]{2}|7[01][0-9]|720)|6(?:011|5[0-9]{2}|4[4-9][0-9])|622(?:12[6-9]|1[3-9][0-9]|[2-8][0-9]{2}|9[01][0-9]|92[0-5])) [0-9]{4} [0-9]{4} [0-9]{4}(?: [0-9]{3})?",
+            // Grouped with dots
+            r"|(?:4[0-9]{3}|5[1-5][0-9]{2}|2(?:22[1-9]|2[3-9][0-9]|[3-6][0-9]{2}|7[01][0-9]|720)|6(?:011|5[0-9]{2}|4[4-9][0-9])|622(?:12[6-9]|1[3-9][0-9]|[2-8][0-9]{2}|9[01][0-9]|92[0-5]))\.[0-9]{4}\.[0-9]{4}\.[0-9]{4}",
             // Amex 4-6-5 (hyphen or space)
             r"|3[47][0-9]{2}-[0-9]{6}-[0-9]{5}|3[47][0-9]{2} [0-9]{6} [0-9]{5}",
             // Ungrouped 13-19 digit Visa / MC / Amex / Discover
@@ -693,7 +695,7 @@ fn patterns() -> &'static DlpPatterns {
         au_abn: Regex::new(r"[1-9][0-9][ -]?[0-9]{3}[ -]?[0-9]{3}[ -]?[0-9]{3}").unwrap(),
         au_acn: Regex::new(r"[0-9]{3}[ -][0-9]{3}[ -][0-9]{3}|[0-9]{9}").unwrap(),
         au_bsb: Regex::new(r"[0-9]{3}[ -][0-9]{3}").unwrap(),
-        au_tfn: Regex::new(r"[0-9]{3} [0-9]{3} [0-9]{3}|[0-9]{3}-[0-9]{3}-[0-9]{3}|[0-9]{9}").unwrap(),
+        au_tfn: Regex::new(r"[0-9]{3} [0-9]{3} [0-9]{3}|[0-9]{3}-[0-9]{3}-[0-9]{3}|[0-9]{3}\.[0-9]{3}\.[0-9]{3}|[0-9]{9}").unwrap(),
         au_medicare: Regex::new(r"[2-6][0-9]{3}[ -]?[0-9]{5}[ -]?[0-9]").unwrap(),
         au_passport: Regex::new(r"(?:PA|PB|PC|PD|PE|RA|RB|N|E|M|L|D|C|R)[0-9]{7}").unwrap(),
         us_ssn: Regex::new(r"[0-9]{3}-[0-9]{2}-[0-9]{4}").unwrap(),
@@ -5078,6 +5080,19 @@ mod tests {
         assert_eq!(count("0.4111111111111111,-3.4111111111111111\n"), 0);
         assert_eq!(count("Card.4111111111111111\n"), 1);
         assert_eq!(count("4111111111111111,4111 1111 1111 1111\n"), 2);
+    }
+
+    #[test]
+    fn dots_between_the_groups_do_not_hide_a_number() {
+        let found = |text: &str, rule: &str| {
+            let report = scan_bytes_dlp(text.as_bytes(), "", "a.txt", &DlpPolicy::preset_strict());
+            report.findings.iter().any(|it| it.rule_id == rule)
+        };
+        assert!(found("Pay with 4111.1111.1111.1111 today", "DLP-CC-LUHN"));
+        assert!(!found("Pay with 4111.1111.1111.1112 today", "DLP-CC-LUHN"));
+        assert!(found("Her TFN is 123.456.782", "DLP-AU-TFN"));
+        // In many countries, that is how people write 123 million.
+        assert!(!found("A turnover of 123.456.782", "DLP-AU-TFN"));
     }
 
     #[test]

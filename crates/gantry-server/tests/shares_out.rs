@@ -329,13 +329,14 @@ async fn a_marked_file_is_shared_with_its_marking_and_a_refusal_says_what_is_mis
     let link = &reply["api_response"];
     assert_eq!(link["share"]["filename"], "plan.txt");
     assert_eq!(download(&server, link).await.0, 200);
-    // Partners read how to treat it.
+    // Partners read how to treat it. What it was marked before the release is on record here only.
     let request = Request::get(link["api_url"].as_str().unwrap());
     let request = request.body(Body::empty()).unwrap();
     let answer = server.app.clone().oneshot(request).await.unwrap();
     let answer = to_bytes(answer.into_body(), 1 << 20).await.unwrap();
     let answer: Value = serde_json::from_slice(&answer).unwrap();
-    assert_eq!(answer["api_response"]["classification"], "TLP:AMBER");
+    assert_eq!(answer["api_response"]["classification"], "TLP:CLEAR");
+    assert!(!answer.to_string().contains("AMBER"), "{answer}");
     let (log, _) = db.list_audit_logs(1, 0, Some("share.create")).unwrap();
     assert_eq!(log[0].detail["classification"], "TLP:AMBER");
 

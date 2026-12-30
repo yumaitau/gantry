@@ -573,6 +573,8 @@ All of them but `/submit` take one file at a time, and refuse a request that has
 | 220 | GET | `/api/v4/advisories` | User | Gatekeeper, DLP, SBOM, feeds and intel |
 | 221 | POST | `/api/v4/advisories` | Admin | Gatekeeper, DLP, SBOM, feeds and intel |
 | 222 | DELETE | `/api/v4/advisories/{ecosystem}` | Admin | Gatekeeper, DLP, SBOM, feeds and intel |
+| 223 | GET | `/api/v4/transfer/waiting` | Role `approver`, or effective admin | Transfers and quarantine |
+| 224 | GET | `/api/v4/transfer/report` | Auditor with the highest clearance, or admin | Receipts, status and reports |
 
 ---
 
@@ -5621,15 +5623,36 @@ curl -sS -X POST "$GANTRY/api/v4/transfer/submit" \
 
 | Name | Type | Required | Default | Notes |
 |---|---|---|---|---|
-| `status` | string | no | all | Exact match on `pending_review`, `approved_released`, `rejected`, `remediated` or `expired`. Empty or `all` means no filter. |
+| `status` | string | no | all | Exact match on `pending_review`, `approved_released`, `rejected`, `remediated` or `expired`. `undelivered` finds approved mails that have not arrived. Empty or `all` means no filter. |
 | `limit` | integer | no | `100` | Clamped to 1..500. Counts only items the caller may see. |
 | `offset` | integer | no | `0` | How many of the items the caller may see to skip. |
 
-**Response:** `api_response` = `{ "items": TransferQuarantineItem[], "total": number, "offset": number, "limit": number, "has_more": boolean }`. `total` is the number of items in this page. Items are returned unredacted. Each also has `needs_administrator`: whether it waits, and only an administrator can release it, with an urgent override.
+**Response:** `api_response` = `{ "items": TransferQuarantineItem[], "total": number, "offset": number, "limit": number, "has_more": boolean }`. `total` is the number of items in this page. Items are returned unredacted. Each also has:
+
+| Name | Type | Notes |
+|---|---|---|
+| `needs_administrator` | bool | It waits, and only an administrator can release it, with an urgent override |
+| `who_can_release` | string or null | While it waits: `approver`, `administrator`, or `nobody`. With `nobody`, the file has to be corrected and sent again. |
+| `can_be_shared` | bool | Somebody who did not send it can make a link for a partner now |
+| `reopen_until` | string or null | Until when a rejected one can be put back for review |
+| `rejected_days` | number | `GANTRY_REJECTED_DAYS` |
+| `earlier_decisions` | array | Decisions from before it was put back, and who did that. They count for nothing any more. |
 
 **Errors:** authentication errors only.
 
 **Behaviour notes:** No audit entry.
+
+#### `GET /api/v4/transfer/waiting`
+**Auth:** `CallerAuth` (`R`), and `caller_can_approve`: effective admin or role `"approver"`.
+
+**Purpose:** What waits for this person, for the number in the menu and on **Overview**. What is marked above their clearance is not counted.
+
+**Response:** `api_response` = `{ "to_decide", "after_restore", "mails_to_send", "mails_failed", "without_reviewer" }`, all numbers.
+- `to_decide`: transfers that they may decide about, without their own. `after_restore` of them come from a restored backup.
+- `mails_to_send`: approved mails that the mail server has not taken yet. `mails_failed`: those that Gantry has given up.
+- `without_reviewer`: only for effective admins. Transfers for which nobody but their sender is cleared.
+
+**Errors:** 403 `"Approver or administrator role required to see what waits"`.
 
 #### `GET /api/v4/transfer/quarantine/{id}`
 **Auth:** `CallerAuth` (`R`). In order:
@@ -5644,7 +5667,9 @@ curl -sS -X POST "$GANTRY/api/v4/transfer/submit" \
 |---|---|---|---|---|
 | `id` | string | yes | — | Trimmed. |
 
-**Response:** `api_response` = TransferQuarantineItem, unredacted, with `needs_administrator` as in the list. The answer to a review has it too.
+**Response:** `api_response` = TransferQuarantineItem, unredacted, with the same additions as in the list. The answer to a review has them too. Only here:
+- `links`: the links for partners that rest on this transfer, as `{ partner, made_by, made_at, expires_at, has_ended, downloads, broken_off, last_at }`. The sender sees them too.
+- `had_left_to`: after a release was taken back, for approvers, auditors, and administrators.
 
 **Errors:**
 - 404 `"Transfer '<id>' not found"`
@@ -5699,8 +5724,8 @@ When the end was sent, the reviewer counts as having looked at this file. If the
 
 | Name | Type | Required | Default | Notes |
 |---|---|---|---|---|
-| `action` | string | yes | — | `approve`, `reject`, `remediate`, or [`withdraw`](#take-back-a-release). Trimmed and case-insensitive. |
-| `justification` | string | effectively yes | `""` | Must be non-empty after trimming. |
+| `action` | string | yes | — | `approve`, `reject`, `remediate`, [`withdraw`](#take-back-a-release), [`reopen`](#put-back-for-review), or [`send`](#send-an-approved-mail-now). Trimmed and case-insensitive. |
+| `justification` | string | effectively yes | `""` | Must be non-empty after trimming, except for `send`. |
 | `urgent_override` | bool | no | `false` | Effective admin only, and the live policy must have `allow_urgent_override`. |
 
 **Approve logic** (re-evaluated against the **live** directional policy):
@@ -5728,9 +5753,22 @@ With `"action": "withdraw"`, a transfer that is `approved_released` becomes `rej
 |---|---|---|
 | `had_left` | number | How many entries `had_left_to` has: one for each download and receipt with the file, and one for each link, drive, connector, and diode, however often it was used |
 | `had_left_to` | array | To whom or what: `{ who, at }`. Missing for callers who are no approver, auditor, or effective admin. `GET /api/v4/transfer/quarantine/{id}` has it later too, for the same people. |
-| `links_ended` | number | How many links were revoked. The audit log names them in an entry `transfer.links_ended`. Those for the same file that do not rest on this transfer only end if somebody had approved it. |
+| `links_left` | number | Links that others made for the same file before this transfer. They stay. |
+| `links_ended` | number | How many links were revoked. The audit log names them in an entry `transfer.links_ended`. Those for the same file that were made after the transfer was sent end too, also if they were made with the SHA-256 of the file. |
 
-It is a 409 if the transfer is not released, or if the mail server has taken the mail already. It is one too while a connector delivers the file: try again after that.
+The `submitter` and the `sponsor` can also call off a file (not a mail) that is still `pending_review`. It becomes `rejected`, with the action `withdraw`.
+
+It is a 409 if there is nothing to take back or call off, or if the mail server has taken the mail already. It is one too while a connector delivers the file: try again after that.
+
+##### Put back for review
+
+With `"action": "reopen"`, a transfer that somebody `rejected`, `remediated`, took back, or called off becomes `pending_review` again, until `reopen_until`. The authorization is that of a decision, so not for its `submitter` or `sponsor`. `justification` is required. `approvals` move to `earlier_decisions`, and all approvals are needed again. It then expires in 7 days at the earliest. The audit action is `transfer.reopen`. Whoever had decided gets a mail.
+
+It is a 409 if nobody decided about the transfer (Gantry refused it), if the days are over, or if the file is gone.
+
+##### Send an approved mail now
+
+With `"action": "send"`, Gantry tries at once to deliver an approved mail that waits for the mail server, or that it has given up. The answer comes before the mail is sent: read the transfer again to see `mail.delivery`. The audit action is `transfer.mail.send_now`. It is a 409 if the transfer is no mail, is not approved, or if the mail has gone already.
 
 **Response:** `api_response` = the updated TransferQuarantineItem, with the new `ApprovalDecision` appended to `approvals`.
 
@@ -5755,6 +5793,8 @@ It is a 409 if the transfer is not released, or if the mail server has taken the
   - `"<name> has released this transfer already. If that was a mistake, take the release back"`, or the same with `rejected`
   - `"This transfer has expired. It has to be sent again"`
   - `"This transfer is not released, so there is nothing to take back"`
+  - `"Only a transfer that somebody rejected in the last days can be put back for review. It has to be sent again"`
+  - `"The file is deleted already, so it has to be sent again"`
   - `"The mail has gone to the mail server already, and cannot be taken back. …"`
   - `"Somebody else has just changed this transfer. Look at it again"`
   - `"Reviewer '<u>' has already approved transfer '<id>'; a distinct approver is required to satisfy quorum"`
@@ -5773,7 +5813,7 @@ It is a 409 if the transfer is not released, or if the mail server has taken the
 - **On a final decision** (not a partial quorum):
   - the confined raw copy (`quarantine_file_rel`) is deleted
   - if `callback_url` is set, a callback `{event:"transfer.reviewed", transfer_id, status, released, direction, updated_at}` is sent, whatever the direction
-- **On `rejected` or `remediated`:** all external shares bound to this item are revoked, and the next clean-up deletes the held copy.
+- **On `rejected` or `remediated`:** all external shares bound to this item are revoked. The clean-up deletes the held copy after `GANTRY_REJECTED_DAYS` (7).
 - **Notification** (`transfer.released`, `transfer.held` or `transfer.rejected`) goes to the submitter's email and `GANTRY_NOTIFY_WEBHOOK_URL`, but not to `callback_url`.
 
 ```bash
@@ -5844,6 +5884,8 @@ The blob served is `clean_sha256` if present, otherwise the original `sha256`. T
 - `total` is the number of items on this page.
 - `total_matching` is the number of shares the caller may see, on all pages.
 - `token_hash` and `passphrase_hash` are never included.
+- `classification` is the marking of the file. `partner_sees` is the one that the partner reads: that of the release, if the file was released under another one.
+- `broken_off` counts downloads that did not get to the end.
 
 **Errors:** authentication errors only.
 
@@ -5986,7 +6028,9 @@ On the 10th failure the share is revoked and audit action `share.passphrase_lock
 
 **Headers:** `X-Share-Passphrase` (optional).
 
-**Response:** 200 with no-store headers. `api_response` = `{ "entity_name", "folder_label", "mode", "filename", "classification", "expires_at", "has_passphrase", "remaining_uses", "max_file_size" }`.
+**Response:** 200 with no-store headers. `api_response` = `{ "entity_name", "folder_label", "mode", "filename", "classification", "expires_at", "has_passphrase", "remaining_uses", "tries_left", "max_file_size" }`.
+- `classification` is the marking that the file was released under. What it was before is never in it.
+- `tries_left` says how often this browser may take the file again without a new use, after its download broke off. It is 0 for all others.
 - `max_file_size` is the largest file that can be sent, in bytes.
 - `remaining_uses` is `max_uses - use_count`, or `null` when the share is unlimited.
 - On a passphrase-protected share requested without the header, `entity_name` and `folder_label` are `""`, `filename` is `null`, and `classification` is missing.
@@ -6114,9 +6158,11 @@ curl -sS -X POST "$GANTRY/api/v4/public/share/$TOKEN/upload" \
   - `"Share link has no file attached for download"`
   - `"Shared file blob '<sha>' not found"`
 
+**A download that breaks off** gives the browser that started it up to three more tries for the same use. The browser is known by the cookie `gantry_link` (`HttpOnly`, `SameSite=Strict`, only for `/api/v4/public/share`, 30 days), which the first download sets. A program has to keep that cookie to use the tries. Without it, each request is a new use.
+
 **Behaviour notes:**
 - The blob is loaded first. One use is then reserved atomically.
-- Audit action `share.external_download` (actor `external:<entity_name>`, result `success`), details `{entity_name, sha256, filename, size, use_count}`.
+- Audit action `share.external_download` (actor `external:<entity_name>`, result `success`), details `{entity_name, sha256, filename, size, use_count, classification, released_as}`: the marking of the file, and the one that the partner saw.
 
 ```bash
 curl -sS -o released.pdf \
@@ -6441,6 +6487,23 @@ curl -sS -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
 **Errors:** 404 `"Transfer '<id>' not found"`; 403 `"Insufficient classification clearance"`.
 
 **Behaviour notes:** For non-admins, any `reason_details` entry containing `"dirty word"` is replaced with `"File matched one or more restricted policy keywords (details restricted to administrators)"`. No audit entry.
+
+#### `GET /api/v4/transfer/report`
+**Auth:** `AuditReader`: an administrator, or a user with the `auditor` role and the highest clearance.
+**Purpose:** What went out to a partner in a period, with who decided about it and why, which links were made, whether the partner took the file, and what does not fit the audit log. This is **Report** in the console.
+
+**Query parameters**
+
+| Name | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `partner` | string | no | everybody | A part of the name, in the target of the transfer or in the name of a link. Upper and lower case do not matter. |
+| `from`, `to` | string | no | — | RFC 3339 with a time zone. When the files were sent. Inclusive. |
+| `format` | string | no | `json` | `json` or `csv` |
+| `sign` | bool | no | `false` | |
+
+**Response:** the same envelope as the monthly report: `{ format, content_type, total, payload, signature }`. The signature is over the exact bytes of `payload`: save it with `jq -j`, because `jq -r` adds a new line.
+
+Audit action `transfer.report.partner`.
 
 #### `GET /api/v4/transfer/report/monthly`
 **Auth:** `AuditReader`: an administrator, or a user with the `auditor` role and the highest clearance.
@@ -7361,6 +7424,7 @@ curl -fsS -o /dev/null -w '%{http_code}\n' https://gantry.example/readyz
 | `gantry_disk_free_bytes`, `gantry_disk_size_bytes` | gauge | none | Room left on the disk with the data, and its size |
 | `gantry_certificate_not_after_seconds` | gauge | `used_for`: `web`, `mail`, `icap` | When the TLS certificate runs out, in Unix time |
 | `gantry_malware_definitions_age_seconds` | gauge | none | Age of the definitions of ClamAV. Missing if ClamAV is not used, or did not say |
+| `gantry_transfers_waiting` | gauge | `for` | Transfers that wait for a `decision`, approved mails that wait for the mail server (`mail_server`), and those that Gantry has given up (`mail_given_up`) |
 | `gantry_queue_depth` | gauge | none | Analysis pipeline queue depth |
 | `gantry_active_submissions` | gauge | none | Currently executing submissions |
 | `gantry_external_queue_depth` | gauge | none | External worker tasks queued or awaiting completion (`ExternalTaskQueue::queue_depth` = in-flight map size) |
@@ -7540,6 +7604,7 @@ Audit entries are append-only and SHA-256 hash-chained. Each `entry_hash` is com
 | `limit` | u64 | No | `100` | Clamped to 1–500 |
 | `offset` | u64 | No | `0` | |
 | `action` | string | No | none | Exact match. A trailing `*` gives a prefix match (SQL `LIKE 'prefix%'`). Blank is ignored. |
+| `text` | string | No | none | Entries that have this anywhere: in the actor, the action, the target, or the details. Upper and lower case do not matter. |
 
 **Response:** `{ items: AuditLogEntry[], total, limit, offset }`. `total` is the count matching the filter.
 
@@ -7574,6 +7639,7 @@ Audit entries are append-only and SHA-256 hash-chained. Each `entry_hash` is com
 | `format` | string | No | `json` | `json` or `csv`. Trimmed and case-insensitive. |
 | `sign` | bool | No | `false` | `true` or `false` |
 | `action` | string | No | none | Exact match, or prefix match with a trailing `*` |
+| `text` | string | No | none | As in the list |
 | `from` | string | No | none | RFC 3339. Inclusive lower bound on `ts`. Blank is ignored. |
 | `to` | string | No | none | RFC 3339. Inclusive upper bound on `ts`. Blank is ignored. |
 | `limit` | u64 | No | `10000` | Clamped to 1–50 000 |
@@ -8848,8 +8914,8 @@ The reply is the same whatever the URI. The `opt-body` is not read.
 ```
 ICAP/1.0 200 OK
 Methods: RESPMOD, REQMOD
-Service: Gantry CDR ICAP 0.1.1
-ISTag: "GANTRY-0.1.1"
+Service: Gantry CDR ICAP 0.1.2
+ISTag: "GANTRY-0.1.2"
 Max-Connections: 100
 Options-TTL: 3600
 Allow: 204
@@ -8908,7 +8974,7 @@ All header values are stripped of CR, LF and control characters. Response bodies
 **Clean, 204 allowed** (`icap.rs:1257-1282`):
 ```
 ICAP/1.0 204 No Modifications Needed
-ISTag: "GANTRY-0.1.1"
+ISTag: "GANTRY-0.1.2"
 X-Gantry-CDR-Outcome: clean
 X-Gantry-CDR-Engine: <engine>
 X-Gantry-CDR-Policy: <policy>
@@ -8931,7 +8997,7 @@ Encapsulated: null-body=0
 - ICAP headers:
   ```
   ICAP/1.0 200 OK
-  ISTag: "GANTRY-0.1.1"
+  ISTag: "GANTRY-0.1.2"
   X-Infection-Found: Type=0; Resolution=2; Threat=Gantry-Policy-Disallowed;
   X-Gantry-CDR-Outcome: disallowed
   X-Gantry-CDR-Engine: <engine>
@@ -8953,7 +9019,7 @@ Encapsulated: null-body=0
 | 9012 | `ICAP-MULTIPART-ENCODING` | Multipart part `Content-Transfer-Encoding` is not `7bit`, `8bit` or `binary` |
 | 9013 | `ICAP-MULTIPART-INVALID` | Bad boundary or malformed multipart body |
 
-**Error replies.** These have no body and are formatted as `ICAP/1.0 <status>\r\nISTag: "GANTRY-0.1.1"\r\nEncapsulated: null-body=0\r\n\r\n` (`icap.rs:1284-1297`):
+**Error replies.** These have no body and are formatted as `ICAP/1.0 <status>\r\nISTag: "GANTRY-0.1.2"\r\nEncapsulated: null-body=0\r\n\r\n` (`icap.rs:1284-1297`):
 
 | Status line | Cause | Connection afterwards |
 | --- | --- | --- |
@@ -9003,7 +9069,7 @@ Content-Length: 4
 Response:
 ```
 ICAP/1.0 200 OK
-ISTag: "GANTRY-0.1.1"
+ISTag: "GANTRY-0.1.2"
 X-Infection-Found: Type=0; Resolution=2; Threat=Gantry-Policy-Disallowed;
 X-Gantry-CDR-Outcome: disallowed
 X-Gantry-CDR-Engine: icap-guard

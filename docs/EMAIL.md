@@ -31,9 +31,25 @@ GANTRY_CLAMAV_FAIL_CLOSED=true
 ```
 
 - **`GANTRY_SMTP_ALLOWED_DOMAINS` is needed.** Use `*` only if Gantry has to pass on mail to every domain, for mail that leaves, and then let only your mail server connect.
+- **With Docker Compose,** the settings go under `environment` of the service in `docker-compose.override.yml`, and the port has to be opened there. In the file `.env`, they have no effect, and Gantry starts without a mail gateway:
+
+  ```yaml
+  services:
+    gantry:
+      environment:
+        GANTRY_SMTP_BIND: "0.0.0.0:2525"
+        GANTRY_SMTP_UPSTREAM: "mail.agency.gov.au:25"
+        GANTRY_SMTP_ALLOWED_DOMAINS: "agency.gov.au"
+      ports:
+        - "25:2525"
+  ```
+
+  Look whether **Status → Connections** has the **Mail gateway** before you lead mail to it.
+- **Check `GANTRY_SMTP_ALLOWED_DOMAINS` twice.** With a typing mistake there, senders get `550`, which is final, and all mail comes back to them. A wrong `GANTRY_SMTP_UPSTREAM` only delays mail (`451`).
 - **Check the names of the settings.** Gantry warns in its log about a name that is one or two letters from a real one.
 - **Do not forget `GANTRY_SMTP_CLASSIFICATION`.** Without it, everything marked higher than the lowest level is held, which includes `OFFICIAL: Sensitive`.
 - **Let only your spam filter or mail server connect** to the port, in the firewall. The gateway has no passwords.
+- **Give every approver an email address and enough clearance.** Gantry then mails them when mail is held, if [notifications](reference/CONFIGURATION.md#gantry_notify_smtp_addr-and-gantry_notify_smtp_from) are set up. With the clearance `TLP:CLEAR` and `GANTRY_SMTP_CLASSIFICATION=TLP:AMBER`, they see no held mail at all.
 - If all mail comes from one address, such as that of your spam filter, set `GANTRY_SMTP_CONNECTIONS_EACH=0`. Otherwise it may have only 20 connections at once.
 
 All settings are in the [reference](reference/CONFIGURATION.md#10-built-in-smtp-email-gateway). **Status** shows whether the gateway runs, and what became of the messages.
@@ -41,6 +57,13 @@ All settings are in the [reference](reference/CONFIGURATION.md#10-built-in-smtp-
 ### Exchange Server or Postfix
 
 Let the server or filter that gets your mail from the internet send it to Gantry instead of to the mailbox server, and name the mailbox server in `GANTRY_SMTP_UPSTREAM`. In Exchange, make a receive connector that accepts mail from Gantry's address, and nothing else from outside. In Postfix, `relayhost = [gantry.agency.gov.au]:2525` on the server in front does it.
+
+**To go back** to how it was before, without losing a mail:
+
+1. **Turn the route around first.** Let the server in front send to the mailbox server again. Leave Gantry running.
+2. **Decide about the held mails.** **Overview** says how many wait for a decision. After Gantry is gone, nobody can send them on.
+3. **Wait until nothing is left for the mail server.** **Overview** then no longer says that approved mails wait. If your mail server was away and works again, click **Send now** in the mail, or restart Gantry, which tries all of them at once. The metric is `gantry_transfers_waiting{for="mail_server"}`.
+4. **Then stop Gantry.** Keep its data for as long as your rules ask, for the record.
 
 ### Microsoft 365
 
@@ -113,7 +136,7 @@ Gantry can also check what your people send, for example for tax file numbers. U
 | Malware, macros, a marking that is too high, sensitive data, a locked or damaged file, or one that cannot be cleaned | `550`, with a number and the kind of reason | **Held.** The recipient does not get it, and most senders get a notice from their own server |
 | The antivirus or your mail server does not answer | `451` | With the sender, whose server tries again for some days. Nothing is lost, and nothing gets in unchecked |
 
-**When a message is held,** reviewers see it under **Transfers**, with the reasons. What they see is the attachment that was the problem, or the text.
+**When a message is held,** reviewers see it under **Transfers**, with the reasons. They get a mail about new ones, at most one in 15 minutes, and see the number in the menu and on **Overview**. What they see is the attachment that was the problem, or the text.
 
 A held mail goes this way:
 
@@ -128,11 +151,13 @@ stateDiagram-v2
   Waiting --> Failed: refused, or no answer for 5 days
 ```
 
-**If they approve it, Gantry sends the mail on** to everybody it was for. The whole mail is checked again first. An approval covers only the problems that were listed, for exactly that part. If anything else is found, in that part or in another one, the mail is held again, and the transfer has a link to what has to be decided next. Text that is there twice, as plain text and as a page, is approved once if both have the same numbers and words in them. If your mail server does not answer, Gantry tries again for up to five days. The transfer and the audit log (`smtp.gateway.release`) say what became of it.
+**If they approve it, Gantry sends the mail on** to everybody it was for. The whole mail is checked again first. An approval covers only the problems that were listed, for exactly that part. If anything else is found, in that part or in another one, the mail is held again, and the transfer has a link to what has to be decided next. Text that is there twice, as plain text and as a page, is approved once if both have the same numbers and words in them. If your mail server does not answer, Gantry tries again after 2, 4, 8, 16, 32, and 64 minutes, and then about each hour, for up to five days. After a restart, it tries at once. **Send now** in the transfer does that too, also for a mail that Gantry has given up. The transfer and the audit log (`smtp.gateway.release`) say what became of it.
 
-- A part with a problem that is still in it, such as a tax file number or a marking that is too high, can only be approved by an administrator, with **Urgent override**, if the policy allows that.
+- **Most held mails need an administrator.** A part with a problem that is still in it can only be approved by an administrator, with **Urgent override**, one by one, if the policy allows that. That is so for sensitive data, macros, locked archives, a marking that is too high, and unknown kinds of files. Approvers can decide about the rest, and can reject everything. Plan who does it on a normal day.
 - **A part is cleaned if that is possible.** If it is not, the mail is held for that too, and goes as it came only if somebody approves that as well.
 - **There are 30 days to decide.** After that the mail expires, and has to be sent again.
+- **A mail that says twice who wrote it, or what it is about, and not the same,** is held and cannot be approved. The reviewer would see one, and the mail program of the recipient could show the other.
+- **Text before the first and after the last part of a mail is taken out.** No mail program shows it, and a program could read it.
 - If your mail server refuses one of several recipients for good, the others still get the mail, and the transfer names who did not.
 - **The sender has already heard that the mail was refused.** They may send it again another way, so that it arrives twice.
 - **If Gantry is killed at the very moment** when your mail server has taken the mail, and Gantry has not noted that yet, it sends the mail once more after the start. Better twice than never. Both have the same `Message-ID`, and many mail servers show only one.
@@ -177,3 +202,5 @@ Let a few people use it for a week or two before you turn it on for everybody, a
 - One Gantry is one server. While it is down, senders keep their mail and try again.
 - Mail that is encrypted from end to end (S/MIME, PGP) cannot be checked, and is held.
 - No SMTPS on port 465, and no sign-in for senders.
+- **Gantry knows a sender only by the address in the mail.** Nobody can approve a mail from the address in their account, but somebody can send one with a false address and then approve it, if your mail server lets them. Let your mail server refuse addresses that are not the sender's own, and for high markings use a policy with two approvals.
+- Sensitive data is looked for in the subject, the text, the names of files, and the files. It is not looked for in the technical header lines that programs write.

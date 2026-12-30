@@ -1447,6 +1447,54 @@ fn a_note_stands_in_for_a_drawing_that_cannot_be_rebuilt() {
     assert!(zip.by_name("word/media/image2.bin").is_err());
 }
 
+/// Nobody sees these when they open the document, so a reviewer cannot have agreed to them.
+#[test]
+fn what_no_program_shows_does_not_leave_in_a_document() {
+    let types = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
+    let rels = |target: &str, kind: &str| {
+        format!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{target}"/></Relationships>"#
+        )
+    };
+    let document = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><!--hush1--><?hush2 hush2?><w:body><w:p><w:r><w:t>Weekly status</w:t></w:r></w:p></w:body></w:document>"#;
+    let document_rels = rels("../customXml/item1.xml", "customXml");
+    let item_rels = rels("itemProps1.xml", "customXmlProps");
+    let docx = make_zip(&[
+        ("[Content_Types].xml", types.as_bytes()),
+        (
+            "_rels/.rels",
+            rels("word/document.xml", "officeDocument").as_bytes(),
+        ),
+        ("word/document.xml", document.as_bytes()),
+        ("word/_rels/document.xml.rels", document_rels.as_bytes()),
+        ("customXml/item1.xml", b"<note><b>hush3</b></note>"),
+        (
+            "customXml/itemProps1.xml",
+            b"<ds:datastoreItem xmlns:ds=\"d\" ds:itemID=\"hush4\"/>",
+        ),
+        ("customXml/_rels/item1.xml.rels", item_rels.as_bytes()),
+        ("word/unknown.xml", b"<note>hush5</note>"),
+        ("docProps/unknown.xml", b"<note>hush6</note>"),
+    ]);
+    for policy in [CdrPolicy::preset_default(), CdrPolicy::preset_strict()] {
+        let (report, out) = protect_bytes(&docx, "document/office/word", "a.docx", &policy);
+        let out = out.unwrap_or_else(|| panic!("{:?}", report.issue_items));
+        let mut zip = zip::ZipArchive::new(Cursor::new(out)).unwrap();
+        let mut left = Vec::new();
+        for at in 0..zip.len() {
+            let mut text = String::new();
+            let mut part = zip.by_index(at).unwrap();
+            std::io::Read::read_to_string(&mut part, &mut text).unwrap();
+            let name = part.name().unwrap().to_string();
+            assert!(!text.contains("item1.xml"), "{name} still names it: {text}");
+            if text.contains("hush") || name.starts_with("customXml") {
+                left.push(name);
+            }
+        }
+        assert!(left.is_empty(), "{}: {left:?}", policy.name);
+    }
+}
+
 #[test]
 fn a_title_that_a_document_shows_stays_when_its_metadata_goes() {
     let document = r#"<w:document xmlns:w="w"><w:body><w:sdt><w:sdtPr><w:alias w:val="Title"/><w:dataBinding w:xpath="/a:coreProperties[1]/b:title[1]" w:storeItemID="{6C3C8BC8-F283-45AE-878A-BAB7291924A1}"/><w:text/></w:sdtPr><w:sdtContent><w:r><w:t>Annual Report</w:t></w:r></w:sdtContent></w:sdt></w:body></w:document>"#;

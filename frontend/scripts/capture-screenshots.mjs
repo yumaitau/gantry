@@ -547,15 +547,20 @@ async function main() {
     await page.goto(`${BASE_URL}/transfers`, { waitUntil: 'networkidle' });
     await page.getByText('New starter: Alex Lee').first().click();
     await page.getByText('Part of a mail').waitFor();
+    await page.setViewportSize({ width: 1440, height: 1080 });
     await page.waitForTimeout(400);
     await page.screenshot({ path: path.join(OUT_DIR, '11-held-mail.png') });
     console.log('Captured 11-held-mail.png');
+    await page.setViewportSize({ width: 1440, height: 980 });
 
     // 12 and 13 - A released file, and the form that shares it with a partner
     const plan = new FormData();
     plan.append('bin', new Blob(['Berth 4: works from 11 to 22 January\n']), 'harbour-works.txt');
     plan.append('filename', 'harbour-works.txt');
     plan.append('policy', 'external-exchange');
+    plan.append('source_domain', 'Harbour office');
+    plan.append('target_domain', 'Harbour Supplies');
+    plan.append('retention_purpose', 'They plan their deliveries with it');
     plan.append('classification', 'TLP:AMBER');
     plan.append('target_classification', 'TLP:CLEAR');
     const { transfer } = await post(analystCookie, '/api/v4/transfer/submit', plan);
@@ -574,6 +579,37 @@ async function main() {
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(OUT_DIR, '13-share-with-a-partner.png') });
     console.log('Captured 13-share-with-a-partner.png');
+
+    // 14 and 15 - What the partner sees, before and after the passphrase
+    await page.getByLabel('Title (optional)').fill('Works in January');
+    await page.getByLabel('Passphrase (optional)').fill('four grey herons');
+    await page.getByRole('button', { name: 'Create share' }).click();
+    const link = await page.getByText(/^http.*\/share\//).innerText();
+    const partner = await (
+      await browser.newContext({ viewport: { width: 640, height: 460 }, deviceScaleFactor: 2 })
+    ).newPage();
+    await partner.goto(link, { waitUntil: 'networkidle' });
+    await partner.getByLabel('Passphrase').waitFor();
+    await partner.screenshot({ path: path.join(OUT_DIR, '14-partner-passphrase.png') });
+    console.log('Captured 14-partner-passphrase.png');
+    await partner.getByLabel('Passphrase').fill('four grey herons');
+    await partner.getByRole('button', { name: 'Continue' }).click();
+    const download = partner.getByRole('button', { name: 'Download' });
+    await download.waitFor();
+    await partner.waitForTimeout(300);
+    await partner.screenshot({ path: path.join(OUT_DIR, '15-partner-page.png') });
+    console.log('Captured 15-partner-page.png');
+    await Promise.all([partner.waitForEvent('download'), download.click()]);
+
+    // 16 - The report about that partner
+    await page.goto(`${BASE_URL}/transfers?tab=report`, { waitUntil: 'networkidle' });
+    await page.getByLabel('Partner').fill('Harbour');
+    await page.getByRole('button', { name: 'Show', exact: true }).click();
+    await page.getByText('Agreed with the harbour master').waitFor();
+    await page.setViewportSize({ width: 1440, height: 640 });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(OUT_DIR, '16-partner-report.png') });
+    console.log('Captured 16-partner-report.png');
 
     await browser.close();
   } finally {

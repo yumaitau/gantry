@@ -1913,6 +1913,7 @@ async fn quarantine_smtp_message(
             .required_approvals
             .clamp(1, gantry_models::MAX_REQUIRED_APPROVALS),
         approvals: Vec::new(),
+        earlier_decisions: Vec::new(),
         gatekeeper_summary: json!({
             "source": "smtp_gateway",
             "malware_evidence": malware_evidence,

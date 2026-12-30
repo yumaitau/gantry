@@ -348,7 +348,7 @@ jobs:
         run: packaging/test/compose.sh gantry:ci-install
 
       - name: Use it with an antivirus and a mail server, upgrade it, and take things away
-        run: python3 packaging/test/end-to-end.py gantry:ci-install --from ghcr.io/yumaitau/gantry:0.1.0
+        run: python3 packaging/test/end-to-end.py gantry:ci-install --from ghcr.io/yumaitau/gantry:0.1.1
 
       - name: Make the archive for networks without internet, and open it
         run: |

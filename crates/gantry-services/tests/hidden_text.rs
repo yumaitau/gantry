@@ -80,7 +80,7 @@ fn zip(parts: &[(&str, &str)]) -> Vec<u8> {
 }
 
 const WORD: &str = r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
-const SLIDES: &str = r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/></Types>"#;
+const SLIDES: &str = r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/></Types>"#;
 
 fn docx(settings: &str, text: &str) -> Vec<u8> {
     let body = format!("<w:document xmlns:w=\"w\"><w:body><w:p><w:r><w:t>Curriculum vitae</w:t></w:r></w:p><w:p><w:r><w:rPr>{settings}</w:rPr><w:t>{text}</w:t></w:r></w:p></w:body></w:document>");

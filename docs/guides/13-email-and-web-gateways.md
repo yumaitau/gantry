@@ -75,12 +75,12 @@ When somebody says "my mail did not arrive", start here.
 | --- | --- |
 | **The mail was delivered** | Your mail server has it. |
 | **Another part of it has to be decided too** | Click the link, and decide about that part. |
-| **The mail was not delivered yet** | The mail server does not answer. Gantry tries again for up to five days. |
-| **Gantry does not try again** | The mail server refused it. Ask the sender to send it another way, such as a [share](06-partners-and-shares.md). |
+| **The mail was not delivered yet** | The mail server does not answer. Gantry tries again for up to five days. When the mail server works again, **Send now** does it at once. |
+| **Gantry does not try again** | The mail server refused it. Correct what it says and click **Send now**, or ask the sender to send it another way, such as a [share](06-partners-and-shares.md). |
 
 The sender has already heard that the mail was refused. Tell them that it arrived, or they may send it twice.
 
-13. **If the status is already Rejected,** nobody can release it. Ask the sender to send it another way.
+13. **If the status is already Rejected,** look whether a colleague did that by mistake. For 7 days, a reviewer can [put it back](05-review-held-files.md#a-rejection-was-a-mistake). What Gantry itself refused, nobody can release: ask the sender to send it another way.
 
 ### Deal with a blocked download or upload
 

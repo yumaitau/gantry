@@ -132,7 +132,7 @@ impl StrelkaScanSummary {
     pub fn incomplete_reason(&self) -> Option<String> {
         (!self.failed_services.is_empty()).then(|| {
             format!(
-                "Malware scan incomplete ({} failed); held fail-closed for manual review",
+                "Malware scan incomplete ({} failed), so a person has to look at it",
                 self.failed_services.join(", ")
             )
         })

@@ -686,6 +686,7 @@ export const PAGES: DocPage[] = [
         heading: 'Header',
         paragraphs: [
           'Title Overview, a Refresh button (its icon spins during the first load) and a Submit file button that opens `/submit`.',
+          'Approvers and administrators see above the lists what waits for them: files and mails to decide about, and approved mails that have not arrived.',
         ],
       },
       {
@@ -1090,8 +1091,8 @@ export const PAGES: DocPage[] = [
           'To check that nobody altered the log, or to export it, use `GET /api/v4/system/audit/verify` and `GET /api/v4/system/audit/export?format=json`.',
         ],
         bullets: [
-          'Type the start of an action to find it, such as `auth` for everything about signing in, or `user.update`.',
-          '**Download CSV** saves all entries as a table, for whoever has to show what happened.',
+          '**Show entries with** finds a text anywhere in an entry: a person, a partner, a file, the ID of a transfer, or an action, such as `auth` for everything about signing in.',
+          '**Download CSV** saves the entries that you searched for, or all, as a table, for whoever has to show what happened.',
           'Click a row for its details: the exact time with the time zone, the number of the entry, and what else was recorded. For a changed setting, it has each field with its value before and after. That a secret changed is shown, but not what it was.',
           'What was refused or went wrong is red.',
           '**Load older entries** goes further back. Entries that are written in the meantime wait behind **Show … new entries**, so that rows stay in place while you read.',

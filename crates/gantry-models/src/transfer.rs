@@ -1053,6 +1053,9 @@ pub struct TransferQuarantineItem {
     pub required_approvals: u32,
     #[serde(default)]
     pub approvals: Vec<ApprovalDecision>,
+    /// What people decided before somebody put the transfer back for review. That does not count any more.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier_decisions: Vec<ApprovalDecision>,
     #[serde(default)]
     pub gatekeeper_summary: serde_json::Value,
     #[serde(default)]
@@ -1349,7 +1352,7 @@ pub struct ExternalShare {
     pub max_uses: Option<u32>,
     #[serde(default)]
     pub use_count: u32,
-    /// Downloads that broke off and did not count. Only a few do not.
+    /// Downloads that broke off. Whoever began one may take the file again a few times.
     #[serde(default)]
     pub broken_off: u32,
     pub expires_at: DateTime<Utc>,
