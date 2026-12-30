@@ -659,11 +659,11 @@ async fn links_that_have_ended_stay_on_record() {
     let long_ago = (chrono::Utc::now() - chrono::Duration::days(400)).to_rfc3339();
     disk.execute("UPDATE external_shares SET created_at = ?1", [long_ago])
         .unwrap();
-    db.revoke_external_share(id).unwrap();
+    db.revoke_external_share(id, "by sam").unwrap();
     // Ending it again does not make it younger.
     let ended = db.get_external_share_by_id(id).unwrap().unwrap().revoked_at;
     assert!(ended.is_some());
-    db.revoke_external_share(id).unwrap();
+    db.revoke_external_share(id, "by sam").unwrap();
     assert_eq!(
         db.get_external_share_by_id(id).unwrap().unwrap().revoked_at,
         ended

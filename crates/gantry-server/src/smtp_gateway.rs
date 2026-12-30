@@ -418,6 +418,39 @@ fn hops(message: &[u8]) -> usize {
         .count()
 }
 
+const PARTNER_IS_STOPPED: &[u8] = b"550 5.7.1 Mail between these addresses is stopped for now\r\n";
+const CANNOT_TELL: &[u8] = b"451 4.3.0 Gantry cannot take mail now\r\n";
+
+/// Whether somebody stopped everything to and from the partner that one of these addresses is of. The page about the
+/// gateway and the audit log say so.
+fn is_stopped<'a>(
+    engine: &GantryEngine,
+    metrics: &SmtpGatewayMetrics,
+    peer: IpAddr,
+    sender: &str,
+    addresses: impl IntoIterator<Item = &'a str>,
+) -> gantry_store::StoreResult<bool> {
+    let db = engine.db();
+    let stop = crate::partner_stops::stop_of(db, addresses).inspect_err(|err| {
+        warn!(error = %err, "could not see whether a partner is stopped");
+        metrics.errors_total.fetch_add(1, Ordering::Relaxed);
+    })?;
+    let Some(stop) = stop else {
+        return Ok(false);
+    };
+    metrics.refused(
+        peer,
+        sender,
+        &format!("everything to and from {} is stopped", stop.name),
+    );
+    let noted =
+        crate::partner_stops::note_turned_away(db, &format!("smtp:{sender}"), &stop, "a mail");
+    if let Err(err) = noted {
+        warn!(error = %err, "could not note a mail that was refused");
+    }
+    Ok(true)
+}
+
 pub(crate) fn recipient_allowed(config: &SmtpGatewayConfig, addr: &str) -> bool {
     config.allowed_recipient_domains.is_empty()
         || config.allowed_recipient_domains.iter().any(|d| d == "*")
@@ -552,8 +585,17 @@ async fn handle_smtp_session(
                     .write_all(b"552 5.3.4 Message exceeds the maximum size\r\n")
                     .await?;
             } else {
-                mail_from = Some(extract_envelope_addr(&trimmed[10..]));
-                stream.write_all(b"250 2.1.0 Sender OK\r\n").await?;
+                let sender = extract_envelope_addr(&trimmed[10..]);
+                let is_stopped = is_stopped(&engine, &metrics, peer, &sender, [sender.as_str()]);
+                let reply: &[u8] = match is_stopped {
+                    Ok(false) => {
+                        mail_from = Some(sender);
+                        b"250 2.1.0 Sender OK\r\n"
+                    }
+                    Ok(true) => PARTNER_IS_STOPPED,
+                    Err(_) => CANNOT_TELL,
+                };
+                stream.write_all(reply).await?;
             }
         } else if upper.starts_with("RCPT TO:") {
             let addr = extract_envelope_addr(&trimmed[8..]);
@@ -564,6 +606,15 @@ async fn handle_smtp_session(
                 metrics.refused(peer, mail_from.as_deref().unwrap_or_default(), &why);
                 b"550 5.7.1 Relaying to this recipient domain is not permitted\r\n"
             } else if let Some(sender) = &mail_from {
+                match is_stopped(&engine, &metrics, peer, sender, [addr.as_str()]) {
+                    Ok(false) => {}
+                    stopped => {
+                        let reply = stopped.map_or(CANNOT_TELL, |_| PARTNER_IS_STOPPED);
+                        stream.write_all(reply).await?;
+                        stream.flush().await?;
+                        continue;
+                    }
+                }
                 let answer = match &config.upstream {
                     Some(upstream) => {
                         ask_about_recipient(&mut asking, upstream, sender, &addr).await
@@ -721,6 +772,20 @@ async fn handle_smtp_session(
                 mail_from = None;
                 rcpt_to.clear();
                 continue;
+            }
+            // The address that people see can be another one than the one on the envelope.
+            let from = addresses_of(&raw_header(&raw_msg, "from").unwrap_or_default());
+            let from = from.iter().map(String::as_str);
+            match is_stopped(&engine, &metrics, peer, &sender, from) {
+                Ok(false) => {}
+                stopped => {
+                    let reply = stopped.map_or(CANNOT_TELL, |_| PARTNER_IS_STOPPED);
+                    stream.write_all(reply).await?;
+                    stream.flush().await?;
+                    mail_from = None;
+                    rcpt_to.clear();
+                    continue;
+                }
             }
             let trace = format!(
                 "Received: from {client_name} ([{peer}])\r\n\tby gantry.local with {protocol}; {}\r\n",
@@ -2384,6 +2449,46 @@ pub(crate) mod tests {
         let reply = send_raw_smtp(&addr, "a@x.test", "b@agency.test", &smuggled).await;
         assert!(reply.starts_with("550 5.5.2"), "{reply}");
         assert!(delivered.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn mail_from_and_to_a_stopped_partner_is_refused_until_they_are_let_back_in() {
+        let (upstream, delivered) = start_mock_upstream_exchange().await;
+        let (addr, dir) = gateway(Some(upstream), &[]).await;
+        let same = test_engine(dir.path());
+        let stop = serde_json::json!({ "id": "s1", "name": "Pilots", "words": ["pilots"], "mail_domains": ["pilots.test"],
+            "reason": "Test", "stopped_by": "dana", "stopped_at": Utc::now() });
+        same.db()
+            .add_partner_stop(&serde_json::from_value(stop).unwrap())
+            .unwrap();
+        let mail = |from: &str| {
+            format!("From: {from}\r\nTo: b@y.test\r\nSubject: t\r\nMIME-Version: 1.0\r\n\r\nhello")
+        };
+        for (sender, to, from) in [
+            ("bo@pilots.test", "b@y.test", "bo@pilots.test"),
+            ("bo@mail.PILOTS.test", "b@y.test", "a@x.test"),
+            ("a@x.test", "bo@pilots.test", "a@x.test"),
+            // Somebody else's server sends it in their name.
+            ("a@x.test", "b@y.test", "Bo <bo@pilots.test>"),
+        ] {
+            let reply = send_raw_smtp(&addr, sender, to, &mail(from)).await;
+            assert!(!reply.starts_with("250"), "{sender} {to} {from}: {reply}");
+        }
+        assert!(delivered.lock().await.is_empty());
+        // A colleague whose own name has the word is somebody else.
+        let reply = send_raw_smtp(&addr, "pilots@x.test", "b@y.test", &mail("pilots@x.test")).await;
+        assert!(reply.starts_with("250"), "{reply}");
+        let (log, _) = same
+            .db()
+            .list_audit_logs(100, 0, Some("partner.turned_away"))
+            .unwrap();
+        assert!(!log.is_empty());
+
+        assert!(same.db().end_partner_stop("s1", "root", "Back").unwrap());
+        let reply =
+            send_raw_smtp(&addr, "bo@pilots.test", "b@y.test", &mail("bo@pilots.test")).await;
+        assert!(reply.starts_with("250"), "{reply}");
+        assert_eq!(delivered.lock().await.len(), 2);
     }
 
     #[tokio::test]

@@ -89,6 +89,8 @@ struct Line {
     links: Vec<Link>,
     sha256: String,
     sha256_of_copy: Option<String>,
+    /// What the search for sensitive data said, if it found any. It says so too if the rules let that go.
+    sensitive_data: Option<String>,
     /// What does not fit the audit log. It is empty if all does.
     misfits: Vec<String>,
 }
@@ -271,6 +273,7 @@ fn lines(
                 links: vec![link.clone()],
                 sha256: link.sha256.clone(),
                 sha256_of_copy: None,
+                sensitive_data: None,
                 misfits: Vec::new(),
             });
         }
@@ -392,15 +395,24 @@ fn line(state: &AppState, item: &TransferQuarantineItem, links: Vec<Link>) -> Ap
         links,
         sha256: item.sha256.clone(),
         sha256_of_copy: item.clean_sha256.clone(),
+        sensitive_data: sensitive_data(&item.gatekeeper_summary),
         misfits: what_was_changed(state, item)?,
     })
 }
 
 /// One row for each link, and one for a file without any. Times are in UTC.
+fn sensitive_data(summary: &Value) -> Option<String> {
+    let mut stages = summary["stages"].as_array()?.iter();
+    let looked = stages.find(|it| it["stage"] == "proactive_dlp")?;
+    let is_clean = matches!(looked["status"].as_str(), Some("pass" | "skipped") | None);
+    let said = looked["detail"].as_str().filter(|_| !is_clean)?;
+    Some(said.to_string())
+}
+
 fn in_csv(lines: &[Line]) -> String {
     let mut csv = String::from(
         "sent_at_utc,file,left_as,marking,released_as,from,to,outcome,sent_by,purpose,released_at_utc,decisions,link_for,\
-         link_made_by,link_made_at_utc,taken_at_utc,broke_off_at_utc,transfer_id,sha256,sha256_of_copy,misfits\n",
+         link_made_by,link_made_at_utc,taken_at_utc,broke_off_at_utc,transfer_id,sha256,sha256_of_copy,misfits,sensitive_data\n",
     );
     let time = |at: &DateTime<Utc>| at.format("%Y-%m-%d %H:%M:%S").to_string();
     let times = |all: &[DateTime<Utc>]| all.iter().map(time).collect::<Vec<_>>().join("; ");
@@ -451,6 +463,7 @@ fn in_csv(lines: &[Line]) -> String {
                 line.sha256.clone(),
                 line.sha256_of_copy.clone().unwrap_or_default(),
                 line.misfits.join("; "),
+                line.sensitive_data.clone().unwrap_or_default(),
             ];
             let fields: Vec<String> = fields.iter().map(|it| csv_escape_field(it)).collect();
             csv.push_str(&fields.join(","));

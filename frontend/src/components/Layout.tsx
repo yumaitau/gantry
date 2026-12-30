@@ -183,6 +183,14 @@ export function Layout() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  // Several tabs of the browser, and the list of windows of a screen reader, have only this name.
+  useEffect(() => {
+    const all = NAV_SECTIONS.flatMap(({ items }) => items);
+    const isHere = ({ to }: { to: string }) => location.pathname === to || (to !== '/' && location.pathname.startsWith(`${to}/`));
+    const page = all.find(isHere)?.label;
+    document.title = page ? `${page} - Gantry` : 'Gantry';
+  }, [location.pathname]);
+
   const handleQuickSearch = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = quickQuery.trim();
@@ -193,6 +201,16 @@ export function Layout() {
 
   return (
     <div className="min-h-screen flex bg-[var(--color-paper)] text-[var(--color-ink)] overflow-x-clip">
+      <a
+        href="#content"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById('content')?.focus();
+        }}
+        className="sr-only focus:not-sr-only focus:fixed! focus:top-2! focus:left-2! focus:z-50 focus:px-3! focus:py-2! g-btn-secondary"
+      >
+        Skip to the content
+      </a>
       {/* Mobile Drawer Backdrop */}
       {mobileOpen && (
         <div
@@ -443,7 +461,7 @@ export function Layout() {
         </header>
 
         {/* Main Workspace */}
-        <main className="flex-1 min-w-0 px-3.5 py-4 sm:px-5 sm:py-5 lg:px-8 lg:py-7 overflow-x-clip">
+        <main id="content" tabIndex={-1} className="flex-1 min-w-0 px-3.5 py-4 sm:px-5 sm:py-5 lg:px-8 lg:py-7 overflow-x-clip">
           <div className="max-w-[1440px] mx-auto min-w-0">
             {user?.second_factor_missing && (
               <div

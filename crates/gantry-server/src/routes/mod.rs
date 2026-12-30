@@ -38,6 +38,7 @@ use axum::extract::DefaultBodyLimit;
 use axum::routing::{delete, get, post, put};
 use axum::Router;
 
+use crate::partner_stops;
 use crate::state::AppState;
 
 /// The largest answer of a device. Gantry keeps what is in it.
@@ -153,6 +154,16 @@ pub fn api_router() -> Router<AppState> {
             get(crate::many_files::read).post(crate::many_files::review),
         )
         .route("/api/v4/look-back/{id}", post(look_back::close_finding))
+        // Partners to and from whom nothing goes for now
+        .route(
+            "/api/v4/partners/stops",
+            get(partner_stops::list).post(partner_stops::begin),
+        )
+        .route(
+            "/api/v4/partners/stops/preview",
+            post(partner_stops::preview),
+        )
+        .route("/api/v4/partners/stops/{id}/end", post(partner_stops::end))
         // Stores in the cloud whose files are scanned where they are
         .route(
             "/api/v4/storage",

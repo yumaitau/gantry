@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { HeldMailNote, type HeldMail } from '../components/HeldMail';
 import { TRANSFERS_CHANGED_EVENT } from '../hooks/useWaiting';
 import { PartnerReport } from '../components/PartnerReport';
@@ -23,6 +23,9 @@ import {
   X,
 } from 'lucide-react';
 import { Tabs } from '../components/Tabs';
+import { PartnerStops } from '../components/PartnerStops';
+import { BusyButton } from '../components/BusyButton';
+import { useDraft } from '../lib/drafts';
 import { ApiError, apiRequest } from '../api/client';
 import type { FileSignature, LogChecks as LogChecksOverview } from '../api/types';
 import { FileSignatures } from '../components/FileSignatures';
@@ -123,6 +126,8 @@ interface TransferQuarantineItem {
   is_cleaned: boolean;
   /** Whether an approver is not enough to release it. */
   needs_administrator: boolean;
+  /** What was found, in words */
+  sensitive_data: string | null;
   /** Who can let it go while it waits. Nobody can if the policy never allows it. */
   who_can_release: 'approver' | 'administrator' | 'nobody' | null;
   /** Whether a link for a partner can be made of it. */
@@ -234,6 +239,11 @@ interface ExternalShare {
   /** Gantry ends a link after ten. */
   failed_passphrase_attempts: number;
   revoked: boolean;
+  revoked_at: string | null;
+  /** Who or what ended it. Missing for old ones. */
+  revoked_why: string | null;
+  /** Nothing goes to or comes from the partner for now. */
+  stopped: boolean;
   expires_at: string | null;
   created_at: string | null;
   created_by: string;
@@ -315,6 +325,14 @@ function isCleaningSkipped(item: Record<string, unknown>): boolean {
   return all.some((it) => it.stage === 'deep_cdr' && it.status === 'skipped');
 }
 
+/** What the search for sensitive data found, also if the rules let the file go. */
+function sensitiveData(item: Record<string, unknown>): string | null {
+  const { stages } = asRecord(item.gatekeeper_summary);
+  const all = Array.isArray(stages) ? stages.map(asRecord) : [];
+  const looked = all.find((it) => it.stage === 'proactive_dlp' && it.status !== 'pass' && it.status !== 'skipped');
+  return looked ? asNullableString(looked.detail) : null;
+}
+
 function normalizeQuarantineItem(raw: unknown): TransferQuarantineItem {
   const o = asRecord(raw);
   const decisions = (raw: unknown): ApprovalDecisionRecord[] => (Array.isArray(raw) ? raw : []).map((a) => {
@@ -345,6 +363,7 @@ function normalizeQuarantineItem(raw: unknown): TransferQuarantineItem {
     reopen_until: asNullableString(o.reopen_until),
     rejected_days: asNumber(o.rejected_days, 0),
     password_removed: asRecord(o.gatekeeper_summary).password_removed === true,
+    sensitive_data: sensitiveData(o),
     links: Array.isArray(o.links) ? (o.links as PartnerLink[]) : null,
     earlier_decisions: decisions(o.earlier_decisions),
     sha256: asString(o.sha256, asString(o.file_sha256, '')),
@@ -494,6 +513,9 @@ function normalizeExternalShare(raw: unknown): ExternalShare {
     has_passphrase: asBoolean(o.has_passphrase, false),
     failed_passphrase_attempts: asNumber(o.failed_passphrase_attempts, 0),
     revoked: asBoolean(o.revoked, false),
+    revoked_at: asNullableString(o.revoked_at),
+    revoked_why: asNullableString(o.revoked_why),
+    stopped: asBoolean(o.stopped, false),
     expires_at: asNullableString(o.expires_at),
     created_at: asNullableString(o.created_at),
     created_by: asString(o.created_by, 'operator'),
@@ -512,8 +534,9 @@ function mergeQuarantineItems(
   for (const raw of lists) {
     for (const item of extractRawList(raw).map(normalizeQuarantineItem)) byId.set(item.id, item);
   }
-  // What is waiting comes first. Otherwise a page of older transfers would land in the middle.
-  const isDone = (item: TransferQuarantineItem) => Number(item.status !== 'pending_review');
+  // What is waiting comes first, and of that, what is urgent. Otherwise a page of older transfers would land in the middle.
+  const isDone = (item: TransferQuarantineItem) =>
+    item.status !== 'pending_review' ? 2 : Number(!item.urgent);
   return [...byId.values()].sort(
     (a, b) =>
       isDone(a) - isDone(b) || (b.created_at ?? '').localeCompare(a.created_at ?? '')
@@ -725,8 +748,8 @@ function QuarantineQueueTab({
   const [statusFilter, setStatusFilter] = useState(firstFilter);
   useEffect(() => setStatusFilter(firstFilter), [firstFilter]);
   const [searchTerm, setSearchTerm] = useState('');
-  const [justification, setJustification] = useState('');
   const [urgentOverride, setUrgentOverride] = useState(false);
+  const [isReasonMissing, setIsReasonMissing] = useState(false);
   const [submittingAction, setSubmittingAction] = useState<QuarantineReviewAction | null>(null);
   /** Why a decision was refused. It says what to do, so it stays until the next try. */
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -791,21 +814,67 @@ function QuarantineQueueTab({
     });
   }, [items, statusFilter, searchTerm]);
 
+  /** What is shown before somebody chooses. It stays when another file arrives, until they look for something else. */
+  const [shownFor, setShownFor] = useState<{ id: string; view: string } | null>(null);
+  const view = `${statusFilter} ${searchTerm.trim().toLowerCase()}`;
+  const lastSelected = useRef<TransferQuarantineItem | null>(null);
   const selectedItem = useMemo(() => {
-    if (selectedId) {
-      const exact = items.find((i) => i.id === selectedId);
-      if (exact) return exact;
-    }
+    const id = selectedId ?? (shownFor?.view === view ? shownFor.id : null);
+    const exact = id && items.find((it) => it.id === id);
+    if (exact) return exact;
+    // An older one that a refresh took from the list.
+    if (id && lastSelected.current?.id === id) return lastSelected.current;
     return filteredItems[0] ?? null;
-  }, [items, filteredItems, selectedId]);
+  }, [items, filteredItems, selectedId, shownFor, view]);
+  useEffect(() => {
+    lastSelected.current = selectedItem;
+    if (selectedItem) setShownFor({ id: selectedItem.id, view });
+  }, [selectedItem, view]);
 
   useEffect(() => {
-    setJustification('');
     setUrgentOverride(false);
+    setIsReasonMissing(false);
     setRefusal(null);
   }, [selectedItem?.id]);
 
   const currentUsername = user?.username ?? '';
+  const [justification, setJustification] = useDraft(`decision ${currentUsername} ${selectedItem?.id ?? ''}`);
+
+  const heading = useRef<HTMLHeadingElement | null>(null);
+  const nextButton = useRef<HTMLButtonElement | null>(null);
+  /** What somebody who does not see the page has to hear. */
+  const [news, setNews] = useState('');
+  /** Transfers that this person decides about just now. */
+  const own = useRef<string | null>(null);
+  const [decidedByOther, setDecidedByOther] = useState<string | null>(null);
+  const before = useRef<TransferQuarantineItem | null>(null);
+  useLayoutEffect(() => {
+    const was = before.current;
+    before.current = selectedItem;
+    if (!was || !selectedItem || was.id !== selectedItem.id) {
+      setDecidedByOther(null);
+      return;
+    }
+    if (was.status === selectedItem.status) return;
+    const isOwn = own.current === selectedItem.id;
+    if (was.status === 'pending_review' && !isOwn) setDecidedByOther(selectedItem.id);
+    if (selectedItem.status === 'pending_review') setDecidedByOther(null);
+    // What had the focus is gone. Without this, the next key would start at the top of the page.
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const unused = document.getElementById('unused-reason');
+    if (unused) unused.focus();
+    else if (isOwn && nextButton.current) nextButton.current.focus();
+    else heading.current?.focus();
+  }, [selectedItem]);
+
+  const waitingBefore = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const waiting = items.filter((it) => it.status === 'pending_review').map((it) => it.id);
+    const known = waitingBefore.current;
+    waitingBefore.current = items.length > 0 || known ? new Set([...(known ?? []), ...waiting]) : null;
+    const added = known ? waiting.filter((id) => !known.has(id)).length : 0;
+    if (added > 0) setNews(added === 1 ? 'One more file waits for a decision.' : `${added} more files wait for a decision.`);
+  }, [items]);
   // Council L1: Match backend user_can_approve() exactly (is_admin or 'approver' role).
   const hasApproverRole = Boolean(
     user &&
@@ -826,20 +895,64 @@ function QuarantineQueueTab({
   /** On a narrow screen the details are below the list, where nobody would see them change. */
   const open = (id: string) => {
     onSelectId(id);
-    if (window.matchMedia('(max-width: 1279px)').matches) {
+    if (window.matchMedia('(max-width: 1023px)').matches) {
       requestAnimationFrame(() => details.current?.scrollIntoView({ block: 'start' }));
     }
+  };
+
+  /** The file that waits after this one, or the first one if this is the last. */
+  const nextAfter = (item: TransferQuarantineItem | null) => {
+    const isFor = (it: TransferQuarantineItem) =>
+      it.id !== item?.id &&
+      it.status === 'pending_review' &&
+      ![it.submitter, it.sponsor ?? ''].some((name) => name.toLowerCase() === currentUsername.toLowerCase());
+    const at = filteredItems.findIndex((it) => it.id === item?.id);
+    return filteredItems.slice(at + 1).find(isFor) ?? filteredItems.find(isFor) ?? items.find(isFor);
+  };
+  const [nextId, setNextId] = useState<string | null>(null);
+  const afterDecision = items.find((it) => it.id === nextId && it.status === 'pending_review');
+  const next = selectedItem?.status === 'pending_review' ? nextAfter(selectedItem) : (afterDecision ?? nextAfter(null));
+  const openNext = () => {
+    if (!next) return;
+    open(next.id);
+    // By then, it shows the other file.
+    requestAnimationFrame(() => {
+      details.current?.scrollTo({ top: 0 });
+      heading.current?.focus({ preventScroll: true });
+    });
+  };
+
+  /** Only one line of the list is on the way of the Tab key. The arrow keys go to the others. */
+  const [lineWithFocus, setLineWithFocus] = useState<string | null>(null);
+  const isInList = (id: string | null | undefined) => filteredItems.some((it) => it.id === id);
+  const tabStop = [lineWithFocus, selectedItem?.id].find(isInList) ?? filteredItems[0]?.id;
+  const moveInList = (event: React.KeyboardEvent<HTMLUListElement>) => {
+    const lines = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-line]')];
+    const at = lines.indexOf(event.target as HTMLElement);
+    if (at < 0 || event.altKey || event.ctrlKey || event.metaKey) return;
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: lines.length - 1 }[event.key];
+    if (to === undefined) return;
+    event.preventDefault();
+    lines[Math.max(0, Math.min(to, lines.length - 1))].focus();
   };
   const mustLook = policies.some(
     (policy) => policy.name === selectedItem?.policy_name && policy.require_look_before_approval
   );
 
-  const canApproveSelected = Boolean(
+  const canDecide = Boolean(
     selectedItem &&
       selectedItem.status === 'pending_review' &&
       hasApproverRole &&
       !isSelfSubmitter
   );
+  const approvedBy = new Set(
+    selectedItem?.approvals.filter((a) => a.action === 'approve').map((a) => a.reviewer.toLowerCase())
+  );
+  const hasApproved = selectedItem?.status === 'pending_review' && approvedBy.has(currentUsername.toLowerCase());
+  const isLastApproval = approvedBy.size + 1 >= (selectedItem?.required_approvals ?? 1);
+  /** The server would refuse it from everybody else. */
+  const canApprove =
+    canDecide && !hasApproved && (Boolean(user?.is_admin) || !selectedItem?.needs_administrator);
 
   const handleReviewAction = async (action: QuarantineReviewAction) => {
     // The list may be refreshed, and the selection change, while the question is open.
@@ -854,7 +967,8 @@ function QuarantineQueueTab({
       return;
     }
     if (!justification.trim()) {
-      toast.error('Say why, for the record.');
+      setIsReasonMissing(true);
+      document.getElementById('quarantine-justification')?.focus();
       return;
     }
 
@@ -882,6 +996,12 @@ function QuarantineQueueTab({
                 ? 'You can take the release back later, but not the copies that somebody has got by then.'
                 : `This is approval ${number} of ${item.required_approvals}, so it is not released yet.`}
             </p>
+            {items.some((it) => it.id !== item.id && it.filename === item.filename && it.status === item.status) && (
+              <p>
+                Another file with this name waits too. This is the one from {item.submitter}, {formatTimestamp(item.created_at ?? '')} (
+                {item.id}).
+              </p>
+            )}
             {seen.get(item.id)?.hasHiddenText && (
               <p className="font-medium text-[var(--verdict-suspicious)]">Hidden text leaves with this file.</p>
             )}
@@ -917,6 +1037,8 @@ function QuarantineQueueTab({
 
     // Whatever comes of it is shown with this transfer, also when it moves down the list.
     onSelectId(item.id);
+    setNextId(nextAfter(item)?.id ?? null);
+    own.current = item.id;
     setSubmittingAction(action);
     setRefusal(null);
     try {
@@ -955,6 +1077,7 @@ function QuarantineQueueTab({
         );
       }
     } finally {
+      own.current = null;
       setSubmittingAction(null);
     }
   };
@@ -1023,13 +1146,14 @@ function QuarantineQueueTab({
       {confirmDialog}
       {/* Filter & Search Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1">
+        <div role="group" aria-label="Show transfers" className="flex flex-wrap items-center gap-1">
           {filterButtons.map((btn) => {
             const active = statusFilter === btn.id;
             return (
               <button
                 key={btn.id}
                 type="button"
+                aria-pressed={active}
                 onClick={() => setStatusFilter(btn.id)}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-sm)] text-xs transition-colors cursor-pointer ${
                   active
@@ -1068,9 +1192,15 @@ function QuarantineQueueTab({
       </div>
 
       {/* Main Split: Queue List + Separation of Duties Review Panel */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-        {/* Queue List */}
-        <section className="xl:col-span-7 g-surface overflow-hidden">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* Queue List. On a narrow screen it scrolls by itself, so that the details are never far away. */}
+        <section
+          aria-label="List of transfers"
+          className="group lg:col-span-5 xl:col-span-7 g-surface overflow-x-hidden max-lg:max-h-[45vh] max-lg:overflow-y-auto"
+        >
+          <p className="sr-only group-has-[[data-line]:focus-visible]:not-sr-only px-4! py-1.5! text-[11px] text-[var(--color-muted)] border-b border-[var(--color-rule)]">
+            The arrow keys move in the list, and Enter opens a transfer. Tab goes on to its details.
+          </p>
           {loading && items.length === 0 ? (
             <div className="p-8 flex items-center justify-center gap-2 text-xs text-[var(--color-muted)]">
               <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.75} />
@@ -1096,7 +1226,11 @@ function QuarantineQueueTab({
               )}
             </div>
           ) : (
-            <div className="divide-y divide-[var(--color-rule)]">
+            <ul
+              onKeyDown={moveInList}
+              aria-label={`${filteredItems.length.toLocaleString()} ${filteredItems.length === 1 ? 'transfer' : 'transfers'}`}
+              className="divide-y divide-[var(--color-rule)]"
+            >
               {filteredItems.map((item) => {
                 const isSelected = selectedItem?.id === item.id;
                 const selfOwned =
@@ -1104,11 +1238,13 @@ function QuarantineQueueTab({
                   currentUsername.toLowerCase() === item.submitter.toLowerCase();
 
                 return (
-                  <div
+                  <li
                     key={item.id}
                     onClick={() => open(item.id)}
-                    className={`px-4 py-3 transition-colors cursor-pointer ${
-                      isSelected ? 'bg-[var(--color-accent-soft)]' : 'hover:bg-[var(--color-paper-inset)]'
+                    className={`pr-4 py-3 transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'pl-3 border-l-4 border-l-[var(--color-accent)] bg-[var(--color-accent-soft)]'
+                        : 'pl-4 hover:bg-[var(--color-paper-inset)]'
                     }`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1116,7 +1252,11 @@ function QuarantineQueueTab({
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                           <button
                             type="button"
+                            data-line
+                            tabIndex={item.id === tabStop ? 0 : -1}
                             aria-pressed={isSelected}
+                            aria-describedby={`about-${item.id}`}
+                            onFocus={() => setLineWithFocus(item.id)}
                             onClick={(e) => {
                               e.stopPropagation();
                               open(item.id);
@@ -1129,13 +1269,19 @@ function QuarantineQueueTab({
                           {item.urgent && (
                             <span className="font-medium text-[var(--verdict-critical)]">Urgent</span>
                           )}
+                          {item.status === 'pending_review' && item.required_approvals > 1 && (
+                            <span>
+                              {new Set(item.approvals.filter((a) => a.action === 'approve').map((a) => a.reviewer.toLowerCase())).size} of{' '}
+                              {item.required_approvals} approvals
+                            </span>
+                          )}
                         </div>
                         {item.mail && (
                           <div className="text-[var(--color-ink)] [overflow-wrap:anywhere]">
                             {item.mail.subject || 'No subject'}
                           </div>
                         )}
-                        <div className="flex flex-wrap gap-x-5 gap-y-0.5">
+                        <div id={`about-${item.id}`} className="flex flex-wrap gap-x-5 gap-y-0.5">
                           <span>
                             {item.source_domain} → {item.target_domain}
                           </span>
@@ -1158,13 +1304,13 @@ function QuarantineQueueTab({
                       </div>
 
                       {item.status === 'approved_released' && (
-                        <button
-                          type="button"
+                        <BusyButton
+                          tabIndex={item.id === tabStop ? 0 : -1}
                           onClick={(e) => {
                             e.stopPropagation();
                             void handleDownloadReleased(item);
                           }}
-                          disabled={downloadingId === item.id}
+                          isBusy={downloadingId === item.id}
                           aria-label={`Download ${item.filename}`}
                           className="g-btn-secondary h-7 px-2.5 text-[11px] shrink-0"
                         >
@@ -1174,13 +1320,13 @@ function QuarantineQueueTab({
                             <Download className="w-3 h-3" strokeWidth={1.75} />
                           )}
                           Download
-                        </button>
+                        </BusyButton>
                       )}
                     </div>
-                  </div>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
           )}
 
           {onLoadOlder && (
@@ -1208,10 +1354,17 @@ function QuarantineQueueTab({
           <p role="status" className="sr-only">
             {olderNote}
           </p>
+          <p role="status" className="sr-only">
+            {news}
+          </p>
         </section>
 
         {/* Separation of Duties Review Panel */}
-        <aside ref={details} className="xl:col-span-5 g-surface overflow-hidden scroll-mt-14 xl:sticky xl:top-16">
+        <aside
+          ref={details}
+          aria-label="The transfer that is open"
+          className="lg:col-span-7 xl:col-span-5 g-surface overflow-x-hidden scroll-mt-14 lg:sticky lg:top-16 lg:max-h-[calc(100dvh-5rem)] lg:overflow-y-auto"
+        >
           {!selectedItem ? (
             <div className="p-6 text-center text-xs text-[var(--color-muted)]">
               Select a transfer to see it.
@@ -1220,9 +1373,39 @@ function QuarantineQueueTab({
             <div className="p-4 space-y-4">
               {/* Metadata Summary */}
               <div className="space-y-3 text-xs">
-                <h2 className="text-[13px] font-semibold text-[var(--color-ink)] break-all">
-                  {selectedItem.filename}
-                </h2>
+                <div className="flex items-start justify-between gap-3">
+                  <h2
+                    ref={heading}
+                    tabIndex={-1}
+                    className="text-[13px] font-semibold text-[var(--color-ink)] break-all"
+                  >
+                    {selectedItem.filename}
+                  </h2>
+                  {hasApproverRole && next && (
+                    <button
+                      ref={nextButton}
+                      type="button"
+                      onClick={openNext}
+                      aria-label={`Next one that waits: ${next.filename}`}
+                      className="g-btn-secondary h-7 px-2.5 text-[11px] shrink-0"
+                    >
+                      Next one that waits
+                    </button>
+                  )}
+                </div>
+                {decidedByOther === selectedItem.id && (
+                  <div role="alert" className="space-y-1.5">
+                    <p className="font-medium text-[var(--verdict-suspicious)]">
+                      {selectedItem.reviewed_by || 'Somebody else'} decided about this file while you had it open.
+                    </p>
+                    {justification.trim() && (
+                      <label className="block space-y-1 text-[var(--color-ink-2)]">
+                        <span>What you had written. It was not used</span>
+                        <textarea id="unused-reason" readOnly rows={2} value={justification} className="g-textarea text-xs" />
+                      </label>
+                    )}
+                  </div>
+                )}
 
                 <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs [&_dt]:text-[11px]">
                   <div>
@@ -1267,6 +1450,12 @@ function QuarantineQueueTab({
                     <div>
                       <dt className="text-[var(--color-muted)]">Purpose</dt>
                       <dd className="text-[var(--color-ink)]">{selectedItem.retention_purpose}</dd>
+                    </div>
+                  )}
+                  {selectedItem.sensitive_data && (
+                    <div className="col-span-2">
+                      <dt className="text-[var(--color-muted)]">Sensitive data</dt>
+                      <dd className="font-medium text-[var(--verdict-suspicious)]">{selectedItem.sensitive_data}</dd>
                     </div>
                   )}
                   {selectedItem.expires_at && (
@@ -1359,7 +1548,7 @@ function QuarantineQueueTab({
                     />
                   )}
 
-                  {hasApproverRole && !isSelfSubmitter && !selectedItem.mail && (
+                  {canApprove && !selectedItem.mail && (
                     <p className="text-xs text-[var(--color-ink-2)] [overflow-wrap:anywhere]">
                       {selectedItem.is_cleaned ? (
                         <>
@@ -1378,7 +1567,14 @@ function QuarantineQueueTab({
 
                   {hasApproverRole && (
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                      <button type="button" onClick={() => setIsLooking(true)} className="g-btn-secondary">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectId(selectedItem.id);
+                          setIsLooking(true);
+                        }}
+                        className="g-btn-secondary"
+                      >
                         <Eye className="w-3.5 h-3.5" strokeWidth={1.75} />
                         Look at the content
                       </button>
@@ -1411,9 +1607,20 @@ function QuarantineQueueTab({
                       id="quarantine-justification"
                       rows={3}
                       value={justification}
-                      onChange={(e) => setJustification(e.target.value)}
+                      required
+                      aria-invalid={isReasonMissing || undefined}
+                      aria-describedby={isReasonMissing ? 'reason-is-missing' : undefined}
+                      onChange={(e) => {
+                        setJustification(e.target.value);
+                        setIsReasonMissing(false);
+                      }}
                       className="g-textarea text-xs"
                     />
+                    {isReasonMissing && (
+                      <p id="reason-is-missing" role="alert" className="text-xs text-[var(--verdict-critical)]">
+                        Say why, for the record.
+                      </p>
+                    )}
                   </div>
 
                   {selectedItem.required_approvals > 1 && (
@@ -1429,6 +1636,9 @@ function QuarantineQueueTab({
                     <p className="text-xs text-[var(--color-ink-2)]">
                       Only an administrator can release this one, and only if the policy allows it. You can reject it.
                     </p>
+                  )}
+                  {hasApproved && (
+                    <p className="text-xs text-[var(--color-ink-2)]">You have approved it. Now it needs somebody else.</p>
                   )}
 
                   {/* Only an administrator may use it: the server refuses it from others. */}
@@ -1448,10 +1658,10 @@ function QuarantineQueueTab({
                   )}
 
                   {/* Review Decision Buttons */}
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      disabled={!canApproveSelected || submittingAction !== null}
+                  <div className="flex flex-wrap items-center gap-2 py-2 lg:sticky lg:bottom-0 bg-[var(--color-paper-2)]">
+                    <BusyButton
+                      disabled={!canApprove}
+                      isBusy={submittingAction !== null}
                       onClick={() => void handleReviewAction('approve')}
                       className="g-btn-primary flex-1 min-w-[140px]"
                     >
@@ -1460,12 +1670,12 @@ function QuarantineQueueTab({
                       ) : (
                         <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                       )}
-                      Approve and release
-                    </button>
+                      {isLastApproval ? 'Approve and release' : 'Approve'}
+                    </BusyButton>
 
-                    <button
-                      type="button"
-                      disabled={!canApproveSelected || submittingAction !== null}
+                    <BusyButton
+                      disabled={!canDecide}
+                      isBusy={submittingAction !== null}
                       onClick={() => void handleReviewAction('remediate')}
                       className="g-btn-secondary"
                     >
@@ -1475,11 +1685,11 @@ function QuarantineQueueTab({
                         <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.75} />
                       )}
                       Mark remediated
-                    </button>
+                    </BusyButton>
 
-                    <button
-                      type="button"
-                      disabled={!canApproveSelected || submittingAction !== null}
+                    <BusyButton
+                      disabled={!canDecide}
+                      isBusy={submittingAction !== null}
                       onClick={() => void handleReviewAction('reject')}
                       className="g-btn-danger"
                     >
@@ -1489,7 +1699,7 @@ function QuarantineQueueTab({
                         <Ban className="w-3.5 h-3.5" strokeWidth={1.75} />
                       )}
                       Reject
-                    </button>
+                    </BusyButton>
                   </div>
                     </>
                   )}
@@ -1580,7 +1790,10 @@ function QuarantineQueueTab({
                         kind="put-back"
                         id={selectedItem.id}
                         onAsk={() => onSelectId(selectedItem.id)}
-                        onDone={onRefresh}
+                        onDone={async (transfer) => {
+                          await onRefresh(transfer);
+                          toast.success(`"${selectedItem.filename}" waits for a decision again.`);
+                        }}
                       />
                     )}
                     </div>
@@ -2443,6 +2656,8 @@ function DirectionalTransferTab({
 // ============================================================================
 
 function ExternalSharesTab({
+  onReport,
+  onOpen,
   hasApproverRole,
   isAdmin,
   username,
@@ -2455,6 +2670,9 @@ function ExternalSharesTab({
   onRefreshShares,
   onLoadMoreShares,
 }: {
+  /** Missing for those who may not see the report. */
+  onReport?: (partner: string) => void;
+  onOpen: (transferId: string) => void;
   hasApproverRole: boolean;
   isAdmin: boolean;
   username: string;
@@ -2491,7 +2709,7 @@ function ExternalSharesTab({
   const [createdBanner, setCreatedBanner] = useState<CreatedShareBanner | null>(null);
   const [copiedField, setCopiedField] = useState<'token' | 'url' | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'revoked'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'ended'>('all');
 
   useEffect(() => {
     if (
@@ -2623,7 +2841,7 @@ function ExternalSharesTab({
   const filteredShares = useMemo(() => {
     return shares.filter((s) => {
       if (statusFilter === 'active') return !s.revoked && !isTimestampExpired(s.expires_at);
-      if (statusFilter === 'revoked') return s.revoked || isTimestampExpired(s.expires_at);
+      if (statusFilter === 'ended') return s.revoked || isTimestampExpired(s.expires_at);
       return true;
     });
   }, [shares, statusFilter]);
@@ -2705,6 +2923,8 @@ function ExternalSharesTab({
           </div>
         </div>
       )}
+
+      <PartnerStops onChanged={() => void onRefreshShares()} onReport={onReport} />
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
         {/* Create External Share / Dropbox Form */}
@@ -2902,10 +3122,11 @@ function ExternalSharesTab({
             </h2>
 
             <div className="flex items-center gap-1">
-              {(['all', 'active', 'revoked'] as const).map((f) => (
+              {(['all', 'active', 'ended'] as const).map((f) => (
                 <button
                   key={f}
                   type="button"
+                  aria-pressed={statusFilter === f}
                   onClick={() => setStatusFilter(f)}
                   className={`px-2 py-1 rounded-[var(--radius-xs)] text-[11px] capitalize cursor-pointer transition-colors ${
                     statusFilter === f
@@ -2953,7 +3174,7 @@ function ExternalSharesTab({
                   share.max_uses !== null && share.max_uses > 0 && share.use_count >= share.max_uses;
                 const statusProps = share.revoked
                   ? {
-                      label: share.failed_passphrase_attempts >= 10 ? 'Ended after 10 wrong passphrases' : 'Revoked',
+                      label: share.failed_passphrase_attempts >= 10 ? 'Ended after 10 wrong passphrases' : 'Ended',
                       dotClass: 'bg-[var(--verdict-critical)]',
                       textClass: 'text-[var(--verdict-critical)]',
                     }
@@ -2969,7 +3190,13 @@ function ExternalSharesTab({
                           dotClass: 'bg-[var(--color-muted)]',
                           textClass: 'text-[var(--color-muted)]',
                         }
-                      : null;
+                      : share.stopped
+                        ? {
+                            label: 'Stopped with the partner',
+                            dotClass: 'bg-[var(--verdict-critical)]',
+                            textClass: 'text-[var(--verdict-critical)]',
+                          }
+                        : null;
 
                 return (
                   <div key={share.id} className="p-4 space-y-2.5">
@@ -3014,6 +3241,11 @@ function ExternalSharesTab({
                             <span className="tabular-nums">Expires {formatTimestamp(share.expires_at)}</span>
                           )}
                           {share.has_passphrase && <span>With a passphrase</span>}
+                          {share.revoked && (share.revoked_at || share.revoked_why) && (
+                            <span className="text-[var(--color-ink-2)] [overflow-wrap:anywhere]">
+                              Ended {share.revoked_at && formatTimestamp(share.revoked_at)} {share.revoked_why}
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -3047,9 +3279,17 @@ function ExternalSharesTab({
                               className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
                             >
                               <div className="flex items-center gap-1.5 min-w-0">
-                                <span className="text-[var(--color-ink)] truncate">
-                                  {uf.filename}
-                                </span>
+                                {uf.quarantine_id ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpen(uf.quarantine_id ?? '')}
+                                    className="text-left text-[var(--color-ink)] break-all underline underline-offset-2 cursor-pointer"
+                                  >
+                                    {uf.filename}
+                                  </button>
+                                ) : (
+                                  <span className="text-[var(--color-ink)] truncate">{uf.filename}</span>
+                                )}
                                 <span className="text-[var(--color-muted)] tabular-nums">
                                   ({bytesToSize(uf.size_bytes)})
                                 </span>
@@ -3141,6 +3381,7 @@ export function TransfersPage() {
   const [fileToShare, setFileToShare] = useState<FileToShare | null>(null);
   const [shareTotal, setShareTotal] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadedAt, setLoadedAt] = useState<string | null>(null);
 
   const [gatekeeperProfiles, setGatekeeperProfiles] = useState<GatekeeperProfileOption[]>(
     FALLBACK_GATEKEEPER_PROFILES
@@ -3163,6 +3404,7 @@ export function TransfersPage() {
       setQuarantineItems(mergeQuarantineItems([waiting, undelivered, recent, linked, reviewed ? [reviewed] : []]));
       const hasMore = asBoolean(asRecord(recent).has_more, false);
       setOlderFrom(hasMore ? extractRawList(recent).length : null);
+      setLoadedAt(new Date().toISOString());
       setLoadError(null);
       window.dispatchEvent(new Event(TRANSFERS_CHANGED_EVENT));
     } catch (err) {
@@ -3272,6 +3514,8 @@ export function TransfersPage() {
     return () => window.clearInterval(timer);
   }, [loadQuarantine, wantedTab]);
 
+  /** The partner that somebody wants the report about. */
+  const [reportFor, setReportFor] = useState('');
   const [checkState, setCheckState] = useState('');
   const loadCheckDue = useCallback(() => {
     if (!isAuditor) return;
@@ -3324,9 +3568,12 @@ export function TransfersPage() {
       {/* Load Error Banner (Council M8) */}
       {loadError && (
         <div className="flex items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-[var(--verdict-critical-rule)] bg-[var(--verdict-critical-bg)] px-3.5 py-2.5 text-xs text-[var(--verdict-critical)]">
-          <div className="flex items-center gap-2">
+          <div role="status" className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span>{loadError}</span>
+            <span>
+              {loadError}
+              {loadedAt && `. The transfers here are from ${formatTimestamp(loadedAt)}`}
+            </span>
           </div>
           <button
             type="button"
@@ -3382,6 +3629,15 @@ export function TransfersPage() {
           <ExternalSharesTab
             // Another file starts the form again.
             key={fileToShare?.sha256}
+            onOpen={handleOpenQuarantineItem}
+            onReport={
+              isAuditor
+                ? (partner) => {
+                    setReportFor(partner);
+                    setActiveTab('report');
+                  }
+                : undefined
+            }
             hasApproverRole={hasApproverRole}
             isAdmin={isAdmin}
             username={user?.username ?? ''}
@@ -3396,7 +3652,7 @@ export function TransfersPage() {
           />
         )}
         {activeTab === 'log' && <LogChecks onChanged={loadCheckDue} />}
-        {activeTab === 'report' && <PartnerReport onOpen={handleOpenQuarantineItem} />}
+        {activeTab === 'report' && <PartnerReport about={reportFor} onOpen={handleOpenQuarantineItem} />}
         {activeTab === 'folders' && (
           <WatchedFolders
             policies={policies}

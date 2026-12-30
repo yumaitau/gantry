@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { RotateCcw, Undo2 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { formatTimestamp } from '../lib/format';
+import { BusyButton } from './BusyButton';
 
 interface Answer {
   had_left?: number;
@@ -116,13 +117,14 @@ export function Undo({
         </p>
       )}
       <div className="flex gap-2">
-        <button
+        <BusyButton
           type="submit"
-          disabled={isSending || !why.trim()}
+          isBusy={isSending}
+          disabled={!why.trim()}
           className={kind === 'put-back' ? 'g-btn-primary' : 'g-btn-danger'}
         >
           {confirm}
-        </button>
+        </BusyButton>
         <button type="button" onClick={() => setIsAsking(false)} className="g-btn-ghost">
           Cancel
         </button>
@@ -185,6 +187,8 @@ export interface PartnerLink {
   made_at: string;
   expires_at: string;
   has_ended: boolean;
+  /** Nothing goes to the partner for now. */
+  is_stopped?: boolean;
   downloads: number;
   broken_off: number;
   last_at: string | null;
@@ -205,7 +209,7 @@ export function PartnerLinks({
 }) {
   const [found, setFound] = useState<PartnerLink[] | null>(links);
   useEffect(() => {
-    if (!isReleased) return;
+    // Also when the release has just been taken back, which ends its links.
     let isOpen = true;
     apiRequest<{ links?: PartnerLink[] }>(`/api/v4/transfer/quarantine/${encodeURIComponent(id)}`).then(
       (transfer) => isOpen && setFound(transfer.links ?? []),
@@ -235,7 +239,7 @@ export function PartnerLinks({
               ? ` has downloaded it${link.last_at ? `, ${formatTimestamp(link.last_at)}` : ''}.`
               : ' has not downloaded it yet.'}{' '}
             <span className="text-[var(--color-muted)]">
-              Made by {link.made_by}, {link.has_ended ? 'ended' : `works until ${formatTimestamp(link.expires_at)}`}.
+              Made by {link.made_by}, {link.has_ended ? 'ended' : link.is_stopped ? 'stopped with the partner' : `works until ${formatTimestamp(link.expires_at)}`}.
             </span>
           </li>
         ))}

@@ -12,6 +12,7 @@ import { CheckField, Field, FormError, Section } from './Field';
 import { Modal } from './Modal';
 import { NumberInput } from './NumberInput';
 import { readSigners, TrustedSigners } from './TrustedSigners';
+import { weakerQuestion } from './Weaker';
 
 interface Label {
   key: number;
@@ -177,17 +178,7 @@ export function TransferPolicyDialog({
     const lost = policy ? weakened(policy, body) : [];
     if (
       lost.length > 0 &&
-      !(await confirm({
-        title: 'Make this policy weaker?',
-        confirmLabel: 'Save anyway',
-        message: (
-          <ul className="list-disc pl-4 space-y-1">
-            {lost.map((what) => (
-              <li key={what}>{what}</li>
-            ))}
-          </ul>
-        ),
-      }))
+      !(await confirm(weakerQuestion('policy', lost)))
     ) {
       return;
     }

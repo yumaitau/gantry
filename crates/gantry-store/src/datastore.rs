@@ -1496,6 +1496,7 @@ impl Datastore {
         conn.execute_batch(crate::accounts::TABLES)?;
         conn.execute_batch(crate::log_checks::TABLES)?;
         conn.execute_batch(crate::passkeys::TABLES)?;
+        conn.execute_batch(crate::partner_stops::TABLES)?;
         migrate_access_lvl_columns(&mut conn)?;
         migrate_oidc_states_columns(&mut conn)?;
         migrate_sessions_last_active(&mut conn)?;
@@ -5991,7 +5992,8 @@ impl Datastore {
     /// Atomically revoke all active external shares bound to a quarantined transfer item
     /// (matching either the quarantine item's `sha256`/`clean_sha256` or an uploaded file's `quarantine_id`).
     pub fn revoke_shares_for_quarantine(&self, quarantine_id: &str) -> StoreResult<usize> {
-        Ok(self.revoke_shares_of(quarantine_id, true)?.len())
+        let why = format!("with the transfer {quarantine_id}");
+        Ok(self.revoke_shares_of(quarantine_id, true, &why)?.len())
     }
 
     /// The same, and returns them. Without `also_same_file`, links to the same file stay that were there before the
@@ -6000,6 +6002,7 @@ impl Datastore {
         &self,
         quarantine_id: &str,
         also_same_file: bool,
+        why: &str,
     ) -> StoreResult<Vec<ExternalShare>> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -6076,6 +6079,7 @@ impl Datastore {
             if matches_direct_qid || matches_sha {
                 share.revoked = true;
                 share.revoked_at.get_or_insert_with(Utc::now);
+                share.revoked_why = Some(why.to_string());
                 let updated_json = serde_json::to_string(&share)?;
                 let changed = tx.execute(
                     "UPDATE external_shares SET revoked = 1, data = ?1 WHERE id = ?2 AND revoked = 0",
@@ -6090,7 +6094,7 @@ impl Datastore {
         Ok(revoked)
     }
 
-    pub fn revoke_external_share(&self, id: &str) -> StoreResult<bool> {
+    pub fn revoke_external_share(&self, id: &str, why: &str) -> StoreResult<bool> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let raw: Option<String> = tx
@@ -6109,6 +6113,7 @@ impl Datastore {
         }
         share.revoked = true;
         share.revoked_at = Some(Utc::now());
+        share.revoked_why = Some(why.to_string());
         let updated_json = serde_json::to_string(&share)?;
         tx.execute(
             "UPDATE external_shares SET revoked = 1, data = ?1 WHERE id = ?2",
@@ -6327,6 +6332,7 @@ impl Datastore {
             if share.failed_passphrase_attempts >= max_attempts {
                 share.revoked = true;
                 share.revoked_at.get_or_insert_with(Utc::now);
+                share.revoked_why = Some("after too many wrong passphrases".to_string());
                 locked = true;
             }
             let updated_json = serde_json::to_string(&share)?;
@@ -9171,6 +9177,7 @@ fn revoke_shares_for_creator_in_tx(
         if let Ok(mut share) = serde_json::from_str::<ExternalShare>(&raw) {
             share.revoked = true;
             share.revoked_at.get_or_insert_with(Utc::now);
+            share.revoked_why = Some(format!("with the access of {username}"));
             let updated_json = serde_json::to_string(&share)?;
             let changed = tx.execute(
                 "UPDATE external_shares SET revoked = 1, data = ?1 WHERE id = ?2 AND revoked = 0",

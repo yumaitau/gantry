@@ -151,7 +151,14 @@ export async function apiRequest<T>(url: string, opts: RequestOptions = {}): Pro
       signal,
     });
   } catch (err) {
-    throw new ApiError(0, err instanceof Error ? err.message : 'Network error — unable to reach Gantry server');
+    if (err instanceof DOMException && err.name === 'AbortError') throw new ApiError(0, err.message);
+    // The browser only says "Failed to fetch".
+    throw new ApiError(
+      0,
+      method === 'GET'
+        ? 'The server cannot be reached'
+        : 'The server cannot be reached. Look whether this counted when it answers again, before you repeat it'
+    );
   }
 
   if (res.ok) activity.succeeded();

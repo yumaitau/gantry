@@ -26,6 +26,8 @@ import { DlpPolicyDialog } from '../components/DlpPolicyDialog';
 import { ThreatPlatforms } from '../components/ThreatPlatforms';
 import { VulnerabilityData } from '../components/VulnerabilityData';
 import { useConfirm } from '../hooks/useConfirm';
+import { weakerQuestion } from '../components/Weaker';
+import { profileWeakened } from '../lib/weaker';
 import { useUrlValue } from '../hooks/useUrlValue';
 import { BUILTIN_DLP_POLICIES } from '../lib/dlpPolicy';
 import type { DlpAction, DlpCategory, DlpPolicy, DlpSeverity } from '../lib/dlpPolicy';
@@ -640,6 +642,10 @@ function GatekeeperProfilesTab({
       toast.error(`There is already a profile called "${cleanName}". Choose another name, or edit that one.`);
       return;
     }
+
+    const before = isCreatingNew ? undefined : profiles.find((p) => p.name === cleanName);
+    const lost = before ? profileWeakened(before, editingProfile) : [];
+    if (lost.length > 0 && !(await confirm(weakerQuestion('profile', lost)))) return;
 
     setSavingProfile(true);
     try {

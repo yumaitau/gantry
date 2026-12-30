@@ -255,7 +255,9 @@ pub async fn put_profile(
                         "is_builtin": profile.is_builtin,
                         "channel": profile.channel,
                     }),
-                    existing.as_ref(),
+                    existing
+                        .or_else(|| builtin_profile_preset(&profile.name))
+                        .as_ref(),
                     &profile,
                 ),
             );
@@ -541,7 +543,9 @@ pub async fn put_dlp_policy(
     let work = {
         let (state, admin) = (state.clone(), admin.clone());
         async move {
-            let before = state.db().get_dlp_policy_json(&policy.name)?;
+            // The first change to a built-in one is a change too, and not a new policy.
+            let before = dlp_policy_now(state.db(), &policy.name)?;
+            let before = (!before.is_null()).then_some(before);
             state
                 .db()
                 .put_dlp_policy_json(&policy.name, is_builtin, &value)?;
@@ -583,6 +587,7 @@ pub async fn delete_dlp_policy(
         let work = {
             let (state, admin) = (state.clone(), admin.clone());
             async move {
+                let before = dlp_policy_now(state.db(), &normalized)?;
                 // Only changes to it are stored, so this brings back how it was shipped.
                 state.db().delete_dlp_policy(&normalized)?;
                 let _ = state.db().append_audit_log(
@@ -590,7 +595,7 @@ pub async fn delete_dlp_policy(
                     "dlp_policy.reset",
                     &normalized,
                     "success",
-                    json!({}),
+                    with_changes(json!({}), Some(&before), &json!(shipped)),
                 );
                 ok(json!({ "deleted": false, "reset": true, "name": normalized }))
             }

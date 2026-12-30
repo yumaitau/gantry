@@ -7,6 +7,8 @@ import type { DlpAction, DlpCustomRule, DlpPolicy, DlpSeverity } from '../lib/dl
 import { useConfirm } from '../hooks/useConfirm';
 import { CheckField, Field, FormError, Section } from './Field';
 import { Modal } from './Modal';
+import { weakerQuestion } from './Weaker';
+import { dlpWeakened } from '../lib/weaker';
 
 const ACTIONS: Array<{ value: DlpAction; label: string }> = [
   { value: 'allow', label: 'Allow: do not look for it' },
@@ -147,6 +149,8 @@ export function DlpPolicyDialog({
       return;
     }
     const used = new Set(rules.filter((r) => r.id).map((r) => r.id.toLowerCase()));
+    const lost = policy ? dlpWeakened(policy, { ...draft, custom_rules: rules }) : [];
+    if (lost.length > 0 && !(await confirm(weakerQuestion('policy', lost)))) return;
     setSaving(true);
     try {
       await apiRequest<unknown>(`/api/v4/dlp/policy/${encodeURIComponent(name)}`, {

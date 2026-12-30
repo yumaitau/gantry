@@ -5,6 +5,7 @@ use gantry_models::User;
 use gantry_store::StoreResult;
 use serde_json::json;
 
+use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
 /// Mail every administrator who has an address, and tell the operator's webhook about `event`, as far as
@@ -19,6 +20,24 @@ pub(crate) fn tell_administrators(
     admins.retain(|user| user.is_admin && user.is_active);
     tell(state, admins, event, subject, text);
     Ok(())
+}
+
+/// Whether a mail can go to an address, before it is saved. A comma instead of a dot would only show when a mail does not
+/// arrive.
+pub(crate) fn check_address(address: &str) -> ApiResult<()> {
+    let address = address.trim();
+    let is_odd = |c: char| c.is_whitespace() || c.is_control() || "<>,;:\"()".contains(c);
+    let is_usable = match address.rsplit_once('@') {
+        Some((name, host)) => !name.is_empty() && !host.is_empty() && !address.contains(is_odd),
+        None => false,
+    };
+    if address.is_empty() || (is_usable && address.len() <= 254) {
+        return Ok(());
+    }
+    Err(ApiError::BadRequest(format!(
+        "'{}' is not an email address",
+        address.escape_debug()
+    )))
 }
 
 /// The first administrator starts with an address that no mail server knows.

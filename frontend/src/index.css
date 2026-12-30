@@ -69,6 +69,7 @@
   }
 
   button:disabled,
+  button[aria-disabled='true'],
   input:disabled,
   select:disabled,
   textarea:disabled {
@@ -164,6 +165,17 @@
   .g-tab-active {
     color: var(--color-ink);
     border-bottom-color: var(--color-ink);
+  }
+
+  /* With forced colours, the browser drops the ones that say what is chosen. */
+  @media (forced-colors: active) {
+    [aria-selected='true'],
+    [aria-pressed='true'],
+    [aria-current='true'],
+    [aria-current='page'] {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
   }
 
   .g-tab-count {

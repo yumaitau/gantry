@@ -586,7 +586,7 @@ pub async fn put_policy(
                 "success",
                 with_changes(
                     json!({ "is_builtin": policy.is_builtin }),
-                    existing.as_ref(),
+                    existing.or_else(|| builtin_preset(&policy.name)).as_ref(),
                     &policy,
                 ),
             );

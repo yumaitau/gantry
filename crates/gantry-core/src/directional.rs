@@ -16,6 +16,10 @@ use crate::sinks::validate_sink_url;
 
 verus! {
 
+/// What a policy says that does not let sensitive data go.
+pub const SENSITIVE_DATA_STOPS: &str =
+    "releases only files that were checked in full and have no sensitive data";
+
 /// Verified lattice-derived direction classification for cross-domain transfers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerifiedTransferDirection {
@@ -789,22 +793,19 @@ pub fn evaluate_directional_transfer(
     }
 
     if gate.blocked_by_dlp {
-        reasons.push(format!(
-            "Policy '{}' releases only files that were checked in full and have no sensitive data",
-            policy.name
-        ));
+        reasons.push(format!("Policy '{}' {SENSITIVE_DATA_STOPS}", policy.name));
     }
 
     if gate.requires_human_approval && direction == TransferDirection::HighToLow {
         reasons.push(format!(
-            "Policy '{}' requires human approval with separation of duties before high-to-low release",
+            "Policy '{}' wants a second person to approve what goes to a lower marking",
             policy.name
         ));
     }
 
     if gate.requires_human_approval && direction == TransferDirection::LowToHigh {
         reasons.push(format!(
-            "Policy '{}' requires human approval before low-to-high transfer",
+            "Policy '{}' wants a second person to approve what goes to a higher marking",
             policy.name
         ));
     }

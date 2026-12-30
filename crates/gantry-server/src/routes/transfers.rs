@@ -58,6 +58,7 @@ use crate::connector_pull::{pull_remote_files, TEMP_PREFIX};
 use crate::enterprise_auth::{self, ApiRateLimiter};
 use crate::error::{ApiError, ApiResult};
 use crate::look_back::{note_contents, note_copy, note_passage};
+use crate::partner_stops::{ensure_item_not_stopped, ensure_not_stopped};
 use crate::policies;
 use crate::request::{check_size, file_in_json, Json, OtherBody, Query, RawBody, Upload};
 use crate::response::{ok, save_as, ApiJson};
@@ -922,6 +923,16 @@ fn collect_quarantine_reasons(
                 push_unique_reason(&mut reasons, QuarantineReason::ManualHold);
             }
         }
+        // The policy does not let it go because of what was found in it, even if that is only to be reported. Whoever
+        // sent it can do something about that.
+        let found = gk_eval
+            .dlp_report
+            .as_ref()
+            .is_some_and(|it| it.total_matches > 0);
+        let is_why = |it: &String| it.ends_with(gantry_core::directional::SENSITIVE_DATA_STOPS);
+        if found && dir.reasons.iter().any(is_why) {
+            push_unique_reason(&mut reasons, QuarantineReason::DlpViolation);
+        }
         if !dir.allowed {
             push_unique_reason(&mut reasons, QuarantineReason::DirectionalBlocked);
         }
@@ -1105,6 +1116,15 @@ fn build_transfer_callback_payload(
     })
 }
 
+/// The same for somebody outside. The audit log says when they tried a link that does not work.
+fn let_in_by_link(state: &AppState, share: &ExternalShare, tries_left: u32) -> ApiResult<()> {
+    let may = validate_share_access(state, share, tries_left);
+    if let Err(ApiError::Forbidden(why)) = &may {
+        crate::partner_stops::note_refused_link(state, share, why);
+    }
+    may
+}
+
 /// `tries_left` is how often this browser may take the file again, because its download broke off.
 fn validate_share_access(
     state: &AppState,
@@ -1114,6 +1134,12 @@ fn validate_share_access(
     if share.revoked {
         return Err(ApiError::Forbidden(
             "Share link has been revoked".to_string(),
+        ));
+    }
+    if crate::partner_stops::is_link_stopped(&state.db().open_partner_stops()?, share) {
+        // Whoever has the link need not learn that somebody noticed.
+        return Err(ApiError::Forbidden(
+            "This link does not work at the moment. Ask whoever gave it to you".to_string(),
         ));
     }
     let now = Utc::now();
@@ -1422,7 +1448,9 @@ pub async fn put_directional_policy(
     let work = {
         let (state, admin) = (state.clone(), admin.clone());
         async move {
-            let before = state.db().get_directional_policy(&policy.name)?;
+            // In the words of this deployment, or the log would have changes of markings that nobody made.
+            let before = directional_policy_now(&state, &policy.name)?;
+            let before = (!before.is_null()).then_some(before);
             state.db().put_directional_policy(&policy)?;
             let _ = state.db().append_audit_log(
         &admin.username,
@@ -1442,7 +1470,7 @@ pub async fn put_directional_policy(
                 "require_dlp_clean": policy.require_dlp_clean,
             }),
             before.as_ref(),
-            &policy,
+            &json!(policy),
         ),
     );
 
@@ -1490,14 +1518,18 @@ pub async fn delete_directional_policy(
         let work = {
             let (state, admin) = (state.clone(), admin.clone());
             async move {
-                let before = state.db().get_directional_policy(&normalized)?;
+                let before = directional_policy_now(&state, &normalized)?;
                 state.db().put_directional_policy(&shipped)?;
                 let _ = state.db().append_audit_log(
                     &admin.username,
                     "directional_policy.reset",
                     &normalized,
                     "success",
-                    with_changes(json!({}), before.as_ref(), &shipped),
+                    with_changes(
+                        json!({}),
+                        Some(&before),
+                        &directional_policy_now(&state, &normalized)?,
+                    ),
                 );
                 ok(json!({ "deleted": false, "reset": true, "name": normalized }))
             }
@@ -1911,6 +1943,12 @@ async fn check_and_send(
     let cdr_policy = policies::cdr_policy(state.db(), &profile.cdr_policy_name)?;
     let dlp_policy = policies::dlp_policy(state.db(), &profile.dlp_policy_name)?;
     let dir_policy = policies::directional_policy(state.db(), &effective_policy_name)?;
+    let places = [
+        source_domain.as_ref().unwrap_or(&dir_policy.source_domain),
+        target_domain.as_ref().unwrap_or(&dir_policy.target_domain),
+    ];
+    let places = places.into_iter().map(String::as_str);
+    ensure_not_stopped(&state, &user.username, "a transfer", places)?;
 
     state.filestore().put(&orig_sha, &bytes).await?;
 
@@ -2198,19 +2236,11 @@ async fn check_and_send(
             classification: item.classification.clone(),
             target_classification: item.target_classification.clone(),
             summary: match item.status {
-                QuarantineStatus::ApprovedReleased => {
-                    "Transfer passed all security checks and was released.".to_string()
-                }
+                QuarantineStatus::ApprovedReleased => "It passed all checks.".to_string(),
                 QuarantineStatus::Rejected => {
-                    format!(
-                        "Transfer blocked by policy ({} reason(s)).",
-                        item.reasons.len()
-                    )
+                    "The policy does not let it go, and nobody can approve it.".to_string()
                 }
-                _ => format!(
-                    "Transfer held for review ({} reason(s)).",
-                    item.reasons.len()
-                ),
+                _ => "Nothing has gone yet. You get a mail when somebody has decided.".to_string(),
             },
             reasons: item
                 .reasons
@@ -2465,11 +2495,13 @@ fn who_can_release(
 /// The links that rest on a transfer, for whoever sent the file: whether the partner has taken it.
 fn links_of(state: &AppState, item: &TransferQuarantineItem) -> ApiResult<Value> {
     let links = state.db().shares_for_quarantine(&item.id)?;
+    let stops = state.db().open_partner_stops()?;
     let links = links
         .iter()
         .filter(|it| it.mode != ShareMode::WriteOnly)
         .map(|it| {
             json!({
+                "is_stopped": crate::partner_stops::is_link_stopped(&stops, it),
                 "partner": it.entity_name, "made_by": it.created_by, "made_at": it.created_at,
                 "expires_at": it.expires_at, "has_ended": it.revoked, "downloads": it.use_count,
                 "broken_off": it.broken_off, "last_at": it.last_accessed_at,
@@ -2829,6 +2861,9 @@ async fn withdraw_release(
 }
 
 const LINKS_ENDED: &str = "transfer.links_ended";
+/// Why a link from before version 0.1.0 ended when somebody opened it.
+const OLD_LINK_ENDED: &str =
+    "when it was opened, because the file does not pass the checks for partners";
 
 /// End the links that rest on a transfer, note which those were, and tell the people who made them.
 fn end_links(
@@ -2837,7 +2872,10 @@ fn end_links(
     item: &TransferQuarantineItem,
     also_same_file: bool,
 ) -> ApiResult<Vec<ExternalShare>> {
-    let links = state.db().revoke_shares_of(&item.id, also_same_file)?;
+    let why = format!("with the transfer {}, by {}", item.id, user.username);
+    let links = state
+        .db()
+        .revoke_shares_of(&item.id, also_same_file, &why)?;
     // Links for the same file do not say later that they ended with this transfer, and old links are deleted one day,
     // also those that somebody had ended before.
     let own = state.db().shares_for_quarantine(&item.id)?;
@@ -3111,6 +3149,7 @@ pub async fn review_quarantine(
     let looked_at = state.db().last_look(&item.id, &user.username, leaves)?;
     let new_status = match action.as_str() {
         "approve" => {
+            ensure_item_not_stopped(&state, &item)?;
             // X-de4cc246b4 & X-67cd454859: Fail closed if the governing directional policy was
             // deleted, and ALWAYS re-evaluate against the live DirectionalPolicy.
             let dir_policy =
@@ -3313,6 +3352,7 @@ pub async fn review_quarantine(
         .get_user(&item.submitter)
         .ok()
         .flatten()
+        .filter(|u| u.is_active)
         .and_then(|u| u.email);
     let review_event = match item.status {
         QuarantineStatus::ApprovedReleased => TransferNotificationEvent::Released,
@@ -3331,10 +3371,14 @@ pub async fn review_quarantine(
             classification: item.classification.clone(),
             target_classification: item.target_classification.clone(),
             summary: format!(
-                "Transfer {} by {}: {}",
-                item.status.as_str(),
+                "{} {}: {justification}",
                 user.username,
-                justification
+                match item.status {
+                    QuarantineStatus::ApprovedReleased => "released it",
+                    QuarantineStatus::Rejected => "rejected it",
+                    QuarantineStatus::Remediated => "marked it as remediated",
+                    _ => "approved it, and somebody else has to as well",
+                }
             ),
             reasons: item
                 .reasons
@@ -3534,6 +3578,7 @@ pub(crate) fn authorise_release_blob(
         )));
     }
 
+    ensure_item_not_stopped(state, item)?;
     let changed = crate::routes::log_checks::what_was_changed(state, item)?;
     if !changed.is_empty() {
         return Err(refuse_changed_record(state, item, changed));
@@ -3714,8 +3759,11 @@ fn marking_outside(state: &AppState, share: &ExternalShare) -> ApiResult<String>
 /// A share for whoever made it, with the marking that the partner sees.
 fn for_its_owner(state: &AppState, share: &ExternalShare) -> ApiResult<Value> {
     let marking = marking_outside(state, share)?;
+    let is_stopped =
+        crate::partner_stops::is_link_stopped(&state.db().open_partner_stops()?, share);
     let mut share = json!(share);
     share["partner_sees"] = json!(marking);
+    share["stopped"] = json!(is_stopped);
     Ok(share)
 }
 
@@ -3732,6 +3780,9 @@ pub async fn create_share(
             "entity_name must be between 1 and 128 characters".to_string(),
         ));
     }
+    let names = [Some(entity_name.as_str()), req.folder_label.as_deref()];
+    let names = names.into_iter().flatten();
+    ensure_not_stopped(&state, &user.username, "a new link", names)?;
 
     // X-0d0f5c3662: Creating read-capable external shares requires R ACL (blocking W-only keys)
     // and either an explicit approver role or effective admin (requiring E ACL on API keys).
@@ -3892,6 +3943,7 @@ pub async fn create_share(
         failed_passphrase_attempts: 0,
         revoked: false,
         revoked_at: None,
+        revoked_why: None,
         created_at: now,
         last_accessed_at: None,
         uploaded_files: Vec::new(),
@@ -4539,7 +4591,8 @@ pub async fn revoke_share(
         ));
     }
 
-    let revoked = state.db().revoke_external_share(&share.id)?;
+    let by = format!("by {}", user.username);
+    let revoked = state.db().revoke_external_share(&share.id, &by)?;
     let _ = state.db().append_audit_log(
         &user.username,
         "share.revoke",
@@ -4571,7 +4624,7 @@ pub async fn public_share_info(
 
     let browser = LinkBrowser::of(&headers);
     let tries_left = state.db().tries_left(&share.id, &browser.hash())?;
-    validate_share_access(&state, &share, tries_left)?;
+    let_in_by_link(&state, &share, tries_left)?;
 
     let remaining_uses = share
         .max_uses
@@ -4632,7 +4685,7 @@ pub async fn public_share_upload(
         .get_external_share_by_token_hash(&token_hash)?
         .ok_or_else(|| ApiError::NotFound("Share link not found or invalid".to_string()))?;
 
-    validate_share_access(&state, &share, 0)?;
+    let_in_by_link(&state, &share, 0)?;
     if !matches!(share.mode, ShareMode::WriteOnly | ShareMode::ReadWrite) {
         return Err(ApiError::Forbidden(
             "This share link does not permit uploads".to_string(),
@@ -5026,7 +5079,9 @@ async fn check_old_share(state: AppState, share: ExternalShare) -> ApiResult<Ext
             if why.is_passing {
                 ("failed", detail)
             } else {
-                state.db().revoke_external_share(&share.id)?;
+                state
+                    .db()
+                    .revoke_external_share(&share.id, OLD_LINK_ENDED)?;
                 ("revoked", detail)
             }
         }
@@ -5094,7 +5149,7 @@ pub async fn public_share_download(
 
     let browser = LinkBrowser::of(&headers);
     let tries_left = state.db().tries_left(&share.id, &browser.hash())?;
-    validate_share_access(&state, &share, tries_left)?;
+    let_in_by_link(&state, &share, tries_left)?;
     if !matches!(share.mode, ShareMode::ReadOnly | ShareMode::ReadWrite) {
         return Err(ApiError::Forbidden(
             "This share link does not permit downloads".to_string(),
@@ -5946,6 +6001,8 @@ async fn sweep_connector_locked(
             conn.id
         )));
     }
+    let names = [conn.id.as_str(), conn.name.as_str()];
+    ensure_not_stopped(state, &run.actor, "a watched folder", names)?;
 
     if matches!(
         conn.kind,
@@ -7057,6 +7114,20 @@ pub async fn list_sso_providers(
     }))
 }
 
+/// What a group of the identity provider can be. The last ones are names of rights that older settings can have, and give
+/// nothing more than being a user does.
+const ROLES_FOR_GROUPS: [&str; 9] = [
+    "admin",
+    "administrator",
+    "approver",
+    "auditor",
+    "user",
+    "analyst",
+    "submission_create",
+    "submission_view",
+    "file_detail",
+];
+
 /// `PUT /api/v4/auth/sso/providers/{id}` — Create or update an OIDC/SSO provider (Admin only).
 pub async fn put_sso_provider(
     State(state): State<AppState>,
@@ -7156,6 +7227,17 @@ pub async fn put_sso_provider(
         .map_err(|e| ApiError::BadRequest(e.to_string()))?;
     }
 
+    for (group, roles) in &p.role_mappings {
+        let is_known = |role: &&String| {
+            let role = role.trim().to_ascii_lowercase();
+            role.is_empty() || ROLES_FOR_GROUPS.contains(&role.as_str())
+        };
+        if let Some(role) = roles.iter().find(|role| !is_known(role)) {
+            return Err(ApiError::BadRequest(format!(
+                "role_mappings: '{group}' has the role '{role}', which does not exist. The roles are admin, approver, auditor, and user"
+            )));
+        }
+    }
     for (group, clearance) in &p.clearance_mappings {
         if let Err(err) = state.markings().parts(clearance) {
             return Err(ApiError::BadRequest(format!(
@@ -8746,6 +8828,8 @@ pub async fn ingest_diode_bundle(
             ))
         })
     };
+    let from = [verified.manifest.source_domain.as_str()];
+    ensure_not_stopped(&state, &admin.username, "a package from another side", from)?;
     let source_classification = marking(&verified.manifest.source_classification)?;
     let target_classification = marking(&verified.manifest.target_classification)?;
 

@@ -221,6 +221,11 @@ pub async fn save_user(
         return Err(ApiError::Conflict(format!("User '{uname}' already exists")));
     }
 
+    let address_now = existing.as_ref().and_then(|it| it.email.as_deref());
+    if let Some(address) = req.email.as_deref().filter(|it| Some(*it) != address_now) {
+        crate::notices::check_address(address)?;
+    }
+
     if let Some(existing_snapshot) = existing {
         // --- Existing user update (atomic transaction after Argon2id work) ---
         // Nobody decides about a mail from their own address, so approvers cannot give themselves another one.
@@ -575,6 +580,13 @@ pub async fn save_user(
     if state.db().is_username_deleted(uname)? {
         return Err(ApiError::Conflict(format!(
             "Username '{uname}' was previously deleted and cannot be reused"
+        )));
+    }
+    let mut all = state.db().list_users()?.into_iter();
+    if let Some(same) = all.find(|it| it.username.eq_ignore_ascii_case(uname)) {
+        return Err(ApiError::Conflict(format!(
+            "There is an account '{}' already. Two accounts that differ only in capital letters would be taken for one another",
+            same.username
         )));
     }
 

@@ -1372,6 +1372,9 @@ pub struct ExternalShare {
     /// When somebody or something ended it. Missing for those from before version 0.1.2.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revoked_at: Option<DateTime<Utc>>,
+    /// Who or what ended it, in words. Missing for those from before version 0.1.3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoked_why: Option<String>,
     #[serde(default = "Utc::now")]
     pub created_at: DateTime<Utc>,
     #[serde(default)]
@@ -1711,6 +1714,7 @@ mod tests {
             failed_passphrase_attempts: 0,
             revoked: false,
             revoked_at: None,
+            revoked_why: None,
             created_at: Utc::now(),
             last_accessed_at: None,
             uploaded_files: vec![],

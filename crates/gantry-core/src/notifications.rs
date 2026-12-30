@@ -394,7 +394,14 @@ fn header_text(text: &str) -> String {
 /// The message about a transfer, ready to send: headers and body.
 fn notification_message(from: &str, to: &str, payload: &TransferNotificationPayload) -> String {
     let line = |raw: &str| sanitize_smtp_single_line(raw);
-    let status = line(&payload.status);
+    let status = match payload.status.as_str() {
+        "pending_review" => "Waits for a decision".to_string(),
+        "approved_released" => "Released".to_string(),
+        "rejected" => "Rejected".to_string(),
+        "remediated" => "Marked as remediated".to_string(),
+        "expired" => "Expired".to_string(),
+        other => line(other).replace('_', " "),
+    };
     let file = line(&payload.filename);
     let id = line(&payload.transfer_id);
     let marking = line(&payload.classification);
@@ -406,20 +413,19 @@ fn notification_message(from: &str, to: &str, payload: &TransferNotificationPayl
         .collect::<Vec<_>>()
         .join("\n");
     let text = format!(
-        "Transfer ID: {id}\n\
-         File: {file}\n\
-         Status: {status}\n\
-         Route: {} ({marking}) -> {} ({})\n\
-         Submitter: {}\n\
-         Summary: {}\n\n\
-         Next / Remediation Steps:\n{steps}",
+        "{status}: {file}\n\n\
+         From {} ({marking}) to {} ({})\n\
+         Sent by {}\n\
+         {}\n\n\
+         What to do now:\n{steps}\n\n\
+         Transfer {id}",
         line(&payload.source_domain),
         line(&payload.target_domain),
         line(&payload.target_classification),
         line(&payload.submitter),
         line(&payload.summary),
     );
-    let subject = format!("Transfer {status}: {file} ({id})");
+    let subject = format!("{status}: {file} ({id})");
     marked_message(from, to, &subject, &text, &payload.classification)
 }
 
@@ -553,7 +559,7 @@ mod tests {
             event: "transfer.held".to_string(),
             transfer_id: "tx-1".to_string(),
             filename: filename.to_string(),
-            status: "pending".to_string(),
+            status: "pending_review".to_string(),
             submitter: "jo".to_string(),
             source_domain: "high".to_string(),
             target_domain: "low".to_string(),
@@ -608,7 +614,7 @@ mod tests {
         };
         let plain = message("report.pdf", "OFFICIAL: Sensitive");
         assert!(plain.contains(
-            "\r\nSubject: [Gantry] Transfer pending: report.pdf (tx-1) [SEC=OFFICIAL:Sensitive]\r\n"
+            "\r\nSubject: [Gantry] Waits for a decision: report.pdf (tx-1) [SEC=OFFICIAL:Sensitive]\r\n"
         ));
         assert!(plain.contains(
             "\r\nX-Protective-Marking: VER=2018.4, NS=gov.au, SEC=OFFICIAL:Sensitive, ORIGIN=gantry@agency.test\r\n"

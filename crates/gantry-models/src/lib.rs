@@ -15,6 +15,7 @@ pub mod lists;
 pub mod log_checks;
 pub mod look_back;
 pub mod ontology;
+pub mod partners;
 pub mod result;
 pub mod service;
 pub mod signatures;
@@ -66,6 +67,7 @@ pub use ontology::{
     OntologyFile, OntologyHeuristic, OntologyNetwork, OntologyProcess, OntologyRecord,
     OntologyResults, OntologyService, OntologySubmission,
 };
+pub use partners::PartnerStop;
 pub use result::{
     AnalysisError, AnalysisResult, BodyFormat, ErrorType, ExtractedFile, ResultSection,
     SectionHeuristic,

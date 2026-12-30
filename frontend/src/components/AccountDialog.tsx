@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { userApi } from '../api/client';
+import { useEffect, useMemo, useState } from 'react';
+import { apiRequest, userApi } from '../api/client';
 import type { User } from '../api/types';
 import { useToast } from '../context/ToastContext';
 import { classificationChoices } from '../lib/classification';
@@ -59,6 +59,16 @@ export function AccountDialog({
       (clearance !== account.classification &&
         (!options.includes(account.classification) ||
           options.indexOf(clearance) < options.indexOf(account.classification))));
+
+  /** Who the links are for that end with their access. */
+  const [partners, setPartners] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (asking !== 'save' || !account) return;
+    apiRequest<{ items: Array<{ created_by: string; entity_name: string }> }>('/api/v4/shares?active_only=true&limit=500').then(
+      ({ items }) => setPartners(items.filter((it) => it.created_by === account.username).map((it) => it.entity_name)),
+      () => undefined
+    );
+  }, [asking, account]);
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -344,6 +354,13 @@ export function AccountDialog({
           <>
             They are signed out everywhere, their API keys are deleted, their share links stop working, and
             workflows that they made are turned off. This cannot be undone.
+            {partners && partners.length > 0 && (
+              <span className="block pt-2 font-medium text-[var(--color-ink)] [overflow-wrap:anywhere]">
+                {partners.length === 1 ? 'One link for a partner ends' : `${partners.length} links for partners end`}:{' '}
+                {[...new Set(partners)].join(', ')}. Somebody else has to make new ones, if the partners still need them.
+              </span>
+            )}
+            {partners?.length === 0 && <span className="block pt-2">They have no links for partners that still work.</span>}
           </>
         }
       />

@@ -26,6 +26,7 @@ pub mod look_back;
 pub mod many_files;
 pub mod master_key;
 mod notices;
+pub(crate) mod partner_stops;
 pub mod passkeys;
 pub mod passwords;
 mod policies;

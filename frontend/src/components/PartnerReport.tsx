@@ -28,6 +28,7 @@ interface Line {
   decisions: Decision[];
   links: Array<{ id: string; partner: string; made_by: string; made_at: string; taken_at: string[]; broke_off_at: string[] }>;
   misfits: string[];
+  sensitive_data: string | null;
 }
 
 interface Answer {
@@ -61,9 +62,9 @@ function save(name: string, text: string, type: string) {
 }
 
 /** What went out to one partner, for an inspector. */
-export function PartnerReport({ onOpen }: { onOpen: (id: string) => void }) {
+export function PartnerReport({ about = '', onOpen }: { about?: string; onOpen: (id: string) => void }) {
   const today = new Date();
-  const [partner, setPartner] = useState('');
+  const [partner, setPartner] = useState(about);
   const [from, setFrom] = useState(dayOf(new Date(today.getFullYear(), today.getMonth() - 2, 1)));
   const [to, setTo] = useState(dayOf(today));
   const [lines, setLines] = useState<Line[] | null>(null);
@@ -205,6 +206,9 @@ export function PartnerReport({ onOpen }: { onOpen: (id: string) => void }) {
                       </td>
                       <td className="px-4 py-3">
                         {line.outcome}
+                        {line.sensitive_data && (
+                          <div className="text-[var(--verdict-suspicious)]">Sensitive data: {line.sensitive_data}</div>
+                        )}
                         {line.misfits.map((it) => (
                           <div key={it} className="font-medium text-[var(--verdict-critical)]">
                             {it}
