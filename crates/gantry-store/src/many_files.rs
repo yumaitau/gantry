@@ -1,6 +1,6 @@
 //! Who sent out many files in a short time. It counts what [`crate::look_back`] remembers.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
 use gantry_models::{ManyFiles, Passage};
@@ -8,6 +8,7 @@ use rusqlite::{params, Row};
 
 use crate::datastore::{fmt_dt, parse_dt, Datastore};
 use crate::error::StoreResult;
+use crate::look_back::MOST_CONTENTS;
 
 pub(crate) const TABLES: &str = "
 CREATE INDEX IF NOT EXISTS idx_passages_sender ON passages(sender COLLATE NOCASE, at);
@@ -33,6 +34,13 @@ const OUTGOING: &str = "
     WHERE p.sender = ?1 COLLATE NOCASE AND p.at > ?2 AND p.channel <> 'web'
         AND COALESCE(json_extract(q.data, '$.direction'), '')
             NOT IN ('low_to_high', 'one_way_low_to_high', 'external_ingress')";
+
+/// By the ending. A file whose content is something else does not get this far under the policies that come with Gantry.
+fn is_called_a_document(name: &str) -> bool {
+    const ENDINGS: [&str; 6] = ["doc", "xls", "ppt", "vs", "od", "epub"];
+    let ending = name.rsplit_once('.').map(|(_, it)| it.to_ascii_lowercase());
+    ending.is_some_and(|it| it.len() <= 4 && ENDINGS.iter().any(|known| it.starts_with(known)))
+}
 
 /// How many files somebody would say that an archive has, by the names in it. The parts that an Office file or an e-book
 /// is made of are none. A folder of an ordinary archive can have the same name as one of theirs, such as `Pictures`.
@@ -106,22 +114,31 @@ impl Datastore {
     /// in it, and the same file as one, however often it went out.
     pub fn count_sent_out(&self, names: &[String], since: DateTime<Utc>) -> StoreResult<u64> {
         let conn = self.conn()?;
-        let mut outer: HashSet<String> = HashSet::new();
-        let mut query = conn.prepare(&format!("SELECT DISTINCT p.sha256 {OUTGOING}"))?;
+        // By its hash, and whether its name says that it is a document.
+        let mut outer: BTreeMap<String, bool> = BTreeMap::new();
+        let mut query = conn.prepare(&format!("SELECT DISTINCT p.sha256, p.name {OUTGOING}"))?;
         for name in names {
-            let rows = query.query_map(params![name, fmt_dt(since)], |r| r.get::<_, String>(0))?;
-            for sha256 in rows {
-                outer.insert(sha256?);
+            let rows = query.query_map(params![name, fmt_dt(since)], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (sha256, name) = row?;
+                *outer.entry(sha256).or_default() |= is_called_a_document(&name);
             }
         }
         let mut inside = conn.prepare(
             "SELECT name FROM file_contents WHERE outer_sha256 = ?1 AND sha256 <> ?1 LIMIT 5000",
         )?;
         let mut count = 0;
-        for sha256 in &outer {
+        for (sha256, is_document) in &outer {
             let names = inside.query_map([sha256], |r| r.get::<_, String>(0))?;
             let names: Vec<String> = names.collect::<Result<_, _>>()?;
-            count += files_in(&names).max(1);
+            // Not all names of a very large one are kept, so what says that it is a document can be missing.
+            let is_cut_off = names.len() >= MOST_CONTENTS / 2;
+            count += match is_cut_off && *is_document {
+                true => 1,
+                false => files_in(&names).max(1),
+            };
         }
         Ok(count)
     }
@@ -259,7 +276,17 @@ impl Datastore {
 
 #[cfg(test)]
 mod tests {
-    use super::files_in;
+    use super::{files_in, is_called_a_document};
+
+    #[test]
+    fn documents_are_known_by_their_endings() {
+        for name in ["Plan.PPTX", "a.docm", "b.xlsx", "c.odt", "d.epub", "e.vsdx"] {
+            assert!(is_called_a_document(name), "{name}");
+        }
+        for name in ["plans.zip", "docx", "a.7z", "a.doc.zip", "a.docker"] {
+            assert!(!is_called_a_document(name), "{name}");
+        }
+    }
 
     #[test]
     fn a_document_is_one_file_and_a_folder_of_pictures_is_many() {

@@ -447,7 +447,7 @@ async fn a_visitor_from_a_stopped_partner_goes_no_further() {
 #[tokio::test]
 async fn a_file_stays_with_the_visitor_who_brought_it() {
     let (server, ada, gate) = ready().await;
-    done(&server, &gate, "post", "station/visit", visit("Jo")).await;
+    let first = done(&server, &gate, "post", "station/visit", visit("Jo")).await;
     let jos = json!({ "filename": "jo.txt", "content": "Pumps" });
     let sent = done(&server, &gate, "post", "transfer/submit", jos).await;
     let id = sent["transfer"]["id"].as_str().unwrap();
@@ -460,6 +460,22 @@ async fn a_file_stays_with_the_visitor_who_brought_it() {
     db.put_quarantine_item(&item).unwrap();
 
     let path = format!("/api/v4/transfer/quarantine/{id}/download");
+    let (status, got) = server.call(&gate, "get", &path, &Value::Null).await;
+    assert_ne!(status, 200, "Kim gets what Jo brought: {got}");
+    // One from before the update has no visit on it, and is on the list of its import.
+    item.gatekeeper_summary
+        .as_object_mut()
+        .unwrap()
+        .remove("visit")
+        .unwrap();
+    db.put_quarantine_item(&item).unwrap();
+    let file =
+        json!({ "path": "jo.txt", "size": 5, "transfer_id": id, "state": "released", "why": "" });
+    db.put_drive_file(
+        first["id"].as_str().unwrap(),
+        &serde_json::from_value(file).unwrap(),
+    )
+    .unwrap();
     let (status, got) = server.call(&gate, "get", &path, &Value::Null).await;
     assert_ne!(status, 200, "Kim gets what Jo brought: {got}");
     let stop = json!({ "name": "Pumps", "words": ["pump works"], "reason": "Test" });

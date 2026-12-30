@@ -396,6 +396,19 @@ async fn a_file_that_came_through_a_link_with_their_title_is_stopped_too() {
         list["items"][0]["id"].as_str().unwrap()
     );
     assert_eq!(server.call(&sam, "get", &path, &Value::Null).await.0, 200);
+    // A link forgets its oldest uploads one day.
+    let mut later: gantry_models::ShareUploadedFile = serde_json::from_value(
+        json!({ "filename": "x", "sha256": "ab".repeat(32), "size": 1,
+            "uploaded_at": chrono::Utc::now(), "gatekeeper_action": "allow" }),
+    )
+    .unwrap();
+    for n in 0..200 {
+        later.filename = format!("{n}.txt");
+        let id = link["share"]["id"].as_str().unwrap();
+        (server.engine.db())
+            .append_external_share_upload(id, later.clone())
+            .unwrap();
+    }
     let ask = json!({ "name": "Pilots", "words": ["harbour pilots"], "reason": "Test" });
     assert_eq!(call(&server, &root, "post", STOPS, ask).await.0, 200);
     assert_eq!(server.call(&sam, "get", &path, &Value::Null).await.0, 403);

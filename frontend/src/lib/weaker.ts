@@ -30,7 +30,7 @@ export function dlpWeakened(before: DlpPolicy, after: DlpPolicy): string[] {
     const now = after.custom_rules.find((it) => it.id === rule.id);
     if (!now) lost.push(`The rule "${rule.name}" is gone.`);
     else if (isLess(rule.action, now.action)) lost.push(`What "${rule.name}" finds is ${DOES[now.action]}.`);
-    else if (now.pattern !== rule.pattern) lost.push(`The rule "${rule.name}" looks for something else. Try it on a sample.`);
+    if (now && now.pattern !== rule.pattern) lost.push(`The rule "${rule.name}" looks for something else. Try it on a sample.`);
   }
   return lost;
 }

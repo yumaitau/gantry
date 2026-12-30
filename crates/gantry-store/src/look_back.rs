@@ -14,7 +14,7 @@ use crate::error::StoreResult;
 /// A result with at least this score says that a file is malicious.
 pub const MALICIOUS: i32 = 500;
 /// Files in one archive or mail that are remembered.
-const MOST_CONTENTS: usize = 2000;
+pub(crate) const MOST_CONTENTS: usize = 2000;
 
 const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS passages (

@@ -4763,6 +4763,9 @@ impl Drop for ShareUse {
     }
 }
 
+/// Key in `gatekeeper_summary` for the title of the link that a transfer came through. A link only knows its last uploads.
+pub(crate) const LINK_TITLE: &str = "link_title";
+
 async fn receive_share_upload(
     state: AppState,
     share: ExternalShare,
@@ -4906,6 +4909,8 @@ async fn receive_share_upload(
         let expires_at = share
             .retention_days
             .map(|d| now + Duration::days(i64::from(d.clamp(1, 3650))));
+        let mut summary = gatekeeper_summary_json(&gk_eval, &scan, was_decrypted);
+        summary[LINK_TITLE] = json!(share.folder_label);
         let q_item = TransferQuarantineItem {
             mail: None,
             id: format!("tx-{}", &Uuid::new_v4().simple().to_string()[..16]),
@@ -4947,7 +4952,7 @@ async fn receive_share_upload(
                 .clamp(1, gantry_models::MAX_REQUIRED_APPROVALS),
             approvals: Vec::new(),
             earlier_decisions: Vec::new(),
-            gatekeeper_summary: gatekeeper_summary_json(&gk_eval, &scan, was_decrypted),
+            gatekeeper_summary: summary,
             quarantine_file_rel: None,
         };
         note_contents(&state, &q_item.sha256, &scan);

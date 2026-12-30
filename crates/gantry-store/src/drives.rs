@@ -85,6 +85,17 @@ impl Datastore {
         Ok(found.flatten())
     }
 
+    /// The import whose list of files has this transfer.
+    pub fn drive_import_with(&self, transfer: &str) -> StoreResult<Option<DriveImport>> {
+        let conn = self.conn()?;
+        let sql = "SELECT id, data, copied_at FROM drive_imports
+             WHERE id = (SELECT import_id FROM drive_files WHERE transfer_id = ?1 LIMIT 1)";
+        Ok(conn
+            .query_row(sql, [transfer], import)
+            .optional()?
+            .flatten())
+    }
+
     /// The import that `username` had begun last by then. At a station, that is the visit of the time.
     pub fn drive_import_at(
         &self,

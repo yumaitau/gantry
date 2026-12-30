@@ -55,6 +55,16 @@ fn thing(path: &str) -> Option<(String, &'static str)> {
     Some((name.trim().to_string(), prefix))
 }
 
+/// Whether a path runs a folder or a workflow. An account can be called `run` too.
+fn is_run(path: &str) -> bool {
+    let of = |at: &str| {
+        let rest = path.trim_end_matches('/').strip_prefix(at);
+        rest.and_then(|it| it.split_once('/'))
+            .is_some_and(|(name, what)| !name.is_empty() && what == "run")
+    };
+    of("/api/v4/transfer/connectors/") || of("/api/v4/workflow/")
+}
+
 /// One of a few locks. Two things can have the same one, and then wait a moment for one another.
 fn turn_of(name: &str, prefix: &str) -> &'static Mutex<()> {
     static TURNS: [Mutex<()>; 64] = [const { Mutex::const_new(()) }; 64];
@@ -91,7 +101,7 @@ pub(crate) async fn refuse_stale_forms(
         let caller = caller.ok().filter(CallerAuth::is_effective_admin);
         // Saving can take a while, such as for a new password. A colleague's change to the same thing comes before or
         // after that, and not in between. Runs of a folder or a workflow take minutes, and change nothing.
-        if caller.is_some() && !path.trim_end_matches('/').ends_with("/run") {
+        if caller.is_some() && !is_run(&path) {
             _turn = Some(turn_of(name, prefix).lock().await);
         }
         if let (Some(caller), Some(seen)) = (caller, seen) {
@@ -122,4 +132,26 @@ pub(crate) async fn refuse_stale_forms(
             .insert(REVISION, HeaderValue::from(revision));
     }
     answer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_run;
+
+    #[test]
+    fn only_folders_and_workflows_are_run() {
+        for path in [
+            "/api/v4/transfer/connectors/in/run",
+            "/api/v4/workflow/w1/run/",
+        ] {
+            assert!(is_run(path), "{path}");
+        }
+        for path in [
+            "/api/v4/user/run",
+            "/api/v4/workflow/run",
+            "/api/v4/transfer/connectors/run/",
+        ] {
+            assert!(!is_run(path), "{path}");
+        }
+    }
 }

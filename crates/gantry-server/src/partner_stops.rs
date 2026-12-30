@@ -21,7 +21,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::policies;
 use crate::request::Json;
 use crate::response::{ok, ApiJson};
-use crate::routes::transfers::{caller_can_approve, caller_can_audit};
+use crate::routes::transfers::{caller_can_approve, caller_can_audit, LINK_TITLE};
 use crate::state::AppState;
 use crate::two_administrators::{agreed, Change};
 
@@ -125,9 +125,15 @@ pub(crate) fn names_in(
     let mut names = vec![item.source_domain.clone(), item.target_domain.clone()];
     if let Some(name) = item.submitter.strip_prefix("external:") {
         names.push(name.to_string());
-        let owner = item.sponsor.as_deref().unwrap_or_default();
-        // A stop can be about the title of the link too.
-        names.extend((state.db().link_of_upload(owner, &item.id)?).map(|it| it.folder_label));
+        // A stop can be about the title of the link too. Transfers from before version 0.1.3 do not have it.
+        match item.gatekeeper_summary[LINK_TITLE].as_str() {
+            Some(title) => names.push(title.to_string()),
+            None => {
+                let owner = item.sponsor.as_deref().unwrap_or_default();
+                let link = state.db().link_of_upload(owner, &item.id)?;
+                names.extend(link.map(|it| it.folder_label));
+            }
+        }
     }
     if item.submitter.starts_with(STATION_PREFIX) {
         let visit = crate::routes::stations::visit_of(state, item)?;

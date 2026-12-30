@@ -138,7 +138,10 @@ pub(crate) fn visit_of(
 ) -> StoreResult<Option<DriveImport>> {
     match item.gatekeeper_summary[VISIT].as_str() {
         Some(id) => state.db().get_drive_import(id),
-        None => (state.db()).drive_import_at(&item.submitter, item.created_at),
+        None => match state.db().drive_import_with(&item.id)? {
+            Some(listed) => Ok(Some(listed)),
+            None => (state.db()).drive_import_at(&item.submitter, item.created_at),
+        },
     }
 }
 
