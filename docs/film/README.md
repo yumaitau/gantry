@@ -1,8 +1,8 @@
 # The film
 
-[![What file security should have been: download the film](cover.png)](gantry.mp4?raw=true)
+[![What file security should have been: play the film](cover.png)](https://films.middler.io/gantry)
 
-GitHub does not play videos from a repository, so a click downloads [gantry.mp4](gantry.mp4?raw=true) (9 MB). It is 51 seconds long, with music and no speech. It shows a macro taken out of a document, a
+[The film](https://films.middler.io/gantry) is 51 seconds long, with music and no speech. It shows a macro taken out of a document, a
 script found in an archive inside other files, a sensitive file that waits until somebody else has read and approved it, a link for a
 partner that ends after a day or one download, a release that is taken back, an email that is held, and the audit log.
 
