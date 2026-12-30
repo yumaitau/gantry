@@ -65,10 +65,7 @@ async fn a_stop_counts_everywhere_at_once_and_ends_without_a_loss() {
     )
     .await;
     assert_eq!(status, 200, "{sent}");
-    let sent = sent["quarantine_id"]
-        .as_str()
-        .or(sent["id"].as_str())
-        .map(str::to_string);
+    let sent = sent["transfer"]["id"].as_str().unwrap().to_string();
 
     let ask = json!({ "name": "Harbour Pilots", "words": ["harbour pilots"], "mail_domains": ["@pilots.example"],
         "reason": "Somebody else reads their mail" });
@@ -105,10 +102,9 @@ async fn a_stop_counts_everywhere_at_once_and_ends_without_a_loss() {
             .0,
         403
     );
-    if let Some(id) = &sent {
-        let path = format!("/api/v4/transfer/quarantine/{id}/download");
-        assert_eq!(server.call(&root, "get", &path, &Value::Null).await.0, 403);
-    }
+    let path = format!("/api/v4/transfer/quarantine/{sent}/download");
+    assert_eq!(server.call(&sam, "get", &path, &Value::Null).await.0, 403);
+    assert!(entries(&server, "partner.turned_away") >= 1);
     let (_, shares) = call(&server, &sam, "get", "/api/v4/shares", Value::Null).await;
     let items = shares["items"].as_array().unwrap();
     let theirs_in_list = items
@@ -133,6 +129,7 @@ async fn a_stop_counts_everywhere_at_once_and_ends_without_a_loss() {
         200
     );
     assert_eq!(open(&server, &theirs).await, 200, "nothing was lost");
+    assert_eq!(server.call(&sam, "get", &path, &Value::Null).await.0, 200);
     assert_eq!(call(&server, &root, "post", &end, back).await.0, 409);
     assert_eq!(
         (
@@ -208,7 +205,10 @@ async fn a_folder_of_a_stopped_partner_is_left_alone() {
     assert_eq!(call(&server, &root, "post", run, Value::Null).await.0, 200);
     let ask = json!({ "name": "Pilots", "words": ["harbour pilots"], "reason": "Test" });
     let (_, stopped) = call(&server, &root, "post", STOPS, ask).await;
-    assert_eq!(stopped["reach"]["folders"], json!(["Harbour Pilots inbox"]));
+    assert_eq!(
+        stopped["reach"]["folder_names"],
+        json!(["Harbour Pilots inbox"])
+    );
     let (status, refused) = call(&server, &root, "post", run, Value::Null).await;
     assert_eq!(status, 403, "{refused}");
 }
@@ -238,4 +238,133 @@ async fn the_report_has_what_came_and_went_through_a_folder_of_the_partner() {
             "{report}"
         );
     }
+}
+
+/// The name of a folder does not always say whose it is. Its policy says where the files go.
+#[tokio::test]
+async fn a_folder_that_only_its_policy_names_is_left_alone_too() {
+    let server = Server::new();
+    let root = server.person("root", true);
+    let (_, all) = call(
+        &server,
+        &root,
+        "get",
+        "/api/v4/transfer/policy",
+        Value::Null,
+    )
+    .await;
+    let items = all["items"].as_array().unwrap();
+    let mut policy = items
+        .iter()
+        .find(|it| it["name"] == "one-way-low-to-high")
+        .unwrap()
+        .clone();
+    policy["name"] = json!("to-pilots");
+    policy["is_builtin"] = json!(false);
+    policy["target_domain"] = json!("HARBOUR PILOTS");
+    assert_eq!(
+        call(
+            &server,
+            &root,
+            "put",
+            "/api/v4/transfer/policy/to-pilots",
+            policy
+        )
+        .await
+        .0,
+        200
+    );
+    let folder = json!({ "id": "outbox-3", "name": "Outbox 3", "kind": "watched_folder", "watch_subdir": "in",
+        "output_subdir": "out", "quarantine_subdir": "held", "directional_policy_name": "to-pilots",
+        "classification": "TLP:CLEAR", "target_classification": "TLP:CLEAR" });
+    let path = "/api/v4/transfer/connectors/outbox-3";
+    assert_eq!(call(&server, &root, "put", path, folder).await.0, 200);
+    let ask = json!({ "name": "Pilots", "words": ["harbour pilots"], "reason": "Test" });
+    let (_, stopped) = call(&server, &root, "post", STOPS, ask).await;
+    assert_eq!(stopped["reach"]["folder_names"], json!(["Outbox 3"]));
+    let run = format!("{path}/run");
+    assert_eq!(call(&server, &root, "post", &run, Value::Null).await.0, 403);
+}
+
+#[tokio::test]
+async fn nobody_approves_a_file_for_a_stopped_partner_and_everybody_can_reject_it() {
+    let server = Server::new();
+    let (root, dana) = (
+        server.person("root", true),
+        person(&server, "dana", &["approver"]),
+    );
+    let send = json!({ "content": "Berths", "filename": "berths.txt", "target_domain": "Harbour Pilots",
+        "policy": "bidirectional-controlled", "classification": "TLP:GREEN", "target_classification": "TLP:CLEAR" });
+    let (_, sent) = call(&server, &root, "post", "/api/v4/transfer/submit", send).await;
+    let id = sent["transfer"]["id"].as_str().unwrap();
+    let ask = json!({ "name": "Pilots", "words": ["pilots"], "reason": "Test" });
+    let (status, stopped) = call(&server, &dana, "post", STOPS, ask).await;
+    assert_eq!(
+        (status, &stopped["reach"]["waiting"]),
+        (200, &json!(1)),
+        "{stopped}"
+    );
+    let review = format!("/api/v4/transfer/quarantine/{id}/review");
+    let decide = |action: &str| json!({ "action": action, "justification": "Test" });
+    let (status, why) = call(&server, &dana, "post", &review, decide("approve")).await;
+    assert_eq!(status, 403, "{why}");
+    assert!(
+        why.to_string()
+            .contains("Nothing goes to or comes from Pilots for now"),
+        "{why}"
+    );
+    assert_eq!(
+        call(&server, &dana, "post", &review, decide("reject"))
+            .await
+            .0,
+        200
+    );
+}
+
+/// An approver sees the names of partners nowhere else, if the marking of the link is above their clearance.
+#[tokio::test]
+async fn what_a_stop_is_about_names_nobody_above_the_clearance() {
+    let server = Server::new();
+    let root = server.person("root", true);
+    let ask = json!({ "entity_name": "Secret Shipyard", "mode": "write_only", "classification": "TLP:RED" });
+    assert_eq!(
+        call(&server, &root, "post", "/api/v4/shares", ask).await.0,
+        200
+    );
+    let dana = person(&server, "dana", &["approver"]);
+    let mut user = server.engine.db().get_user("dana").unwrap().unwrap();
+    user.classification = "TLP:CLEAR".into();
+    server.engine.db().put_user(&user).unwrap();
+    for word in ["pilots", "shipyard"] {
+        let path = format!("{STOPS}/preview");
+        let (status, reach) = call(&server, &dana, "post", &path, json!({ "words": [word] })).await;
+        assert_eq!((status, &reach["withheld"]), (200, &json!(1)), "{reach}");
+        assert!(!reach.to_string().contains("Secret"), "{reach}");
+    }
+}
+
+#[tokio::test]
+async fn whoever_ends_one_of_two_stops_hears_about_the_other() {
+    let server = Server::new();
+    let root = server.person("root", true);
+    let mut ids = Vec::new();
+    for name in ["Harbour Pilots", "Pilots"] {
+        let ask = json!({ "name": name, "words": [name], "reason": "Test" });
+        let (_, stopped) = call(&server, &root, "post", STOPS, ask).await;
+        ids.push(stopped["stop"]["id"].as_str().unwrap().to_string());
+    }
+    let back = json!({ "note": "New passwords", "end_links": false });
+    let mut still = Vec::new();
+    for id in ids {
+        let (_, ended) = call(
+            &server,
+            &root,
+            "post",
+            &format!("{STOPS}/{id}/end"),
+            back.clone(),
+        )
+        .await;
+        still.push(ended["still_stopped_by"].clone());
+    }
+    assert_eq!(still, [json!("Pilots"), Value::Null]);
 }

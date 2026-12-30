@@ -6830,7 +6830,7 @@ curl -sS -X POST "https://gantry.example/api/v4/look-back/ask" \
 **Response:** the entry, with `passages` (the newest 1,000 files within the caller's clearance) and `withheld` (how many are above it). **Errors:** `404`.
 
 #### `POST /api/v4/look-back/many-files/{id}`
-**Body:** `{ "note": string }`, 1 to 2,000 characters. **Response:** the entry. **Errors:** `403` for the person whom it is about, `404`, `409` if somebody has looked into it already.
+**Body:** `{ "note": string }`, 1 to 2,000 characters. **Response:** the entry. **Errors:** `403` for the person whom it is about, and with `GANTRY_MANY_FILES_HOLD` and `GANTRY_REQUIRE_MFA` for somebody without a second factor, `404`, `409` if somebody has looked into it already.
 
 **Audit actions:** `transfer.many_files` (outcome `warning`) and `transfer.many_files.review`. Webhook event: `transfer.many_files`.
 
@@ -6845,7 +6845,7 @@ A `PartnerStop` has `id`, `name`, `words`, `mail_domains`, `reason`, `stopped_by
 
 #### `POST /api/v4/partners/stops/preview`
 **Auth:** `AuthUser`; approver or administrator.
-**Body:** `{ "words": string[], "mail_domains": string[] }`. **Response:** `{ links, other_names, folders, waiting, transfers }`: working links by the name on them, the names on all other working links, watched folders, and how many transfers wait or were made in the last 30 days. Nothing is stopped.
+**Body:** `{ "words": string[], "mail_domains": string[] }`. **Response:** `{ links, other_names, withheld, folders, folder_names, waiting, transfers }`: working links by the name on them, the names on all other working links, how many links are above the caller's clearance and in neither, how many watched folders and (for administrators) their names, and how many transfers wait or were made in the last 30 days. Nothing is stopped.
 
 #### `POST /api/v4/partners/stops`
 **Auth:** `AuthUser`; approver or administrator.
@@ -6859,7 +6859,7 @@ curl -sS -X POST "https://gantry.example/api/v4/partners/stops" \
 
 #### `POST /api/v4/partners/stops/{id}/end`
 **Auth:** `AdminUser`.
-**Body:** `{ "note": string, "end_links": bool }`. Both are required. With `end_links`, the links from before end for good. **Response:** `{ links_ended }`. **Errors:** `404`, `409` if they were let back in already.
+**Body:** `{ "note": string, "end_links": bool }`. Both are required. With `end_links`, the links from before end for good. **Response:** `{ links_ended, still_stopped_by }`: the second one is the name of another stop that still counts for them, or `null`. **Errors:** `404`, `409` if they were let back in already.
 
 **Audit actions:** `partner.stop`, `partner.stop.end`, `partner.turned_away`, and `share.refused` for a link that does not work. Webhook events: `partner.stop` and `partner.stop.end`.
 

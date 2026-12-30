@@ -69,6 +69,8 @@ export interface RequestOptions {
   body?: unknown;
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  /** From `revisionFor`, when the form was opened. */
+  seen?: number;
   /** Set on a request that only tells the server somebody is at the screen. */
   reportsInput?: boolean;
 }
@@ -99,10 +101,19 @@ const pathOf = (url: string) => url.split('?')[0].replace(/\/+$/, '');
  * later change, for example by a colleague. A list says the same about everything in it.
  */
 function seenOf(url: string): number {
-  const path = pathOf(url);
-  const list = path.slice(0, path.lastIndexOf('/'));
-  return Math.max(...[path, list, `${list}/list`, `${list}/all`].map((it) => revisions.get(it) ?? 0));
+  let newest = 0;
+  // Also for what is below an account, such as its second factor.
+  for (let path = pathOf(url); path.includes('/', 1); path = path.slice(0, path.lastIndexOf('/'))) {
+    for (const it of [path, `${path}/list`, `${path}/all`]) newest = Math.max(newest, revisions.get(it) ?? 0);
+  }
+  return newest;
 }
+
+/**
+ * The state that a form is filled in with. Take it when the form opens, and send it as `seen` when it is saved: the list
+ * behind the form can be loaded again meanwhile, and the form does not have what changed.
+ */
+export const revisionFor = seenOf;
 
 export async function apiRequest<T>(url: string, opts: RequestOptions = {}): Promise<T> {
   const { method = 'GET', body, headers: extraHeaders, signal } = opts;
@@ -119,7 +130,7 @@ export async function apiRequest<T>(url: string, opts: RequestOptions = {}): Pro
   }
 
   if (method !== 'GET') {
-    const seen = seenOf(url);
+    const seen = opts.seen ?? seenOf(url);
     if (seen > 0) headers['X-Gantry-Seen'] = String(seen);
   }
 
@@ -504,11 +515,13 @@ export const userApi = {
   get: (username: string) => apiRequest<User>(`/api/v4/user/${encodeURIComponent(username)}/`),
   save: (
     username: string,
-    data: Partial<User> & { password?: string; current_password?: string; create_only?: boolean; must_change_password?: boolean }
+    data: Partial<User> & { password?: string; current_password?: string; create_only?: boolean; must_change_password?: boolean },
+    seen?: number
   ) =>
     apiRequest<{ success: boolean }>(`/api/v4/user/${encodeURIComponent(username)}/`, {
       method: 'POST',
       body: data,
+      seen,
     }),
   delete: (username: string) =>
     apiRequest<{ success: boolean }>(`/api/v4/user/${encodeURIComponent(username)}/`, {

@@ -113,37 +113,48 @@ impl Datastore {
         Ok(count)
     }
 
+    /// Whether nobody has looked yet into the many files that this person sent out.
+    pub fn has_open_many_files(&self, username: &str) -> StoreResult<bool> {
+        let query =
+            "SELECT EXISTS(SELECT 1 FROM many_files WHERE username = ?1 AND reviewed_at IS NULL)";
+        Ok(self.conn()?.query_row(query, [username], |r| r.get(0))?)
+    }
+
     /// What went out from these names, newest first.
     pub fn sent_out(
         &self,
         names: &[String],
         since: DateTime<Utc>,
+        until: DateTime<Utc>,
         most: usize,
     ) -> StoreResult<Vec<Passage>> {
         let conn = self.conn()?;
         let columns = "p.at, p.channel, p.sha256, p.clean_sha256, p.name, p.sender, p.receiver, p.classification, p.transfer_id";
         let mut query = conn.prepare(&format!(
-            "SELECT {columns} {OUTGOING} ORDER BY p.at DESC LIMIT ?3"
+            "SELECT {columns} {OUTGOING} AND p.at <= ?4 ORDER BY p.at DESC LIMIT ?3"
         ))?;
         let mut all = BTreeMap::new();
         for name in names {
-            let rows = query.query_map(params![name, fmt_dt(since), most as i64], |r| {
-                let at: String = r.get(0)?;
-                Ok((
-                    at,
-                    Passage {
-                        at: Utc::now(),
-                        channel: r.get(1)?,
-                        sha256: r.get(2)?,
-                        clean_sha256: r.get(3)?,
-                        name: r.get(4)?,
-                        sender: r.get(5)?,
-                        receiver: r.get(6)?,
-                        classification: r.get(7)?,
-                        transfer_id: r.get(8)?,
-                    },
-                ))
-            })?;
+            let rows = query.query_map(
+                params![name, fmt_dt(since), most as i64, fmt_dt(until)],
+                |r| {
+                    let at: String = r.get(0)?;
+                    Ok((
+                        at,
+                        Passage {
+                            at: Utc::now(),
+                            channel: r.get(1)?,
+                            sha256: r.get(2)?,
+                            clean_sha256: r.get(3)?,
+                            name: r.get(4)?,
+                            sender: r.get(5)?,
+                            receiver: r.get(6)?,
+                            classification: r.get(7)?,
+                            transfer_id: r.get(8)?,
+                        },
+                    ))
+                },
+            )?;
             for row in rows {
                 let (at, mut passage) = row?;
                 passage.at = parse_dt(&at)?;

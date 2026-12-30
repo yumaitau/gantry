@@ -155,3 +155,45 @@ test('the page stays where it is behind a dialog', async ({ page }) => {
   expect(await page.evaluate(() => window.scrollY)).toBe(before.scroll);
   expect(await nav.boundingBox()).toEqual(before.nav);
 });
+
+test('a form that is still open does not turn an account on again that a colleague turned off', async ({ page, browser }) => {
+  const [name, colleague] = [`kofi_${Date.now()}`, `tomas_${Date.now()}`];
+  const password = 'A-Long-Password-2026!';
+  await signIn(page, ADMIN_USER, ADMIN_PASS);
+  await expect(page).not.toHaveURL(/\/login$/);
+  for (const [user, is_admin] of [[name, false], [colleague, true]] as const) {
+    const made = await page.request.post(`/api/v4/user/${user}`, {
+      headers: { 'X-XSRF-TOKEN': (await page.context().cookies()).find((it) => it.name === 'XSRF-TOKEN')?.value ?? '' },
+      data: { password, is_admin, must_change_password: false },
+    });
+    expect(made.ok(), await made.text()).toBe(true);
+  }
+  // As if they had a second factor, so that the form has a button that loads the list again.
+  await page.route('**/api/v4/user/list**', async (route) => {
+    const answer = await route.fetch();
+    const body = (await answer.json()) as { api_response: { items: Array<{ mfa_enabled: boolean }> } };
+    for (const it of body.api_response.items) it.mfa_enabled = true;
+    await route.fulfill({ response: answer, json: body });
+  });
+  await page.route(`**/api/v4/user/${name}/mfa/`, (route) =>
+    route.fulfill({ json: { api_status_code: 200, api_response: { success: true } } })
+  );
+  await page.goto('/admin/users');
+  await page.getByRole('button', { name: `Edit ${name}` }).click();
+
+  const other = await (await browser.newContext()).newPage();
+  await signIn(other, colleague, password);
+  await expect(other).not.toHaveURL(/\/login$/);
+  const off = await other.request.post(`/api/v4/user/${name}`, {
+    headers: { 'X-XSRF-TOKEN': (await other.context().cookies()).find((it) => it.name === 'XSRF-TOKEN')?.value ?? '' },
+    data: { is_active: false },
+  });
+  expect(off.ok(), await off.text()).toBe(true);
+
+  const listed = page.waitForResponse('**/api/v4/user/list**');
+  await page.getByRole('button', { name: /^Reset/ }).click();
+  await page.getByRole('button', { name: 'Reset second factor' }).last().click();
+  await listed;
+  await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText(`${colleague} has changed this after you opened it`)).toBeVisible();
+});

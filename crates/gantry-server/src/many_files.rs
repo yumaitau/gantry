@@ -17,7 +17,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::request::Json;
 use crate::response::{ok, ApiJson};
 use crate::routes::transfers::{caller_can_approve, caller_can_audit};
-use crate::state::AppState;
+use crate::state::{AppState, SecondFactorFor};
 
 const TICK: Duration = Duration::from_secs(60);
 const MOST_LISTED: usize = 100;
@@ -64,6 +64,15 @@ pub(crate) fn why_it_waits(state: &AppState, user: &User) -> StoreResult<Option<
     }
     let (files, _) = lately(state, user)?;
     let hours = state.many_files.hours;
+    // The days go by, and those files with them. That is no reason to go on.
+    if files < u64::from(state.many_files.limit)
+        && state.db().has_open_many_files(&user.username)?
+    {
+        return Ok(Some(format!(
+            "{} has sent out many files, and nobody has looked into it yet. That is under Look back",
+            user.username
+        )));
+    }
     Ok((files >= u64::from(state.many_files.limit)).then(|| {
         format!(
             "{} has sent out {files} files in {hours} hours, so somebody else has to look at the next ones",
@@ -231,10 +240,8 @@ pub(crate) async fn read(
         Some(user) => names_of(&user),
         None => vec![about.username.clone()],
     };
-    let mut passages = state.db().sent_out(&names, about.since, MOST_PASSAGES)?;
-    if let Some(end) = about.reviewed_at {
-        passages.retain(|it| it.at <= end);
-    }
+    let until = about.reviewed_at.unwrap_or_else(Utc::now);
+    let mut passages = (state.db()).sent_out(&names, about.since, until, MOST_PASSAGES)?;
     let all = passages.len();
     passages.retain(|it| {
         state
@@ -262,6 +269,10 @@ pub(crate) async fn review(
     Json(review): Json<Review>,
 ) -> ApiResult<ApiJson<ManyFiles>> {
     ensure_reviewer(&caller)?;
+    // Files that wait because of it go on after this.
+    if state.many_files.holds {
+        state.ensure_second_factor(&caller, SecondFactorFor::Review, "many-files")?;
+    }
     let note: String = review.note.trim().chars().take(2000).collect();
     if note.is_empty() {
         return Err(ApiError::BadRequest("Say what it was".to_string()));

@@ -38,7 +38,17 @@ impl PartnerStop {
             return domains.any(|(_, domain)| self.has_domain(domain));
         }
         let text = plain(text);
-        self.words.iter().any(|word| text.contains(&plain(word)))
+        self.words.iter().any(|word| {
+            let word = plain(word);
+            // `bp` is a name, and also in many words.
+            match word.chars().count() {
+                0 => false,
+                1..=2 => text
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|it| it == word),
+                _ => text.contains(&word),
+            }
+        })
     }
 
     fn has_domain(&self, domain: &str) -> bool {
@@ -96,5 +106,8 @@ mod tests {
         ] {
             assert!(!stop.is_about(not), "{not}");
         }
+        let short = super::tests::stop(&["BP"], &[]);
+        assert!(short.is_about("bp Marine") && short.is_about("EXTERNAL:BP"));
+        assert!(!short.is_about("Subpart Ltd"));
     }
 }

@@ -383,7 +383,7 @@ Put the new certificate and its key in the place of the old files, for the web p
 - Not counted: what comes in, web traffic, connectors, and files that wait or were refused.
 - Gantry looks every minute. Approvers, auditors, and administrators other than that person get one mail (`GANTRY_NOTIFY_SMTP_ADDR`), the webhook gets `transfer.many_files`, and the audit log has the same. There is no second mail about the same person until somebody has [looked into it](console/look-back.md#many-files-from-one-person). After that, counting begins again.
 - **How to choose the number:** 200 files in a day is more than people normally send by hand. Take about three times as many as your busiest person sends on a busy day. A lower number that says something every day is soon ignored.
-- With `GANTRY_MANY_FILES_HOLD=true`, further files of that person that go out wait for a reviewer, and they cannot make links for downloads. Mails go on: Gantry only says how many there were.
+- With `GANTRY_MANY_FILES_HOLD=true`, further files of that person that go out wait for a reviewer, and they cannot make links for downloads, until somebody has looked into it, however long that takes. Mails go on: Gantry only says how many there were.
 - Needs `GANTRY_LOOK_BACK_DAYS` above `0`, because it counts what Look back remembers.
 - Somebody who sends a little every day stays under any limit. This is no protection against patient people.
 

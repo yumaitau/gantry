@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pencil, Plus, Trash2, X } from 'lucide-react';
-import { apiRequest } from '../api/client';
+import { apiRequest, revisionFor } from '../api/client';
 import { useToast } from '../context/ToastContext';
 import { useConfirm } from '../hooks/useConfirm';
 import { idOfName } from '../lib/format';
@@ -259,7 +259,10 @@ export function SingleSignOn() {
     void loadSsoProviders();
   }, [loadSsoProviders]);
 
+  /** The state that the form was filled in with. The list can be loaded again meanwhile. */
+  const seen = useRef<number | undefined>(undefined);
   const edit = (provider: OidcProviderConfig) => {
+    seen.current = revisionFor(`/api/v4/auth/sso/providers/${provider.id}`);
     setEditing(provider.id);
     setSsoDraft({ ...provider, kind: provider.kind === 'oauth2' ? 'oauth2' : 'oidc' });
     setSsoScopesText(provider.scopes.join(', '));
@@ -310,6 +313,7 @@ export function SingleSignOn() {
 
       await apiRequest<unknown>(`/api/v4/auth/sso/providers/${encodeURIComponent(cleanId)}`, {
         method: 'PUT',
+        seen: editing ? seen.current : undefined,
         body: payload,
       });
       toast.success(`Saved ${payload.name}`);

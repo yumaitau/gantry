@@ -58,7 +58,9 @@ use crate::connector_pull::{pull_remote_files, TEMP_PREFIX};
 use crate::enterprise_auth::{self, ApiRateLimiter};
 use crate::error::{ApiError, ApiResult};
 use crate::look_back::{note_contents, note_copy, note_passage};
-use crate::partner_stops::{ensure_item_not_stopped, ensure_not_stopped};
+use crate::partner_stops::{
+    ensure_folder_not_stopped, ensure_item_not_stopped, ensure_not_stopped,
+};
 use crate::policies;
 use crate::request::{check_size, file_in_json, Json, OtherBody, Query, RawBody, Upload};
 use crate::response::{ok, save_as, ApiJson};
@@ -3149,7 +3151,7 @@ pub async fn review_quarantine(
     let looked_at = state.db().last_look(&item.id, &user.username, leaves)?;
     let new_status = match action.as_str() {
         "approve" => {
-            ensure_item_not_stopped(&state, &item)?;
+            ensure_item_not_stopped(&state, &user.username, &item)?;
             // X-de4cc246b4 & X-67cd454859: Fail closed if the governing directional policy was
             // deleted, and ALWAYS re-evaluate against the live DirectionalPolicy.
             let dir_policy =
@@ -3316,7 +3318,7 @@ pub async fn review_quarantine(
         item.status,
         QuarantineStatus::Rejected | QuarantineStatus::Remediated
     ) {
-        end_links(&state, &user, &item, true)?;
+        end_links(&state, user, &item, true)?;
     }
     if item.status == QuarantineStatus::ApprovedReleased {
         deliver_approved_connector_item(&state, &item).await;
@@ -3434,6 +3436,7 @@ pub async fn download_quarantine(
             item.id, item.status
         )));
     }
+    ensure_item_not_stopped(&state, &user.username, &item)?;
     let blob_sha = authorise_release_blob(&state, &item)?;
     refuse_if_malicious_since(&state, &item, &blob_sha, &user.username)?;
     let Some(bytes) = state.filestore().get(&blob_sha).await? else {
@@ -3578,7 +3581,7 @@ pub(crate) fn authorise_release_blob(
         )));
     }
 
-    ensure_item_not_stopped(state, item)?;
+    ensure_item_not_stopped(state, "system", item)?;
     let changed = crate::routes::log_checks::what_was_changed(state, item)?;
     if !changed.is_empty() {
         return Err(refuse_changed_record(state, item, changed));
@@ -6001,8 +6004,7 @@ async fn sweep_connector_locked(
             conn.id
         )));
     }
-    let names = [conn.id.as_str(), conn.name.as_str()];
-    ensure_not_stopped(state, &run.actor, "a watched folder", names)?;
+    ensure_folder_not_stopped(state, &run.actor, conn)?;
 
     if matches!(
         conn.kind,
@@ -6144,6 +6146,10 @@ async fn sweep_connector_locked(
             .unwrap_or("file.bin")
             .to_string();
         let safe_name = safe_name(&orig_name, "download.bin");
+        // Somebody can stop the partner while this goes on. The rest waits in the folder.
+        if ensure_folder_not_stopped(state, &run.actor, conn).is_err() {
+            break;
+        }
         if !is_staging && settled_file_stamp(&path).await.is_none() {
             file_results.push(json!({
                 "filename": orig_name,
@@ -6394,6 +6400,10 @@ async fn sweep_connector_locked(
             && !content_hold_required;
 
         if released {
+            // Checking it can have taken minutes.
+            if ensure_folder_not_stopped(state, &run.actor, conn).is_err() {
+                break;
+            }
             if let Err(err) = state.db().ensure_audit_log_works() {
                 delivery_failed_now += 1;
                 file_results.push(json!({

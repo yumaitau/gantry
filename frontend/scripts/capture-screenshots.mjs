@@ -533,6 +533,8 @@ async function main() {
     await page.setViewportSize({ width: 1440, height: 980 });
     await page.getByText('Mark remediated').waitFor();
     await page.waitForTimeout(300);
+    await page.getByRole('button', { name: 'Reject', exact: true }).scrollIntoViewIfNeeded();
+    await page.waitForTimeout(200);
     await page.screenshot({ path: path.join(OUT_DIR, '09-transfers.png') });
     console.log('Captured 09-transfers.png');
 
@@ -610,6 +612,17 @@ async function main() {
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(OUT_DIR, '16-partner-report.png') });
     console.log('Captured 16-partner-report.png');
+
+    // 17 - What a stop of that partner would be about
+    await page.goto(`${BASE_URL}/transfers?tab=shares`, { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: 'Stop a partner' }).click();
+    await page.getByLabel('Partner', { exact: true }).fill('Harbour Supplies');
+    await page.getByLabel('Their mail domains').fill('supplies.example');
+    await page.getByRole('textbox', { name: 'Why', exact: true }).fill('Called on Friday at 18:10: somebody else reads their mail');
+    await page.getByText('that would work now').waitFor();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(OUT_DIR, '17-stop-a-partner.png') });
+    console.log('Captured 17-stop-a-partner.png');
 
     await browser.close();
   } finally {

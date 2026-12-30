@@ -2,7 +2,7 @@
 //! word, and could turn the account of somebody on again who has just left.
 //!
 //! Each answer with accounts or rules says how far the audit log had got. Whoever saves sends that number back, and is
-//! refused if there is a later change to the same thing. Programs that send no number save as before.
+//! refused if somebody else has changed the same thing since. Programs that send no number save as before.
 
 use axum::extract::{FromRequestParts, Request, State};
 use axum::http::{HeaderName, HeaderValue, Method};
@@ -76,8 +76,9 @@ pub(crate) async fn refuse_stale_forms(
     if let (false, Some(seen), Some((name, prefix))) = (is_reading, seen, &about) {
         // The refusal names a colleague, so it is only for those who could have saved.
         let caller = CallerAuth::from_request_parts(&mut parts, &state).await;
-        if caller.is_ok_and(|it| it.is_effective_admin()) {
-            match state.db().change_since(name, prefix, &NO_CHANGES, seen) {
+        if let Some(caller) = caller.ok().filter(CallerAuth::is_effective_admin) {
+            let me = &caller.user.username;
+            match (state.db()).change_since(me, name, prefix, &NO_CHANGES, seen) {
                 Ok(Some(entry)) => {
                     let time = entry.ts.format("%-d %B %Y, %H:%M UTC");
                     let why = format!(

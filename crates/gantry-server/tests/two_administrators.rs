@@ -183,7 +183,19 @@ async fn changes(two: &Two) -> Vec<(&'static str, String, Value)> {
     let sha256 = "ab".repeat(32);
     let known = json!({ "type": "file", "hashes": { "sha256": sha256 }, "enabled": true });
     let safelist = "/api/v4/safelist";
+    // To stop a partner cannot wait for somebody else. To let them back in can.
+    let stop = json!({ "name": "Pilots", "words": ["pilots"], "reason": "Test" });
+    let (status, stopped) = two
+        .call(&two.ada, "post", "/api/v4/partners/stops", &stop)
+        .await;
+    assert_eq!(status, 200, "{stopped}");
+    let stop = stopped["api_response"]["stop"]["id"].as_str().unwrap();
     vec![
+        (
+            "post",
+            format!("/api/v4/partners/stops/{stop}/end"),
+            json!({ "note": "New passwords", "end_links": true }),
+        ),
         (
             "put",
             "/api/v4/cdr/policy/strict".into(),

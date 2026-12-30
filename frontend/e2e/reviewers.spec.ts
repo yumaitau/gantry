@@ -125,6 +125,26 @@ test('a reviewer hears that a colleague was faster, and keeps what they wrote', 
   await expect(noor.getByLabel('What you had written. It was not used')).toHaveValue('I think that it is fine');
 });
 
+test('a reviewer who decides a moment too late keeps what they wrote', async ({ browser }) => {
+  const stamp = Date.now();
+  const admin = await reviewers(browser, `ida${stamp}`, `jun${stamp}`);
+  const id = await send(admin, `buoy-${stamp}.txt`);
+  const [ida, jun] = [await as(browser, `ida${stamp}`), await as(browser, `jun${stamp}`)];
+  for (const [page, why] of [[ida, 'I agree'], [jun, 'Not ours']] as const) {
+    await page.goto(`/transfers?id=${id}`);
+    await page.getByLabel('Reason for your decision').fill(why);
+  }
+  await jun.getByRole('button', { name: 'Reject', exact: true }).click();
+  await jun.getByRole('button', { name: 'Reject transfer' }).click();
+  await expect(details(jun).getByText(`Rejected by jun${stamp}`)).toBeVisible();
+  await expect(jun.getByText('while you had it open')).toHaveCount(0);
+
+  await ida.getByRole('button', { name: 'Approve and release' }).click();
+  await ida.getByRole('dialog').getByRole('button', { name: 'Approve and release' }).click();
+  await expect(ida.getByText(`jun${stamp} decided about this file while you had it open.`)).toBeVisible();
+  await expect(ida.getByLabel('What you had written. It was not used')).toHaveValue('I agree');
+});
+
 test('on a small laptop, the list and the decision are both in view', async ({ browser }) => {
   const stamp = Date.now();
   const admin = await reviewers(browser, `mo${stamp}`);

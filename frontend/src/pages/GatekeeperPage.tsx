@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { STAGE_NAMES } from '../lib/holdReasons';
 import { Tabs } from '../components/Tabs';
-import { apiRequest } from '../api/client';
+import { apiRequest, revisionFor } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { classificationChoices, getTlpStyle } from '../lib/classification';
@@ -619,13 +619,17 @@ function GatekeeperProfilesTab({
     }
   }, [profiles, evalProfileName]);
 
+  /** The state that the form was filled in with */
+  const seen = useRef<number | undefined>(undefined);
   const openCreateEditor = () => {
     setIsCreatingNew(true);
+    seen.current = undefined;
     setEditingProfile({ ...EMPTY_PROFILE_DRAFT });
   };
 
   const openEditEditor = (profile: GatekeeperProfile) => {
     setIsCreatingNew(false);
+    seen.current = revisionFor(`/api/v4/gatekeeper/profile/${profile.name}`);
     setEditingProfile({ ...profile });
   };
 
@@ -657,6 +661,7 @@ function GatekeeperProfilesTab({
         `/api/v4/gatekeeper/profile/${encodeURIComponent(cleanName)}`,
         {
           method: 'PUT',
+          seen: seen.current,
           body: payload,
         }
       );

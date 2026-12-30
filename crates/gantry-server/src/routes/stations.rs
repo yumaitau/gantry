@@ -18,6 +18,7 @@ use serde_json::json;
 use crate::auth::{AdminUser, CallerAuth, SESSION_COOKIE_NAME};
 use crate::enterprise_auth::qr_code_rows;
 use crate::error::{ApiError, ApiResult};
+use crate::partner_stops::{note_turned_away, stop_of};
 use crate::policies;
 use crate::request::Json;
 use crate::response::{ok, ApiJson};
@@ -501,6 +502,15 @@ pub async fn visit(
         },
         station: station.name.clone(),
     };
+    let who = [visitor.organisation.as_str()];
+    if let Some(stop) = stop_of(state.db(), who)? {
+        let by = station.username();
+        note_turned_away(state.db(), &by, &stop, "a visitor at a station")?;
+        // The visitor reads this, and need not learn why.
+        return Err(ApiError::Forbidden(
+            "This station cannot take your drive now. Ask whom you visit".to_string(),
+        ));
+    }
     let import = DriveImport {
         id: new_import_id(),
         label: format!("Drive of {}, {}", visitor.name, visitor.organisation),

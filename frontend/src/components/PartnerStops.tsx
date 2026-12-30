@@ -25,7 +25,11 @@ interface Reach {
   /** By the name on them */
   links: Record<string, number>;
   other_names: string[];
-  folders: string[];
+  /** Links whose marking the reader may not see */
+  withheld: number;
+  folders: number;
+  /** Only for administrators */
+  folder_names: string[];
   waiting: number;
   transfers: number;
 }
@@ -42,11 +46,16 @@ function WhatItStops({ reach }: { reach: Reach }) {
     <div className="space-y-1.5 text-xs text-[var(--color-ink-2)] [overflow-wrap:anywhere]">
       <p className="font-medium text-[var(--color-ink)]">
         This stops {count(links, 'link', 'links')} that would work now,{' '}
-        {count(reach.folders.length, 'watched folder', 'watched folders')}, and{' '}
+        {count(reach.folders, 'watched folder', 'watched folders')}, and{' '}
         {count(reach.waiting, 'transfer or mail that waits', 'transfers and mails that wait')}, and everything new.
       </p>
       {names.length > 0 && <p>Links for: {names.map(([name, n]) => `${name} (${n.toLocaleString()})`).join(', ')}</p>}
-      {reach.folders.length > 0 && <p>Folders: {reach.folders.join(', ')}</p>}
+      {reach.folder_names.length > 0 && <p>Folders: {reach.folder_names.join(', ')}</p>}
+      {reach.withheld > 0 && (
+        <p>
+          {count(reach.withheld, 'link is', 'links are')} marked above your clearance, and not in these numbers. The stop counts for them too.
+        </p>
+      )}
       <p>
         In the last 30 days, {count(reach.transfers, 'transfer or mail', 'transfers and mails')} had one of these names. If that
         is far too many, the words mean others too.
@@ -74,7 +83,11 @@ function StopForm({ onDone, onCancel }: { onDone: () => void; onCancel: () => vo
   const [problem, setProblem] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
-  const wanted = JSON.stringify({ words: listOf(words ?? name), mail_domains: listOf(domains) });
+  // A name can have a comma, as in `Harbour Pilots, Inc.`, and `Inc.` would stop many others.
+  const wanted = JSON.stringify({
+    words: words === null ? [name.trim()].filter(Boolean) : listOf(words),
+    mail_domains: listOf(domains),
+  });
 
   useEffect(() => {
     const ask = JSON.parse(wanted) as { words: string[]; mail_domains: string[] };
@@ -153,11 +166,16 @@ function EndForm({ stop, onDone, onCancel }: { stop: Stop; onDone: () => void; o
     setIsBusy(true);
     setError(null);
     try {
-      const { links_ended: ended } = await apiRequest<{ links_ended: number }>(`${PATH}/${stop.id}/end`, {
+      const { links_ended: ended, still_stopped_by: still } = await apiRequest<{
+        links_ended: number;
+        still_stopped_by: string | null;
+      }>(`${PATH}/${stop.id}/end`, {
         method: 'POST',
         body: { note, end_links: endLinks },
       });
-      toast.success(`${stop.name} can send and get files again.${ended > 0 ? ` Links ended: ${ended.toLocaleString()}.` : ''}`);
+      const links = ended > 0 ? ` Links ended: ${ended.toLocaleString()}.` : '';
+      if (still) toast.error(`This stop has ended, but the one for ${still} still counts for them.${links}`);
+      else toast.success(`${stop.name} can send and get files again.${links}`);
       onDone();
     } catch (err) {
       // A second administrator has to agree first. The page of the changes says so.

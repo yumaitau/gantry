@@ -29,6 +29,8 @@ const TICK: Duration = Duration::from_secs(60);
 const AT_ONCE: usize = 4;
 /// Mail servers give up after about this long too.
 const LONGEST: chrono::Duration = chrono::Duration::days(5);
+/// Tries that a mail gets at least, which take some hours.
+const LEAST_TRIES: u32 = 8;
 
 /// Those that are being sent, so that nobody gets a mail twice.
 static UNDER_WAY: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
@@ -204,6 +206,7 @@ pub(crate) fn send_now(
     // It can have arrived since it was read.
     let mut item = (state.db().get_quarantine_item(&item.id)?)
         .ok_or_else(|| ApiError::NotFound("The transfer is gone".to_string()))?;
+    crate::partner_stops::ensure_item_not_stopped(state, who, &item)?;
     let Some(mail) = item.mail.as_mut() else {
         return conflict("This is a file and not a mail, so there is nothing to send");
     };
@@ -266,6 +269,24 @@ async fn deliver(state: &AppState, id: &str) {
     if !is_approved || !mail.delivery.as_ref().is_none_or(is_open) {
         return;
     }
+    // It is not lost, and does not use up its tries: it goes when the partner is let back in.
+    match crate::partner_stops::ensure_item_not_stopped(state, "smtp-gateway", &item) {
+        Ok(()) => {}
+        Err(why) => {
+            let why = why.to_string();
+            let is_new = (mail.delivery.as_ref()).is_none_or(|it| it.detail.as_ref() != Some(&why));
+            let waits = MailDelivery {
+                state: MailDeliveryState::Waiting,
+                detail: Some(why),
+                tries: 0,
+                at: Utc::now(),
+            };
+            if let Some(err) = is_new.then(|| note(state, id, &waits).err()).flatten() {
+                warn!(transfer_id = id, error = %err, "could not note why an approved mail waits");
+            }
+            return;
+        }
+    }
     let tries = mail.delivery.as_ref().map_or(0, |it| it.tries) + 1;
     // If this cannot be written, what becomes of the mail cannot be written either, and it would go again and again.
     let begun = MailDelivery {
@@ -292,8 +313,9 @@ async fn deliver(state: &AppState, id: &str) {
             let is_refused = err
                 .downcast_ref::<SmtpRefusal>()
                 .is_some_and(SmtpRefusal::is_final);
-            let is_over =
-                is_refused || err.is::<CannotBeSent>() || Utc::now() >= item.updated_at + LONGEST;
+            // One that waited while a partner was stopped has only begun to try.
+            let is_late = tries >= LEAST_TRIES && Utc::now() >= item.updated_at + LONGEST;
+            let is_over = is_refused || err.is::<CannotBeSent>() || is_late;
             warn!(
                 transfer_id = id,
                 tries,
@@ -547,6 +569,37 @@ mod tests {
     }
 
     /// The restore can be a test, or the mail can have arrived since the backup.
+    #[tokio::test]
+    async fn an_approved_mail_waits_while_its_partner_is_stopped() {
+        let (upstream, delivered) = start_mock_upstream_exchange().await;
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path(), &upstream);
+        let message = format!("{HEAD}Content-Type: text/plain\r\n\r\nTFN 123 456 782\r\n");
+        let held = hold(&state, &message).await;
+        decide(&state, &held.id, QuarantineStatus::ApprovedReleased);
+        let stop = json!({ "id": "s1", "name": "Pilots", "words": [], "mail_domains": ["x.test"], "reason": "Test",
+            "stopped_by": "dana", "stopped_at": Utc::now() });
+        (state
+            .db()
+            .add_partner_stop(&serde_json::from_value(stop).unwrap()))
+        .unwrap();
+        for hours in 1..4 {
+            deliver_due(&state, Utc::now() + chrono::Duration::hours(hours)).await;
+        }
+        let waits = get(&state, &held.id).mail.unwrap().delivery.unwrap();
+        assert_eq!((waits.state, waits.tries), (MailDeliveryState::Waiting, 0));
+        assert!(waits
+            .detail
+            .unwrap()
+            .contains("Nothing goes to or comes from Pilots"));
+        assert!(send_now(&state, "kim", get(&state, &held.id)).is_err());
+        assert!(delivered.lock().await.is_empty());
+
+        assert!(state.db().end_partner_stop("s1", "root", "Back").unwrap());
+        deliver_due(&state, Utc::now() + chrono::Duration::hours(1)).await;
+        assert_eq!(delivered.lock().await.len(), 1, "by itself");
+    }
+
     #[tokio::test]
     async fn a_mail_that_waited_in_a_backup_is_not_sent_again_by_itself() {
         let (upstream, delivered) = start_mock_upstream_exchange().await;

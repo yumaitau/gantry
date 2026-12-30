@@ -9,7 +9,7 @@ use axum::extract::{Path, State};
 use chrono::Utc;
 use gantry_models::{
     user_can_approve, user_can_audit, ExternalShare, PartnerStop, QuarantineStatus,
-    TransferQuarantineItem, User,
+    TransferConnector, TransferQuarantineItem, User,
 };
 use gantry_store::datastore::Datastore;
 use gantry_store::StoreResult;
@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 
 use crate::auth::{AdminUser, CallerAuth};
 use crate::error::{ApiError, ApiResult};
+use crate::policies;
 use crate::request::Json;
 use crate::response::{ok, ApiJson};
 use crate::routes::transfers::{caller_can_approve, caller_can_audit};
@@ -135,18 +136,45 @@ pub(crate) fn names_in(
     Ok(names)
 }
 
-/// Refuse a transfer that is to or from a stopped partner, whatever way it would leave.
+/// Refuse a transfer that is to or from a stopped partner, whatever way it would leave, and note it.
 pub(crate) fn ensure_item_not_stopped(
     state: &AppState,
+    actor: &str,
     item: &TransferQuarantineItem,
 ) -> ApiResult<()> {
     match stop_of(
         state.db(),
         names_in(state, item)?.iter().map(String::as_str),
     )? {
-        Some(stop) => Err(ApiError::Forbidden(why(&stop))),
+        Some(stop) => {
+            note_turned_away(state.db(), actor, &stop, &format!("transfer {}", item.id))?;
+            Err(ApiError::Forbidden(why(&stop)))
+        }
         None => Ok(()),
     }
+}
+
+/// The names under which a watched folder can be a partner's: its own, and where its transfers come from and go to.
+pub(crate) fn names_of_folder(
+    state: &AppState,
+    folder: &TransferConnector,
+) -> StoreResult<Vec<String>> {
+    let mut names = vec![folder.id.clone(), folder.name.clone()];
+    if let Ok(policy) = policies::directional_policy(state.db(), &folder.directional_policy_name) {
+        names.extend([policy.source_domain, policy.target_domain]);
+    }
+    Ok(names)
+}
+
+/// Refuse to take files from a folder of a stopped partner, or to deliver any there.
+pub(crate) fn ensure_folder_not_stopped(
+    state: &AppState,
+    actor: &str,
+    folder: &TransferConnector,
+) -> ApiResult<()> {
+    let names = names_of_folder(state, folder)?;
+    let names = names.iter().map(String::as_str);
+    ensure_not_stopped(state, actor, "a watched folder", names)
 }
 
 fn names_of_link(link: &ExternalShare) -> [&str; 2] {
@@ -211,10 +239,10 @@ impl Ask {
         }
         if let Some(word) = words
             .iter()
-            .find(|it| it.chars().count() < 3 || it.chars().count() > 128 || it.contains('@'))
+            .find(|it| it.chars().count() < 2 || it.chars().count() > 128 || it.contains('@'))
         {
             return bad(format!(
-                "'{word}' cannot be a part of a name: it needs 3 to 128 letters, and no '@'. Addresses go to the mail domains"
+                "'{word}' cannot be a part of a name: it needs 2 to 128 letters, and no '@'. Addresses go to the mail domains"
             ));
         }
         let is_domain = |it: &str| {
@@ -256,28 +284,42 @@ pub(crate) struct Reach {
     links: BTreeMap<String, usize>,
     /// Names on links that work now and that the stop is not about. The partner can be among them under another name.
     other_names: BTreeSet<String>,
+    /// Working links that are marked above the caller's clearance, so that their names are not said.
+    withheld: usize,
     /// Watched folders that are switched on.
-    folders: Vec<String>,
+    folders: usize,
+    /// Only for administrators, as the list of the folders.
+    folder_names: Vec<String>,
     /// Transfers and mails that wait for a decision.
     waiting: usize,
     /// Transfers and mails in the last 30 days.
     transfers: usize,
 }
 
-fn reach(state: &AppState, stop: &PartnerStop) -> StoreResult<Reach> {
+fn reach(state: &AppState, reader: &User, stop: &PartnerStop) -> StoreResult<Reach> {
     let mut reach = Reach::default();
     for link in working_links(state)? {
-        if is_link_stopped(std::slice::from_ref(stop), &link) {
-            *reach.links.entry(link.entity_name).or_default() += 1;
-        } else {
-            reach.other_names.insert(link.entity_name);
+        let is_meant = is_link_stopped(std::slice::from_ref(stop), &link);
+        let may_know = state
+            .ensure_accessible(reader, &link.classification)
+            .is_ok();
+        match (is_meant, may_know) {
+            (true, true) => *reach.links.entry(link.entity_name).or_default() += 1,
+            (false, true) => {
+                reach.other_names.insert(link.entity_name);
+            }
+            (_, false) => reach.withheld += 1,
         }
     }
-    let folders = state.db().list_transfer_connectors()?.into_iter();
-    reach.folders = folders
-        .filter(|it| it.enabled && (stop.is_about(&it.name) || stop.is_about(&it.id)))
-        .map(|it| it.name)
-        .collect();
+    for folder in state.db().list_transfer_connectors()? {
+        let names = names_of_folder(state, &folder)?;
+        if folder.enabled && names.iter().any(|it| stop.is_about(it)) {
+            reach.folders += 1;
+            reach
+                .folder_names
+                .extend(reader.is_admin.then_some(folder.name));
+        }
+    }
     let begin = Utc::now() - chrono::Duration::days(30);
     for item in state.db().quarantine_items_in_period(Some(begin), None)? {
         if names_in(state, &item)?.iter().any(|it| stop.is_about(it)) {
@@ -304,7 +346,8 @@ pub(crate) async fn preview(
 ) -> ApiResult<ApiJson<Reach>> {
     ensure_approver(&caller)?;
     let stop = ask.into_stop(&caller.user.username)?;
-    ok(in_a_thread(move || Ok(reach(&state, &stop)?)).await?)
+    let user = caller.user;
+    ok(in_a_thread(move || Ok(reach(&state, &user, &stop)?)).await?)
 }
 
 async fn in_a_thread<T: Send + 'static>(
@@ -354,7 +397,7 @@ pub(crate) async fn begin(
     let user = caller.user;
     ok(in_a_thread(move || {
         // It counts already. Whatever goes wrong from here on does not change that.
-        let reach = reach(&state, &stop)?;
+        let reach = reach(&state, &user, &stop)?;
         let text = format!(
             "{} has stopped everything to and from {}. Their links, their mails, and transfers and folders for them do not \
              work until an administrator lets them back in. Send them nothing in another way before you have asked {}. \
@@ -441,12 +484,8 @@ pub(crate) async fn end(
     let change = Change::new("partner.stop.end", &stop.name, after);
     let work = {
         let (state, admin) = (state.clone(), admin.clone());
-        async move {
-            ok(
-                in_a_thread(move || let_back_in(&state, &admin, &find()?, &note, end.end_links))
-                    .await?,
-            )
-        }
+        // Not in a thread of its own: the audit log would not know who approved it.
+        async move { ok(let_back_in(&state, &admin, &find()?, &note, end.end_links)?) }
     };
     agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
 }
@@ -493,6 +532,16 @@ fn let_back_in(
         "success",
         json!({ "stop": stop.id, "note": note, "links_ended": ended }),
     )?;
+    let names = stop.words.iter().map(String::as_str);
+    let addresses: Vec<String> = stop
+        .mail_domains
+        .iter()
+        .map(|it| format!("@{it}"))
+        .collect();
+    let still = stop_of(
+        state.db(),
+        names.chain(addresses.iter().map(String::as_str)),
+    )?;
     let about_links = match (end_links, ended.len()) {
         (true, 0) => "They had no links that could still work.",
         (true, _) => {
@@ -501,8 +550,16 @@ fn let_back_in(
         (false, _) => "Their links from before work again until they expire.",
     };
     let text = format!(
-        "{} has let {} back in. Mails, transfers, and folders work as before. {about_links}",
-        admin.name, stop.name
+        "{} has let {} back in. {} {about_links}",
+        admin.name,
+        stop.name,
+        match &still {
+            Some(other) => format!(
+                "Another stop still counts for some or all of them, for {}, by {}.",
+                other.name, other.stopped_by
+            ),
+            None => "Mails, transfers, and folders work as before.".to_string(),
+        }
     );
     let mut people = state.db().list_users()?;
     people.retain(|it| {
@@ -515,5 +572,5 @@ fn let_back_in(
     });
     let subject = "A partner is let back in";
     crate::notices::tell(state, people, "partner.stop.end", subject, text);
-    Ok(json!({ "links_ended": ended.len() }))
+    Ok(json!({ "links_ended": ended.len(), "still_stopped_by": still.map(|it| it.name) }))
 }

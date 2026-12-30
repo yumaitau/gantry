@@ -857,7 +857,9 @@ function QuarantineQueueTab({
     }
     if (was.status === selectedItem.status) return;
     const isOwn = own.current === selectedItem.id;
-    if (was.status === 'pending_review' && !isOwn) setDecidedByOther(selectedItem.id);
+    // The answer to one's own decision can get lost.
+    const isByMe = selectedItem.reviewed_by?.toLowerCase() === currentUsername.toLowerCase();
+    if (was.status === 'pending_review' && !isOwn && !isByMe) setDecidedByOther(selectedItem.id);
     if (selectedItem.status === 'pending_review') setDecidedByOther(null);
     // What had the focus is gone. Without this, the next key would start at the top of the page.
     if (document.activeElement && document.activeElement !== document.body) return;
@@ -865,7 +867,7 @@ function QuarantineQueueTab({
     if (unused) unused.focus();
     else if (isOwn && nextButton.current) nextButton.current.focus();
     else heading.current?.focus();
-  }, [selectedItem]);
+  }, [selectedItem, currentUsername]);
 
   const waitingBefore = useRef<Set<string> | null>(null);
   useEffect(() => {
@@ -905,6 +907,7 @@ function QuarantineQueueTab({
     const isFor = (it: TransferQuarantineItem) =>
       it.id !== item?.id &&
       it.status === 'pending_review' &&
+      !it.approvals.some((a) => a.action === 'approve' && a.reviewer.toLowerCase() === currentUsername.toLowerCase()) &&
       ![it.submitter, it.sponsor ?? ''].some((name) => name.toLowerCase() === currentUsername.toLowerCase());
     const at = filteredItems.findIndex((it) => it.id === item?.id);
     return filteredItems.slice(at + 1).find(isFor) ?? filteredItems.find(isFor) ?? items.find(isFor);
@@ -1072,6 +1075,8 @@ function QuarantineQueueTab({
       setRefusal(err instanceof Error ? err.message : 'The server did not answer. Look whether the decision counts.');
       // A colleague may have been faster.
       if (err instanceof ApiError && err.statusCode === 409) {
+        // Then it is not this decision that the list brings.
+        own.current = null;
         await onRefresh(
           await apiRequest<unknown>(`/api/v4/transfer/quarantine/${encodeURIComponent(item.id)}`).catch(() => undefined)
         );

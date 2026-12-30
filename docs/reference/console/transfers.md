@@ -286,13 +286,13 @@ For approvers and administrators; auditors see the list. **Stop a partner** stop
 | Field | What it means |
 | --- | --- |
 | **Partner** | What people call them, up to 128 letters. Colleagues whose transfer is refused read it. |
-| **Words in their name** | With commas between them, 3 to 128 letters each. Capital letters do not matter. A link is stopped if **Who it is for** or its title has one of them, a transfer if **From** or **To** has, a watched folder if its name or ID has. Text with an `@` is never compared with the words. |
+| **Words in their name** | With commas between them, 2 to 128 letters each. Capital letters do not matter. A word of two letters, such as `BP`, has to stand alone. Until you change this field, it is the whole name of the partner. A link is stopped if **Who it is for** or its title has one of them, a transfer if **From** or **To** has, a watched folder if its name, its ID, or **From** or **To** of its transfer policy has, and a visitor at a station if their organisation has. Text with an `@` is never compared with the words. |
 | **Their mail domains** | With commas between them. They count for the sender and the recipients of a mail, for the address that people see as its sender, and for domains under them. At most 20 words and domains together. |
 | **Why** | Up to 2,000 letters. Reviewers and the audit log have it. The partner does not. |
 
-Before you save, the form says what is stopped now, how many transfers of the last 30 days had one of the names, and for which other names there are links that go on.
+Before you save, the form says what is stopped now, how many transfers of the last 30 days had one of the names, and for which other names there are links that go on. Links that are marked above your clearance are only counted. Administrators read the names of the folders too.
 
-**Let them back in** is for administrators, asks why, and offers to end the links from before for good. With [two administrators](changes.md), another one has to approve that. A stop itself never waits for a second person.
+**Let them back in** is for administrators, asks why, and offers to end the links from before for good. With [two administrators](changes.md), another one has to approve that. A stop itself never waits for a second person, and needs no second factor, so that nobody loses time. If another stop still counts for the same partner, the page and the mail say so.
 
 The audit log has `partner.stop`, `partner.stop.end`, and `partner.turned_away` for what was refused. Somebody who tries a link that does not work, for whatever reason, is there as `share.refused`. Both are noted at most once in ten minutes for the same thing. [Guide 06](../../guides/06-partners-and-shares.md#a-partners-mailbox-was-taken-over) goes through it step by step.
 

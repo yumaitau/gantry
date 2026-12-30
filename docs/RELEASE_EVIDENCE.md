@@ -142,9 +142,44 @@ What held: of 17 mails that Gantry had accepted, all 17 arrived, also with the m
 
 A review of these corrections by somebody who had not made them found fifteen more points, and all are corrected. The weightiest of them: the message of a mail that Gantry had given up was deleted a minute later, so nobody could send it any more; links were still deleted after 30 days; text in the variables of a Word document stayed; and the report about a partner missed files that were sent before the period and shared in it. A second reviewer read those corrections before the release and found six more, which are corrected too: among them, a partner could still see the name that a file has at a place with a higher marking, and a webhook that worked hid that no reviewer had got a mail. The review of the pull request found four small ones in those, also corrected.
 
-**Still possible, and in the guides:** a reviewer can send a mail with a false address, and approve it, if the mail server in front lets them. Many files from one person raise no alarm. Whoever hides something on purpose, in the choice of words or in technical lines of a mail, is not found.
+**Still possible, and in the guides:** a reviewer can send a mail with a false address, and approve it, if the mail server in front lets them. Many files from one person raised no alarm in 0.1.2; [the fourth round](#the-fourth-round-after-012) added one. Whoever hides something on purpose, in the choice of words or in technical lines of a mail, is not found.
 
 In the first round, this page said that hidden text before and after the parts of a mail had held. That was so for markings, and not for sensitive data.
+
+## The fourth round, after 0.1.2
+
+On 31 December, version `0.1.2` ran again with made-up people, companies, and files. What went wrong is corrected after `0.1.2`, and is in no release yet.
+
+**As its users:** an administrator who brings in the first of 300 people at two sites, three reviewers with about 60 files (one with the keyboard alone, one with what a screen reader gets from the page, one with a small laptop), and a security officer on a Friday evening whose partner's mailbox was taken over. They were played by programs that use the console as a person does. No blind person and no real screen reader were part of it.
+
+| What went wrong for them | Now |
+| :--- | :--- |
+| A file from a partner that passed the checks could not be fetched by anybody, and was deleted later | It is a transfer, and whoever made the link can open it |
+| Rejecting one file ended the link for all others | The link goes on |
+| To stop one partner, the officer needed about 105 clicks, and two uploads, two mails, and one delivery of a folder still went through | One form stops all of it, and nothing is deleted |
+| An old form undid what a colleague had saved since, and turned an account on again that was just turned off | It is refused, with the name of the colleague |
+| When a new file arrived, it took the place of the one that a reviewer was writing about | The file and the text stay |
+| With the keyboard, the focus was lost after each decision, and the way to the details went through the whole list | The arrow keys, and **Next one that waits** |
+| On a small laptop, the decision was thousands of pixels away from the list | They are next to each other, and the decision stays in view |
+| The first change to a rule for sensitive data that comes with Gantry was logged as a new rule, and nobody was asked before it got weaker | Both are corrected |
+| A crew list with passport numbers was "not allowed by the policy", and the advice was to look at the markings | It says that it has sensitive data |
+
+**Four questions, asked and tried:**
+
+| Question | Answer |
+| :--- | :--- |
+| Does anybody notice 400 files from one person? | Not before. Now one mail to each reviewer, and an entry until somebody has looked into it. 400 files in 26 seconds made exactly one mail |
+| Who gets at a rejected file in the 7 days that it is kept? | Nobody can download it. Reviewers who may decide can still read its text. It is deleted after that, and stays in the backups from those days |
+| Do hundreds of held files make hundreds of mails? | No. They are collected, and have numbers only, so no name of a file or subject can say something in them. The mail to the sender has the name, without line breaks and without letters that turn the direction of the text |
+| Does a partner with another program or a careful company lose their download? | A company that opens links in mails to check them uses nothing up. A download manager uses one use for each request, which the guide says now |
+
+What held in all of that: nobody approved their own file, a decision that was asked about went to the file that was shown in the question, two people who decided at the same time got a clear answer, and nothing left without a decision.
+
+**Not done in this round:** the planned second part, attempts by an insider, by an administrator who weakens a rule for ten minutes, with an old backup, and with a flood of large files. What is known about these without having tried them again:
+
+- **An insider who hides something on purpose** in the choice of words, in a picture without text, or in small pieces over weeks is not found. The limit for many files does not help against patient people.
+- **An administrator who weakens a rule and sets it back** leaves both changes in the audit log with the values, and the files that left meanwhile are in the report. Nothing raises an alarm. With [two administrators](reference/console/changes.md), nobody can do it alone.
+- **A backup from before** a link was ended, an account turned off, or a partner stopped brings those back. Gantry cannot know. [What to do again after a restore](BACKUP_AND_DR.md#restore).
 
 ## What is not tested
 

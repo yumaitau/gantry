@@ -186,3 +186,53 @@ async fn nor_does_it_undo_a_change_to_a_rule() {
         );
     }
 }
+
+/// Somebody who does two things to the same account in a row is not stopped by themselves, and still by a colleague.
+#[tokio::test]
+async fn only_what_others_changed_counts() {
+    let server = Server::new();
+    let (priya, tomas) = (server.person("priya", true), server.person("tomas", true));
+    server.person("kofi", false);
+    let kofi = "/api/v4/user/kofi";
+    let (_, opened, _) = ask(
+        &server,
+        &priya,
+        "GET",
+        "/api/v4/user/list",
+        None,
+        &Value::Null,
+    )
+    .await;
+    for name in ["Kofi", "Kofi A."] {
+        let (status, _, why) = ask(
+            &server,
+            &priya,
+            "POST",
+            kofi,
+            Some(opened),
+            &json!({ "name": name }),
+        )
+        .await;
+        assert_eq!(status, 200, "{why}");
+    }
+    let off = json!({ "is_active": false });
+    assert_eq!(ask(&server, &tomas, "POST", kofi, None, &off).await.0, 200);
+    // Her own change comes after his.
+    assert_eq!(
+        ask(
+            &server,
+            &priya,
+            "POST",
+            kofi,
+            None,
+            &json!({ "name": "Kofi" })
+        )
+        .await
+        .0,
+        200
+    );
+    let form = json!({ "name": "Kofi", "is_active": true });
+    let (status, _, why) = ask(&server, &priya, "POST", kofi, Some(opened), &form).await;
+    assert_eq!(status, 409, "{why}");
+    assert!(why.to_string().contains("tomas has changed this"), "{why}");
+}

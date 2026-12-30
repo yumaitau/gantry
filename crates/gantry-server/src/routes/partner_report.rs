@@ -404,7 +404,7 @@ fn line(state: &AppState, item: &TransferQuarantineItem, links: Vec<Link>) -> Ap
     })
 }
 
-/// One row for each link, and one for a file without any. Times are in UTC.
+/// What the search for sensitive data said, if it found any.
 fn sensitive_data(summary: &Value) -> Option<String> {
     let mut stages = summary["stages"].as_array()?.iter();
     let looked = stages.find(|it| it["stage"] == "proactive_dlp")?;
@@ -413,6 +413,7 @@ fn sensitive_data(summary: &Value) -> Option<String> {
     Some(said.to_string())
 }
 
+/// One row for each link, and one for a file without any. Times are in UTC.
 fn in_csv(lines: &[Line]) -> String {
     let mut csv = String::from(
         "sent_at_utc,file,left_as,marking,released_as,from,to,outcome,sent_by,purpose,released_at_utc,decisions,link_for,\

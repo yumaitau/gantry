@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pencil, Plus, Trash2, X } from 'lucide-react';
-import { apiRequest } from '../api/client';
+import { apiRequest, revisionFor } from '../api/client';
 import { useToast } from '../context/ToastContext';
 import { useConfirm } from '../hooks/useConfirm';
 import { formatRelativeTime, idOfName, inWords } from '../lib/format';
@@ -126,6 +126,8 @@ export function WatchedFolders({
   const [connectorDraft, setConnectorDraft] = useState<WatchedFolderConnector | null>(null);
   const change = (values: Partial<WatchedFolderConnector>) =>
     setConnectorDraft((draft) => draft && { ...draft, ...values });
+  /** The state that the dialog was filled in with. The list can be loaded again meanwhile. */
+  const seen = useRef<number | undefined>(undefined);
   const [savingConnector, setSavingConnector] = useState(false);
   const [runningConnectorId, setRunningConnectorId] = useState<string | null>(null);
   const [deletingConnectorId, setDeletingConnectorId] = useState<string | null>(null);
@@ -184,6 +186,7 @@ export function WatchedFolders({
       };
       await apiRequest<unknown>(`/api/v4/transfer/connectors/${encodeURIComponent(cleanId)}`, {
         method: 'PUT',
+        seen: connectorDraft.id ? seen.current : undefined,
         body: payload,
       });
       toast.success(`Saved ${payload.name}`);
@@ -378,7 +381,10 @@ export function WatchedFolders({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setConnectorDraft({ ...c })}
+                        onClick={() => {
+                          seen.current = revisionFor(`/api/v4/transfer/connectors/${c.id}`);
+                          setConnectorDraft({ ...c });
+                        }}
                         className="g-btn-ghost h-7! w-7! p-0!"
                         title="Edit"
                         aria-label={`Edit ${c.name}`}

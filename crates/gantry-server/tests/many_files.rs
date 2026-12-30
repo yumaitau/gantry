@@ -298,3 +298,32 @@ async fn further_files_wait_if_the_rule_says_so() {
         true
     );
 }
+
+/// Before, the hold ended by itself when the files were a day old.
+#[tokio::test]
+async fn further_files_wait_until_somebody_has_looked_however_long_that_takes() {
+    let server = server(true);
+    let omar = person(&server, "omar", &[], "TLP:RED");
+    let kim = person(&server, "kim", &["approver"], "TLP:RED");
+    let week_ago = chrono::Utc::now() - chrono::Duration::days(7);
+    let id = server
+        .engine
+        .db()
+        .note_many_files("omar", week_ago, 400)
+        .unwrap()
+        .unwrap();
+    let sent = send(&server, &omar, "one.txt", b"One".to_vec(), "TLP:CLEAR").await;
+    assert_eq!(sent["transfer"]["status"], "pending_review", "{sent}");
+    let path = format!("/api/v4/look-back/many-files/{id}");
+    let (status, _) = call(
+        &server,
+        &kim,
+        "post",
+        &path,
+        json!({ "note": "End of the project" }),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let sent = send(&server, &omar, "two.txt", b"Two".to_vec(), "TLP:CLEAR").await;
+    assert_eq!(sent["transfer"]["status"], "approved_released", "{sent}");
+}

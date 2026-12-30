@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { apiRequest, userApi } from '../api/client';
+import { apiRequest, revisionFor, userApi } from '../api/client';
 import type { User } from '../api/types';
 import { useToast } from '../context/ToastContext';
 import { classificationChoices } from '../lib/classification';
@@ -30,6 +30,8 @@ export function AccountDialog({
     [me?.classification_definition]
   );
   const isOwn = account?.username === me?.username;
+  /** The fields are from then, also if the list is loaded again while this is open. */
+  const [seen] = useState(() => (account ? revisionFor(`/api/v4/user/${account.username}`) : undefined));
 
   const [username, setUsername] = useState('');
   const [name, setName] = useState(account?.name ?? '');
@@ -100,7 +102,7 @@ export function AccountDialog({
               roles: isAdmin ? [ADMIN_ROLE, ...others] : others,
             }),
         create_only: !account,
-      });
+      }, seen);
       toast.success(account ? `Saved ${target}` : `Created user ${target}`);
       onSaved();
       onClose();

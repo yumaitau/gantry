@@ -108,6 +108,8 @@ It is Friday evening, and a partner calls: somebody else reads their mail. Whoev
 7. **See what they got.** Auditors and administrators click **What they got**, and choose the last 30 days. The report has each file, its marking, and when it was downloaded. Ask the partner which of these the stranger could have seen.
 8. **Look at what they sent.** Under **Quarantine**, filter for the name of the partner. Files that came in since the mailbox was taken over may not be from them. Take back releases that you do not trust.
 
+![The form for stopping a partner, with what it stops now](../assets/screenshots/17-stop-a-partner.png)
+
 While a partner is stopped:
 
 | What | What happens |
@@ -115,9 +117,11 @@ While a partner is stopped:
 | Their links | Do not work. The page says `This link does not work at the moment`, and not why. |
 | A new link or a transfer for them | Is refused, with the name of whoever stopped them |
 | Transfers and held mails that wait | Can be rejected, and not approved |
+| Mails that were approved and have not gone yet | Wait, and go by themselves when the partner is let back in |
+| A visitor from them at a station | Reads that the station cannot take their drive now |
 | Files that were released to them or from them | Cannot be downloaded, copied to a drive, or delivered |
 | Mail from or to their domains | Is refused by the [mail gateway](13-email-and-web-gateways.md). The sender's own server tells them. |
-| Watched folders with one of the words in their name | Are left alone. Files stay where they are. |
+| Watched folders with one of the words in their name, or in **From** or **To** of their transfer policy | Are left alone. Files stay where they are. |
 
 **On Monday, an administrator clicks Let them back in,** and says why. Leave **End their links from before** ticked: whoever had the mailbox has the links in it too. Without it, the links work again until they expire. Everything else works as before, because nothing was deleted. Then make new links, and agree on new passphrases by phone.
 

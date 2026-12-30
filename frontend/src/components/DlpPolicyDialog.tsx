@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Plus } from 'lucide-react';
-import { apiRequest } from '../api/client';
+import { apiRequest, revisionFor } from '../api/client';
 import { useToast } from '../context/ToastContext';
 import type { DlpAction, DlpCustomRule, DlpPolicy, DlpSeverity } from '../lib/dlpPolicy';
 import { useConfirm } from '../hooks/useConfirm';
@@ -89,6 +89,7 @@ export function DlpPolicyDialog({
   onSaved: (name: string) => void;
 }) {
   const toast = useToast();
+  const [seen] = useState(() => (policy ? revisionFor(`/api/v4/dlp/policy/${policy.name}`) : undefined));
   const [draft, setDraft] = useState<DlpPolicy>(
     () => policy ?? { ...policies[0], name: '', description: '' }
   );
@@ -155,6 +156,7 @@ export function DlpPolicyDialog({
     try {
       await apiRequest<unknown>(`/api/v4/dlp/policy/${encodeURIComponent(name)}`, {
         method: 'PUT',
+        seen,
         body: {
           ...draft,
           name,
