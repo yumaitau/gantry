@@ -106,7 +106,9 @@ test('a partner sees what a file is after the passphrase, and before they take i
   await expect(partner.getByLabel('Choose file')).toHaveCount(0);
   await partner.getByLabel('Passphrase').fill('wrong');
   await partner.getByRole('button', { name: 'Continue' }).click();
-  await expect(partner.getByText('Invalid share passphrase')).toBeVisible();
+  await expect(partner.getByRole('alert')).toHaveText('Invalid share passphrase');
+  await partner.getByLabel('Passphrase').press('Enter');
+  await expect(partner.getByLabel('Passphrase')).toBeFocused();
   await partner.getByLabel('Passphrase').fill("the harbour's light");
   await partner.getByRole('button', { name: 'Continue' }).click();
   await expect(partner.getByRole('heading', { name: 'Harbour Supplies' })).toBeVisible();

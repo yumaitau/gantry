@@ -40,6 +40,8 @@ Gantry does not wait for the monthly check with this. Each time that a file is a
 
 This cannot come from working with Gantry. Somebody has written to the database in another way. Stop Gantry, keep a copy of the data folder, find out who can write to it, and look at all transfers with a check of **All of them**. If the file was fine, have it sent again.
 
+Files that came through a diode under version `0.1.0` have a shorter entry: only the channel, the name, and the file. Gantry compares these, and cannot tell whether somebody has changed the markings in the record. If that matters to you, have such files sent again.
+
 ## The report
 
 Under **Earlier checks**, open one and click **Signed report**. That gives two files: the check as JSON, with every transfer that was looked at, by whom, and what they said, and its Ed25519 signature with the public key. Keep both for an assessment. Somebody who is not cleared for every transfer in the report cannot have it. To check the signature later:

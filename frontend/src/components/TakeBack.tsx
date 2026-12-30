@@ -11,7 +11,19 @@ interface Answer {
 }
 
 /** Lets people take back a release that was a mistake, and says who has the file already. */
-export function TakeBack({ id, onDone }: { id: string; onDone: (transfer: unknown) => Promise<void> }) {
+export function TakeBack({
+  id,
+  onAsk,
+  onDone,
+}: {
+  id: string;
+  onAsk: () => void;
+  onDone: (transfer: unknown) => Promise<void>;
+}) {
+  const ask = () => {
+    onAsk();
+    setIsAsking(true);
+  };
   const [isAsking, setIsAsking] = useState(false);
   const [why, setWhy] = useState('');
   const [isSending, setIsSending] = useState(false);
@@ -34,7 +46,7 @@ export function TakeBack({ id, onDone }: { id: string; onDone: (transfer: unknow
 
   if (!isAsking) {
     return (
-      <button type="button" onClick={() => setIsAsking(true)} className="g-btn-secondary">
+      <button type="button" onClick={ask} className="g-btn-secondary">
         <Undo2 className="w-3.5 h-3.5" strokeWidth={1.75} />
         Take back the release
       </button>

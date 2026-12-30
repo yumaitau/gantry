@@ -7310,12 +7310,17 @@ impl Datastore {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Whether a file came through a diode and was accepted, by the audit log.
-    pub fn is_accepted_from_diode(&self, sha256: &str) -> StoreResult<bool> {
+    /// Whether a file with this name came through a channel of a diode and was accepted, by the audit log.
+    pub fn is_accepted_from_diode(
+        &self,
+        channel: &str,
+        filename: &str,
+        sha256: &str,
+    ) -> StoreResult<bool> {
         let found = self.conn()?.query_row(
             "SELECT EXISTS (SELECT 1 FROM audit_log WHERE action = 'diode.ingest' AND outcome = 'accepted'
-                AND ?1 IN (detail_json ->> '$.payload_sha256', detail_json ->> '$.clean_sha256'))",
-            [sha256.trim().to_ascii_lowercase()],
+                AND target = ?2 AND detail_json ->> '$.filename' = ?3 AND ?1 IN (detail_json ->> '$.payload_sha256', detail_json ->> '$.clean_sha256'))",
+            [&sha256.trim().to_ascii_lowercase(), channel, filename],
             |r| r.get(0),
         )?;
         Ok(found)

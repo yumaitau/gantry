@@ -377,9 +377,14 @@ pub(crate) fn what_was_changed(
     let has_state = own
         .iter()
         .any(|entry| ARRIVALS.contains(&entry.action.as_str()) || is_decision(entry));
-    // Up to version 0.1.0, what came through a diode was only noted for its channel, with the copy that was accepted.
+    // Up to version 0.1.0, what came through a diode was only noted for its channel, with its name and the copy that was
+    // accepted.
     let copy = item.clean_sha256.as_ref().unwrap_or(&item.sha256);
-    let is_known = has_state || state.db().is_accepted_from_diode(copy)?;
+    let is_known = has_state
+        || match item.submitter.strip_prefix("diode:") {
+            Some(channel) => (state.db()).is_accepted_from_diode(channel, &item.filename, copy)?,
+            None => false,
+        };
     Ok(differences(item, &own, is_known))
 }
 

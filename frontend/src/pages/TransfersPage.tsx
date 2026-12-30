@@ -1394,8 +1394,9 @@ function QuarantineQueueTab({
                       <TakeBack
                         key={selectedItem.id}
                         id={selectedItem.id}
+                        // It stays open when it moves in the list, unless somebody opens another one meanwhile.
+                        onAsk={() => onSelectId(selectedItem.id)}
                         onDone={async (transfer) => {
-                          onSelectId(selectedItem.id);
                           setTakenBack({ id: selectedItem.id, answer: transfer });
                           await onRefresh(transfer);
                         }}

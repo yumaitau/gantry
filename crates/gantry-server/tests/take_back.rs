@@ -489,13 +489,26 @@ async fn whoever_got_the_file_through_another_link_is_named() {
     (old.id, old.token_hash, old.entity_name) = ("shr-old".into(), "old".into(), "Pilots".into());
     (old.quarantine_id, old.revoked) = (Some("tx-1".into()), true);
     db.put_external_share(&old).unwrap();
+    // The first of these was in the folder for a moment, and the other never.
+    for (connector, may_have_arrived) in [("harbour", true), ("depot", false)] {
+        let what = json!({ "connector": connector, "may_have_arrived": may_have_arrived });
+        db.append_audit_log("connector", "connector.delivery", "tx-1", "failed", what)
+            .unwrap();
+    }
     let back = json!({ "action": "withdraw", "justification": "The wrong file" });
     let (status, reply) = call(&server, &admin, "post", REVIEW, back).await;
     assert_eq!(status, 200, "{reply}");
     let reply = &reply["api_response"];
     assert_eq!(reply["links_ended"], 1);
-    assert_eq!(reply["had_left_to"][0]["who"], "Harbour Supplies");
-    assert_eq!(reply["had_left_to"][1]["who"], "Pilots");
+    let who = reply["had_left_to"].as_array().unwrap().iter();
+    let mut who: Vec<_> = who.map(|it| it["who"].as_str().unwrap()).collect();
+    who.sort_unstable();
+    let all = [
+        "Harbour Supplies",
+        "Pilots",
+        "the folder or server of harbour",
+    ];
+    assert_eq!(who, all);
     // Whoever opens the transfer later sees it as well, also when the old links are deleted.
     let disk = rusqlite::Connection::open(server.database()).unwrap();
     disk.execute_batch("DELETE FROM external_shares").unwrap();
@@ -503,7 +516,7 @@ async fn whoever_got_the_file_through_another_link_is_named() {
     let (_, later) = call(&server, &admin, "get", path, Value::Null).await;
     let later = &later["api_response"]["had_left_to"];
     assert_eq!(later, &reply["had_left_to"]);
-    assert_eq!(later.as_array().unwrap().len(), 2);
+    assert_eq!(later.as_array().unwrap().len(), 3);
 }
 
 /// With one of two markings that do not fit together, a file would look open to people who must not see it.
@@ -538,4 +551,31 @@ async fn a_file_with_markings_that_do_not_fit_together_is_not_shared() {
     );
     // It does not say which markings.
     assert!(!said.contains("SECRET"));
+}
+
+/// Version 0.1.0 did not write down which transfer a file from a diode became.
+#[tokio::test]
+async fn an_old_file_from_a_diode_leaves_only_as_itself() {
+    let server = Server::new();
+    let admin = server.person("alice", true);
+    let db = server.engine.db();
+    let mut item = released(&store(&server, b"Plan\n").await);
+    // Administrators are told once for each transfer, whatever other tests do at the same time.
+    item.id = "tx-diode".into();
+    item.submitter = "diode:rx".into();
+    item.approvals.clear();
+    item.reasons.clear();
+    let other = store(&server, b"Another plan\n").await;
+    for (name, sha) in [("plan.txt", &item.sha256), ("other.txt", &other)] {
+        let what = json!({ "filename": name, "payload_sha256": sha, "clean_sha256": sha });
+        db.append_audit_log("alice", "diode.ingest", "rx", "accepted", what)
+            .unwrap();
+    }
+    db.put_quarantine_item(&item).unwrap();
+    let path = "/api/v4/transfer/quarantine/tx-diode/download";
+    let get = async || call(&server, &admin, "get", path, Value::Null).await.0;
+    assert_eq!(get().await, 200);
+    item.clean_sha256 = Some(other);
+    db.put_quarantine_item(&item).unwrap();
+    assert_eq!(get().await, 403);
 }

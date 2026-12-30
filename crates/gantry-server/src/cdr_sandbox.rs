@@ -67,14 +67,19 @@ struct WorkerMeta {
 
 /// Whether a cleaned copy runs when it is opened, and the file did not. Its name can do that too.
 fn became_program(was_program: bool, name: &str, copy: &[u8], name_of_copy: &str) -> bool {
-    use gantry_services::cdr::file_name::runs_code;
-    (!was_program && is_program(copy, name_of_copy))
-        || (!runs_code(name) && runs_code(name_of_copy))
+    let runs = |name: &str| {
+        let name = name.to_ascii_lowercase();
+        gantry_services::cdr::file_name::runs_code(&name)
+            || [".jar", ".apk"].iter().any(|it| name.ends_with(it))
+    };
+    (!was_program && is_program(copy, name_of_copy)) || (!runs(name) && runs(name_of_copy))
 }
 
 /// Whether a file runs when it is opened.
 fn is_program(bytes: &[u8], name: &str) -> bool {
-    gantry_services::cdr::is_program(&identify_lightweight_file_type(bytes, name))
+    let kind = identify_lightweight_file_type(bytes, name);
+    // Java and Android run these archives. Elsewhere they are cleaned like others.
+    gantry_services::cdr::is_program(&kind) || ["archive/jar", "archive/apk"].contains(&&*kind)
 }
 
 fn identify_lightweight_file_type(bytes: &[u8], filename: &str) -> String {
@@ -1192,6 +1197,25 @@ mod tests {
             "notes.txt",
             b"<p>Hello</p>",
             "notes.hta"
+        ));
+        assert!(became_program(
+            false,
+            "notes.txt",
+            b"PK\x03\x04",
+            "notes.jar"
+        ));
+        let mut jar = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        jar.start_file("META-INF/MANIFEST.MF", options).unwrap();
+        jar.write_all(b"Main-Class: Hello\n").unwrap();
+        let jar = jar.finish().unwrap().into_inner();
+        assert_eq!(identify_lightweight_file_type(&jar, ""), "archive/jar");
+        assert!(became_program(false, "notes.txt", &jar, "notes.txt"));
+        assert!(!became_program(
+            is_program(&jar, "a.jar"),
+            "a.jar",
+            &jar,
+            "a.jar"
         ));
         assert!(!became_program(false, "notes.txt", script, "notes.txt"));
         assert!(!became_program(true, "menu.js", script, "menu.js"));

@@ -36,11 +36,11 @@ static UNDER_WAY: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::defaul
 pub(crate) struct Claim(String);
 
 impl Claim {
-    pub(crate) fn on(id: &str) -> Option<Self> {
+    pub(crate) fn on(state: &AppState, id: &str) -> Option<Self> {
+        // Tests run several servers in one program.
+        let key = format!("{} {id}", state.data_dir().display());
         let mut under_way = UNDER_WAY.lock().unwrap_or_else(|e| e.into_inner());
-        under_way
-            .insert(id.to_string())
-            .then(|| Self(id.to_string()))
+        under_way.insert(key.clone()).then(|| Self(key))
     }
 }
 
@@ -186,7 +186,7 @@ pub(crate) async fn deliver_due(state: &AppState, now: DateTime<Utc>) {
 }
 
 async fn deliver(state: &AppState, id: &str) {
-    let Some(_claim) = Claim::on(id) else {
+    let Some(_claim) = Claim::on(state, id) else {
         return;
     };
     // Somebody else may have sent it since it was looked up.
@@ -433,7 +433,7 @@ mod tests {
             let answer = app.clone().oneshot(request.unwrap()).await.unwrap();
             answer.status()
         };
-        let claim = Claim::on("tx-under-way").unwrap();
+        let claim = Claim::on(&state, "tx-under-way").unwrap();
         assert_eq!(take_back().await, StatusCode::CONFLICT);
         drop(claim);
         assert_eq!(take_back().await, StatusCode::OK);

@@ -2501,7 +2501,7 @@ async fn withdraw_release(
             "This transfer is not released, so there is nothing to take back".to_string(),
         ));
     }
-    let claim = crate::held_mail::Claim::on(&item.id);
+    let claim = crate::held_mail::Claim::on(state, &item.id);
     // It can have been sent since it was read. While this holds the claim, nobody sends it.
     let now = state.db().get_quarantine_item(&item.id)?;
     item = now.ok_or_else(|| ApiError::NotFound("The transfer is gone".to_string()))?;
@@ -2631,7 +2631,9 @@ fn who_has_it(state: &AppState, item: &TransferQuarantineItem) -> ApiResult<Vec<
         let who = match entry.action.as_str() {
             "transfer.download" if entry.outcome == "success" => entry.actor.clone(),
             "transfer.receipt.issue" if entry.detail["bundle"] == true => entry.actor.clone(),
-            "connector.delivery" if entry.outcome == "success" => {
+            "connector.delivery"
+                if entry.outcome == "success" || entry.detail["may_have_arrived"] == true =>
+            {
                 format!(
                     "the folder or server of {}",
                     connector.unwrap_or("a connector")
@@ -5144,15 +5146,18 @@ async fn settled_file_stamp(path: &StdPath) -> Option<(u64, std::time::SystemTim
 }
 
 /// Write a released file to the connector's output folder and push it to the remote target.
-/// On a failed push the local copy is removed again, so a retry starts clean.
+/// On a failed push the local copy is removed again, so a retry starts clean. With the error comes whether somebody may
+/// have got the file all the same.
 async fn deliver_connector_release(
     state: &AppState,
     conn: &TransferConnector,
     output_dir: &StdPath,
     out_name: &str,
     out_bytes: &[u8],
-) -> Result<Option<String>, String> {
-    let local_path = write_file_atomic_in_dir(output_dir, out_name, out_bytes).await?;
+) -> Result<Option<String>, (String, bool)> {
+    let local_path = write_file_atomic_in_dir(output_dir, out_name, out_bytes)
+        .await
+        .map_err(|reason| (reason, false))?;
     let target = conn.mft_config.as_ref().and_then(|mft| {
         mft.remote_outbound_path
             .as_deref()
@@ -5167,7 +5172,7 @@ async fn deliver_connector_release(
         Ok(()) => Ok(Some("pushed".to_string())),
         Err(err) => {
             let _ = tokio::fs::remove_file(&local_path).await;
-            Err(format!("Remote push failed: {err:#}"))
+            Err((format!("Remote push failed: {err:#}"), true))
         }
     }
 }
@@ -5295,16 +5300,17 @@ async fn deliver_approved_connector_item(state: &AppState, item: &TransferQuaran
     let Some(conn_id) = item.submitter.strip_prefix("connector:") else {
         return;
     };
+    let mut may_be_out = false;
     let outcome: Result<(Option<String>, crate::held_mail::Claim), String> = async {
         // Until it is there, and the audit log says so, nobody can take the release back. Whoever does that now is done
         // in a moment.
-        let mut claim = crate::held_mail::Claim::on(&item.id);
+        let mut claim = crate::held_mail::Claim::on(state, &item.id);
         for _ in 0..100 {
             if claim.is_some() {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            claim = crate::held_mail::Claim::on(&item.id);
+            claim = crate::held_mail::Claim::on(state, &item.id);
         }
         let claim = claim.ok_or("somebody else is changing this transfer")?;
         refuse_if_taken_back(state, &item.id).map_err(|e| e.to_string())?;
@@ -5337,7 +5343,12 @@ async fn deliver_approved_connector_item(state: &AppState, item: &TransferQuaran
             &item.sha256[..8],
             safe_name(item.released_filename(), "download.bin")
         );
-        let push = deliver_connector_release(state, &conn, &output_dir, &out_name, &bytes).await?;
+        let push = deliver_connector_release(state, &conn, &output_dir, &out_name, &bytes)
+            .await
+            .map_err(|(reason, is_out)| {
+                may_be_out = is_out;
+                reason
+            })?;
         Ok((push, claim))
     }
     .await;
@@ -5350,7 +5361,9 @@ async fn deliver_approved_connector_item(state: &AppState, item: &TransferQuaran
         }
         Err(reason) => {
             tracing::warn!(transfer_id = %item.id, %reason, "delivering approved connector item failed");
-            ("failed", json!({ "connector": conn_id, "reason": reason }))
+            let detail =
+                json!({ "connector": conn_id, "reason": reason, "may_have_arrived": may_be_out });
+            ("failed", detail)
         }
     };
     let _ = state.db().append_audit_log(
@@ -5916,7 +5929,7 @@ async fn sweep_connector_locked(
                     .await
                 {
                     Ok(pushed) => pushed,
-                    Err(reason) => {
+                    Err((reason, _)) => {
                         // The source stays in the watch folder, so the next sweep retries.
                         delivery_failed_now += 1;
                         file_results.push(json!({

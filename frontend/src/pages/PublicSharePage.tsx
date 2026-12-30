@@ -313,7 +313,7 @@ export function PublicSharePage() {
                       onChange={(e) => setPassphrase(e.target.value)}
                       className="g-input"
                       placeholder="Enter passphrase provided by sender"
-                      disabled={checking}
+                      readOnly={checking}
                       autoComplete="off"
                     />
                   </div>
@@ -325,7 +325,7 @@ export function PublicSharePage() {
               )}
 
               {actionError && (
-                <div className="flex items-start gap-2 rounded-[var(--radius-sm)] border border-[var(--verdict-critical-rule)] bg-[var(--verdict-critical-bg)] px-3 py-2.5 text-xs text-[var(--verdict-critical)]">
+                <div role="alert" className="flex items-start gap-2 rounded-[var(--radius-sm)] border border-[var(--verdict-critical-rule)] bg-[var(--verdict-critical-bg)] px-3 py-2.5 text-xs text-[var(--verdict-critical)]">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.75} />
                   <span>{actionError}</span>
                 </div>
