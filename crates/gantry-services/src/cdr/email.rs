@@ -2344,7 +2344,7 @@ fn process_mime_entity(
             return Err(());
         }
 
-        let (mut preamble, parts, _) = match split_multipart_body(parsed.body, boundary) {
+        let (mut preamble, parts, epilogue) = match split_multipart_body(parsed.body, boundary) {
             Ok(split) => split,
             Err(err) => {
                 ctx.collector.record_issue(
@@ -2409,6 +2409,20 @@ fn process_mime_entity(
         record_unseen(ctx.collector, location_prefix, counts);
         if let Some(before) = before {
             preamble = before.body;
+        }
+        if !says_nothing(&preamble) || !says_nothing(epilogue) {
+            ctx.collector.record_remedy(
+                6004,
+                "EML-AROUND",
+                "email.structure",
+                location_prefix,
+                "Removed text around the parts, which no mail program shows",
+                "low",
+            );
+            entity_modified = true;
+            if !says_nothing(&preamble) {
+                preamble.clear();
+            }
         }
 
         if !entity_modified && !any_part_modified {

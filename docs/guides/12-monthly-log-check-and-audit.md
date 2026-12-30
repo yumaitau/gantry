@@ -53,8 +53,8 @@ Auditors and administrators. An auditor is the better choice, because nobody can
 An inspector asks: what did you give Harbour Supplies from October to December, who approved it, and can you show that nobody changed the record?
 
 1. **Open Clean & transfer → Transfers, and then the tab Report.**
-2. **Fill in Partner.** A part of the name is enough. Leave it empty for everybody. Set **Sent from** and **to**, and click **Show**.
-3. **Read the lines.** Each has when it was sent and by whom, the file, its marking and the one that it was released under, who decided and why, and whether the partner took it. `The policy let it go. No person decided.` is also an answer. A line in red does not fit the audit log: tell your security officer.
+2. **Fill in Partner.** A part of the name is enough. Leave it empty for everybody. Set **Sent from** and **to**, and click **Show**. You get every file that was sent, decided about, shared, or downloaded in these days: a file from January is in the report for February if the partner took it then.
+3. **Read the lines.** Each has when it was sent and by whom, the file, its marking and the one that it was released under, who decided and why, and whether the partner took it. **Released** alone does not say that they have it: look under **Links**. A mail says whether it was **Delivered**. `The policy let it go. No person decided.` is also an answer. A line in red does not fit the audit log: tell your security officer.
 4. **Save it.** **Spreadsheet (CSV)** is for reading. **Signed report** gives two files: the report, and its signature. [How to check the signature](../LOG_CHECKS.md#the-report).
 
 ![The report about a partner: what went out, under which marking, who decided, and when it was downloaded](../assets/screenshots/16-partner-report.png)

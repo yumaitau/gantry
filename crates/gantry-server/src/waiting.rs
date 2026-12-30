@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use axum::extract::State;
 use chrono::{DateTime, Utc};
-use gantry_core::{spawn_notices, Notice};
+use gantry_core::{send_notices, Notice};
 use gantry_models::{
     user_can_approve, MailDeliveryState, QuarantineStatus, TransferQuarantineItem, User,
 };
@@ -44,6 +44,12 @@ fn has_failed(item: &TransferQuarantineItem) -> bool {
     delivery.is_some_and(|it| it.state == MailDeliveryState::Failed)
 }
 
+/// The first of two who have to approve it waits for the second one.
+fn has_decided(user: &User, item: &TransferQuarantineItem) -> bool {
+    let mut names = item.approvals.iter().map(|it| &it.reviewer);
+    names.any(|it| it.eq_ignore_ascii_case(&user.username))
+}
+
 /// Active people who may decide about transfers, as far as they are cleared for them.
 fn reviewers(state: &AppState) -> StoreResult<Vec<User>> {
     let mut people = state.db().list_users()?;
@@ -57,7 +63,7 @@ fn count(state: &AppState, caller: &CallerAuth) -> ApiResult<Waiting> {
     let mut waiting = Waiting::default();
     for item in items.iter().filter(|it| may_decide(state, user, it)) {
         match item.status {
-            QuarantineStatus::PendingReview if is_own(user, item) => {}
+            QuarantineStatus::PendingReview if is_own(user, item) || has_decided(user, item) => {}
             QuarantineStatus::PendingReview => {
                 waiting.to_decide += 1;
                 waiting.after_restore += usize::from(crate::held_mail::is_from_backup(item));
@@ -125,7 +131,7 @@ pub fn spawn_notices_to_reviewers(state: AppState, mut shutdown: watch::Receiver
                     if told_at.is_some_and(|at| now < at + every) {
                         continue;
                     }
-                    match tell_reviewers(&state) {
+                    match tell_reviewers(&state).await {
                         Ok(true) => told_at = Some(now),
                         Ok(false) => {}
                         Err(err) => error!(error = %err, "the reviewers were not told what waits"),
@@ -147,16 +153,14 @@ fn times(count: usize, one: &str, more: &str) -> String {
 fn mails(
     state: &AppState,
     items: &[TransferQuarantineItem],
-    new: &[String],
+    new: &[(String, String)],
 ) -> StoreResult<Vec<Notice>> {
-    let is_new = |it: &TransferQuarantineItem| new.contains(&it.id);
+    let is_new = |it: &TransferQuarantineItem| new.iter().any(|(id, _)| *id == it.id);
     let mut notices = Vec::new();
     for user in reviewers(state)? {
         let email = user.email.as_deref().map(str::trim).unwrap_or_default();
         let theirs = |it: &&TransferQuarantineItem| {
-            let has_decided =
-                (it.approvals.iter()).any(|by| by.reviewer.eq_ignore_ascii_case(&user.username));
-            may_decide(state, &user, it) && !is_own(&user, it) && !has_decided
+            may_decide(state, &user, it) && !is_own(&user, it) && !has_decided(&user, it)
         };
         let theirs: Vec<_> = items.iter().filter(theirs).collect();
         let waits = |it: &&&TransferQuarantineItem| it.status == QuarantineStatus::PendingReview;
@@ -200,9 +204,10 @@ fn mails(
 }
 
 /// Whether anything was new. Each is told once, and again after somebody put it back or the first of two approved it.
-fn tell_reviewers(state: &AppState) -> StoreResult<bool> {
-    let items = state.db().transfers_for_somebody()?;
+async fn tell_reviewers(state: &AppState) -> StoreResult<bool> {
+    // In this order: what comes in between is new the next time.
     let new = state.db().not_told_yet()?;
+    let items = state.db().transfers_for_somebody()?;
     if new.is_empty() {
         return Ok(false);
     }
@@ -220,9 +225,11 @@ fn tell_reviewers(state: &AppState) -> StoreResult<bool> {
         "total": items.iter().filter(|it| it.status == QuarantineStatus::PendingReview || has_failed(it)).count(),
         "timestamp": Utc::now(),
     });
-    // If the program ends here, better twice than never.
-    spawn_notices(notices, event, state.callback_signing_secret.clone());
-    state.db().note_told(&new)?;
+    // If nobody heard it, they are told the next time: the mail server may be away, or nobody has an address yet.
+    let secret = state.callback_signing_secret.clone();
+    if send_notices(notices, event, secret).await {
+        state.db().note_told(&new)?;
+    }
     Ok(true)
 }
 
@@ -359,8 +366,31 @@ mod tests {
             (of(&ada).without_reviewer, of(&kim).without_reviewer),
             (Some(1), None)
         );
+        // Lee has approved it, and it waits for a second one.
+        let approved = json!({ "approvals": [{ "reviewer": "Lee", "action": "approve" }], "required_approvals": 2 });
+        put(&state, "amber", "TLP:AMBER", approved);
+        assert_eq!((of(&lee).to_decide, of(&ada).to_decide), (2, 3));
         let metrics = for_metrics(&state).unwrap();
         assert_eq!(metrics.map(|(_, count)| count), [4, 1, 1]);
+    }
+
+    /// The mail server can be away, or nobody has an address yet.
+    #[tokio::test]
+    async fn what_nobody_heard_is_told_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = crate::smtp_gateway::tests::test_engine(dir.path());
+        let state = AppState::new(engine, false, None, 500);
+        put(&state, "clear", "TLP:CLEAR", json!({}));
+        let new = || state.db().not_told_yet().unwrap().len();
+        // No mail server is set up here.
+        assert!(tell_reviewers(&state).await.unwrap());
+        assert_eq!(new(), 1);
+        let read = state.db().not_told_yet().unwrap();
+        // It changes before that is noted.
+        let later = Utc::now() + chrono::Duration::seconds(5);
+        put(&state, "clear", "TLP:CLEAR", json!({ "updated_at": later }));
+        state.db().note_told(&read).unwrap();
+        assert_eq!(new(), 1);
     }
 
     /// Before, the notice about a full disk went to an address that does not exist, and only the log said so.

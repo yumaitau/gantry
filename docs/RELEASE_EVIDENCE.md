@@ -140,6 +140,8 @@ What held: of 17 mails that Gantry had accepted, all 17 arrived, also with the m
 | A reviewer who approves what they sent, with their account or a key | All files, and mails from their address | |
 | Many small files to one partner in a second | Each is checked and on record | |
 
+A review of these corrections by somebody who had not made them found fifteen more points, and all are corrected. The weightiest of them: the message of a mail that Gantry had given up was deleted a minute later, so nobody could send it any more; links were still deleted after 30 days; text in the variables of a Word document stayed; and the report about a partner missed files that were sent before the period and shared in it.
+
 **Still possible, and in the guides:** a reviewer can send a mail with a false address, and approve it, if the mail server in front lets them. Many files from one person raise no alarm. Whoever hides something on purpose, in the choice of words or in technical lines of a mail, is not found.
 
 In the first round, this page said that hidden text before and after the parts of a mail had held. That was so for markings, and not for sensitive data.

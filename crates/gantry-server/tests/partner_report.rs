@@ -177,7 +177,7 @@ async fn an_auditor_can_show_what_one_partner_got() {
         .iter()
         .map(|it| &it["outcome"])
         .collect();
-    assert_eq!(outcomes, ["Sent out", "Sent out", "Rejected"], "{lines}");
+    assert_eq!(outcomes, ["Released", "Released", "Rejected"], "{lines}");
     let first = &lines[0];
     assert_eq!(
         (&first["marking"], &first["released_as"]),
@@ -370,9 +370,262 @@ async fn whoever_sent_a_file_can_call_it_off_while_it_waits() {
             .0,
         409
     );
+    // The refusal says what helps.
+    let approve = json!({ "action": "approve", "justification": "x" });
+    let (_, reply) = call(&server, &tom, "post", &review(&item["id"]), approve).await;
+    assert!(
+        reply.to_string().contains("put it back for review"),
+        "{reply}"
+    );
     let files = &server.engine.storage().filestore;
     assert!(files
         .exists(item["sha256"].as_str().unwrap())
         .await
         .unwrap());
+}
+
+/// An inspector asks about February, and the file was approved in January.
+#[tokio::test]
+async fn the_report_has_what_was_shared_in_the_period_however_old_the_file_is() {
+    let server = Server::new();
+    let (maya, tom, olivia) = (
+        person(&server, "maya", &[]),
+        person(&server, "tom", &["approver"]),
+        person(&server, "olivia", &["auditor"]),
+    );
+    let plan = send(
+        &server,
+        &maya,
+        "plan.txt",
+        "Crane 2 is out of service\n",
+        "TLP:AMBER",
+    )
+    .await;
+    let plan = &plan["transfer"];
+    let approve = json!({ "action": "approve", "justification": "Read it, agreed" });
+    call(&server, &tom, "post", &review(&plan["id"]), approve).await;
+    let db = server.engine.db();
+    let mut item = db
+        .get_quarantine_item(plan["id"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    let long_ago = item.created_at - chrono::Duration::days(20);
+    (item.created_at, item.updated_at) = (long_ago, long_ago);
+    item.approvals[0].decided_at = long_ago;
+    db.put_quarantine_item(&item).unwrap();
+    let disk = rusqlite::Connection::open(server.database()).unwrap();
+    let change = "UPDATE transfer_quarantine SET created_at = ?1, updated_at = ?1";
+    disk.execute(change, [long_ago.to_rfc3339()]).unwrap();
+    // The log is from then too, so that both fit together.
+    let at = |days: i64| {
+        (chrono::Utc::now() - chrono::Duration::days(days)).format("%Y-%m-%dT%H:%M:%SZ")
+    };
+    let recent = format!(
+        "/api/v4/transfer/report?partner=harbour&from={}&to={}",
+        at(2),
+        at(-1)
+    );
+    let (_, answer) = call(&server, &olivia, "get", &recent, Value::Null).await;
+    assert_eq!(answer["total"], 0, "nothing happened with it: {answer}");
+    // Its record does not fit the log any more, so the link is written there directly.
+    let link = json!({ "entity_name": "Harbour Supplies", "sha256": item.sha256, "filename": "plan.txt",
+        "classification": "TLP:AMBER", "quarantine_id": item.id });
+    db.append_audit_log("tom", "share.create", "shr-1", "success", link)
+        .unwrap();
+    db.append_audit_log(
+        "external:Harbour Supplies",
+        "share.external_download",
+        "shr-1",
+        "success",
+        json!({}),
+    )
+    .unwrap();
+    let (_, answer) = call(&server, &olivia, "get", &recent, Value::Null).await;
+    assert_eq!(answer["total"], 1, "{answer}");
+    let payload = answer["payload"].as_str().unwrap();
+    assert!(
+        payload.contains("plan.txt") && payload.contains("Read it, agreed"),
+        "{payload}"
+    );
+}
+
+#[tokio::test]
+async fn the_report_leaves_out_what_the_reader_is_not_cleared_for() {
+    let server = Server::new();
+    let maya = person(&server, "maya", &[]);
+    let ada = server.person("ada", true);
+    let mut user = server.engine.db().get_user("ada").unwrap().unwrap();
+    user.classification = "TLP:CLEAR".into();
+    server.engine.db().put_user(&user).unwrap();
+    send(
+        &server,
+        &maya,
+        "secret-plan.txt",
+        "Crane 2 is out of service\n",
+        "TLP:RED",
+    )
+    .await;
+    send(
+        &server,
+        &maya,
+        "tides.txt",
+        "High tide 06:12\n",
+        "TLP:CLEAR",
+    )
+    .await;
+    let path = format!("/api/v4/transfer/report?{PERIOD}");
+    let (status, answer) = call(&server, &ada, "get", &path, Value::Null).await;
+    assert_eq!(
+        (status, &answer["total"], &answer["above_clearance"]),
+        (200, &json!(1), &json!(1))
+    );
+    let answer = answer.to_string();
+    assert!(
+        !answer.contains("secret-plan") && answer.contains("tides.txt"),
+        "{answer}"
+    );
+}
+
+/// One of two has approved it, and then its sender calls it off. It was never out.
+#[tokio::test]
+async fn one_of_two_approvals_releases_nothing_and_ends_no_links() {
+    let server = Server::new();
+    let (maya, tom, olivia) = (
+        person(&server, "maya", &[]),
+        person(&server, "tom", &["approver"]),
+        person(&server, "olivia", &["auditor"]),
+    );
+    let tides = send(
+        &server,
+        &maya,
+        "tides.txt",
+        "High tide 06:12\n",
+        "TLP:CLEAR",
+    )
+    .await;
+    let sha256 = tides["transfer"]["sha256"].clone();
+    let (status, link) = call(
+        &server,
+        &tom,
+        "post",
+        "/api/v4/shares",
+        share(&sha256, "TLP:CLEAR"),
+    )
+    .await;
+    assert_eq!(status, 200, "{link}");
+    let again = json!({
+        "id": "tx-2", "filename": "tides-again.txt", "sha256": sha256, "submitter": "maya",
+        "status": "pending_review", "direction": "high_to_low", "policy_name": "external-exchange",
+        "classification": "TLP:CLEAR", "target_classification": "TLP:CLEAR", "target_domain": "Harbour Supplies",
+        "reasons": ["manual_hold"], "required_approvals": 2,
+        "approvals": [{ "reviewer": "kim", "action": "approve" }],
+    });
+    server.put_transfer(&serde_json::from_value(again).unwrap());
+    let off = json!({ "action": "withdraw", "justification": "Sent twice" });
+    let (status, reply) = call(&server, &maya, "post", &review(&json!("tx-2")), off).await;
+    assert_eq!((status, &reply["links_ended"]), (200, &json!(0)), "{reply}");
+    gantry_core::housekeeping::run_housekeeping_once(server.engine.storage()).await;
+    assert_eq!(
+        download(&server, &link).await,
+        200,
+        "it has nothing to do with that"
+    );
+    let path = format!("/api/v4/transfer/report?{PERIOD}");
+    let (_, answer) = call(&server, &olivia, "get", &path, Value::Null).await;
+    let report: Value = serde_json::from_str(answer["payload"].as_str().unwrap()).unwrap();
+    let lines = report["lines"].as_array().unwrap();
+    let line = lines.iter().find(|it| it["transfer_id"] == "tx-2").unwrap();
+    assert_eq!(
+        (&line["outcome"], &line["released_at"]),
+        (&json!("Called off"), &Value::Null)
+    );
+}
+
+/// The same bytes can be at a higher place too. A partner learns neither that marking nor the name there.
+#[tokio::test]
+async fn a_link_to_a_public_file_says_nothing_about_other_transfers_of_it() {
+    let server = Server::new();
+    let (maya, tom) = (
+        person(&server, "maya", &[]),
+        person(&server, "tom", &["approver"]),
+    );
+    let tides = send(
+        &server,
+        &maya,
+        "tides.txt",
+        "High tide 06:12\n",
+        "TLP:CLEAR",
+    )
+    .await;
+    let sha256 = tides["transfer"]["sha256"].clone();
+    let up = json!({
+        "id": "tx-up", "filename": "operation-heron.txt", "sha256": sha256, "clean_sha256": sha256, "submitter": "maya",
+        "status": "approved_released", "direction": "low_to_high", "policy_name": "external-exchange",
+        "classification": "TLP:CLEAR", "target_classification": "TLP:AMBER",
+        "created_at": chrono::Utc::now() + chrono::Duration::seconds(5),
+    });
+    server.put_transfer(&serde_json::from_value(up).unwrap());
+    let (status, link) = call(
+        &server,
+        &tom,
+        "post",
+        "/api/v4/shares",
+        share(&sha256, "TLP:CLEAR"),
+    )
+    .await;
+    assert_eq!(status, 200, "{link}");
+    let (_, page) = call(
+        &server,
+        "",
+        "get",
+        link["api_url"].as_str().unwrap(),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(
+        (&page["classification"], &page["filename"]),
+        (&json!("TLP:CLEAR"), &json!("tides.txt")),
+        "{page}"
+    );
+}
+
+/// Whoever takes a release back wants to know who had the file, also after two months.
+#[tokio::test]
+async fn links_that_have_ended_stay_on_record() {
+    let server = Server::new();
+    let (maya, tom) = (
+        person(&server, "maya", &[]),
+        person(&server, "tom", &["approver"]),
+    );
+    let tides = send(
+        &server,
+        &maya,
+        "tides.txt",
+        "High tide 06:12\n",
+        "TLP:CLEAR",
+    )
+    .await;
+    let (_, link) = call(
+        &server,
+        &tom,
+        "post",
+        "/api/v4/shares",
+        share(&tides["transfer"]["sha256"], "TLP:CLEAR"),
+    )
+    .await;
+    let id = link["share"]["id"].as_str().unwrap();
+    let db = server.engine.db();
+    db.keep_shares_for(365);
+    let disk = rusqlite::Connection::open(server.database()).unwrap();
+    for (days, is_there) in [(60, true), (400, false)] {
+        let ended = (chrono::Utc::now() - chrono::Duration::days(days)).to_rfc3339();
+        disk.execute("UPDATE external_shares SET expires_at = ?1", [ended])
+            .unwrap();
+        gantry_core::housekeeping::run_housekeeping_once(server.engine.storage()).await;
+        assert_eq!(
+            db.get_external_share_by_id(id).unwrap().is_some(),
+            is_there,
+            "{days} days"
+        );
+    }
 }

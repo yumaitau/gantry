@@ -801,7 +801,7 @@ pub(crate) fn can_see_transfer(
     is_cleared_for(state, &caller.user, item) && caller_can_view_quarantine_item(caller, item)
 }
 
-fn is_cleared_for(state: &AppState, user: &User, item: &TransferQuarantineItem) -> bool {
+pub(crate) fn is_cleared_for(state: &AppState, user: &User, item: &TransferQuarantineItem) -> bool {
     [
         Some(item.classification.as_str()),
         Some(item.target_classification.as_str()).filter(|c| !c.trim().is_empty()),
@@ -2644,7 +2644,7 @@ fn live_direction(
 }
 
 /// What to tell a reviewer whose colleague was faster.
-fn already_decided(item: &TransferQuarantineItem) -> ApiError {
+fn already_decided(state: &AppState, item: &TransferQuarantineItem) -> ApiError {
     let what = match item.status {
         QuarantineStatus::ApprovedReleased => "released",
         QuarantineStatus::Rejected => "rejected",
@@ -2664,6 +2664,9 @@ fn already_decided(item: &TransferQuarantineItem) -> ApiError {
     };
     let more = match item.status {
         QuarantineStatus::ApprovedReleased => ". If that was a mistake, take the release back",
+        _ if reopen_until(state, item).is_some() => {
+            ". If that was a mistake, put it back for review"
+        }
         _ => ". If that was a mistake, it has to be sent again",
     };
     ApiError::Conflict(format!("{text}{more}"))
@@ -2723,7 +2726,7 @@ async fn withdraw_release(
         mail.delivery = None;
     }
     if item.status != was {
-        return Err(already_decided(&item));
+        return Err(already_decided(state, &item));
     }
     if claim.is_none() {
         return Err(ApiError::Conflict(
@@ -2731,21 +2734,23 @@ async fn withdraw_release(
                 .to_string(),
         ));
     }
-    let had_approval = item.approvals.iter().any(|it| it.action == "approve");
+    let was_released = was == QuarantineStatus::ApprovedReleased;
+    let had_approval = was_released && item.approvals.iter().any(|it| it.action == "approve");
+    let action = if was_released { "withdraw" } else { "call_off" };
     let now = Utc::now();
     let before = item.updated_at;
     item.status = QuarantineStatus::Rejected;
     item.updated_at = now.max(before + chrono::Duration::microseconds(1));
     item.approvals.push(ApprovalDecision {
         reviewer: user.username.clone(),
-        action: "withdraw".to_string(),
+        action: action.to_string(),
         justification: justification.to_string(),
         urgent_override: false,
         decided_at: now,
         looked_at: None,
     });
     let detail = json!({
-        "filename": item.filename, "sha256": item.sha256, "action": "withdraw",
+        "filename": item.filename, "sha256": item.sha256, "action": action,
         "submitter": item.submitter, "justification": justification,
         "had_left_to": who_has_it(state, &item)?,
     });
@@ -2792,7 +2797,7 @@ async fn withdraw_release(
         "transfer_review",
         &item,
         &user.username,
-        [("review_action".to_string(), "withdraw".to_string())].into(),
+        [("review_action".to_string(), action.to_string())].into(),
     );
     state.engine.sinks().enqueue_event(&event);
     let mut answer = for_reviewers(state, &item, &mut HashMap::new());
@@ -3022,7 +3027,7 @@ pub async fn review_quarantine(
         return ok(for_reviewers(&state, &item, &mut HashMap::new()));
     }
     if item.status != QuarantineStatus::PendingReview {
-        return Err(already_decided(&item));
+        return Err(already_decided(&state, &item));
     }
     // Council H4: Reject review of items already past retention expiry even before housekeeping runs.
     if item.expires_at.is_some_and(|exp| exp <= now) {
@@ -3196,7 +3201,7 @@ pub async fn review_quarantine(
     )?;
     if !transitioned {
         let now = state.db().get_quarantine_item(&item.id)?;
-        return Err(already_decided(now.as_ref().unwrap_or(&item)));
+        return Err(already_decided(&state, now.as_ref().unwrap_or(&item)));
     }
 
     // X-8f560d5d50: Remove any confined raw copy in quarantine_subdir once a final review decision is reached.
@@ -4136,7 +4141,9 @@ async fn clear_for_outsiders(
             .collect();
         let decisions = transfers.iter().flat_map(|it| &it.approvals);
         let last = decisions
-            .filter(|it| ["approve", "reject", "withdraw"].contains(&it.action.as_str()))
+            .filter(|it| {
+                ["approve", "reject", "withdraw", "call_off"].contains(&it.action.as_str())
+            })
             .max_by_key(|it| it.decided_at);
         let is_rejected = last.is_some_and(|it| it.action != "approve");
         if is_rejected || (!transfers.is_empty() && !transfers.iter().any(|it| is_released(it))) {
@@ -4197,8 +4204,12 @@ async fn clear_for_outsiders(
 
     // Without a person, the policy let it go. The link then shares the copy that was released, which can be opened when the
     // file itself is locked, and it ends when the release does.
+    // One that went to a higher marking is for another place, and its name can say more than this partner may know.
+    let is_public = |marking: &str| marking.eq_ignore_ascii_case(unrestricted);
     let released = transfers.iter().find(|it| {
         it.status == QuarantineStatus::ApprovedReleased
+            && is_public(&it.classification)
+            && is_public(&it.target_classification)
             && it.mail.is_none()
             && it.expires_at.is_none_or(|end| end > now)
     });

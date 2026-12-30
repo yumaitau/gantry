@@ -2207,15 +2207,27 @@ fn text_between_tags(xml: &str) -> String {
             Ok(Event::Eof) => break,
             // Another program may read on where this one cannot.
             Err(_) => return xml.to_string(),
-            Ok(_) => {
+            Ok(event) => {
                 apart.push('\n');
+                // Word keeps the variables of a document there, which macros and other programs read.
+                if let Event::Start(e) | Event::Empty(e) = &event {
+                    let is_variable = e.local_name().as_ref() == "docVar";
+                    let values = e.attributes().flatten().filter(|_| is_variable);
+                    for value in values {
+                        if let Ok(value) = value.normalized_value(quick_xml::XmlVersion::default())
+                        {
+                            apart.push_str(&value);
+                            apart.push('\n');
+                        }
+                    }
+                }
                 continue;
             }
         };
         joined.push_str(&piece);
         apart.push_str(&piece);
     }
-    match (joined.trim().is_empty(), joined.trim() == apart.trim()) {
+    match (apart.trim().is_empty(), joined.trim() == apart.trim()) {
         (true, _) => String::new(),
         (_, true) => joined,
         _ => format!("{joined}\n{apart}"),

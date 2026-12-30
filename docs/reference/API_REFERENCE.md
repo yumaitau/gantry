@@ -5756,7 +5756,7 @@ With `"action": "withdraw"`, a transfer that is `approved_released` becomes `rej
 | `links_left` | number | Links that others made for the same file before this transfer. They stay. |
 | `links_ended` | number | How many links were revoked. The audit log names them in an entry `transfer.links_ended`. Those for the same file that were made after the transfer was sent end too, also if they were made with the SHA-256 of the file. |
 
-The `submitter` and the `sponsor` can also call off a file (not a mail) that is still `pending_review`. It becomes `rejected`, with the action `withdraw`.
+The `submitter` and the `sponsor` can also call off a file (not a mail) that is still `pending_review`. It becomes `rejected`, with the action `call_off` in `approvals`.
 
 It is a 409 if there is nothing to take back or call off, or if the mail server has taken the mail already. It is one too while a connector delivers the file: try again after that.
 
@@ -5792,6 +5792,7 @@ With `"action": "send"`, Gantry tries at once to deliver an approved mail that w
 - 409:
   - `"<name> has released this transfer already. If that was a mistake, take the release back"`, or the same with `rejected`
   - `"This transfer has expired. It has to be sent again"`
+  - `"<name> has rejected this transfer already. If that was a mistake, put it back for review"`, while that is possible
   - `"This transfer is not released, so there is nothing to take back"`
   - `"Only a transfer that somebody rejected in the last days can be put back for review. It has to be sent again"`
   - `"The file is deleted already, so it has to be sent again"`
@@ -6497,11 +6498,11 @@ curl -sS -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
 | Name | Type | Required | Default | Notes |
 |---|---|---|---|---|
 | `partner` | string | no | everybody | A part of the name, in the target of the transfer or in the name of a link. Upper and lower case do not matter. |
-| `from`, `to` | string | no | — | RFC 3339 with a time zone. When the files were sent. Inclusive. |
+| `from`, `to` | string | yes | — | RFC 3339 with a time zone. When the files were sent, decided about, shared, or downloaded. Inclusive. |
 | `format` | string | no | `json` | `json` or `csv` |
 | `sign` | bool | no | `false` | |
 
-**Response:** the same envelope as the monthly report: `{ format, content_type, total, payload, signature }`. The signature is over the exact bytes of `payload`: save it with `jq -j`, because `jq -r` adds a new line.
+**Response:** the same envelope as the monthly report: `{ format, content_type, total, above_clearance, payload, signature }`. `above_clearance` is how many transfers were left out because the caller is not cleared for them. The signature is over the exact bytes of `payload`: save it with `jq -j`, because `jq -r` adds a new line.
 
 Audit action `transfer.report.partner`.
 

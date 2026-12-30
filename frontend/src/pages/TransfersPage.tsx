@@ -652,9 +652,9 @@ function statusOf(item: TransferQuarantineItem): ReturnType<typeof getQuarantine
     const textClass = sent === 'failed' ? 'text-[var(--verdict-critical)]' : 'text-[var(--verdict-suspicious)]';
     return { ...meta, textClass, label: sent === 'failed' ? 'Approved, but not delivered' : 'Approved, waits for the mail server' };
   }
-  if (item.status !== 'rejected' || item.approvals.at(-1)?.action !== 'withdraw') return meta;
-  const wasReleased = item.approvals.some((it) => it.action === 'approve') || item.reasons.length === 0;
-  return { ...meta, label: wasReleased ? 'Taken back' : 'Called off' };
+  const last = item.approvals.at(-1)?.action;
+  if (item.status !== 'rejected') return meta;
+  return { ...meta, label: last === 'withdraw' ? 'Taken back' : last === 'call_off' ? 'Called off' : meta.label };
 }
 
 const DECISIONS: Record<string, string> = {
@@ -662,6 +662,7 @@ const DECISIONS: Record<string, string> = {
   reject: 'rejected it',
   remediate: 'marked it remediated',
   withdraw: 'took it back',
+  call_off: 'called it off',
   reopen: 'put it back for review',
 };
 

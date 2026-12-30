@@ -516,11 +516,44 @@ fn classify_ooxml_part(
     None
 }
 
+/// The parts that a list of relations points to, by their full path in the package.
+fn targets_of(rels_path: &str, xml: &str) -> Vec<String> {
+    // `word/_rels/document.xml.rels` is about `word/document.xml`, and its targets start in `word/`.
+    let folder = rels_path.split("_rels/").next().unwrap_or_default();
+    let mut reader = Reader::from_str(xml);
+    let mut targets = Vec::new();
+    loop {
+        let element = match reader.read_event() {
+            Ok(Event::Start(e) | Event::Empty(e)) => e,
+            Ok(Event::Eof) | Err(_) => return targets,
+            Ok(_) => continue,
+        };
+        for (_, name, value) in extract_unescaped_attrs(&element).unwrap_or_default() {
+            if name != "target" {
+                continue;
+            }
+            let whole = match value.starts_with('/') {
+                true => value,
+                false => format!("{folder}{value}"),
+            };
+            let mut path: Vec<&str> = Vec::new();
+            for step in whole.split(['/', '\\']) {
+                match step {
+                    "" | "." => {}
+                    ".." => {
+                        path.pop();
+                    }
+                    step => path.push(step),
+                }
+            }
+            targets.push(path.join("/").to_ascii_lowercase());
+        }
+    }
+}
+
 /// An XML part without its comments and instructions, if it has any. What cannot be read is refused later.
-fn without_remarks(path_lower: &str, data: &[u8]) -> Option<Vec<u8>> {
-    let is_xml = [".xml", ".rels", ".vml"]
-        .iter()
-        .any(|it| path_lower.ends_with(it));
+fn without_remarks(path_lower: &str, kind: Option<&str>, data: &[u8]) -> Option<Vec<u8>> {
+    let is_xml = path_lower.ends_with(".rels") || is_xml_like_ooxml_part(path_lower, kind, data);
     let (text, _) = is_xml.then(|| decode_xml_bytes(data))?;
     let declaration = text.trim_start().starts_with("<?xml ");
     if !text.contains("<!--") && text.matches("<?").count() <= usize::from(declaration) {
@@ -1019,6 +1052,21 @@ fn rewrite_ooxml_xml_part(
                     skip_depth = 1;
                     changed = true;
                     continue;
+                } else if is_word_settings
+                    && local == "docvars"
+                    && policy.ooxml.metadata == PolicyAction::Sanitise
+                {
+                    collector.record_remedy(
+                        2007,
+                        "OOXML-META",
+                        OoxmlRuleKind::Metadata.category(),
+                        path,
+                        "Removed the variables of the document, which nobody sees",
+                        "low",
+                    );
+                    skip_depth = 1;
+                    changed = true;
+                    continue;
                 } else if is_word_settings && local == "trackrevisions" {
                     if collector.apply(
                         policy.ooxml.tracked_changes,
@@ -1382,6 +1430,20 @@ fn rewrite_ooxml_xml_part(
                         OoxmlRuleKind::Metadata.category(),
                         path,
                         "Unlinked a text box from the properties of the document",
+                        "low",
+                    );
+                    changed = true;
+                    continue;
+                } else if is_word_settings
+                    && local == "docvars"
+                    && policy.ooxml.metadata == PolicyAction::Sanitise
+                {
+                    collector.record_remedy(
+                        2007,
+                        "OOXML-META",
+                        OoxmlRuleKind::Metadata.category(),
+                        path,
+                        "Removed the variables of the document, which nobody sees",
                         "low",
                     );
                     changed = true;
@@ -4343,16 +4405,15 @@ pub(crate) fn protect_ooxml_with_budget(
     let mut declared_types = ct_map.defaults.values().chain(ct_map.overrides.values());
     let names_its_document = declared_types.any(|ct| ct.to_ascii_lowercase().contains(".main+xml"));
     // Some programs open what another part points to, whatever its type is, and what has its usual name.
-    let relations: String = kept_entries
+    let targets: BTreeSet<String> = kept_entries
         .iter()
         .filter(|(name, _)| name.to_ascii_lowercase().ends_with(".rels"))
-        .map(|(_, data)| decode_xml_bytes(data).0.to_ascii_lowercase())
+        .flat_map(|(name, data)| targets_of(name, &decode_xml_bytes(data).0))
         .collect();
     let is_opened = |lower: &str| {
-        let leaf = lower.rsplit('/').next().unwrap_or(lower);
         let has_usual_name = ["xl/sharedstrings.xml", "xl/styles.xml", "word/styles.xml"];
         let has_usual_place = ["xl/worksheets/sheet", "ppt/slides/slide"];
-        relations.contains(leaf)
+        targets.contains(lower)
             || has_usual_name.contains(&lower)
             || has_usual_place.iter().any(|it| lower.starts_with(it))
     };
@@ -4381,7 +4442,7 @@ pub(crate) fn protect_ooxml_with_budget(
             let lower = name.to_ascii_lowercase();
             let resolved_ct = ct_map.resolve(&lower);
             let is_about_parts = lower == "[content_types].xml" || lower.ends_with(".rels");
-            let data = match without_remarks(&lower, &data) {
+            let data = match without_remarks(&lower, resolved_ct, &data) {
                 Some(rest) => {
                     collector.record_remedy(
                         2007,

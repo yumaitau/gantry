@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chrono::{Duration as ChronoDuration, Utc};
+use chrono::Utc;
 use gantry_models::LiveEvent;
 use gantry_store::{Storage, StoreResult};
 use tokio::sync::watch;
@@ -139,12 +139,6 @@ pub async fn run_housekeeping_once(storage: &Storage) {
         }
     }
 
-    if let Err(err) = storage
-        .db
-        .purge_stale_external_shares(now - ChronoDuration::days(30))
-    {
-        warn!(error = %err, "housekeeping purge_stale_external_shares failed");
-    }
     if let Err(err) = storage.db.purge_expired_sessions(now) {
         warn!(error = %err, "housekeeping purge_expired_sessions failed");
     }

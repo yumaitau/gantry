@@ -5,13 +5,16 @@ use std::collections::HashMap;
 
 use axum::extract::{Query, State};
 use chrono::{DateTime, Utc};
-use gantry_models::{ApprovalDecision, QuarantineStatus, TransferQuarantineItem};
+use gantry_models::{
+    ApprovalDecision, MailDeliveryState, QuarantineStatus, TransferQuarantineItem, User,
+};
 use gantry_store::AuditLogEntry;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::log_checks::what_was_changed;
 use super::system::{csv_escape_field, AuditReader};
+use super::transfers::is_cleared_for;
 use crate::error::{ApiError, ApiResult};
 use crate::response::{ok, ApiJson};
 use crate::state::AppState;
@@ -21,7 +24,7 @@ pub struct ReportQuery {
     /// A part of the name of the partner. Everybody without it.
     #[serde(default)]
     pub partner: Option<String>,
-    /// When the files were sent, with the time zone.
+    /// When the files were sent, decided about, shared, or downloaded, with the time zone.
     pub from: DateTime<Utc>,
     pub to: DateTime<Utc>,
     /// `json` or `csv`
@@ -118,9 +121,9 @@ pub async fn report(
         .unwrap_or_default()
         .to_string();
     let (from, to, name) = (query.from, query.to, partner.clone());
-    let lines = {
-        let state = state.clone();
-        tokio::task::spawn_blocking(move || lines(&state, &name, from, to))
+    let (lines, above_clearance) = {
+        let (state, reader) = (state.clone(), reader.clone());
+        tokio::task::spawn_blocking(move || lines(&state, &reader, &name, from, to))
             .await
             .map_err(|e| ApiError::Internal(format!("The report failed: {e}")))??
     };
@@ -131,7 +134,8 @@ pub async fn report(
             let report = json!({
                 "report_type": "partner_report", "partner": partner, "from": from, "to": to,
                 "generated_at": Utc::now(), "generated_by": reader.username,
-                "gantry_version": env!("CARGO_PKG_VERSION"), "lines": lines,
+                "gantry_version": env!("CARGO_PKG_VERSION"), "above_clearance": above_clearance,
+                "lines": lines,
             });
             ("application/json", serde_json::to_string(&report)?)
         }
@@ -153,41 +157,53 @@ pub async fn report(
             &partner
         },
         "success",
-        json!({ "from": from, "to": to, "format": format, "signed": query.sign, "lines": total }),
+        json!({ "from": from, "to": to, "format": format, "signed": query.sign, "lines": total,
+            "above_clearance": above_clearance }),
     );
     ok(json!({
-        "format": format, "content_type": content_type, "total": total, "payload": payload, "signature": signature,
+        "format": format, "content_type": content_type, "total": total,
+        "above_clearance": above_clearance, "payload": payload, "signature": signature,
     }))
 }
 
+/// The lines that the reader is cleared for, and how many others there are.
 fn lines(
     state: &AppState,
+    reader: &User,
     partner: &str,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
-) -> ApiResult<Vec<Line>> {
+) -> ApiResult<(Vec<Line>, usize)> {
     let partner = partner.to_lowercase();
     let is_theirs = |name: &str| name.to_lowercase().contains(&partner);
-    let links = links(state, from)?;
-    let mut lines = Vec::new();
-    let mut shown: Vec<&str> = Vec::new();
-    let items = state
+    let period = from..=to;
+    let mut links = links(state)?;
+    // A file can have been sent and approved long before somebody shared it, or before the partner took it.
+    let has_news = |it: &Link| {
+        let mut times = [&it.made_at].into_iter().chain(&it.taken_at);
+        times.any(|at| period.contains(at))
+    };
+    let mut items = state
         .db()
         .quarantine_items_in_period(Some(from), Some(to))?;
-    for item in &items {
-        let of_it = |link: &&Link| match &link.transfer {
-            Some(id) => *id == item.id,
-            // One without a transfer belongs to the last time before it that the file was sent.
-            None => {
-                let has_file = |it: &TransferQuarantineItem| {
-                    link.sha256 == it.sha256 || Some(&link.sha256) == it.clean_sha256.as_ref()
-                };
-                let before =
-                    |it: &&TransferQuarantineItem| has_file(it) && it.created_at <= link.made_at;
-                let last = items.iter().filter(before).max_by_key(|it| it.created_at);
-                last.is_some_and(|it| it.id == item.id)
-            }
+    for link in &mut links {
+        // One without a transfer belongs to the last time before it that the file was sent.
+        if link.transfer.is_none() {
+            let sent = state.db().quarantine_items_for_file(&link.sha256)?;
+            let before = sent.into_iter().filter(|it| it.created_at <= link.made_at);
+            link.transfer = before.max_by_key(|it| it.created_at).map(|it| it.id);
+        }
+        let Some(id) = link.transfer.as_deref().filter(|_| has_news(link)) else {
+            continue;
         };
+        if !items.iter().any(|it| it.id == id) {
+            items.extend(state.db().get_quarantine_item(id)?);
+        }
+    }
+    let mut lines = Vec::new();
+    let mut above = 0;
+    for item in &items {
+        let of_it = |link: &&Link| link.transfer.as_ref() == Some(&item.id);
         let is_for_them = is_theirs(&item.target_domain);
         let own = links.iter().filter(of_it);
         let own: Vec<&Link> = own
@@ -196,12 +212,21 @@ fn lines(
         if !is_for_them && own.is_empty() {
             continue;
         }
-        shown.extend(own.iter().map(|it| it.id.as_str()));
+        if !is_cleared_for(state, reader, item) {
+            above += 1;
+            continue;
+        }
         lines.push(line(state, item, own.into_iter().cloned().collect())?);
     }
     for link in &links {
-        let is_in_time = link.made_at <= to && link.transfer.is_none();
-        if is_in_time && is_theirs(&link.partner) && !shown.contains(&link.id.as_str()) {
+        // Its transfer is gone, or there never was one.
+        let has_item = |id: &String| items.iter().any(|it| it.id == *id);
+        let is_alone = !link.transfer.as_ref().is_some_and(has_item);
+        if is_alone && has_news(link) && is_theirs(&link.partner) {
+            if state.ensure_accessible(reader, &link.marking).is_err() {
+                above += 1;
+                continue;
+            }
             lines.push(Line {
                 sent_at: link.made_at,
                 file: link.filename.clone(),
@@ -225,15 +250,15 @@ fn lines(
         }
     }
     lines.sort_by_key(|it| it.sent_at);
-    Ok(lines)
+    Ok((lines, above))
 }
 
-/// The links that were made since then, from the audit log: old ones are deleted from the list of links.
-fn links(state: &AppState, since: DateTime<Utc>) -> ApiResult<Vec<Link>> {
+/// All links to files, from the audit log: old ones are deleted from the list of links.
+fn links(state: &AppState) -> ApiResult<Vec<Link>> {
     let mut downloads: HashMap<String, Vec<AuditLogEntry>> = HashMap::new();
     for entry in state
         .db()
-        .audit_logs_since("share.external_download", Some(since))?
+        .audit_logs_since("share.external_download", None)?
     {
         downloads
             .entry(entry.target.clone())
@@ -242,7 +267,7 @@ fn links(state: &AppState, since: DateTime<Utc>) -> ApiResult<Vec<Link>> {
     }
     let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
     let mut links = Vec::new();
-    for entry in state.db().audit_logs_since("share.create", Some(since))? {
+    for entry in state.db().audit_logs_since("share.create", None)? {
         // Links for sending in have no file.
         if entry.outcome != "success" || !entry.detail["sha256"].is_string() {
             continue;
@@ -277,18 +302,42 @@ fn links(state: &AppState, since: DateTime<Utc>) -> ApiResult<Vec<Link>> {
 
 fn line(state: &AppState, item: &TransferQuarantineItem, links: Vec<Link>) -> ApiResult<Line> {
     let last = item.approvals.last().map(|it| it.action.as_str());
-    let outcome = match item.status {
-        QuarantineStatus::PendingReview => "Waits for a decision",
-        QuarantineStatus::ApprovedReleased => "Sent out",
-        QuarantineStatus::Rejected if last == Some("withdraw") => "Taken back",
-        QuarantineStatus::Rejected => "Rejected",
-        QuarantineStatus::Remediated => "Remediated",
-        QuarantineStatus::Expired => "Expired",
-    };
-    let was_released = matches!(outcome, "Sent out" | "Taken back" | "Expired");
     let approvals = item.approvals.iter().filter(|it| it.action == "approve");
     let approved_at = approvals.map(|it| it.decided_at).max();
-    let by_policy = was_released && approved_at.is_none() && item.reasons.is_empty();
+    let has_enough = item.distinct_approvers().len() as u32 >= item.effective_required_approvals();
+    // Of two approvals, one releases nothing.
+    let was_approved = item.status == QuarantineStatus::ApprovedReleased || has_enough;
+    let approved_at = approved_at.filter(|_| was_approved && last != Some("call_off"));
+    let could_go = match item.status {
+        QuarantineStatus::ApprovedReleased | QuarantineStatus::Expired => true,
+        QuarantineStatus::Rejected => last == Some("withdraw"),
+        _ => false,
+    };
+    let by_policy = could_go
+        && item.approvals.iter().all(|it| it.action != "approve")
+        && item.reasons.is_empty();
+    let delivery = item
+        .mail
+        .as_ref()
+        .map(|it| it.delivery.as_ref().map(|it| it.state));
+    let outcome = match item.status {
+        QuarantineStatus::PendingReview => "Waits for a decision",
+        QuarantineStatus::ApprovedReleased => match delivery {
+            None => "Released",
+            Some(Some(MailDeliveryState::Delivered)) => "Delivered",
+            Some(Some(MailDeliveryState::HeldAgain)) => {
+                "Approved, but another part of the mail was held"
+            }
+            Some(Some(MailDeliveryState::Failed)) => "Approved, but not delivered",
+            Some(Some(MailDeliveryState::Waiting) | None) => "Approved, waits for the mail server",
+        },
+        QuarantineStatus::Rejected if last == Some("withdraw") => "Taken back",
+        QuarantineStatus::Rejected if last == Some("call_off") => "Called off",
+        QuarantineStatus::Rejected => "Rejected",
+        QuarantineStatus::Remediated => "Remediated",
+        QuarantineStatus::Expired if approved_at.is_some() || by_policy => "Release has ended",
+        QuarantineStatus::Expired => "Expired without a decision",
+    };
     let decision = |it: &ApprovalDecision, is_over| Decision {
         who: it.reviewer.clone(),
         action: it.action.clone(),

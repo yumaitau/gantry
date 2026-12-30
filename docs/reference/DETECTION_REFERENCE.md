@@ -771,6 +771,7 @@ The catalogue gives each finding a permanent numeric ID. The "Scores as" column 
 | 6011 | `ODF-IMAGE` | odf.embedded_images | medium | OpenDocument embedded image pixel-re-encoded | None; CDR-2 if it was blocked |
 | 6012 | `ODF-MALFORMED` | odf.structure | high | Malformed OpenDocument archive or Zip Slip path rejected | CDR-1 (fallback) |
 | 6013 | `CDR-WATERMARK` | cdr.watermark | low | Sanitization provenance watermark applied to reconstructed artifact | CDR-1 (fallback); this code is never emitted |
+| 6004 | `EML-AROUND` | email.structure | low | Text before the first or after the last part of a mail, which no mail program shows, was removed | None; CDR-2 if it was blocked |
 | 6014 | `EML-TNEF` | email.structure | low | A `winmail.dat`, which only Outlook can open, was written as an ordinary mail (`.eml`) | None |
 | 6019 | `EML-SIGNATURE` | email.digital_signatures | low | The S/MIME signature of a mail was taken out, because it does not fit the cleaned mail | None |
 | 6037 | `EML-ENCODING` | email.structure | low | The text of a mail was written as UTF-8, because its label could make a program read something else | None |

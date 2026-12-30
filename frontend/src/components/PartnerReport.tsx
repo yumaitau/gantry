@@ -31,6 +31,8 @@ interface Line {
 }
 
 interface Answer {
+  /** Transfers that are left out, because they are marked higher than whoever asks may see */
+  above_clearance: number;
   payload: string;
   signature: unknown;
 }
@@ -40,6 +42,7 @@ const DID: Record<string, string> = {
   reject: 'rejected',
   remediate: 'marked it remediated',
   withdraw: 'took it back',
+  call_off: 'called it off',
   reopen: 'put it back for review',
 };
 
@@ -64,6 +67,7 @@ export function PartnerReport({ onOpen }: { onOpen: (id: string) => void }) {
   const [from, setFrom] = useState(dayOf(new Date(today.getFullYear(), today.getMonth() - 2, 1)));
   const [to, setTo] = useState(dayOf(today));
   const [lines, setLines] = useState<Line[] | null>(null);
+  const [above, setAbove] = useState(0);
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -85,7 +89,9 @@ export function PartnerReport({ onOpen }: { onOpen: (id: string) => void }) {
   };
   const show = async () => {
     const answer = await ask('');
-    if (answer) setLines((JSON.parse(answer.payload) as { lines: Line[] }).lines);
+    if (!answer) return;
+    setLines((JSON.parse(answer.payload) as { lines: Line[] }).lines);
+    setAbove(answer.above_clearance);
   };
   const name = `gantry-report-${partner.trim().replace(/[^\p{L}\p{N}]+/gu, '-').toLowerCase() || 'everybody'}-${from}-${to}`;
   const download = async (kind: 'csv' | 'signed') => {
@@ -135,7 +141,8 @@ export function PartnerReport({ onOpen }: { onOpen: (id: string) => void }) {
           </button>
         </div>
         <p className="text-[11px] text-[var(--color-muted)]">
-          Days are in the time zone of this computer. Times in the files are in UTC.
+          Everything that was sent, decided about, shared, or downloaded in these days. Days are in the time zone of this
+          computer. Times in the files are in UTC.
         </p>
         {error && (
           <p role="alert" className="text-xs text-[var(--verdict-critical)]">
@@ -150,10 +157,15 @@ export function PartnerReport({ onOpen }: { onOpen: (id: string) => void }) {
             <h2 className="text-[13px] font-semibold text-[var(--color-ink)]">
               {lines.length === 1 ? 'One file' : `${lines.length.toLocaleString()} files`}
             </h2>
+            {above > 0 && (
+              <p className="text-xs text-[var(--verdict-suspicious)]">
+                {above === 1 ? 'One more is' : `${above.toLocaleString()} more are`} marked above your clearance, and left out
+              </p>
+            )}
           </div>
           {lines.length === 0 ? (
             <p className="p-6 text-xs text-[var(--color-muted)]">
-              Nothing was sent to them in these days. The partner is found by <strong>To</strong> in the transfer, and by{' '}
+              Nothing went to them in these days. The partner is found by <strong>To</strong> in the transfer, and by{' '}
               <strong>Who it is for</strong> of a link.
             </p>
           ) : (

@@ -43,8 +43,8 @@ What a third round of using Gantry like its users, and against them, found in 0.
 
 ### Security
 
-- **Office files: what no program shows does not leave any more.** Data of forms (`customXml`), remarks in the XML, and parts that nothing refers to stayed in the cleaned copy. Reviewers did not see them, and markings in them were not found. Now they are read, and left out.
-- **Mails: text before the first and after the last part is left out.** It was not checked for sensitive data.
+- **Office files: what no program shows does not leave any more.** Data of forms (`customXml`), variables of a Word document, remarks in the XML, and parts that nothing refers to stayed in the cleaned copy. Reviewers did not see them, and markings in them were not found. Now they are read, and left out.
+- **Mails: text before the first and after the last part is left out,** also in a mail that is sent as a file. It was not checked for sensitive data.
 - **Mails that name two different senders or subjects are held.** The reviewer saw one, and the mail program of the recipient could show the other.
 - **Partners do not learn how a file was marked before its release.**
 - **After a download broke off, only the same browser can try again.** Before, everybody with the link could, so one with a single use could give out up to four copies.

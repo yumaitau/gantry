@@ -433,6 +433,20 @@ fn places(word: &str) -> Vec<(String, Vec<u8>)> {
             ),
         ),
         (
+            "a.docx: a variable of the document",
+            zip(
+                "",
+                &[
+                    ("[Content_Types].xml", b"<Types/>"),
+                    (
+                        "word/settings.xml",
+                        fill("<w:settings><w:docVars><w:docVar w:name=\"n\" w:val=\"@\"/></w:docVars></w:settings>").as_bytes(),
+                    ),
+                    ("word/document.xml", b"<x><w:t>-</w:t></x>"),
+                ],
+            ),
+        ),
+        (
             "a.docx: text among the styles",
             zip(
                 "",

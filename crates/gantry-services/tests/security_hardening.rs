@@ -1450,7 +1450,8 @@ fn a_note_stands_in_for_a_drawing_that_cannot_be_rebuilt() {
 /// Nobody sees these when they open the document, so a reviewer cannot have agreed to them.
 #[test]
 fn what_no_program_shows_does_not_leave_in_a_document() {
-    let types = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
+    let types = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/notes.foo" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/></Types>"#;
+    let settings = r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:zoom w:percent="100"/><w:docVars><w:docVar w:name="n" w:val="hush8"/></w:docVars></w:settings>"#;
     let rels = |target: &str, kind: &str| {
         format!(
             r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{target}"/></Relationships>"#
@@ -1475,6 +1476,12 @@ fn what_no_program_shows_does_not_leave_in_a_document() {
         ("customXml/_rels/item1.xml.rels", item_rels.as_bytes()),
         ("word/unknown.xml", b"<note>hush5</note>"),
         ("docProps/unknown.xml", b"<note>hush6</note>"),
+        ("word/x/document.xml", b"<note>hush7</note>"),
+        ("word/settings.xml", settings.as_bytes()),
+        (
+            "word/notes.foo",
+            b"<w:footnotes xmlns:w=\"w\"><!--hush9--></w:footnotes>",
+        ),
     ]);
     for policy in [CdrPolicy::preset_default(), CdrPolicy::preset_strict()] {
         let (report, out) = protect_bytes(&docx, "document/office/word", "a.docx", &policy);
@@ -1493,6 +1500,26 @@ fn what_no_program_shows_does_not_leave_in_a_document() {
         }
         assert!(left.is_empty(), "{}: {left:?}", policy.name);
     }
+}
+
+/// The same for a mail that somebody sends as a file.
+#[test]
+fn what_is_around_the_parts_of_a_mail_does_not_leave() {
+    let mail = "From: a@x.test\r\nTo: b@x.test\r\nSubject: s\r\nDate: Wed, 30 Dec 2026 08:00:00 +0000\r\nMIME-Version: 1.0\r\n\
+                Content-Type: multipart/mixed; boundary=B\r\n\r\nhush1\r\n--B\r\nContent-Type: text/plain\r\n\r\nHello\r\n\
+                --B--\r\nhush2\r\n";
+    let policy = CdrPolicy::preset_default();
+    let (report, out) = protect_bytes(mail.as_bytes(), "document/email", "a.eml", &policy);
+    let out = String::from_utf8(out.unwrap_or_else(|| panic!("{:?}", report.issue_items))).unwrap();
+    assert!(out.contains("Hello") && !out.contains("hush"), "{out}");
+    let usual = mail
+        .replace("hush1", "This is a multi-part message in MIME format.")
+        .replace("hush2", "");
+    let (_, out) = protect_bytes(usual.as_bytes(), "document/email", "a.eml", &policy);
+    assert!(
+        out.is_none_or(|it| it == usual.as_bytes()),
+        "nothing to take out"
+    );
 }
 
 #[test]

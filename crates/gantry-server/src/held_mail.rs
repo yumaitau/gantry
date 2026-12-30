@@ -524,6 +524,9 @@ mod tests {
         let back = state(dir.path(), &upstream);
         deliver_due(&back, Utc::now() + LONGEST).await;
         assert!(delivered.lock().await.is_empty(), "it was given up");
+        // The cleaning up leaves its message there.
+        let message = get(&back, &held.id).mail.unwrap().message_sha256;
+        assert!(back.db().is_blob_referenced(&message).unwrap());
         send(&back).unwrap();
         for _ in 0..100 {
             if !delivered.lock().await.is_empty() {

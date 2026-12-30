@@ -5717,25 +5717,25 @@ impl Datastore {
 
     /// Those that wait for a decision, and approved mails that Gantry has given up, of which the reviewers have not
     /// heard. A transfer that comes back to them is new again.
-    pub fn not_told_yet(&self) -> StoreResult<Vec<String>> {
+    pub fn not_told_yet(&self) -> StoreResult<Vec<(String, String)>> {
         let conn = self.conn()?;
         let mut stmt = conn.prepare(
-            "SELECT q.id FROM transfer_quarantine q
+            "SELECT q.id, q.updated_at FROM transfer_quarantine q
              WHERE (q.status = 'pending_review' OR (q.status = 'approved_released'
                     AND json_extract(q.data, '$.mail.delivery.state') = 'failed'))
                AND NOT EXISTS (SELECT 1 FROM reviewers_told t WHERE t.transfer_id = q.id AND t.at = q.updated_at)",
         )?;
-        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    pub fn note_told(&self, ids: &[String]) -> StoreResult<()> {
+    /// `new` as [`Self::not_told_yet`] gave it. What changed since then is new again.
+    pub fn note_told(&self, new: &[(String, String)]) -> StoreResult<()> {
         self.in_transaction(|tx| {
-            for id in ids {
+            for (id, at) in new {
                 tx.execute(
-                    "INSERT OR REPLACE INTO reviewers_told (transfer_id, at)
-                     SELECT id, updated_at FROM transfer_quarantine WHERE id = ?1",
-                    [id],
+                    "INSERT OR REPLACE INTO reviewers_told (transfer_id, at) VALUES (?1, ?2)",
+                    [id, at],
                 )?;
             }
             tx.execute(
@@ -6010,10 +6010,14 @@ impl Datastore {
             )
             .optional()?;
         let mut target_shas: BTreeSet<String> = BTreeSet::new();
-        let mut sent_at = None;
+        let mut was_there = None;
         if let Some(raw) = q_raw {
             if let Ok(item) = serde_json::from_str::<TransferQuarantineItem>(&raw) {
-                sent_at = Some(item.created_at);
+                let end = item
+                    .approvals
+                    .last()
+                    .map_or(item.updated_at, |it| it.decided_at);
+                was_there = Some(item.created_at..=end);
                 if !item.sha256.trim().is_empty() {
                     target_shas.insert(item.sha256.trim().to_ascii_lowercase());
                 }
@@ -6057,7 +6061,9 @@ impl Datastore {
             let matches_direct_qid = share.quarantine_id.as_deref() == Some(quarantine_id);
             // A share that names its own approval stands or falls with that item. Matching by hash is
             // only for shares without one, and not when another approval covers the same file.
-            let is_later = sent_at.is_some_and(|at| share.created_at >= at);
+            let is_later = was_there
+                .as_ref()
+                .is_some_and(|it| it.contains(&share.created_at));
             let matches_sha = (also_same_file || is_later)
                 && share.quarantine_id.is_none()
                 && [&share.file_sha256, &share.original_sha256]
@@ -6083,18 +6089,6 @@ impl Datastore {
         }
         tx.commit()?;
         Ok(revoked)
-    }
-
-    /// Purge expired or revoked external shares older than `older_than`.
-    pub fn purge_stale_external_shares(&self, older_than: DateTime<Utc>) -> StoreResult<u64> {
-        let conn = self.conn()?;
-        let cutoff = fmt_dt(older_than);
-        let deleted = conn.execute(
-            "DELETE FROM external_shares
-             WHERE expires_at <= ?1 OR (revoked = 1 AND created_at <= ?1)",
-            params![&cutoff],
-        )?;
-        Ok(deleted as u64)
     }
 
     pub fn revoke_external_share(&self, id: &str) -> StoreResult<bool> {
@@ -8648,7 +8642,7 @@ impl Datastore {
                  FROM transfer_quarantine
                  WHERE status IN ('rejected', 'remediated', 'expired')
                     OR (expires_at IS NOT NULL AND expires_at <= ?1)
-                    OR json_extract(data, '$.mail.delivery.state') IN ('delivered', 'held_again', 'failed')",
+                    OR json_extract(data, '$.mail.delivery.state') IN ('delivered', 'held_again')",
             )?;
             let rows = stmt.query_map(params![&now_s], |r| {
                 Ok((
@@ -9210,7 +9204,8 @@ fn is_blob_handed_over_on_conn(
                       OR LOWER(COALESCE(json_extract(data, '$.clean_sha256'), '')) = ?1
                       OR (
                           LOWER(COALESCE(json_extract(data, '$.mail.message_sha256'), '')) = ?1
-                          AND COALESCE(json_extract(data, '$.mail.delivery.state'), 'waiting') = 'waiting'
+                          AND COALESCE(json_extract(data, '$.mail.delivery.state'), 'waiting')
+                              IN ('waiting', 'failed')
                       )
                   )
             )

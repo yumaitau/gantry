@@ -216,38 +216,51 @@ pub fn notices_are_set_up() -> bool {
     is_set("GANTRY_NOTIFY_SMTP_ADDR") || is_set("GANTRY_NOTIFY_WEBHOOK_URL")
 }
 
-/// Send mails, and `event` to the operator's webhook, as far as they are set up.
+/// The same as [`send_notices`], without waiting for it.
 pub fn spawn_notices(notices: Vec<Notice>, event: serde_json::Value, hmac_secret: Option<String>) {
+    tokio::spawn(send_notices(notices, event, hmac_secret));
+}
+
+/// Send mails, and `event` to the operator's webhook, as far as they are set up. Whether anybody got anything.
+pub async fn send_notices(
+    notices: Vec<Notice>,
+    event: serde_json::Value,
+    hmac_secret: Option<String>,
+) -> bool {
     let webhook = settings::text(&["GANTRY_NOTIFY_WEBHOOK_URL"]);
     let webhook = webhook.filter(|url| validate_callback_url(url).is_ok());
     let server = notification_mail_server();
     let from = settings::text(&["GANTRY_NOTIFY_SMTP_FROM"]);
     let from = from.unwrap_or_else(|| "gantry-notifications@localhost".to_string());
-    tokio::spawn(async move {
-        if let Some(url) = webhook {
-            let sent = deliver_status_callback(&url, hmac_secret.as_deref(), &event).await;
-            if let Err(err) = sent {
-                tracing::warn!(error = %err, "notification webhook delivery failed");
-            }
+    let mut has_told = false;
+    if let Some(url) = webhook {
+        match deliver_status_callback(&url, hmac_secret.as_deref(), &event).await {
+            Ok(_) => has_told = true,
+            Err(err) => tracing::warn!(error = %err, "notification webhook delivery failed"),
         }
-        let server = match server {
-            Some(Ok(server)) => server,
-            Some(Err(err)) => {
-                return tracing::warn!(
-                    error = format!("{err:#}"),
-                    "cannot send notification emails"
-                )
-            }
-            None => return,
-        };
-        for notice in &notices {
-            for to in &notice.recipients {
-                if let Err(err) = send_notice(&server, &from, to, notice).await {
+    }
+    let server = match server {
+        Some(Ok(server)) => server,
+        Some(Err(err)) => {
+            tracing::warn!(
+                error = format!("{err:#}"),
+                "cannot send notification emails"
+            );
+            return has_told;
+        }
+        None => return has_told,
+    };
+    for notice in &notices {
+        for to in &notice.recipients {
+            match send_notice(&server, &from, to, notice).await {
+                Ok(()) => has_told = true,
+                Err(err) => {
                     tracing::warn!(to = %to, error = format!("{err:#}"), "notification email delivery failed");
                 }
             }
         }
-    });
+    }
+    has_told
 }
 
 async fn send_notice(
