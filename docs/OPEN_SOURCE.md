@@ -68,6 +68,8 @@ Gantry's source is Apache-2.0, and it depends on other open-source libraries und
 
 The list of common passwords that nobody may choose is made from [SecLists](https://github.com/danielmiessler/SecLists) (MIT, © Daniel Miessler). It has only the start of a hash of each.
 
+The music in [the film](film/README.md) is by Sebastián Lorca Díez (BASE RAP), under Creative Commons Attribution 3.0. The Apache licence does not cover it.
+
 ## Acknowledgements
 
 Gantry's domain model, REST API v4 contract, classification lattice and external worker protocol are inspired by [Assemblyline 4](https://github.com/CybercentreCanada/assemblyline) from the Canadian Centre for Cyber Security. See the [README](../README.md#license--acknowledgments) for the full list.
