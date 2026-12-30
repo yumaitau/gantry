@@ -3745,9 +3745,8 @@ mod tests {
             !out.contains(&0x1b) && codes == ["TXT-ANSI-ESCAPE"],
             "{codes:?}"
         );
-        assert!(
-            bytes_contains_subslice(&out, b"Hi there") && bytes_contains_subslice(&out, b"Text")
-        );
+        // What is said there goes too, because nobody sees it.
+        assert!(!bytes_contains_subslice(&out, b"there") && bytes_contains_subslice(&out, b"Text"));
         assert_eq!(cleaned(&out).0, out);
     }
 
