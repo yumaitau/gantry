@@ -12,7 +12,7 @@ use gantry_store::{AuditLogEntry, BlobStore, StoreError};
 use serde_json::json;
 use tracing::{info, warn};
 
-use crate::error::ApiResult;
+use crate::error::{ApiError, ApiResult};
 use crate::policies;
 use crate::routes::transfers::{
     note_kept_arrival, take_upload, tell_the_owner, KeptUpload, KEPT_ENTRY,
@@ -21,7 +21,7 @@ use crate::state::AppState;
 
 /// What became of one file.
 const DONE: &str = "share.upload_recovered";
-/// The mails about all files up to an entry of that kind have gone out.
+/// The mails about all files up to an entry of that kind were handed over.
 const TOLD: &str = "share.recovery_told";
 /// An antivirus needs minutes to start, and somebody has to make room on a full disk.
 const FIRST_WAIT: Duration = Duration::from_secs(30);
@@ -74,11 +74,6 @@ pub async fn recover(state: &AppState, says_what_is_left: bool) -> ApiResult<Rec
     kept.retain(|it| {
         it.outcome == "accepted" && it.detail["transfer"].is_null() && !done.contains(&it.id)
     });
-    // An old copy of one can be the content of another that has not had its turn.
-    let mut needed: BTreeMap<String, usize> = BTreeMap::new();
-    for entry in &kept {
-        *needed.entry(text(entry, "sha256")).or_default() += 1;
-    }
     let mut found = Recovered::default();
     for entry in kept {
         match one(state, &entry).await {
@@ -88,14 +83,9 @@ pub async fn recover(state: &AppState, says_what_is_left: bool) -> ApiResult<Rec
                     Some(QuarantineStatus::ApprovedReleased) => found.opened += 1,
                     Some(_) => found.held += 1,
                 }
-                let own = text(&entry, "sha256");
-                if let Some(times) = needed.get_mut(&own) {
-                    *times -= 1;
-                }
                 // The copy that the older version had made leads nowhere either.
                 let copy = text(&entry, "clean_sha256");
-                let is_needed = |it: &str| needed.get(it).is_some_and(|times| *times > 0);
-                if !copy.is_empty() && !is_needed(&copy) {
+                if !copy.is_empty() {
                     if let Err(err) = state.engine.storage().delete_if_unused(&copy).await {
                         warn!(sha256 = copy, error = %err, "could not delete an old copy");
                     }
@@ -106,6 +96,9 @@ pub async fn recover(state: &AppState, says_what_is_left: bool) -> ApiResult<Rec
                 warn!(entry = entry.id, error = %err, "a file from a partner still cannot be opened, and is tried again");
             }
         }
+    }
+    if found.left == 0 {
+        state.db().no_kept_uploads_left();
     }
     tell(state, found.left, says_what_is_left)?;
     Ok(found)
@@ -128,11 +121,6 @@ fn tell(state: &AppState, left: usize, says_what_is_left: bool) -> ApiResult<()>
     let held = news.len() - opened - gone;
     if news.is_empty() && (left == 0 || !says_what_is_left) {
         return Ok(());
-    }
-    if let Some(last) = news.last() {
-        let detail =
-            json!({ "up_to": last.id, "opened": opened, "held": held, "gone": gone, "left": left });
-        (state.db()).append_audit_log("system", TOLD, "uploads", "success", detail)?;
     }
     let mut owners: BTreeMap<&str, [usize; 3]> = BTreeMap::new();
     for it in &news {
@@ -163,6 +151,12 @@ fn tell(state: &AppState, left: usize, says_what_is_left: bool) -> ApiResult<()>
     );
     let subject = "Files from partners were recovered";
     crate::notices::tell_administrators(state, "share.recovered", subject, text)?;
+    // Only now: rather twice than never, if Gantry stops in between.
+    if let Some(last) = news.last() {
+        let detail =
+            json!({ "up_to": last.id, "opened": opened, "held": held, "gone": gone, "left": left });
+        (state.db()).append_audit_log("system", TOLD, "uploads", "success", detail)?;
+    }
     Ok(())
 }
 
@@ -170,7 +164,12 @@ fn tell(state: &AppState, left: usize, says_what_is_left: bool) -> ApiResult<()>
 /// audit log says about it.
 fn link_of(state: &AppState, entry: &AuditLogEntry) -> ApiResult<(ExternalShare, bool)> {
     if let Some(mut link) = state.db().get_external_share_by_id(&entry.target)? {
-        let is_known = policies::gatekeeper_profile(state.db(), &link.profile_name).is_ok();
+        let is_known = match policies::gatekeeper_profile(state.db(), &link.profile_name) {
+            Ok(_) => true,
+            Err(ApiError::NotFound(_)) => false,
+            // The database does not answer. That says nothing about the profile.
+            Err(err) => return Err(err),
+        };
         if !is_known {
             link.profile_name = "default".to_string();
         }

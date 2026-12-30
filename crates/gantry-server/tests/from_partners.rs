@@ -378,6 +378,16 @@ async fn kept_files_are_tried_again_until_the_antivirus_answers() {
         .quarantine_items_for_file(&sha256)
         .unwrap()
         .is_empty());
+    // Another transfer of the same content was refused long ago. Its clean-up must not take the content away.
+    let refused = json!({ "id": "tx-refused", "filename": "tides.txt", "sha256": sha256, "submitter": "amira",
+        "status": "rejected", "direction": "external_ingress", "policy_name": "external-exchange",
+        "classification": "TLP:CLEAR", "target_classification": "TLP:CLEAR" });
+    let db = server.engine.db();
+    db.put_quarantine_item(&serde_json::from_value(refused).unwrap())
+        .unwrap();
+    server.engine.storage().filestore.forget_recent_puts();
+    gantry_core::housekeeping::run_housekeeping_once(server.engine.storage()).await;
+
     registry.register_native(std::sync::Arc::new(ClamAvService::new()));
     let found = recover().await.unwrap();
     assert_eq!((found.opened, found.left), (1, 0), "{found:?}");

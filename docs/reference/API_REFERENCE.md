@@ -6170,7 +6170,7 @@ curl -sS -X POST "$GANTRY/api/v4/public/share/$TOKEN/upload" \
   - `"Share link has no file attached for download"`
   - `"Shared file blob '<sha>' not found"`
 
-**Uploads that versions before 0.1.3 let pass** had no transfer. After an update, the server checks them again and makes one for each. It writes `share.upload_recovered` to the audit log, with the link as target, the outcome (`approved_released`, `pending_review`, `rejected`, `gone`, or `damaged`), and `entry` (the entry of the upload), `received_at`, `filename`, `sha256`, `transfer`, and `owner`. `share.recovery_told` says that the mails about them have gone out. Webhook event: `share.recovered`.
+**Uploads that versions before 0.1.3 let pass** had no transfer. After an update, the server checks them again and makes one for each. It writes `share.upload_recovered` to the audit log, with the link as target, the outcome (`approved_released`, `pending_review`, `rejected`, `gone`, or `damaged`), and `entry` (the entry of the upload), `received_at`, `filename`, `sha256`, `transfer`, and `owner`. `share.recovery_told` says up to which of these entries Gantry has handed over the mails. It does not say that they arrived. Webhook event: `share.recovered`.
 
 **A download that breaks off** gives the browser that started it up to three more tries for the same use. The browser is known by the cookie `gantry_link` (`HttpOnly`, `SameSite=Strict`, only for `/api/v4/public/share`, 30 days), which the first download sets. A program has to keep that cookie to use the tries. Without it, each request is a new use.
 

@@ -49,7 +49,7 @@ The database is changed at the first start, without anything to do for you.
 | `gone`, `damaged` | The content is not on the disk any more, or was changed there. Ask the partner for the file |
 
 - **How to open them:** under **Transfers → External shares**, click the name of a file below its link. That opens its transfer. **Download** is in its line of the list. Whoever made the link can download it, and so can approvers and administrators. A link lists its last 200 files. Older ones, and those of deleted links, are under **Quarantine** only. The transfer says when the file came.
-- **How long they stay:** as long as the link says (**Days to keep files**, 30 if nobody changed it), counted **from the update**, because nobody could get them before. Without a number of days, they stay until somebody takes the release back. If you must not keep them that long, take the release back, and the content is deleted after `GANTRY_REJECTED_DAYS`.
+- **How long they stay:** as long as the link says (**Days to keep files**, 30 if nobody changed it), counted **from the update**, because nobody could get them before. Without a number of days, they stay until somebody takes the release back. **If the link is deleted, it is 30 days,** whatever it had said. Those files wait for a reviewer, and are gone after that time if nobody decides. If you must not keep them that long, take the release back, and the content is deleted after `GANTRY_REJECTED_DAYS`.
 - **If files are missing from the audit log,** look for `a file from a partner still cannot be opened` in the log of the program. The line says why, such as an antivirus that does not answer. Correct that. Gantry tries again by itself, and at each start.
 
 ### 2. Accounts that may be active again
@@ -57,7 +57,8 @@ The database is changed at the first start, without anything to do for you.
 1. Open **Status → Audit log**, and enter `"is_active":{"from":false,"to":true}`, with all signs. You get every time that an account was turned on.
 2. For each, ask whoever is named there whether they meant to. If they had only changed something else, such as a clearance or an address, it was this fault.
 3. Turn the account off again under **Users**. Its old API keys and links had ended when it was first turned off, and did not come back.
-4. If an account was active that should not have been, enter its name in the same field, and read what it did.
+4. **Compare the list under Users with who should have access,** also if the search finds nothing. In 0.1.2, the log can miss that an account was turned on again, if one administrator saved a new password for it in the same moment as the other turned it off. Look at every account that is on.
+5. If an account was active that should not have been, enter its name in the same field, and read what it did.
 
 The same can have happened to rules. Enter `directional_policy.save`, `dlp_policy.save`, `gatekeeper_profile.save`, `cdr.policy.save`, `connector.save`, and `sso.save`, and look for two administrators who changed the same thing shortly after one another. The same goes for `service.`, `signature.`, and `workflow.` The first change to a DLP policy that came with Gantry is in the old log as a new policy, without what was changed: compare it with what you want.
 
@@ -67,7 +68,7 @@ An auditor or administrator goes through them:
 
 1. Open **Transfers → Report**, leave **Partner** empty, choose the days since you have used Gantry, and click **Show**.
 2. Read the reasons under **Who decided, and why**. Look for a reason that breaks off, begins in the middle, or is about something else than the file.
-3. If a file was released by mistake, [take it back](../guides/05-review-held-files.md#take-back-a-release). If one was rejected by mistake under 0.1.2, a reviewer can put it back for 7 days. What was rejected under 0.1.0 or 0.1.1 is deleted, so ask for the file again.
+3. If a file was released by mistake, [take it back](../guides/05-review-held-files.md#take-back-a-release). If one was rejected by mistake under 0.1.2, a reviewer can put it back for 7 days, or as many as your `GANTRY_REJECTED_DAYS` says (`0` is not at all). What was rejected under 0.1.0 or 0.1.1 is deleted, so ask for the file again.
 
 ### 4. Links that ended
 

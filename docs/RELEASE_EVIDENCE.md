@@ -190,7 +190,7 @@ A second look by the same reviewer found four small points in that, also correct
 | The account that was turned on again | The search that the page gives finds it, and only that one |
 | Back to 0.1.2 from the backup | It runs, with everything as it was before the update |
 
-A review of the recovery found twelve points before the release, and all are corrected. The weightiest: a file could have been checked with a looser profile, if the one of its link was deleted. Now such a file waits for a reviewer.
+A review of the recovery found twelve points before the release, and all are corrected. The weightiest: a file could have been checked with a looser profile, if the one of its link was deleted. Now such a file waits for a reviewer. The review of the pull request found nine small ones, also corrected: among them, content that two uploads share could have been deleted while one of them still waited for the antivirus.
 
 **Not done in this round:** the planned second part, attempts by an insider, by an administrator who weakens a rule for ten minutes, with an old backup, and with a flood of large files. What is known about these without having tried them again:
 

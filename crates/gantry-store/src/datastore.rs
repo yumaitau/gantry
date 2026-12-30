@@ -1190,6 +1190,8 @@ pub struct Datastore {
     audit_broken: AtomicBool,
     rejected_days: AtomicU32,
     shares_days: AtomicU32,
+    /// Whether there can still be uploads without a transfer, from before version 0.1.3.
+    has_kept_uploads: AtomicBool,
 }
 
 type AuditListener = Box<dyn Fn(&AuditLogEntry) + Send + Sync>;
@@ -1255,6 +1257,7 @@ impl Datastore {
             audit_broken: AtomicBool::new(false),
             rejected_days: AtomicU32::new(DEFAULT_REJECTED_DAYS),
             shares_days: AtomicU32::new(30),
+            has_kept_uploads: AtomicBool::new(true),
         };
         store.run_migrations()?;
         restrict_sqlite_files_0600(path);
@@ -1365,6 +1368,7 @@ impl Datastore {
             audit_broken: AtomicBool::new(false),
             rejected_days: AtomicU32::new(DEFAULT_REJECTED_DAYS),
             shares_days: AtomicU32::new(30),
+            has_kept_uploads: AtomicBool::new(true),
         };
         store.run_migrations()?;
         Ok(store)
@@ -1476,6 +1480,7 @@ impl Datastore {
             audit_broken: AtomicBool::new(false),
             rejected_days: AtomicU32::new(DEFAULT_REJECTED_DAYS),
             shares_days: AtomicU32::new(30),
+            has_kept_uploads: AtomicBool::new(true),
         })
     }
 
@@ -1826,6 +1831,7 @@ impl Datastore {
             if is_evidence
                 || is_in_a_submission
                 || is_blob_handed_over_on_conn(&tx, &sha256, &now, &rejected_since)?
+                || self.is_kept_upload(&tx, &sha256)?
             {
                 deleted.kept_files.push(sha256);
                 continue;
@@ -7475,6 +7481,13 @@ impl Datastore {
             else {
                 return Ok(());
             };
+            // It can have stopped after this, the last time.
+            let has_it = |it: &gantry_models::ShareUploadedFile| {
+                it.quarantine_id.as_deref() == Some(transfer)
+            };
+            if share_now.uploaded_files.iter().any(has_it) {
+                return Ok(());
+            }
             let is_it = |it: &&mut gantry_models::ShareUploadedFile| {
                 it.quarantine_id.is_none() && it.sha256 == sha256 && it.filename == filename
             };
@@ -8669,7 +8682,30 @@ impl Datastore {
     pub fn is_blob_referenced(&self, sha256: &str) -> StoreResult<bool> {
         let conn = self.conn()?;
         let now = Utc::now();
-        is_blob_referenced_on_conn(&conn, sha256, &fmt_dt(now), &self.rejected_since(now))
+        let is_used =
+            is_blob_referenced_on_conn(&conn, sha256, &fmt_dt(now), &self.rejected_since(now))?;
+        Ok(is_used || self.is_kept_upload(&conn, sha256)?)
+    }
+
+    /// All uploads from before version 0.1.3 have a transfer now, so nobody needs to look for them any more.
+    pub fn no_kept_uploads_left(&self) {
+        self.has_kept_uploads.store(false, Ordering::Relaxed);
+    }
+
+    /// Whether this is the content of a file that a version before 0.1.3 let pass without a transfer, and that is not
+    /// recovered yet. Nothing but the audit log knows of it.
+    fn is_kept_upload(&self, conn: &rusqlite::Connection, sha256: &str) -> StoreResult<bool> {
+        if !self.has_kept_uploads.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        let query = "SELECT EXISTS(
+            SELECT 1 FROM audit_log WHERE action = 'share.external_upload' AND outcome = 'accepted'
+                AND detail_json ->> '$.sha256' = ?1 AND detail_json ->> '$.transfer' IS NULL
+                AND id NOT IN (SELECT detail_json ->> '$.entry' FROM audit_log
+                    WHERE action = 'share.upload_recovered' AND detail_json ->> '$.entry' IS NOT NULL)
+        )";
+        let sha256 = sha256.trim().to_ascii_lowercase();
+        Ok(conn.query_row(query, [sha256], |r| r.get(0))?)
     }
 
     /// For how many days the file of a rejected transfer stays, so that somebody can put it back for review.
@@ -8846,7 +8882,8 @@ impl Datastore {
         // transfer_quarantine, and external_shares.
         let mut expired_file_sha256s = Vec::new();
         for sha in candidate_shas {
-            if !is_blob_referenced_on_conn(&tx, &sha, &now_s, &rejected_since)? {
+            let is_used = is_blob_referenced_on_conn(&tx, &sha, &now_s, &rejected_since)?;
+            if !is_used && !self.is_kept_upload(&tx, &sha)? {
                 expired_file_sha256s.push(sha);
             }
         }
