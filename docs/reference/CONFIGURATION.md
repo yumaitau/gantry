@@ -273,6 +273,10 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 | `--session-idle-minutes` | `GANTRY_SESSION_IDLE_MINUTES` | Minutes | `15` | Sign people out after this long without activity. `0` sets no limit. |
 | `--max-file-mib` | `GANTRY_MAX_FILE_MIB` | MiB, 1 to 2048 | `100` | Largest file that is taken. |
 | `--look-back-days` | `GANTRY_LOOK_BACK_DAYS` | Days | `365` | Remember this long which files went out, to tell people if one turns out to be malicious. `0` remembers nothing. Links for partners stay on record as long, at least 30 days after they ended. |
+| `--many-files` | `GANTRY_MANY_FILES` | Files, whole number | `200` | Tell reviewers when one person sends out this many files in the time below. `0` never does. |
+| `--many-files-hours` | `GANTRY_MANY_FILES_HOURS` | Hours, 1 to 720 | `24` | The time in which those files are counted. |
+| `--many-files-hold` | `GANTRY_MANY_FILES_HOLD` | Flag / `true`, `false` | `false` | Hold further files of that person until somebody else has looked into it. |
+| `--many-files-except` | `GANTRY_MANY_FILES_EXCEPT` | Usernames, comma-separated | Unset | Accounts of programs that send many files every day. They are not counted. |
 | `--backup-dir` | `GANTRY_BACKUP_DIR` | Folder | Unset | Make backups into this folder while Gantry runs. |
 | `--backup-every-hours` | `GANTRY_BACKUP_EVERY_HOURS` | Hours, 1 to 720 | `24` | Time between two backups. |
 | `--backup-keep` | `GANTRY_BACKUP_KEEP` | Number | `30` | How many backups to keep. `0` keeps all. |
@@ -372,6 +376,16 @@ Put the new certificate and its key in the place of the old files, for the web p
 - Covers transfers, mail, files that the ICAP gateway lets through, and downloads from shares. See [Look back](console/look-back.md).
 - The record has names of files, senders, and receivers, and hashes. It has no contents.
 - With a shorter time, older entries are removed within a minute. Findings stay.
+
+### `--many-files` / `GANTRY_MANY_FILES`
+
+- Counts different files that went out from one person: released transfers, downloads by partners, and mails from the address of the account. The same file counts once, however often it goes. An archive counts as the files in it, and an Office file as one.
+- Not counted: what comes in, web traffic, connectors, and files that wait or were refused.
+- Gantry looks every minute. Approvers, auditors, and administrators other than that person get one mail (`GANTRY_NOTIFY_SMTP_ADDR`), the webhook gets `transfer.many_files`, and the audit log has the same. There is no second mail about the same person until somebody has [looked into it](console/look-back.md#many-files-from-one-person). After that, counting begins again.
+- **How to choose the number:** 200 files in a day is more than people normally send by hand. Take about three times as many as your busiest person sends on a busy day. A lower number that says something every day is soon ignored.
+- With `GANTRY_MANY_FILES_HOLD=true`, further files of that person that go out wait for a reviewer, and they cannot make links for downloads. Mails go on: Gantry only says how many there were.
+- Needs `GANTRY_LOOK_BACK_DAYS` above `0`, because it counts what Look back remembers.
+- Somebody who sends a little every day stays under any limit. This is no protection against patient people.
 
 ### `--ocr-models` / `GANTRY_OCR_MODELS`
 

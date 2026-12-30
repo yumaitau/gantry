@@ -14,7 +14,7 @@ export const PAGES: DocPage[] = [
         heading: 'What it does',
         paragraphs: [
           'Malware is often not known on the day that it is sent. Gantry remembers what went out through transfers, mail, the web gateway, and shares, with the hashes of everything in it. When one of these gets on the badlist, or a later scan finds malware in the same file, it shows up in Look back.',
-          'Look back is for approvers, auditors, and administrators. If notification mails are set up, they also get a mail.',
+          'It also says when one person sends out many files in a short time. Look back is for approvers, auditors, and administrators. If notification mails are set up, they also get a mail.',
         ],
       },
       {
@@ -35,6 +35,14 @@ export const PAGES: DocPage[] = [
             title: 'Say what was done',
             body: 'Click Mark as dealt with, and write what you did. Others see it, and it goes to the audit log. If something changes, click Open again.',
           },
+        ],
+      },
+      {
+        id: 'many-files-from-one-person',
+        heading: 'Many files from one person',
+        paragraphs: [
+          'If somebody sends out 200 files or more in 24 hours, reviewers get a mail, and there is an entry here until somebody else has looked into it. An archive counts as the files in it. Open the entry to see which files went to whom, find out what it was, write it down, and click **I have looked into it**. Counting begins again after that.',
+          'Nothing is held because of it, unless `GANTRY_MANY_FILES_HOLD` is set. `GANTRY_MANY_FILES` and `GANTRY_MANY_FILES_HOURS` change the number and the time. Somebody who sends a few files every day stays below it.',
         ],
       },
       {

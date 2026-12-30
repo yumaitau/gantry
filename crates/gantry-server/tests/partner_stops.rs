@@ -111,7 +111,10 @@ async fn a_stop_counts_everywhere_at_once_and_ends_without_a_loss() {
     }
     let (_, shares) = call(&server, &sam, "get", "/api/v4/shares", Value::Null).await;
     let items = shares["items"].as_array().unwrap();
-    let theirs_in_list = items.iter().find(|it| it["id"] == theirs["id"]).unwrap();
+    let theirs_in_list = items
+        .iter()
+        .find(|it| it["id"] == theirs["share"]["id"])
+        .unwrap();
     assert_eq!(
         (&theirs_in_list["stopped"], &theirs_in_list["revoked"]),
         (&json!(true), &json!(false))
@@ -208,4 +211,31 @@ async fn a_folder_of_a_stopped_partner_is_left_alone() {
     assert_eq!(stopped["reach"]["folders"], json!(["Harbour Pilots inbox"]));
     let (status, refused) = call(&server, &root, "post", run, Value::Null).await;
     assert_eq!(status, 403, "{refused}");
+}
+
+/// Before, the report only looked at where a transfer went, and a folder says there what its policy says.
+#[tokio::test]
+async fn the_report_has_what_came_and_went_through_a_folder_of_the_partner() {
+    let server = Server::new();
+    let root = server.person("root", true);
+    let folder = json!({ "id": "pilots-in", "name": "Harbour Pilots inbox", "kind": "watched_folder",
+        "watch_subdir": "in", "output_subdir": "out", "quarantine_subdir": "held",
+        "classification": "TLP:CLEAR", "target_classification": "TLP:CLEAR" });
+    let path = "/api/v4/transfer/connectors/pilots-in";
+    assert_eq!(call(&server, &root, "put", path, folder).await.0, 200);
+    let place = server.state.data_dir().join("transfers/in");
+    std::fs::create_dir_all(&place).unwrap();
+    std::fs::write(place.join("tides.txt"), "High tide 06:12").unwrap();
+    let (status, run) = call(&server, &root, "post", &format!("{path}/run"), Value::Null).await;
+    assert_eq!((status, &run["processed"]), (200, &json!(1)), "{run}");
+    for (partner, expected) in [("harbour pilots", 1), ("port office", 0)] {
+        let partner = partner.replace(' ', "%20");
+        let ask = format!("/api/v4/transfer/report?partner={partner}&from=2026-01-01T00:00:00Z&to=2099-01-01T00:00:00Z");
+        let (status, report) = call(&server, &root, "get", &ask, Value::Null).await;
+        assert_eq!(
+            (status, &report["total"]),
+            (200, &json!(expected)),
+            "{report}"
+        );
+    }
 }

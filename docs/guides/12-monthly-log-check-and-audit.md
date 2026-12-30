@@ -59,6 +59,8 @@ An inspector asks: what did you give Harbour Supplies from October to December, 
 
 ![The report about a partner: what went out, under which marking, who decided, and when it was downloaded](../assets/screenshots/16-partner-report.png)
 
+If sensitive data was found in a file, the report says so, also if the rules let the file go. In the spreadsheet, that is the last column, `sensitive_data`.
+
 The report leaves out transfers above your clearance, and says how many. Mail and web traffic that nobody held is not in it. It is under [Look back](10-look-back-and-hunt.md).
 
 **What the signature proves,** and what not: the report comes from this Gantry, and nobody changed it since. It does not prove that nobody changed the records before. For that, compare it with the copy of the audit log in your SIEM, which the administrators of Gantry cannot change.

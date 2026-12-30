@@ -273,7 +273,30 @@ The share ends with the release at the latest, and at once if the release is tak
 
 ### The list
 
-**All**, **Active**, and **Revoked** narrow it. An entry says if the share is revoked, expired, or used up, what people can do with it, how often it was used and when last, when it expires, who made it, which marking the partner sees, and which files they sent. **Revoke** stops the link at once and for good. It is there for whoever made the link, and for administrators. Links stay in the list for as long as Gantry remembers what went out (`GANTRY_LOOK_BACK_DAYS`, a year), and at least 30 days.
+**All**, **Active**, and **Ended** narrow it. An entry says if the share has ended, with when and why, or is expired, used up, or [stopped with the partner](#stopped-partners), what people can do with it, how often it was used and when last, when it expires, who made it, which marking the partner sees, and which files they sent. **Revoke** stops the link at once and for good. It is there for whoever made the link, and for administrators. Links stay in the list for as long as Gantry remembers what went out (`GANTRY_LOOK_BACK_DAYS`, a year), and at least 30 days.
+
+### Files they sent
+
+Each file that came through the link is a transfer, also if it passed the checks at once. A click on its name opens it. Whoever made the link can see and download it, and cannot approve it.
+
+### Stopped partners
+
+For approvers and administrators; auditors see the list. **Stop a partner** stops everything to and from one partner at once, and deletes nothing.
+
+| Field | What it means |
+| --- | --- |
+| **Partner** | What people call them, up to 128 letters. Colleagues whose transfer is refused read it. |
+| **Words in their name** | With commas between them, 3 to 128 letters each. Capital letters do not matter. A link is stopped if **Who it is for** or its title has one of them, a transfer if **From** or **To** has, a watched folder if its name or ID has. Text with an `@` is never compared with the words. |
+| **Their mail domains** | With commas between them. They count for the sender and the recipients of a mail, for the address that people see as its sender, and for domains under them. At most 20 words and domains together. |
+| **Why** | Up to 2,000 letters. Reviewers and the audit log have it. The partner does not. |
+
+Before you save, the form says what is stopped now, how many transfers of the last 30 days had one of the names, and for which other names there are links that go on.
+
+**Let them back in** is for administrators, asks why, and offers to end the links from before for good. With [two administrators](changes.md), another one has to approve that. A stop itself never waits for a second person.
+
+The audit log has `partner.stop`, `partner.stop.end`, and `partner.turned_away` for what was refused. Somebody who tries a link that does not work, for whatever reason, is there as `share.refused`. Both are noted at most once in ten minutes for the same thing. [Guide 06](../../guides/06-partners-and-shares.md#a-partners-mailbox-was-taken-over) goes through it step by step.
+
+A backup that is older than a stop does not have it. After a restore, look whether a partner was stopped in the meantime, and stop them again.
 
 ## Watched folders
 
@@ -308,6 +331,7 @@ SFTP and SMB servers, S3, Azure Blob, and SharePoint are set up through the [API
 | GET | `/api/v4/transfer/checks`, `/{id}` | Files that are still being checked |
 | GET, PUT, DELETE | `/api/v4/transfer/policy`, `/{name}` | Policies |
 | GET, POST, DELETE | `/api/v4/shares`, `/{id}` | External shares |
+| GET, POST | `/api/v4/partners/stops`, `/preview`, `/{id}/end` | **Stopped partners** |
 | GET, PUT, DELETE | `/api/v4/transfer/connectors`, `/{id}` | Watched folders |
 | POST | `/api/v4/transfer/connectors/{id}/run` | **Run now** |
 

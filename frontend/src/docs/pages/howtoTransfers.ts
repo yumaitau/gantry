@@ -399,6 +399,10 @@ export const PAGES: DocPage[] = [
             body: '**Approve and release**. If the policy needs more people, this records your approval, and the file is released when all have approved. The panel says who has. **Mark remediated**, if it was solved in another way. The file is not released. **Reject**. The file is not released.',
           },
           {
+            title: 'Click Next one that waits',
+            body: 'It opens the next file that you can decide about. A reason that you have begun for another file is still there when you come back to it, as long as the page is open.',
+          },
+          {
             title: 'If a rejection was a mistake, click Put back for review',
             body: 'That works for 7 days (`GANTRY_REJECTED_DAYS`), for reviewers who did not send the file, and not for what Gantry itself refused. The transfer waits again and needs all approvals again. After that, the copy that is held is deleted. Whoever sent a file that still waits has **Call it off**.',
           },
@@ -712,8 +716,47 @@ export const PAGES: DocPage[] = [
         id: 'the-list',
         heading: 'The list',
         paragraphs: [
-          '**All**, **Active**, and **Revoked** narrow it. An entry says if the share is revoked, expired, or used up, what people can do with it, how often it was used, when it expires, and which files they sent. **Revoke** stops the link at once and for good.',
+          '**All**, **Active**, and **Ended** narrow it. An entry says if the share has ended, with when and why, or is expired, used up, or stopped with the partner, what people can do with it, how often it was used, when it expires, and which files they sent. **Revoke** stops the link at once and for good.',
         ],
+      },
+      {
+        id: 'files-they-sent',
+        heading: 'Files they sent',
+        paragraphs: [
+          'Each file that came through a link is a transfer, also if it passed the checks at once. A click on its name opens it. Whoever made the link can download it, and somebody else has to approve it if it is held. The link goes on when a reviewer rejects one of the files.',
+        ],
+      },
+      {
+        id: 'stop-a-partner',
+        heading: 'Stop a partner whose mailbox was taken over',
+        paragraphs: [
+          'For approvers and administrators. It stops links, uploads, transfers, held mails, downloads, watched folders, and mail from and to one partner, all at once. Nothing is deleted. Call the partner back on a number that you know before you do it.',
+        ],
+        steps: [
+          { title: 'Open the tab External shares and click Stop a partner', body: '' },
+          {
+            title: 'Say who the partner is, and how to recognise them',
+            body: 'By words in the names on links, transfers, and folders, and by their mail domains. A short word such as `Fairlight` also finds names that somebody typed in another way.',
+          },
+          {
+            title: 'Read what it stops',
+            body: 'The form counts it, and names the other partners whose links go on. Look whether yours is among them under another name.',
+          },
+          { title: 'Say why, and click Stop everything now', body: 'Reviewers and those with links for this partner get a mail.' },
+          {
+            title: 'Click What they got',
+            body: 'For auditors and administrators. The report has each file, its marking, and when they downloaded it.',
+          },
+          {
+            title: 'When all is well again, an administrator clicks Let them back in',
+            body: 'Leave **End their links from before** ticked: whoever had the mailbox has these links too. Everything else works as before.',
+          },
+        ],
+        callout: {
+          tone: 'info',
+          title: 'What it does not stop',
+          body: 'Names and domains that you did not give, web traffic, and files that somebody sends without Gantry. Block the domain on your own mail server too.',
+        },
       },
       {
         id: 'watched-folders',

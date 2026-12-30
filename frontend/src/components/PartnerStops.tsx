@@ -33,7 +33,7 @@ interface Reach {
 const PATH = '/api/v4/partners/stops';
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : 'The server did not answer');
 const listOf = (text: string) => text.split(',').map((it) => it.trim()).filter(Boolean);
-const count = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+const count = (n: number, one: string, many: string) => `${n === 0 ? 'no' : n.toLocaleString()} ${n === 1 ? one : many}`;
 
 function WhatItStops({ reach }: { reach: Reach }) {
   const names = Object.entries(reach.links);
@@ -48,7 +48,7 @@ function WhatItStops({ reach }: { reach: Reach }) {
       {names.length > 0 && <p>Links for: {names.map(([name, n]) => `${name} (${n.toLocaleString()})`).join(', ')}</p>}
       {reach.folders.length > 0 && <p>Folders: {reach.folders.join(', ')}</p>}
       <p>
-        {count(reach.transfers, 'transfer or mail', 'transfers and mails')} of the last 30 days had one of these names. If that
+        In the last 30 days, {count(reach.transfers, 'transfer or mail', 'transfers and mails')} had one of these names. If that
         is far too many, the words mean others too.
       </p>
       {reach.other_names.length > 0 && (
@@ -110,7 +110,7 @@ function StopForm({ onDone, onCancel }: { onDone: () => void; onCancel: () => vo
   };
 
   return (
-    <form onSubmit={(e) => void save(e)} className="px-4 py-3 space-y-3 border-t border-[var(--color-rule)]">
+    <form onSubmit={(e) => void save(e)} className="px-4 py-3 space-y-3">
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
         <Field label="Partner">
           <input required autoFocus maxLength={128} value={name} onChange={(e) => setName(e.target.value)} className="g-input text-xs" />
@@ -246,7 +246,7 @@ export function PartnerStops({ onChanged, onReport }: { onChanged: () => void; o
       )}
       {isAsking && <StopForm onDone={done} onCancel={() => setIsAsking(false)} />}
       {open.length > 0 && (
-        <ul className="border-t border-[var(--color-rule)] divide-y divide-[var(--color-rule)]">
+        <ul className={`divide-y divide-[var(--color-rule)] ${isAsking ? 'border-t border-[var(--color-rule)]' : ''}`}>
           {open.map((it) => (
             <li key={it.id} className="px-4 py-3 space-y-1.5 text-xs text-[var(--color-ink-2)] [overflow-wrap:anywhere]">
               <p>

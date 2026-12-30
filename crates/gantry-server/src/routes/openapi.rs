@@ -532,6 +532,54 @@ fn transfer_share_and_identity_paths() -> Value {
                 "responses": { "200": { "description": "`items` by hash, with who got each file, and how far the record goes" } }
             }
         },
+        "/api/v4/look-back/many-files": {
+            "get": {
+                "tags": ["Look Back"],
+                "summary": "Who sent out many files in a short time (approver, auditor, or admin)",
+                "responses": { "200": { "description": "`limit`, `hours`, `holds`, and `items`" } }
+            }
+        },
+        "/api/v4/look-back/many-files/{id}": {
+            "get": {
+                "tags": ["Look Back"],
+                "summary": "The files of such an entry (approver, auditor, or admin)",
+                "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "The entry, `passages`, and `withheld`" }, "404": { "description": "No such entry" } }
+            },
+            "post": {
+                "tags": ["Look Back"],
+                "summary": "Say what it was. Not for the person whom it is about",
+                "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "The entry" }, "403": { "description": "It is about the caller" }, "409": { "description": "Somebody has looked into it already" } }
+            }
+        },
+        "/api/v4/partners/stops": {
+            "get": {
+                "tags": ["Stopped Partners"],
+                "summary": "Partners to and from whom nothing goes, and those who were let back in (approver, auditor, or admin)",
+                "responses": { "200": { "description": "The stops, those that count first" } }
+            },
+            "post": {
+                "tags": ["Stopped Partners"],
+                "summary": "Stop everything to and from a partner at once (approver or admin)",
+                "responses": { "200": { "description": "`stop`, and in `reach` what it is about" }, "400": { "description": "A word is too short, or a domain is none" } }
+            }
+        },
+        "/api/v4/partners/stops/preview": {
+            "post": {
+                "tags": ["Stopped Partners"],
+                "summary": "What a stop would be about, without stopping anything (approver or admin)",
+                "responses": { "200": { "description": "`links`, `other_names`, `folders`, `waiting`, and `transfers`" } }
+            }
+        },
+        "/api/v4/partners/stops/{id}/end": {
+            "post": {
+                "tags": ["Stopped Partners"],
+                "summary": "Let a partner back in, with or without their links from before (admin)",
+                "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "`links_ended`" }, "409": { "description": "They were let back in already" } }
+            }
+        },
         "/api/v4/look-back/{id}": {
             "post": {
                 "tags": ["Look Back"],

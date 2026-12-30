@@ -32,8 +32,8 @@ This is called separation of duties. It also applies to administrators. If a fil
 ## Steps
 
 1. **Open the list.** Click **Clean & transfer → Transfers**. The tab **Quarantine** opens. The number next to it says how many files wait.
-2. **Show only those that wait.** Click **Pending review**. Files with **Urgent** need you first.
-3. **Click a file.** Its details appear at the right, or below the list on a small screen.
+2. **Show only those that wait.** Click **Pending review**. Files with **Urgent** need you first, and are at the top.
+3. **Click a file.** Its details appear at the right, or below the list on a narrow screen. It stays open when new files arrive, until you choose another one.
 4. **Read who, where, and why.** Look at **Submitter**, **Direction**, **Marking**, and **Purpose**. Ask yourself: does this person normally send such files to this place?
 5. **Read Why it is held.** The table below says what you can do for each reason.
 6. **Read what leaves.** The page says one of these:
@@ -51,13 +51,26 @@ This is called separation of duties. It also applies to administrators. If a fil
 | **Mark remediated** | The problem was solved in another way. The file is not released. |
 | **Reject** | The file is not released. |
 
+Click **Next one that waits** to go on with the next file.
+
+What you write as a reason stays with the file while the page is open, also if you look at another file in between. It is not saved anywhere before you decide. If you close or load the page with a reason that you have begun, the browser asks first.
+
+If a colleague decides while you have the file open, the page says who it was, and still shows what you had written.
+
 After **Reject** and **Mark remediated**, Gantry deletes the held copy after 7 days, or after as many as your administrator has set. Until then, you can [put it back for review](#a-rejection-was-a-mistake).
 
 ![A held file under Quarantine, with the reasons, the button Look at the content, and the buttons to decide](../assets/screenshots/09-transfers.png)
 
+### Without a mouse
+
+- **Skip to the content** is the first thing that the Tab key reaches on each page.
+- In the list, the **arrow keys**, **Home**, and **End** go from file to file, and **Enter** opens one. The **Tab** key goes on to the details.
+- After a decision, the focus is on **Next one that waits**. Press **Enter**, and the name of the next file has it.
+- A screen reader says when new files arrive, when a colleague was faster, and which filter is on.
+
 ### If the policy needs several approvals
 
-The page says, for example, `Needs 2 approvals from different people.` and who has approved so far. Your approval is recorded, and the file still waits. It is released when enough people have approved. One **Reject** is enough to stop it.
+The list says, for example, `1 of 2 approvals`, and the page says who has approved so far. Your approval is recorded, and the file still waits. It is released when enough people have approved. One **Reject** is enough to stop it.
 
 ### Who can release a file
 
@@ -69,7 +82,7 @@ The page says `Only an administrator can release this one` if you cannot. If a f
 | **May be malicious**, **Not what its name says**, **Has a known vulnerability** | An approver, if there is a cleaned copy. Otherwise only an administrator. |
 | **Could not be cleaned**, **Locked with a password** | Only an administrator, because there is no cleaned copy |
 | **Unknown kind of file** | Only an administrator, if the policy asks for cleaned files. The three policies that come with Gantry do. |
-| **Has sensitive data** | Only an administrator, if the policy asks for files without it |
+| **Has sensitive data** | Only an administrator, if the policy asks for files without it. The page says how much was found, also for a file that was released with it. |
 | **Not allowed by the policy**, **The marking does not fit**, **The Purview label does not fit**, **Has a word on the list**, **Has a caveat that is not allowed**, **A kind of file that is not allowed** | Only an administrator |
 | **The signature does not match the file**, **No signature that the policy trusts**, **Does not match its checksum**, **Data does not fit its schema**, **Could not be looked into** | Only an administrator |
 | **Protected by rights management** | Nobody. The sender has to remove the protection. |
@@ -133,6 +146,8 @@ Nothing leaves by putting it back. **Decided before** keeps the old decisions, w
 | `A connector is just delivering this file. …` | Click **Take back** again in a minute. The page then says where the file went, so that you can delete it there. |
 | `<name> has released this transfer already. …` or `… rejected …` | A colleague was faster. Only their decision counts. |
 | `The record of this transfer does not fit the audit log, …` | Somebody changed the database without Gantry. Tell an administrator at once, and release nothing. |
+| `Nothing goes to or comes from … for now. …` | Somebody [stopped the partner](06-partners-and-shares.md#a-partners-mailbox-was-taken-over). You can reject the file, or wait. |
+| `The server cannot be reached. …` | Your decision may have counted or not. When the page works again, look at the file before you decide once more. |
 | `Reviewer '<name>' has already approved transfer …` | You approved it before. Another person has to approve now. |
 | `Some of the file could not be shown.` | Read **Not shown here**. If you cannot judge the file, do not approve it. |
 | `The file is deleted already, so it has to be sent again` | The copy was deleted. Ask the sender. |

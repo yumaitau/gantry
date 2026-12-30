@@ -1595,6 +1595,27 @@ function QuarantineQueueTab({
 
                   {hasApproverRole && !isSelfSubmitter && (
                     <>
+                  {selectedItem.required_approvals > 1 && (
+                    <p className="text-xs text-[var(--color-ink-2)]">
+                      Needs {selectedItem.required_approvals} approvals from different people.{' '}
+                      {selectedItem.approvals.length > 0
+                        ? `So far: ${selectedItem.approvals.map((a) => a.reviewer).join(', ')}.`
+                        : 'None so far.'}
+                    </p>
+                  )}
+
+                  {/* Only an administrator may use it: the server refuses it from others. */}
+                  {user?.is_admin && (
+                    <CheckField
+                      label="Urgent override"
+                      hint="Releases the file even if checks failed, if the policy allows that. The audit log is flagged for a security officer."
+                      checked={urgentOverride}
+                      onChange={setUrgentOverride}
+                    />
+                  )}
+
+                  {/* It stays in view, however long the reasons above are. */}
+                  <div className="lg:sticky lg:bottom-0 -mx-4 -mb-4 px-4 pt-3 pb-4 space-y-2.5 bg-[var(--color-paper-2)] lg:border-t border-[var(--color-rule)]">
                   {/* Justification */}
                   <div className="space-y-1">
                     <label
@@ -1605,7 +1626,7 @@ function QuarantineQueueTab({
                     </label>
                     <textarea
                       id="quarantine-justification"
-                      rows={3}
+                      rows={2}
                       value={justification}
                       required
                       aria-invalid={isReasonMissing || undefined}
@@ -1622,16 +1643,11 @@ function QuarantineQueueTab({
                       </p>
                     )}
                   </div>
-
-                  {selectedItem.required_approvals > 1 && (
-                    <p className="text-xs text-[var(--color-ink-2)]">
-                      Needs {selectedItem.required_approvals} approvals from different people.{' '}
-                      {selectedItem.approvals.length > 0
-                        ? `So far: ${selectedItem.approvals.map((a) => a.reviewer).join(', ')}.`
-                        : 'None so far.'}
+                  {refusal && (
+                    <p role="alert" className="text-xs text-[var(--verdict-critical)]">
+                      {refusal}
                     </p>
                   )}
-
                   {!user?.is_admin && selectedItem.needs_administrator && (
                     <p className="text-xs text-[var(--color-ink-2)]">
                       Only an administrator can release this one, and only if the policy allows it. You can reject it.
@@ -1640,25 +1656,7 @@ function QuarantineQueueTab({
                   {hasApproved && (
                     <p className="text-xs text-[var(--color-ink-2)]">You have approved it. Now it needs somebody else.</p>
                   )}
-
-                  {/* Only an administrator may use it: the server refuses it from others. */}
-                  {user?.is_admin && (
-                    <CheckField
-                      label="Urgent override"
-                      hint="Releases the file even if checks failed, if the policy allows that. The audit log is flagged for a security officer."
-                      checked={urgentOverride}
-                      onChange={setUrgentOverride}
-                    />
-                  )}
-
-                  {refusal && (
-                    <p role="alert" className="text-xs text-[var(--verdict-critical)]">
-                      {refusal}
-                    </p>
-                  )}
-
-                  {/* Review Decision Buttons */}
-                  <div className="flex flex-wrap items-center gap-2 py-2 lg:sticky lg:bottom-0 bg-[var(--color-paper-2)]">
+                  <div className="flex flex-wrap items-center gap-2">
                     <BusyButton
                       disabled={!canApprove}
                       isBusy={submittingAction !== null}
@@ -1700,6 +1698,7 @@ function QuarantineQueueTab({
                       )}
                       Reject
                     </BusyButton>
+                  </div>
                   </div>
                     </>
                   )}

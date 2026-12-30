@@ -335,7 +335,11 @@ In all three, settings can also be in the address, but not passwords and content
 
 All of them but `/submit` take one file at a time, and refuse a request that has several.
 
-### 3.13 Other conventions
+### 3.13 Forms that a colleague's change has overtaken
+
+An answer to a `GET` of accounts, transfer policies, connectors, DLP and CDR policies, Gatekeeper profiles, SSO providers, services, signatures, or workflows has the header `X-Gantry-Revision`. Send it back as `X-Gantry-Seen` with a `PUT`, `POST`, or `DELETE` for one of them. If somebody else has changed that one since, the answer is `409` with who it was, and nothing is saved. Without the header, a change is made as before, whatever happened in between. Your own changes never count.
+
+### 3.14 Other conventions
 
 - **Timestamps** are RFC 3339 strings in UTC.
 - **Idempotency.** Only `POST /api/v4/transfer/submit` reads `Idempotency-Key` (24-hour retention). No other endpoint deduplicates retries.
@@ -575,6 +579,13 @@ All of them but `/submit` take one file at a time, and refuse a request that has
 | 222 | DELETE | `/api/v4/advisories/{ecosystem}` | Admin | Gatekeeper, DLP, SBOM, feeds and intel |
 | 223 | GET | `/api/v4/transfer/waiting` | Role `approver`, or effective admin | Transfers and quarantine |
 | 224 | GET | `/api/v4/transfer/report` | Auditor with the highest clearance, or admin | Receipts, status and reports |
+| 225 | GET | `/api/v4/look-back/many-files` | Approver, auditor, or admin | Look back |
+| 226 | GET | `/api/v4/look-back/many-files/{id}` | Approver, auditor, or admin | Look back |
+| 227 | POST | `/api/v4/look-back/many-files/{id}` | Approver, auditor, or admin | Look back |
+| 228 | GET | `/api/v4/partners/stops` | Approver, auditor, or admin | Stopped partners |
+| 229 | POST | `/api/v4/partners/stops` | Approver or admin | Stopped partners |
+| 230 | POST | `/api/v4/partners/stops/preview` | Approver or admin | Stopped partners |
+| 231 | POST | `/api/v4/partners/stops/{id}/end` | Admin | Stopped partners |
 
 ---
 
@@ -6810,6 +6821,47 @@ curl -sS -X POST "https://gantry.example/api/v4/look-back/ask" \
 **Response:** the `Finding` without who got it. **Errors:** `404 "Finding '<id>' not found"`, also above the caller's clearance.
 
 **Audit actions:** `lookback.finding`, `lookback.review`, and `lookback.ask`.
+
+#### `GET /api/v4/look-back/many-files`
+**Auth:** `AuthUser`; approver, auditor, or administrator.
+**Response:** `{ limit, hours, holds, items }`: the settings, and at most 100 entries, open ones first. An entry has `id`, `username`, `since`, `found_at`, `last_at`, `files`, `reviewed_by`, `reviewed_at`, and `note`. The last three are `null` while it is open.
+
+#### `GET /api/v4/look-back/many-files/{id}`
+**Response:** the entry, with `passages` (the newest 1,000 files within the caller's clearance) and `withheld` (how many are above it). **Errors:** `404`.
+
+#### `POST /api/v4/look-back/many-files/{id}`
+**Body:** `{ "note": string }`, 1 to 2,000 characters. **Response:** the entry. **Errors:** `403` for the person whom it is about, `404`, `409` if somebody has looked into it already.
+
+**Audit actions:** `transfer.many_files` (outcome `warning`) and `transfer.many_files.review`. Webhook event: `transfer.many_files`.
+
+### Stopped partners
+
+Nothing goes to or comes from a partner while a stop counts. [Stopped partners](console/transfers.md#stopped-partners) says what is compared with the words and the domains. What a stop refuses gets `403`, and `550` in the mail gateway.
+
+A `PartnerStop` has `id`, `name`, `words`, `mail_domains`, `reason`, `stopped_by`, `stopped_at`, `ended_by`, `ended_at`, and `end_note`. The last three are `null` while it counts.
+
+#### `GET /api/v4/partners/stops`
+**Auth:** `AuthUser`; approver, auditor, or administrator. **Response:** `PartnerStop[]`, at most 100, those that count first.
+
+#### `POST /api/v4/partners/stops/preview`
+**Auth:** `AuthUser`; approver or administrator.
+**Body:** `{ "words": string[], "mail_domains": string[] }`. **Response:** `{ links, other_names, folders, waiting, transfers }`: working links by the name on them, the names on all other working links, watched folders, and how many transfers wait or were made in the last 30 days. Nothing is stopped.
+
+#### `POST /api/v4/partners/stops`
+**Auth:** `AuthUser`; approver or administrator.
+**Body:** `{ "name", "words", "mail_domains", "reason" }`. At least one word or domain, and at most 20 together. **Response:** `{ stop, reach }`. **Errors:** `400` with what is wrong.
+
+```bash
+curl -sS -X POST "https://gantry.example/api/v4/partners/stops" \
+  -H "Authorization: Bearer $GANTRY_API_KEY" -H "Content-Type: application/json" \
+  -d '{"name":"Fairlight Pilots","words":["fairlight"],"mail_domains":["pilots.example"],"reason":"Mailbox taken over"}'
+```
+
+#### `POST /api/v4/partners/stops/{id}/end`
+**Auth:** `AdminUser`.
+**Body:** `{ "note": string, "end_links": bool }`. Both are required. With `end_links`, the links from before end for good. **Response:** `{ links_ended }`. **Errors:** `404`, `409` if they were let back in already.
+
+**Audit actions:** `partner.stop`, `partner.stop.end`, `partner.turned_away`, and `share.refused` for a link that does not work. Webhook events: `partner.stop` and `partner.stop.end`.
 
 ### Log checks
 

@@ -9,6 +9,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+What a fourth round of using Gantry like its users found in 0.1.2.
+
+### Upgrade notes
+
+- **Gantry says when one person sends out 200 files or more in 24 hours.** Set `GANTRY_MANY_FILES` for your organisation, and list accounts of programs in `GANTRY_MANY_FILES_EXCEPT`. `GANTRY_MANY_FILES=0` turns it off. Nothing is held unless you set `GANTRY_MANY_FILES_HOLD=true`.
+- **Files that partners sent before the upgrade** and that passed the checks were deleted by the clean-up, and only their names are left. Ask the partners for them if you still need them.
+- **The roles of groups in single sign-on** are checked when you save a provider: `admin`, `approver`, `auditor`, and `user`. A provider that is saved already goes on as it is.
+- The mails to people who sent a file have other words. If a program reads them, use the webhook instead, which has not changed.
+- You can go back to 0.1.2. Partners who are stopped are not stopped there.
+
+### Added
+
+- **Stop a partner,** for example when somebody took over their mailbox: links, transfers, mails, downloads, and watched folders, all at once and in one place, and with nothing deleted. An administrator lets them back in, with or without their old links. [Guide](docs/guides/06-partners-and-shares.md#a-partners-mailbox-was-taken-over).
+- **Many files from one person** in a short time are an entry under **Look back**, a mail to reviewers, and an entry in the audit log, until somebody else has looked into it. [Settings](docs/reference/CONFIGURATION.md#--many-files--gantry_many_files).
+- **Next one that waits** goes on to the next file after a decision.
+- **What was found of sensitive data** is shown for released files too, and is a column in the report about a partner.
+- **Links say when and why they ended.** Tries on a link that does not work are in the audit log, at most once in ten minutes.
+- [What to do if a rule was too loose for a while](docs/ADMIN_GUIDE.md#a-rule-was-too-loose-for-a-while).
+
+### Changed
+
+- **Before a DLP policy or a Gatekeeper profile gets weaker,** Gantry lists what is lost and asks, as it does for transfer policies.
+- **Urgent files are at the top** of those that wait.
+- **A file that a policy refuses because of sensitive data says so,** and the sender reads that they can take the data out. Before, it said to look at the markings.
+- **Mails to senders** are in plain words. Nobody gets a mail about a file that was released at once, and accounts that are turned off get none.
+- **On windows from 1,024 pixels,** the list and the file are next to each other.
+
+### Fixed
+
+- **Files from partners that passed the checks could not be fetched by anybody,** and were deleted after a while. Whoever made the link can now open and download them.
+- **Rejecting one file ended the whole link** that it came through. The partner could not send the corrected one.
+- **An old form undid what a colleague had changed since,** and could turn an account on again that somebody had just turned off. Gantry now refuses to save it, and says who made the other change.
+- **A reason could end up with another file.** If a new file arrived before a reviewer had clicked on one, it took the place of the one that they were writing about. Reasons now stay with their file.
+- **With the keyboard,** the focus was lost after each decision, and the way to the details went through the whole list. The arrow keys move in the list now. Screen readers say which filter is on, when files arrive, and when a colleague was faster.
+- **The first change to a DLP policy that comes with Gantry** was in the audit log as a new policy, without what was changed.
+- **The audit log had changes of the highest marking of a policy** that nobody had made.
+- The report about a partner has what connectors delivered to them.
+- When somebody takes back a colleague's release, the colleague hears about it.
+- Two accounts could differ only in capital letters, and an email address could be anything.
+
 ## [0.1.2] - 2026-12-31
 
 What a third round of using Gantry like its users, and against them, found in 0.1.1. **Update if files or mails leave through Gantry:** some places in Office files and mails were not checked, and stayed in the copy that left.

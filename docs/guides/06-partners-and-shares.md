@@ -86,27 +86,60 @@ Before the right passphrase, the page says only that a passphrase is needed, whe
 ### Find what they sent
 
 15. **Open Transfers → External shares.** Each share lists **Files they sent**.
-16. **Get the file.** The files are transfers too. An approver, an auditor, or an administrator finds them under **Quarantine** and can download those that are released. If you have none of these roles, ask one of them.
+16. **Get the file.** Click its name in the list. If it is released, click **Download**. You can do that for files that came through your own links, and so can approvers and administrators. All files that partners send are under **Quarantine** too, also those that passed the checks at once.
 17. **Do not try to approve it yourself.** You made the link, so somebody else has to decide.
 
 ### End a share
 
 18. **Click Revoke** next to the share, and confirm. The link stops at once, and for good. Do this when the work is done, also if the link has not expired.
 
+The list then says when it ended, and who or what ended it: a person, the release that it rested on, the account of whoever made it, or too many wrong passphrases. A link for sending files goes on when a reviewer rejects one of the files.
+
+### A partner's mailbox was taken over
+
+It is Friday evening, and a partner calls: somebody else reads their mail. Whoever that is has your links, and can send you files in their name. Approvers and administrators can stop everything to and from that partner in one place.
+
+1. **Call back on a number that you know.** The call itself could be the trick.
+2. **Open Transfers → External shares, and click Stop a partner.**
+3. **Fill in Partner.** **Words in their name** follows it. Gantry stops whatever has one of these words in its name, so a short word such as `Fairlight` finds more than `Fairlight Pilots Pty Ltd`. Names on links are typed by people, so leave out what could be written in another way.
+4. **Fill in Their mail domains,** such as `pilots.example`. Mail from and to all addresses there is refused, also from domains under it.
+5. **Read what it stops.** The form counts the links, watched folders, and waiting transfers, and names whom the links are for. Open **Links that go on**, and look whether the partner is among them under another name. If the number of transfers in the last 30 days is far too high, a word is too common.
+6. **Say why, and click Stop everything now.** It counts at once. Reviewers, and everybody with a link for that partner, get a mail.
+7. **See what they got.** Auditors and administrators click **What they got**, and choose the last 30 days. The report has each file, its marking, and when it was downloaded. Ask the partner which of these the stranger could have seen.
+8. **Look at what they sent.** Under **Quarantine**, filter for the name of the partner. Files that came in since the mailbox was taken over may not be from them. Take back releases that you do not trust.
+
+While a partner is stopped:
+
+| What | What happens |
+| --- | --- |
+| Their links | Do not work. The page says `This link does not work at the moment`, and not why. |
+| A new link or a transfer for them | Is refused, with the name of whoever stopped them |
+| Transfers and held mails that wait | Can be rejected, and not approved |
+| Files that were released to them or from them | Cannot be downloaded, copied to a drive, or delivered |
+| Mail from or to their domains | Is refused by the [mail gateway](13-email-and-web-gateways.md). The sender's own server tells them. |
+| Watched folders with one of the words in their name | Are left alone. Files stay where they are. |
+
+**On Monday, an administrator clicks Let them back in,** and says why. Leave **End their links from before** ticked: whoever had the mailbox has the links in it too. Without it, the links work again until they expire. Everything else works as before, because nothing was deleted. Then make new links, and agree on new passphrases by phone.
+
+**What the stop does not do:** it does not know a partner by a name or a domain that you did not give. It does not stop web traffic, or files that somebody sends without Gantry. Mail that your organisation sends does not go through Gantry unless you have set it up so. Block the domain on your own mail server too. Copies that are out already stay out.
+
 ## What good looks like
 
 - The share is in the list with the right partner, end date, and number of uses.
 - The list says **With a passphrase**.
 - The partner has the link and the passphrase from two different ways.
-- When the work is over, the share is **Revoked**, **Expired**, or **Used up**.
+- When the work is over, the share is **Ended**, **Expired**, or **Used up**.
 
 ## If something goes wrong
 
 | What you see | What to do |
 | --- | --- |
+| The partner reads `This link does not work at the moment` | Somebody [stopped the partner](#a-partners-mailbox-was-taken-over). The list under **External shares** says so. Do not send the file in another way: ask whoever stopped them. |
 | The partner sees **Share link unavailable** | The link was revoked, has expired, or was used up. The page says which. Make a new one. |
 | `Invalid share passphrase` | Tell them the passphrase again. After 10 wrong ones, Gantry ends the link, and you get a mail. The list then says **Ended after 10 wrong passphrases**. Make a new link. |
-| The download broke off | The partner clicks **Download** again. This works three times without counting as a use, **only in the same browser**. In another browser or on another computer, it is a new use. If the link is used up, make a new one. |
+| The download broke off | The partner clicks **Download** again. This works three times without counting as a use, **only in the same browser**. In another browser, in a private window that was closed meanwhile, or on another computer, it is a new use. If the link is used up, make a new one. |
+| The partner uses a download manager | Each of its requests is a use of its own, and it cannot go on where it stopped. Ask them to use the browser, or allow a few more uses. |
+| The company of the partner opens links in mails to check them | Opening the page is no use. Only **Download** and **Upload file** are. |
 | `Share link is no longer active` | The account of the person who made it was turned off. Somebody else has to make a new one. |
 | `Approver or administrator role required to create read-capable external shares` | You cannot share files out. Ask an approver. |
 | `File '<number>' not found` | Gantry has no submission with this file. Submit it first (step 10), or send it as a transfer. |

@@ -226,6 +226,8 @@ fn lines(
             links_of.entry(id).or_default().push(link);
         }
     }
+    let connectors = state.db().list_transfer_connectors()?.into_iter();
+    let names_of_connectors: HashMap<_, _> = connectors.map(|it| (it.id, it.name)).collect();
     let mut lines = Vec::new();
     let mut above = 0;
     for item in &items {
@@ -234,8 +236,10 @@ fn lines(
             .submitter
             .strip_prefix("connector:")
             .unwrap_or_default();
-        let is_for_them =
-            is_theirs(&item.target_domain) || (!connector.is_empty() && is_theirs(connector));
+        let name = names_of_connectors.get(connector);
+        let is_for_them = is_theirs(&item.target_domain)
+            || (!connector.is_empty() && is_theirs(connector))
+            || name.is_some_and(|it| is_theirs(it));
         let mut own = links_of.remove(item.id.as_str()).unwrap_or_default();
         own.retain(|it| is_for_them || is_theirs(&it.partner));
         if !is_for_them && own.is_empty() {

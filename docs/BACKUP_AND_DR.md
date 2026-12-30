@@ -209,6 +209,8 @@ Compose puts the name of the project in front of the names of its volumes. `dock
 
 **What was decided after the backup is open again:** held files and mails that somebody approved or rejected since wait once more. Mails among them have a note that they may have arrived. Compare with your SIEM or the mailboxes before you approve one a second time.
 
+**What was ended after the backup works again:** links that somebody revoked, accounts that were turned off, keys that were deleted, and partners who were [stopped](reference/console/transfers.md#stopped-partners). Gantry cannot know about them. Look in your SIEM for `share.revoke`, `transfer.links_ended`, `partner.stop`, `user.update`, and `auth.apikey` since the time of the backup, and do them again **before** you let people and partners in.
+
 ### Post-Restore Verification Checklist
 1. `gantry --data-dir "$DATA_DIR" --verify-audit-log` exits `0` (the hash chain of the audit log is unbroken).
 2. `gantry --healthcheck` exits `0` (Gantry answers, and its database and filestore are there).
@@ -227,4 +229,4 @@ Compose puts the name of the project in front of the names of its volumes. `dock
 - **Forgetting `gantry.master.key`:** with `GANTRY_ENCRYPT_AT_REST=true`, stored files and secrets (`user_mfa`, `siem_sinks`, `sso_providers`, `tip_connectors`) cannot be read without the exact original key. Gantry refuses to start in that case and names the key it needs, rather than making a new one.
 - **Changing the master key and forgetting the old one:** a backup needs the key of its time. `backup.json` names it. See [Changing the master key](reference/CONFIGURATION.md#changing-the-master-key).
 - **Keys and data in one place:** keep `gantry.master.key` and `agency_signing_key.pem` away from the backups.
-- **Restoring deleted files:** a backup still has what was deleted after it was made. After a restore, delete it again.
+- **Restoring deleted files:** a backup still has what was deleted after it was made. After a restore, delete it again. Rejected files are in every backup from the days that they were kept (`GANTRY_REJECTED_DAYS`), and go only when that backup does.

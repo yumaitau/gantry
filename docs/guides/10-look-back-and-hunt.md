@@ -40,6 +40,17 @@ Gantry compares what went out with the badlist and with later scans. If a file t
 
 Gantry has already stopped the file. Nobody else can download it, also not through a share.
 
+### Look into many files from one person
+
+If somebody sends out 200 files or more within a day, reviewers get a mail, and **Look back** has an entry under **Many files from one person**. That can be the end of a project, or somebody's last week.
+
+1. **Open the entry.** It lists who got the files, and their names, markings, and times.
+2. **Ask the person or their manager.** Do not ask only the person if you doubt them.
+3. **If it is right,** write what it was, and click **I have looked into it**. Counting begins again.
+4. **If it is not right,** ask an administrator to turn off the account under **Users**. That ends its links too. Then take back the releases, see [Guide 05](05-review-held-files.md#take-back-a-release).
+
+You cannot close an entry about yourself. Your administrator can [change the number, and let further files wait](../reference/CONFIGURATION.md#--many-files--gantry_many_files).
+
 ### Check an advisory
 
 6. **Go to Did these files go out?** It is on the same page. **Check hashes** at the top takes you there.

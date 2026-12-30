@@ -523,6 +523,26 @@ The ISM wants somebody to look at the log of transfers every month. Under **Tran
 
 Gantry remembers for a year what went out through transfers, mail, the web gateway, and shares. When a hash of such a file, or of a file in it, gets on the badlist, or a later scan finds malware in it, it shows up under **Look back** with everybody who got it, and approvers, auditors, and administrators get a mail (`GANTRY_NOTIFY_SMTP_ADDR`). From then on, Gantry does not hand the file over to anybody else. The same page checks whether the files in an advisory went out. See [Look back](reference/console/look-back.md).
 
+### Many files from one person
+
+If somebody sends out 200 files or more within 24 hours, approvers, auditors, and administrators get a mail, and it is under **Look back** until one of them has looked into it. Nothing is held because of it, unless you set `GANTRY_MANY_FILES_HOLD=true`. Set `GANTRY_MANY_FILES` for your organisation: [how to choose the number](reference/CONFIGURATION.md#--many-files--gantry_many_files). List accounts of programs in `GANTRY_MANY_FILES_EXCEPT`.
+
+### A partner whose mailbox was taken over
+
+**Transfers → External shares → Stop a partner** stops links, uploads, transfers, mails, and watched folders of one partner at once, and deletes nothing. Approvers and administrators can do it, and an administrator lets the partner back in. [What to do step by step](guides/06-partners-and-shares.md#a-partners-mailbox-was-taken-over).
+
+### A rule was too loose for a while
+
+Somebody made a rule weaker, and files left that should have been held. Setting it back does not bring them back.
+
+1. **Set the rule back** first, so that nothing more leaves.
+2. **Find out since when.** The audit log (**Status → Audit log**) has each change of a policy or profile with the values before and after, and who made it. Search for the name of the rule.
+3. **Find what left meanwhile.** Under **Transfers → Report**, leave **Partner** empty, and choose the days. The spreadsheet has the column `sensitive_data`, which says what was found in a file, also if the rule let it go.
+4. **Take back** each release that should not have been. That ends its links. Ask those who have the file already to delete it: the page says who that is.
+5. **Look at what still waits.** Files that were sent before the change keep the result of the check from then. Ask the sender to send them again if the rule matters for them.
+
+What this cannot tell: mails that went through without being held, and web traffic. Look back has their names and receivers, and not what a stricter rule would have found in them.
+
 ### Trying a rule on files that came before
 
 A new YARA signature only looks at new files. **Hunt** runs a rule over the files of submissions and transfers that Gantry still has, and says which match, on what, and whether they went out. Use it before a rule is deployed too: it shows how many harmless files the rule would catch. How far back it can look depends on how long submissions are kept. See [Hunt](reference/console/hunt.md).
@@ -795,6 +815,10 @@ Report the spill through your agency's incident process before you start. It may
 | `--tls-min-version` | `GANTRY_TLS_MIN_VERSION` | `1.2` | Oldest version of TLS that clients may use (`1.3` in the ISM) |
 | `--max-file-mib` | `GANTRY_MAX_FILE_MIB` | `100` | Largest file that is taken, in MiB (up to 2048). A server needs about twelve times this in memory for each video |
 | `--look-back-days` | `GANTRY_LOOK_BACK_DAYS` | `365` | Days to remember which files went out, to tell people if one turns out to be malicious (`0` remembers nothing) |
+| `--many-files` | `GANTRY_MANY_FILES` | `200` | Tell reviewers when [one person sends out this many files](#many-files-from-one-person) (`0` never does) |
+| `--many-files-hours` | `GANTRY_MANY_FILES_HOURS` | `24` | Hours in which they are counted (1 to 720) |
+| `--many-files-hold` | `GANTRY_MANY_FILES_HOLD` | `false` | Hold further files of that person until somebody has looked into it |
+| `--many-files-except` | `GANTRY_MANY_FILES_EXCEPT` | *(none)* | Accounts of programs that are not counted |
 | `--backup-dir` | `GANTRY_BACKUP_DIR` | *(none)* | Folder for [backups that Gantry makes by itself](BACKUP_AND_DR.md#let-gantry-make-them) |
 | `--backup-every-hours` | `GANTRY_BACKUP_EVERY_HOURS` | `24` | Hours between two backups |
 | `--backup-keep` | `GANTRY_BACKUP_KEEP` | `30` | How many backups to keep (`0` keeps all) |

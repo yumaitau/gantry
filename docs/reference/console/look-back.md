@@ -4,7 +4,7 @@
 
 ## Purpose and access
 
-Files that went out through Gantry, and became known as malicious later. Reviewers see who got such a file and what exactly they got, tell them, and note what was done. The same page answers whether the files in an advisory went out.
+Files that went out through Gantry, and became known as malicious later, and people who sent out many files in a short time. Reviewers see who got such a file and what exactly they got, tell them, and note what was done. The same page answers whether the files in an advisory went out.
 
 For approvers, auditors, and administrators, within their clearance. The menu item is hidden from everybody else, because the record names senders, receivers, and files.
 
@@ -51,6 +51,19 @@ The first line says what happened:
 
 The number in the menu is how many findings wait for somebody.
 
+## Many files from one person
+
+Each file can be fine for itself, and still 400 of them on somebody's last day are something to look into. Gantry says so when one person sends out 200 files or more in 24 hours. An archive counts as the files in it.
+
+- **An entry** has who it was, how many files, and since when. Open it for the receivers, and for the names, markings, and times of the files, as far as your clearance goes.
+- **I have looked into it** asks what it was. It is for somebody else than the person whom it is about. Counting begins again after that.
+- The number in the menu counts open entries too.
+- **Further files wait** only if `GANTRY_MANY_FILES_HOLD` is set. The transfer then says why.
+
+If it is not right, an administrator turns off the account under **Users**, which also ends its links.
+
+**What it does not see:** somebody who sends a few files every day, files that leave without Gantry, and what is in the files. It counts under the name of the account and its email address, so a second account counts for itself.
+
 ## Did these files go out?
 
 Paste an advisory as it is. Gantry picks out hashes with 32, 40, and 64 digits, up to 1,000. It also names those that look cut off, because it did not check them. The answer says since when deliveries are on record: nobody can tell about the time before.
@@ -61,11 +74,14 @@ Questions are in the audit log, with how many hashes were asked for, and not whi
 
 - Approvers, auditors, and administrators who have an email address get a mail, if `GANTRY_NOTIFY_SMTP_ADDR` is set. It has only findings within their clearance, and their marking.
 - `GANTRY_NOTIFY_WEBHOOK_URL` gets a `lookback.finding` event.
+- About many files from one person, the same people get one mail, except the person whom it is about. The webhook and the audit log have `transfer.many_files`, and `transfer.many_files.review` when somebody has looked into it.
 - The audit log and the SIEM get `lookback.finding`. In the SIEM it has the hashes, but no names. Its score is 1000, or 500 if only cleaned copies went out.
 
 ## Settings
 
 `GANTRY_LOOK_BACK_DAYS` (365) is how long a delivery is remembered. `0` remembers nothing. Findings stay.
+
+`GANTRY_MANY_FILES` (200), `GANTRY_MANY_FILES_HOURS` (24), `GANTRY_MANY_FILES_HOLD` (off), and `GANTRY_MANY_FILES_EXCEPT` are about [many files from one person](../CONFIGURATION.md#--many-files--gantry_many_files).
 
 ## API
 
@@ -75,5 +91,8 @@ Questions are in the audit log, with how many hashes were asked for, and not whi
 | GET | `/api/v4/look-back/open` | The number in the menu |
 | POST | `/api/v4/look-back/{id}` | **Mark as dealt with**, **Open again** |
 | POST | `/api/v4/look-back/ask` | **Check hashes** |
+| GET | `/api/v4/look-back/many-files` | Who sent out many files |
+| GET | `/api/v4/look-back/many-files/{id}` | The files of one entry |
+| POST | `/api/v4/look-back/many-files/{id}` | **I have looked into it** |
 
 The [API reference](../API_REFERENCE.md#look-back) has all fields.

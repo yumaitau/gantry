@@ -96,6 +96,14 @@ The example: a partner sends weather reports to your office. They are PDF files 
 - The new transfer policy has no **Weak** that you did not intend.
 - When you edit the DLP policy, the form names your profile. A DLP policy that no profile uses has no effect.
 
+## When you change a rule later
+
+- **If the change makes a rule weaker,** Gantry lists what is lost, and asks first. That is so for transfer policies, DLP policies, and profiles. A change of a pattern is listed too, because Gantry cannot tell whether it finds less.
+- **It counts at once.** What leaves until you set it back stays out. If a rule was too loose for a while, see [A rule was too loose for a while](../ADMIN_GUIDE.md#a-rule-was-too-loose-for-a-while).
+- **Files that wait keep the result** of the check from when they were sent. After you correct a rule, the sender sends the file again.
+- **If a colleague changed the same thing** while your form was open, Gantry does not save yours over it. It says who it was. Load the page again, look at their change, and make yours.
+- **The audit log** has what was changed, with the values before and after, also for the rules that come with Gantry.
+
 ## If something goes wrong
 
 | What you see | What to do |
