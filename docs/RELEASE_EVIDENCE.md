@@ -8,7 +8,7 @@ The proofs and the tests of the console ran on a Mac, and everything else in a v
 | :--- | :--- | :--- |
 | Code * | Lint, and all tests of the server | Passed |
 | Proofs * | The [verified parts](ASSURANCE.md), and the account of what they rely on | Passed |
-| Console | 103 tests in a browser | 102 passed. One is skipped, because it needs a model that is not part of Gantry |
+| Console | 103 tests in a browser | 102 passed. One is skipped, because it needs a store in the cloud |
 | Sandbox * | Five attempts to break out, in the kernel of Linux | Each was stopped or refused |
 | Install with Docker Compose * | [`compose.sh`](../packaging/test/compose.sh), by the [administrator guide](ADMIN_GUIDE.md#option-a-docker-compose-recommended), and the [example with keys as files](reference/CONFIGURATION.md#23-example-minimal-production-configuration) by hand | Passed. The example was wrong, and is corrected |
 | Install as a Linux service * | [`systemd.sh`](../packaging/test/systemd.sh) on AlmaLinux 10, Debian 12, and Ubuntu 24.04, without a network. With updates that fail half-way | Passed: AlmaLinux with 0.1.3, all three with `9dcc95f`. GitHub tries AlmaLinux only |

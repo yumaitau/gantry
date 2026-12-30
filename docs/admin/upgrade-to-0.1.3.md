@@ -48,7 +48,7 @@ The database is changed at the first start, without anything to do for you.
 | `rejected` | A rule of today refuses it. Its content goes with the next clean-up, and is then only in the backup from before |
 | `gone`, `damaged` | The content is not on the disk any more, or was changed there. Ask the partner for the file |
 
-- **How to open them:** under **Transfers → External shares**, click the name of a file below its link. Whoever made the link can download it, and so can approvers and administrators. A link lists its last 200 files. Older ones, and those of deleted links, are under **Quarantine** only. The transfer says when the file came.
+- **How to open them:** under **Transfers → External shares**, click the name of a file below its link. That opens its transfer. **Download** is in its line of the list. Whoever made the link can download it, and so can approvers and administrators. A link lists its last 200 files. Older ones, and those of deleted links, are under **Quarantine** only. The transfer says when the file came.
 - **How long they stay:** as long as the link says (**Days to keep files**, 30 if nobody changed it), counted **from the update**, because nobody could get them before. Without a number of days, they stay until somebody takes the release back. If you must not keep them that long, take the release back, and the content is deleted after `GANTRY_REJECTED_DAYS`.
 - **If files are missing from the audit log,** look for `a file from a partner still cannot be opened` in the log of the program. The line says why, such as an antivirus that does not answer. Correct that. Gantry tries again by itself, and at each start.
 
