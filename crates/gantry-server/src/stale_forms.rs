@@ -1,0 +1,106 @@
+//! Somebody has a form open while a colleague changes the same account or rule. Saving the form would undo that without a
+//! word, and could turn the account of somebody on again who has just left.
+//!
+//! Each answer with accounts or rules says how far the audit log had got. Whoever saves sends that number back, and is
+//! refused if there is a later change to the same thing. Programs that send no number save as before.
+
+use axum::extract::{FromRequestParts, Request, State};
+use axum::http::{HeaderName, HeaderValue, Method};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+
+use crate::auth::CallerAuth;
+use crate::error::ApiError;
+use crate::state::AppState;
+
+/// In an answer: the newest entry of the audit log when it was made.
+pub(crate) const REVISION: HeaderName = HeaderName::from_static("x-gantry-revision");
+/// In a request that changes something: the same number from the answer that the form was filled in with.
+pub(crate) const SEEN: HeaderName = HeaderName::from_static("x-gantry-seen");
+
+/// Where things are changed, and how the entries of the audit log about that begin.
+const THINGS: [(&str, &str); 10] = [
+    ("/api/v4/user/", "user."),
+    ("/api/v4/transfer/policy/", "directional_policy."),
+    ("/api/v4/transfer/connectors/", "connector."),
+    ("/api/v4/dlp/policy/", "dlp_policy."),
+    ("/api/v4/gatekeeper/profile/", "gatekeeper_profile."),
+    ("/api/v4/cdr/policy/", "cdr.policy."),
+    ("/api/v4/auth/sso/providers/", "sso."),
+    ("/api/v4/service/", "service."),
+    ("/api/v4/signature/", "signature."),
+    ("/api/v4/workflow/", "workflow."),
+];
+/// These say that something was used, or are about parts that no form has.
+const NO_CHANGES: [&str; 6] = [
+    "connector.delivery",
+    "connector.run",
+    "service.register",
+    "user.password_change",
+    "user.settings.update",
+    "workflow.run",
+];
+
+/// The thing that a path is about, and the beginning of its entries. A list has no name.
+fn thing(path: &str) -> Option<(String, &'static str)> {
+    let path = format!("{}/", path.trim_end_matches('/'));
+    let (rest, prefix) = THINGS
+        .iter()
+        .find_map(|(at, prefix)| Some((path.strip_prefix(at)?, *prefix)))?;
+    let name = rest.split('/').next().filter(|it| !it.is_empty())?;
+    let name = crate::icap_names::percent_decode(name);
+    Some((name.trim().to_string(), prefix))
+}
+
+pub(crate) async fn refuse_stale_forms(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let path = request.uri().path().to_string();
+    let is_list = THINGS
+        .iter()
+        .any(|(at, _)| path.trim_end_matches('/') == at.trim_end_matches('/'));
+    let about = thing(&path);
+    if !is_list && about.is_none() {
+        return next.run(request).await;
+    }
+    let is_reading = request.method() == Method::GET;
+    let seen = request
+        .headers()
+        .get(&SEEN)
+        .and_then(|it| it.to_str().ok()?.trim().parse::<i64>().ok());
+    // Before the answer is made, so that a change in between counts as unseen.
+    let before = state.db().newest_audit_id().ok();
+    let (mut parts, body) = request.into_parts();
+    if let (false, Some(seen), Some((name, prefix))) = (is_reading, seen, &about) {
+        // The refusal names a colleague, so it is only for those who could have saved.
+        let caller = CallerAuth::from_request_parts(&mut parts, &state).await;
+        if caller.is_ok_and(|it| it.is_effective_admin()) {
+            match state.db().change_since(name, prefix, &NO_CHANGES, seen) {
+                Ok(Some(entry)) => {
+                    let time = entry.ts.format("%-d %B %Y, %H:%M UTC");
+                    let why = format!(
+                        "{} has changed this after you opened it, {time}. Nothing was saved. Load the page again, look at the \
+                         change, and then make yours",
+                        entry.actor
+                    );
+                    return ApiError::Conflict(why).into_response();
+                }
+                Ok(None) => {}
+                Err(err) => return ApiError::from(err).into_response(),
+            }
+        }
+    }
+    let mut answer = next.run(Request::from_parts(parts, body)).await;
+    let revision = match is_reading {
+        true => before,
+        false => state.db().newest_audit_id().ok(),
+    };
+    if let Some(revision) = revision.filter(|_| answer.status().is_success()) {
+        answer
+            .headers_mut()
+            .insert(REVISION, HeaderValue::from(revision));
+    }
+    answer
+}

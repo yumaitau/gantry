@@ -90,6 +90,20 @@ export function buildQuery(params: Record<string, string | number | boolean | un
   return str ? `?${str}` : '';
 }
 
+/** How far the audit log had got when something was loaded or saved, by its path. */
+const revisions = new Map<string, number>();
+const pathOf = (url: string) => url.split('?')[0].replace(/\/+$/, '');
+
+/**
+ * Which state of an account or a rule somebody has before them when they save it. The server refuses to save if there is a
+ * later change, for example by a colleague. A list says the same about everything in it.
+ */
+function seenOf(url: string): number {
+  const path = pathOf(url);
+  const list = path.slice(0, path.lastIndexOf('/'));
+  return Math.max(...[path, list, `${list}/list`, `${list}/all`].map((it) => revisions.get(it) ?? 0));
+}
+
 export async function apiRequest<T>(url: string, opts: RequestOptions = {}): Promise<T> {
   const { method = 'GET', body, headers: extraHeaders, signal } = opts;
 
@@ -102,6 +116,11 @@ export async function apiRequest<T>(url: string, opts: RequestOptions = {}): Pro
   const xsrf = getXsrfToken();
   if (xsrf) {
     headers['X-XSRF-TOKEN'] = xsrf;
+  }
+
+  if (method !== 'GET') {
+    const seen = seenOf(url);
+    if (seen > 0) headers['X-Gantry-Seen'] = String(seen);
   }
 
   let payload: BodyInit | undefined;
@@ -136,6 +155,8 @@ export async function apiRequest<T>(url: string, opts: RequestOptions = {}): Pro
   }
 
   if (res.ok) activity.succeeded();
+  const revision = Number(res.headers.get('x-gantry-revision'));
+  if (res.ok && revision > 0) revisions.set(pathOf(url), revision);
   if (res.status === 401 && !url.includes('/auth/login')) {
     window.dispatchEvent(new Event(SIGN_IN_NEEDED_EVENT));
   }

@@ -36,6 +36,7 @@ pub mod safe_text;
 mod scanners;
 pub mod seccomp;
 pub mod smtp_gateway;
+pub mod stale_forms;
 pub mod state;
 pub mod static_files;
 pub mod storage_scan;
@@ -353,6 +354,7 @@ fn build_cors_layer(allowed_origins: &[String]) -> CorsLayer {
                 HeaderName::from_static("x-file-name"),
                 HeaderName::from_static("x-gantry-policy-json"),
                 HeaderName::from_static("idempotency-key"),
+                stale_forms::SEEN,
                 HeaderName::from_static("x-share-passphrase"),
             ])
             .allow_credentials(true)
@@ -366,6 +368,10 @@ pub fn build_router(state: AppState) -> Router {
     let cors = build_cors_layer(&state.cors_origins);
     let inner = routes::api_router()
         .fallback(static_files::serve_spa)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            stale_forms::refuse_stale_forms,
+        ))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             security_headers_and_csrf,

@@ -7421,6 +7421,34 @@ impl Datastore {
 
     /// What the audit log says about a transfer with one of these actions, the oldest first. All of it: what is missing
     /// here would count as never written.
+    /// The newest entry of the audit log. 0 if there is none.
+    pub fn newest_audit_id(&self) -> StoreResult<i64> {
+        let query = "SELECT COALESCE(MAX(id), 0) FROM audit_log";
+        Ok(self.conn()?.query_row(query, [], |r| r.get(0))?)
+    }
+
+    /// The newest change to something after entry `seen`. The names of its entries begin with `prefix`.
+    pub fn change_since(
+        &self,
+        target: &str,
+        prefix: &str,
+        without: &[&str],
+        seen: i64,
+    ) -> StoreResult<Option<AuditLogEntry>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, ts, actor, action, target, outcome, detail_json, prev_hash, entry_hash
+             FROM audit_log WHERE id > ?1 AND target = ?2 COLLATE NOCASE AND outcome = 'success'
+                AND substr(action, 1, length(?3)) = ?3 AND action NOT IN (SELECT value FROM json_each(?4))
+             ORDER BY id DESC LIMIT 1",
+        )?;
+        let mut rows = stmt.query_map(
+            params![seen, target, prefix, serde_json::to_string(without)?],
+            row_to_audit_entry,
+        )?;
+        Ok(rows.next().transpose()?)
+    }
+
     pub fn audit_logs_about(
         &self,
         target: &str,
