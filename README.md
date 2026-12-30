@@ -25,10 +25,10 @@
 > **Gantry is free, open-source software** licensed under the [Apache License 2.0](LICENSE). Every feature in this repository can be used in production at no cost, with no licence keys, node limits or paid feature tiers. [Yuma IT](https://yumait.com.au) maintains the project and offers **optional** commercial support; see [Open source & licensing](docs/OPEN_SOURCE.md).
 
 <p align="center">
-  <a href="docs/film/gantry.mp4"><img src="docs/film/cover.png" alt="What file security should have been: play the film, 51 seconds" width="720" /></a>
+  <a href="docs/film/gantry.mp4?raw=true"><img src="docs/film/cover.png" alt="What file security should have been: download the film, 51 seconds" width="720" /></a>
 </p>
 
-<p align="center"><a href="docs/film/README.md">The film</a> in 51 seconds, with what is real in it and who made the music.</p>
+<p align="center">Gantry in 51 seconds. A click downloads the film (9 MB), because GitHub does not play it here. <a href="docs/film/README.md">What is real in it, and who made the music</a>.</p>
 
 ## Can it be trusted with files from the internet?
 
