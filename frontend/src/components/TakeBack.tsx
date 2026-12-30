@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Undo2 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { formatTimestamp } from '../lib/format';
@@ -49,8 +49,9 @@ export function TakeBack({ id, onDone }: { id: string; onDone: (transfer: unknow
       className="w-full space-y-2 pt-2"
     >
       <p className="text-xs text-[var(--color-ink-2)]">
-        Nobody can get the file from Gantry any more, and its links end. Copies that are out already stay: with people, on
-        drives, and in the folders of connectors. To release it after all, it has to be sent again.
+        Nobody can get the file through this transfer any more, and its links end. Copies that are out already stay: with
+        people, on drives, and in the folders of connectors. If the same file was released in another transfer too, that
+        release stays. To release this one after all, it has to be sent again.
       </p>
       <label htmlFor="take-back-why" className="block text-xs font-medium text-[var(--color-ink-2)]">
         Why the release is taken back
@@ -81,12 +82,28 @@ export function TakeBack({ id, onDone }: { id: string; onDone: (transfer: unknow
   );
 }
 
-/** Who got a file before its release was taken back. */
-export function HadLeftTo({ answer }: { answer: unknown }) {
-  const { had_left = 0, had_left_to = [], links_ended = 0 } = (answer ?? {}) as Answer;
+/** Who got a file before its release was taken back. Without `answer`, it was not just now, and the server is asked. */
+export function WhereItHadGone({ id, answer }: { id: string; answer: unknown }) {
+  const [found, setFound] = useState<unknown>(undefined);
+  const isKnown = answer !== undefined;
+  useEffect(() => {
+    if (isKnown) return;
+    let isOpen = true;
+    apiRequest<unknown>(`/api/v4/transfer/quarantine/${encodeURIComponent(id)}`).then(
+      (transfer) => isOpen && setFound(transfer),
+      () => undefined
+    );
+    return () => {
+      isOpen = false;
+    };
+  }, [id, isKnown]);
+  const known = (answer ?? found) as Answer | undefined;
+  // Whoever only sent the file does not get to know it later.
+  if (known?.had_left === undefined && known?.had_left_to === undefined) return null;
+  const { had_left = 0, had_left_to = [], links_ended = 0 } = known;
   let news = 'As far as Gantry knows, nobody had got the file.';
   if (had_left_to.length > 0) news = 'It had gone to these before. Ask them to delete it:';
-  else if (had_left > 0) news = `It had gone out ${had_left === 1 ? 'once' : `${had_left} times`} before. Ask a reviewer to whom.`;
+  else if (had_left > 0) news = `It had gone out before, ${had_left === 1 ? 'in one way' : `in ${had_left} ways`}. Ask a reviewer to whom.`;
   return (
     <div role="status" className="text-xs text-[var(--color-ink-2)] space-y-1">
       <p>

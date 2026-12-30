@@ -1380,7 +1380,7 @@ fn without_orders(
 }
 
 /// Whether files of this type run when they are opened.
-fn is_program(file_type: &str) -> bool {
+pub fn is_program(file_type: &str) -> bool {
     file_type.starts_with("executable/")
         || matches!(
             file_type,

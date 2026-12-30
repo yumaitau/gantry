@@ -21,7 +21,7 @@ What a second round of using Gantry like its users, and against them, found in 0
 ### Added
 
 - **Marked files can be shared from the console.** A released transfer has **Share with a partner**, which fills in the form with the file and its marking. Partners see the marking. The rules are those of the API: somebody else has to release the file first. [Guide](docs/guides/06-partners-and-shares.md#share-a-marked-file).
-- **A release can be taken back.** Until now, a file that was approved by mistake stayed available, and nobody could stop that. Reviewers, administrators, and the sender can now end it, with all its links, and reviewers see where the file had gone. [Guide](docs/guides/05-review-held-files.md#take-back-a-release).
+- **A release can be taken back.** Until now, a file that was approved by mistake stayed available, and nobody could stop that. Reviewers, administrators, and the sender can now end it, with its links, and reviewers see where the file had gone. [Guide](docs/guides/05-review-held-files.md#take-back-a-release).
 - **Gantry says when a certificate runs out and when malware definitions are old,** on **Status**, by mail, in the log, and in the metrics `gantry_certificate_not_after_seconds` and `gantry_malware_definitions_age_seconds`. `GANTRY_DEFINITIONS_DAYS` is new.
 - **Whoever made a link gets a mail** when a file came through it, and when it ended after wrong passphrases.
 
@@ -30,6 +30,7 @@ What a second round of using Gantry like its users, and against them, found in 0
 - **A new TLS certificate is used within a minute,** without a restart.
 - **A download of a partner that breaks off does not use up the link,** up to three times.
 - **The version tag of ICAP changes with each version,** so that web proxies check their cache again after an update.
+- **A partner with a passphrase enters it first,** and then sees who the link is from, and the name and marking of the file, before they take it. Until now, the page never showed them. Gantry refuses a passphrase with accents or curly quotes, because no browser could send it.
 - **Reasons for a refusal stay on the page,** next to the button, and say what to do. Before, they disappeared after a few seconds.
 
 ### Security

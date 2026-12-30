@@ -5726,8 +5726,8 @@ With `"action": "withdraw"`, a transfer that is `approved_released` becomes `rej
 
 | Field | Type | Notes |
 |---|---|---|
-| `had_left` | number | How often the file had gone out before, by a download, a link, a drive, a connector, a diode, or a receipt with the file |
-| `had_left_to` | array | To whom or what: `{ who, at }`. Missing for callers who are no approver, auditor, or effective admin. The audit log has it. |
+| `had_left` | number | How many entries `had_left_to` has: one for each download and receipt with the file, and one for each link, drive, connector, and diode, however often it was used |
+| `had_left_to` | array | To whom or what: `{ who, at }`. Missing for callers who are no approver, auditor, or effective admin. `GET /api/v4/transfer/quarantine/{id}` has it later too, for the same people. |
 | `links_ended` | number | How many links were revoked. Those for the same file that do not rest on this transfer only end if somebody had approved it. |
 
 It is a 409 if the transfer is not released, or if the mail server has taken the mail already.
@@ -5870,7 +5870,7 @@ The blob served is `clean_sha256` if present, otherwise the original `sha256`. T
 | `expires_in_hours` | u32 | no | `72` | Clamped to 1..8760. Capped further at the backing release's `expires_at`. |
 | `retention_days` | u32 | no | — | Clamped to 1..3650. |
 | `retention_purpose` | string | no | — | |
-| `passphrase` | string | no | — | Trimmed. Hashed with Argon2 (default parameters) and never returned. |
+| `passphrase` | string | no | — | Trimmed. Only printable ASCII, because it is sent in a header: anything else is a 400. Hashed with Argon2 (default parameters) and never returned. |
 
 **`file_sha256` rules for read-capable modes:**
 - The file must have been submitted for analysis, or sent as a transfer. For one that was only sent as a transfer, the highest marking of its transfers counts as its classification.

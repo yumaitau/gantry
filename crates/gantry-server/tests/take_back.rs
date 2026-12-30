@@ -106,6 +106,14 @@ async fn a_release_can_be_taken_back_and_says_who_had_the_file() {
     );
     let (status, reply) = call(&server, &sam, "post", REVIEW, back("Again")).await;
     assert_eq!(status, 409, "{reply}");
+    // Whoever looks later sees it too, if they may.
+    let transfer = "/api/v4/transfer/quarantine/tx-1";
+    let (_, seen) = call(&server, &admin, "get", transfer, Value::Null).await;
+    let left = seen["api_response"]["had_left_to"].as_array().unwrap();
+    assert_eq!(left.len(), 2, "{seen}");
+    let (status, seen) = call(&server, &sam, "get", transfer, Value::Null).await;
+    assert_eq!(status, 200);
+    assert_eq!(seen["api_response"]["had_left_to"], Value::Null);
     let approve = json!({ "action": "approve", "justification": "x" });
     let (status, reply) = call(&server, &admin, "post", REVIEW, approve).await;
     assert_eq!(status, 409);
@@ -382,10 +390,96 @@ async fn taking_back_what_nobody_approved_leaves_the_links_of_others() {
         (200, &json!(0))
     );
     assert!(!db.get_external_share_by_id(id).unwrap().unwrap().revoked);
+    // Nor does the cleaning up afterwards.
+    gantry_core::housekeeping::run_housekeeping_once(server.engine.storage()).await;
+    assert!(!db.get_external_share_by_id(id).unwrap().unwrap().revoked);
     assert_eq!(
         call(&server, &admin, "post", "/api/v4/shares", share)
             .await
             .0,
         200
     );
+}
+
+/// Whoever made the link that a file came through answers for it.
+#[tokio::test]
+async fn a_sponsor_can_take_a_release_back() {
+    let server = Server::new();
+    let sponsor = server.person("lee", false);
+    let mut item = released(&store(&server, b"Plan\n").await);
+    item.submitter = "Harbour Supplies".into();
+    item.sponsor = Some("Lee".into());
+    server.put_transfer(&item);
+    let back = json!({ "action": "withdraw", "justification": "The wrong file" });
+    // Not what they are not cleared for.
+    let (status, _) = call(&server, &sponsor, "post", REVIEW, back.clone()).await;
+    assert_eq!(status, 403);
+    item.id = "tx-2".into();
+    item.classification = "TLP:CLEAR".into();
+    server.put_transfer(&item);
+    let path = "/api/v4/transfer/quarantine/tx-2/review";
+    let (status, reply) = call(&server, &sponsor, "post", path, back).await;
+    assert_eq!(status, 200, "{reply}");
+}
+
+/// The release is taken back between the check of a download and its entry in the audit log.
+#[tokio::test]
+async fn a_download_that_is_under_way_stops_when_the_release_is_taken_back() {
+    let server = Server::new();
+    let admin = server.person("alice", true);
+    let sha = store(&server, b"Plan\n").await;
+    server.put_transfer(&released(&sha));
+    let share = json!({ "entity_name": "Harbour Supplies", "mode": "read_only", "file_sha256": sha,
+        "classification": "TLP:AMBER", "max_uses": 5 });
+    let (status, link) = call(&server, &admin, "post", "/api/v4/shares", share).await;
+    assert_eq!(status, 200, "{link}");
+    let link = link["api_response"]["api_url"].as_str().unwrap();
+    let disk = rusqlite::Connection::open(server.database()).unwrap();
+    for (path, action) in [
+        (DOWNLOAD.to_string(), "transfer.download"),
+        (
+            "/api/v4/transfer/quarantine/tx-1/receipt?bundle=true".to_string(),
+            "transfer.receipt.issue",
+        ),
+        (format!("{link}/download"), "share.external_download"),
+    ] {
+        let status = |to: &str| {
+            format!("UPDATE transfer_quarantine SET status = '{to}', data = json_set(data, '$.status', '{to}')")
+        };
+        let meanwhile = format!(
+            "CREATE TRIGGER meanwhile AFTER INSERT ON audit_log WHEN NEW.action = '{action}' BEGIN {}; END;",
+            status("rejected")
+        );
+        let (before, _) = call(&server, &admin, "get", &path, Value::Null).await;
+        assert_eq!(before, 200, "{path}");
+        disk.execute_batch(&meanwhile).unwrap();
+        let (during, reply) = call(&server, &admin, "get", &path, Value::Null).await;
+        assert_eq!(during, 403, "{path}: {reply}");
+        assert!(!reply.to_string().contains("Plan"));
+        disk.execute_batch("DROP TRIGGER meanwhile").unwrap();
+        disk.execute_batch(&status("approved_released")).unwrap();
+    }
+}
+
+/// Links for the same file end with a release that somebody approved, and whoever used them is named.
+#[tokio::test]
+async fn whoever_got_the_file_through_another_link_is_named() {
+    let server = Server::new();
+    let admin = server.person("alice", true);
+    let sha = store(&server, b"Plan\n").await;
+    server.put_transfer(&released(&sha));
+    let share = json!({ "entity_name": "Harbour Supplies", "mode": "read_only", "file_sha256": sha,
+        "classification": "TLP:AMBER", "max_uses": 5 });
+    let (_, link) = call(&server, &admin, "post", "/api/v4/shares", share).await;
+    let db = server.engine.db();
+    let id = link["api_response"]["share"]["id"].as_str().unwrap();
+    let mut other = db.get_external_share_by_id(id).unwrap().unwrap();
+    (other.quarantine_id, other.use_count) = (None, 1);
+    db.put_external_share(&other).unwrap();
+    let back = json!({ "action": "withdraw", "justification": "The wrong file" });
+    let (status, reply) = call(&server, &admin, "post", REVIEW, back).await;
+    assert_eq!(status, 200, "{reply}");
+    let reply = &reply["api_response"];
+    assert_eq!(reply["links_ended"], 1);
+    assert_eq!(reply["had_left_to"][0]["who"], "Harbour Supplies");
 }

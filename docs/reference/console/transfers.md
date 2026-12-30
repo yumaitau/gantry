@@ -81,7 +81,7 @@ Only administrators see which word of the policy a file matched.
    - **Mark remediated**, if it was solved in another way. The file is not released, and the copy that is held is deleted.
    - **Reject**. The file is not released, and the copy that is held is deleted.
 
-**Take back the release** is on a released transfer, for reviewers, administrators, and whoever sent it. It asks why. Nobody can get the file from Gantry after that, and its links end. The page lists where it had gone before: people, links, drives, connectors, and diodes. Whoever only sent it reads how often. Copies that are out already stay where they are. If nobody had approved the transfer, links that others made for the same file stay too. The transfer is **Rejected** then. It is not there for a mail that the mail server has taken already.
+**Take back the release** is on a released transfer, for reviewers, administrators, and whoever sent it. It asks why. Nobody can get the file through this transfer after that, and its links end. Other transfers of the same file that were released stay released. The page lists where it had gone before: people, links, drives, connectors, and diodes. Reviewers and auditors see that list later too. Whoever only sent it reads in how many ways it had gone out. Copies that are out already stay where they are. If nobody had approved the transfer, links that others made for the same file stay too. The transfer is **Rejected** then. It is not there for a mail that the mail server has taken already.
 
 Gantry asks before it records a decision. If it refuses one, the reason stays above the buttons. A decided transfer shows who decided, when, why, and whether they had read the content to the end.
 

@@ -5907,15 +5907,16 @@ impl Datastore {
     /// Atomically revoke all active external shares bound to a quarantined transfer item
     /// (matching either the quarantine item's `sha256`/`clean_sha256` or an uploaded file's `quarantine_id`).
     pub fn revoke_shares_for_quarantine(&self, quarantine_id: &str) -> StoreResult<usize> {
-        self.revoke_shares_of(quarantine_id, true)
+        Ok(self.revoke_shares_of(quarantine_id, true)?.len())
     }
 
-    /// The same. Without `also_same_file`, links stay that share the same file without resting on this transfer.
+    /// The same, and returns them. Without `also_same_file`, links stay that share the same file without resting on this
+    /// transfer.
     pub fn revoke_shares_of(
         &self,
         quarantine_id: &str,
         also_same_file: bool,
-    ) -> StoreResult<usize> {
+    ) -> StoreResult<Vec<ExternalShare>> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let q_raw: Option<String> = tx
@@ -5963,7 +5964,7 @@ impl Datastore {
             mapped.collect::<Result<Vec<_>, _>>()?
         };
 
-        let mut revoked = 0usize;
+        let mut revoked = Vec::new();
         for (share_id, raw) in active_shares {
             let Ok(mut share) = serde_json::from_str::<ExternalShare>(&raw) else {
                 continue;
@@ -5989,7 +5990,9 @@ impl Datastore {
                     "UPDATE external_shares SET revoked = 1, data = ?1 WHERE id = ?2 AND revoked = 0",
                     params![updated_json, share_id],
                 )?;
-                revoked += changed;
+                if changed > 0 {
+                    revoked.push(share);
+                }
             }
         }
         tx.commit()?;
@@ -7265,14 +7268,22 @@ impl Datastore {
         Ok(Some(entry))
     }
 
-    /// What the audit log says about a transfer, the oldest first.
-    pub fn audit_logs_about(&self, target: &str) -> StoreResult<Vec<AuditLogEntry>> {
+    /// What the audit log says about a transfer with one of these actions, the oldest first. All of it: what is missing
+    /// here would count as never written.
+    pub fn audit_logs_about(
+        &self,
+        target: &str,
+        actions: &[&str],
+    ) -> StoreResult<Vec<AuditLogEntry>> {
         let conn = self.conn()?;
         let mut stmt = conn.prepare(
             "SELECT id, ts, actor, action, target, outcome, detail_json, prev_hash, entry_hash
-             FROM audit_log WHERE target = ?1 ORDER BY id LIMIT 10000",
+             FROM audit_log WHERE target = ?1 AND action IN (SELECT value FROM json_each(?2)) ORDER BY id",
         )?;
-        let rows = stmt.query_map([target], row_to_audit_entry)?;
+        let rows = stmt.query_map(
+            params![target, serde_json::to_string(actions)?],
+            row_to_audit_entry,
+        )?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 

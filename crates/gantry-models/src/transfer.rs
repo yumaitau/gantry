@@ -1074,6 +1074,15 @@ impl TransferQuarantineItem {
         self.clean_filename.as_deref().unwrap_or(&self.filename)
     }
 
+    /// Whether somebody took it back, and nobody had approved it. Then others may use the same file for reasons of their own.
+    pub fn was_only_theirs(&self) -> bool {
+        let was_withdrawn = self
+            .approvals
+            .last()
+            .is_some_and(|it| it.action == "withdraw");
+        was_withdrawn && !self.approvals.iter().any(|it| it.action == "approve")
+    }
+
     /// Clamped quorum count (`1..=MAX_REQUIRED_APPROVALS`).
     pub fn effective_required_approvals(&self) -> u32 {
         clamp_required_approvals(self.required_approvals)

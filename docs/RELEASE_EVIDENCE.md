@@ -90,6 +90,7 @@ On 30 December, version `0.1.0` ran again with a mail server and a stand-in for 
 | A download that broke off used up the link of a partner | Three of them do not count |
 | A file that was only sent as a transfer could not be shared, although Gantry asked for just that | It can |
 | Files under a policy that somebody deleted were stuck | Such a policy cannot be deleted |
+| A partner with a passphrase saw neither who the link is from nor the name and marking of the file, and could not enter a passphrase with a curly quote | They see all of it before they download, and Gantry refuses such a passphrase when the link is made |
 
 What held: with the mail server away for a night, an upgrade from `0.1.0` in between, and a crash during the delivery, no mail was lost, sent twice, or let through unchecked. Going from `0.1.0` to `0.1.1`, back, and forward again with the same data kept every release and every decision. Four people at the same time got one use out of a link for one. When two reviewers decided at the same moment, one decision counted. Rules that changed while files waited counted at once.
 
@@ -104,7 +105,7 @@ What held: with the mail server away for a night, an upgrade from `0.1.0` in bet
 | Somebody who can write to the database points a release to a held file, adds an approval, or sets a rejected file to released | Found by the [log check](LOG_CHECKS.md) only, which is monthly | Not handed out, and the administrators are told |
 | A process that reads files was taken over | It has no way to files, keys, or the network. It can lie about its own file | A program in place of a document is refused |
 
-A review of these corrections by somebody who had not made them found eight more points, among them ways past the comparison with the audit log, and files from a diode that it refused. They are corrected too.
+A review of these corrections by somebody who had not made them found eight more points, among them ways past the comparison with the audit log, and files from a diode that it refused. They are corrected too. The review of the pull request found nineteen, and all are corrected. The weightiest: a download that was under way got the file although the release was just taken back, only a part of a very long record was compared, and a restore could also hold what people had approved after it. For these, there are new tests, and the trials above were not done again.
 
 ## What is not tested
 

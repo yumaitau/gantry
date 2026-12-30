@@ -71,39 +71,36 @@ pub fn deliver_soon(state: &AppState, item: &TransferQuarantineItem) {
 /// the restore may only be a test. So a person decides about them again, and nothing is sent by itself.
 pub(crate) fn hold_after_restore(state: &AppState) -> Result<usize> {
     let data_dir = state.data_dir();
-    let Some(made_at) = crate::backup::restored_from(&data_dir) else {
+    let Some(made_at) = crate::backup::restored_from(&data_dir)? else {
         return Ok(0);
     };
     let mut held = 0;
-    loop {
-        let waiting = state.db().approved_mail_to_deliver(200)?;
-        if waiting.is_empty() {
-            break;
+    let action = crate::routes::log_checks::HELD_AFTER_RESTORE;
+    for mut item in state.db().approved_mail_to_deliver(MOST_AFTER_RESTORE)? {
+        let before = item.updated_at;
+        // If the start before broke off after this one, somebody may have approved it again. The times do not show that:
+        // people decide while a backup is made, and clocks differ.
+        let entries = state.db().audit_logs_about(&item.id, &[action])?;
+        if entries.iter().any(|it| it.detail["backup"] == *made_at) {
+            continue;
         }
-        for mut item in waiting {
-            let before = item.updated_at;
-            item.status = QuarantineStatus::PendingReview;
-            item.updated_at = Utc::now().max(before + chrono::Duration::microseconds(1));
-            item.approvals.clear();
-            // An old backup must not leave people without time to decide.
-            let soon = Utc::now() + chrono::Duration::days(7);
-            item.expires_at = item.expires_at.map(|it| it.max(soon));
-            item.reason_details.insert(0, AFTER_RESTORE.to_string());
-            if let Some(mail) = &mut item.mail {
-                mail.delivery = None;
-            }
-            let detail = json!({ "backup": made_at });
-            let entry = (
-                "system",
-                crate::routes::log_checks::HELD_AFTER_RESTORE,
-                detail,
-            );
-            let released = QuarantineStatus::ApprovedReleased;
-            let changed = (state.db())
-                .decide_about_quarantine_item(&item.id, released, before, &item, entry)?;
-            anyhow::ensure!(changed, "the mail {} changed meanwhile", item.id);
-            held += 1;
+        item.status = QuarantineStatus::PendingReview;
+        item.updated_at = Utc::now().max(before + chrono::Duration::microseconds(1));
+        item.approvals.clear();
+        // An old backup must not leave people without time to decide.
+        let soon = Utc::now() + chrono::Duration::days(7);
+        item.expires_at = item.expires_at.map(|it| it.max(soon));
+        item.reason_details.insert(0, AFTER_RESTORE.to_string());
+        if let Some(mail) = &mut item.mail {
+            mail.delivery = None;
         }
+        let detail = json!({ "backup": made_at });
+        let entry = ("system", action, detail);
+        let released = QuarantineStatus::ApprovedReleased;
+        let changed =
+            (state.db()).decide_about_quarantine_item(&item.id, released, before, &item, entry)?;
+        anyhow::ensure!(changed, "the mail {} changed meanwhile", item.id);
+        held += 1;
     }
     state.db().append_audit_log(
         "system",
@@ -128,6 +125,9 @@ pub(crate) fn hold_after_restore(state: &AppState) -> Result<usize> {
     }
     Ok(held)
 }
+
+/// No server has as many mails waiting.
+const MOST_AFTER_RESTORE: usize = 1_000_000;
 
 const AFTER_RESTORE: &str = "This mail was approved before, and waited to be sent when the backup was made. It may have arrived since. Ask the recipients before you approve it again";
 
@@ -411,7 +411,9 @@ mod tests {
         decide(&state, &held.id, QuarantineStatus::ApprovedReleased);
         assert_eq!(hold_after_restore(&state).unwrap(), 0, "a usual start");
 
-        std::fs::write(state.data_dir().join("restored"), "2026-12-29T18:00:00Z").unwrap();
+        // The backup began before the approval, which is in it all the same.
+        let note = state.data_dir().join("restored");
+        std::fs::write(&note, "2026-12-29T18:00:00Z").unwrap();
         assert_eq!(hold_after_restore(&state).unwrap(), 1);
         deliver_due(&state, Utc::now()).await;
         assert!(delivered.lock().await.is_empty());
@@ -419,8 +421,15 @@ mod tests {
         assert_eq!(item.status, QuarantineStatus::PendingReview);
         assert!(item.approvals.is_empty() && item.reason_details[0].contains("may have arrived"));
         assert_eq!(hold_after_restore(&state).unwrap(), 0, "only once");
+        // Something is there, and cannot be read.
+        std::fs::create_dir(&note).unwrap();
+        hold_after_restore(&state).unwrap_err();
+        std::fs::remove_dir(&note).unwrap();
 
         decide(&state, &held.id, QuarantineStatus::ApprovedReleased);
+        // The start before broke off after this one. What people have decided since then stays.
+        std::fs::write(&note, "2026-12-29T18:00:00Z").unwrap();
+        assert_eq!(hold_after_restore(&state).unwrap(), 0);
         deliver_due(&state, Utc::now()).await;
         assert_eq!(delivered.lock().await.len(), 1);
     }

@@ -26,7 +26,7 @@ Access rules enforced by the server (`crates/gantry-server/src/routes/transfers.
      - `Folder: <label>` if a folder label is set;
      - `Marking: <marking>` of the file, or `For files up to <marking>` if they can only send;
      - `Expires <timestamp>` and `Uses remaining: <n>` (or `Unlimited`);
-     - **Passphrase** field (only if the share has one);
+     - for a share with a passphrase, first only **Passphrase needed**, the **Passphrase** field, and **Continue**. The rest comes after the right one;
      - error box (after a failed action);
      - **Available file** block with the file name and a **Download** button (read-only and read-write shares);
      - **Choose file** and **Upload file** (write-only and read-write shares);
@@ -37,7 +37,7 @@ Access rules enforced by the server (`crates/gantry-server/src/routes/transfers.
 | Control | Type | Values / default | Validation and errors | Effect / API call |
 | --- | --- | --- | --- | --- |
 | Theme toggle | button | light | — | Switches theme for this browser. |
-| **Passphrase** | password | Empty. Placeholder `Enter passphrase provided by sender` | Blank on upload: "This dropbox requires a passphrase." Blank on download: "This share link requires a passphrase." Wrong: `Invalid share passphrase`. Locked out: `Too many passphrase attempts; please wait before retrying`. After 10 failures: `Share link has been revoked after repeated failed passphrase attempts`. | Sent, trimmed, in the `X-Share-Passphrase` header on upload and download only. |
+| **Passphrase** | password | Empty. Placeholder `Enter passphrase provided by sender` | **Continue** is disabled while it is blank. Wrong: `Invalid share passphrase`. Locked out: `Too many passphrase attempts; please wait before retrying`. After 10 failures: `Share link has been revoked after repeated failed passphrase attempts`. | **Continue** sends it, trimmed, in the `X-Share-Passphrase` header of `GET /api/v4/public/share/<token>`. The page then shows the details, and sends it with each upload and download. It is forgotten when the page is closed or loaded again. |
 | **Download** | button | Shows **Downloading…** while running | Server message in the error box, else `Download failed (HTTP <status>)`. See the server messages table. | `GET /api/v4/public/share/<token>/download`. The browser saves the file; then the share details are reloaded. |
 | **Choose file** | file input (one file) | none | No file: "Select a file to upload." (the button is also disabled until a file is chosen) | Shows `<name> (<size>)`. |
 | **Upload file** | submit | Shows **Uploading…** while running; disabled with no file | Server message in the error box, else `Upload rejected (HTTP <status>)`. See below. | `POST /api/v4/public/share/<token>/upload` (multipart, `file` part). |
@@ -84,7 +84,7 @@ Uploads are screened before being accepted: Gatekeeper profile, directional tran
 ### Upload a file to a dropbox (write-only or read-write)
 
 1. Open the link.
-2. If **Passphrase** is shown, enter the passphrase the sender gave you.
+2. If **Passphrase needed** is shown, enter the passphrase the sender gave you, and click **Continue**.
 3. Click **Choose file** and choose one.
 4. Click **Upload file**.
    - Success: a receipt. **Received and cleared** means the file passed the checks; **Received — held for review** means it is waiting for internal review, and the **Receipt** ID identifies it. Give that ID to your contact if asked.
@@ -95,7 +95,7 @@ Uploads are screened before being accepted: Gatekeeper profile, directional tran
 ### Download a shared file (read-only or read-write)
 
 1. Open the link.
-2. If **Passphrase** is shown, enter it.
+2. If **Passphrase needed** is shown, enter it, and click **Continue**. Check the name and the marking of the file.
 3. Click **Download**.
    - Success: the browser saves the file, and **Uses remaining** is refreshed.
    - Failure: the server message appears in the error box.
@@ -104,9 +104,13 @@ Uploads are screened before being accepted: Gatekeeper profile, directional tran
 
 Until a correct passphrase is sent, the server hides the share's identifying details (`transfers.rs:3161-3199`):
 
-1. The page loads the share details **without** the passphrase. For a passphrase-protected share the heading (entity name) is therefore **blank**, no folder is shown, and the available file appears as `shared-file.bin`.
-2. Enter the passphrase and click **Download** or **Upload file**.
-3. The page never fetches the details again with the passphrase, so the heading stays blank and **a downloaded file is saved as `shared-file.bin`** rather than under its real name. The content is correct; rename the file after saving.
+1. The page loads the share details **without** the passphrase, and shows **Passphrase needed**, when the link expires, and how many uses remain.
+2. Enter the passphrase, and click **Continue**. This does not use the link up.
+   - Wrong: `Invalid share passphrase`. After 10 wrong ones, the link ends, and whoever made it gets a mail.
+
+   ![The page asks for the passphrase](../../assets/screenshots/14-partner-passphrase.png)
+
+3. The page shows the partner name, the folder, the marking, and the name of the file. Then click **Download**, or choose a file and click **Upload file**.
 
 ## States
 

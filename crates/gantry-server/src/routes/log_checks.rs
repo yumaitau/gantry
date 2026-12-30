@@ -178,11 +178,10 @@ impl Log {
 /// Written when a mail goes back into the queue after a restore.
 pub(crate) const HELD_AFTER_RESTORE: &str = "smtp.gateway.hold_after_restore";
 
+const DECISIONS: [&str; 2] = ["transfer.review", "transfer.approval_recorded"];
+
 fn is_decision(entry: &AuditLogEntry) -> bool {
-    matches!(
-        entry.action.as_str(),
-        "transfer.review" | "transfer.approval_recorded"
-    )
+    DECISIONS.contains(&entry.action.as_str())
 }
 
 /// The settings in an entry about a rule, with what they were and are.
@@ -367,7 +366,10 @@ pub(crate) fn what_was_changed(
     state: &AppState,
     item: &TransferQuarantineItem,
 ) -> ApiResult<Vec<String>> {
-    let entries = state.db().audit_logs_about(&item.id)?;
+    let [submit, mail] = ARRIVALS;
+    let [review, vote] = DECISIONS;
+    let about = [submit, mail, review, vote, HELD_AFTER_RESTORE];
+    let entries = state.db().audit_logs_about(&item.id, &about)?;
     let own: Vec<&AuditLogEntry> = entries.iter().collect();
     let has_state = own
         .iter()

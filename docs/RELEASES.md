@@ -42,4 +42,4 @@ Do this before you move files to a network without internet access, because Cosi
 
 1. Set `version` in `Cargo.toml`, `frontend/package.json`, and `packaging/helm/gantry/Chart.yaml` (there also `appVersion`), and move the notes in `CHANGELOG.md` under a heading for it.
 2. Merge to `main` and wait for CI to pass. The release stops if it has not.
-3. Push a tag: `git tag -a v0.1.0 -m "Gantry 0.1.0" && git push origin v0.1.0`. Add a suffix, such as `v0.1.0-rc.1`, for a pre-release, which does not become `latest`.
+3. Push a tag with that version: `git tag -a v<version> -m "Gantry <version>" && git push origin v<version>`. Add a suffix, such as `-rc.1`, for a pre-release, which does not become `latest`.

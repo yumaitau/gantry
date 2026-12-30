@@ -113,10 +113,10 @@ export const PAGES: DocPage[] = [
           },
           { title: 'Choose the Gatekeeper profile that checks what they send', body: '' },
           { title: 'Choose the Marking of what they send', body: 'They see it on their page. Leave the lowest one unless you agreed on more.' },
-          { title: 'Set how long the link works, and how often', body: 'At first, that is 24 hours, and once. A connection that breaks off does not count.' },
+          { title: 'Set how long the link works, and how often', body: 'At first, that is 24 hours, and once. A download that breaks off does not count, three times at most. A file that they send counts as soon as Gantry has all of it.' },
           {
             title: 'Add a passphrase',
-            body: 'Send it another way than the link, such as by phone. After 10 wrong ones, the link ends, and you get a mail.',
+            body: 'Use plain letters, digits, and signs. Send it another way than the link, such as by phone. After 10 wrong ones, the link ends, and you get a mail.',
           },
           {
             title: 'Click Create share, and then Copy link',
@@ -371,7 +371,7 @@ export const PAGES: DocPage[] = [
         id: 'decide-about-a-transfer',
         heading: 'Decide about a transfer',
         paragraphs: [
-          '**Take back the release** is on a released transfer, for reviewers, administrators, and whoever sent it. It asks why. Nobody can get the file from Gantry after that, and its links end. The page says where the file had gone before. Copies that are out already stay where they are. It is not there for a mail that the mail server has taken already.',
+          '**Take back the release** is on a released transfer, for reviewers, administrators, and whoever sent it. It asks why. Nobody can get the file through this transfer after that, and its links end. Other transfers of the same file that were released stay released. The page says where the file had gone before. Copies that are out already stay where they are. It is not there for a mail that the mail server has taken already.',
           'Gantry asks before it records a decision. If it refuses one, the reason stays above the buttons. A decided transfer shows who decided, when, why, and whether they had read the content to the end.',
           '**Look at the content** shows the text of the file as it would leave, with its pictures. Markings, sensitive data, and words that the policy names are highlighted, and a click on one in the list goes to the next place. It also lists security labels, hidden text, text that tells an AI what to do, and what could not be shown. Each look is in the audit log.',
         ],
@@ -802,7 +802,8 @@ export const PAGES: DocPage[] = [
           'Theme toggle (top right), then the Gantry logo with "Gantry / File exchange".',
           'Loading: spinner and "Checking share link…".',
           'Unavailable: "Share link unavailable" and a reason.',
-          'Share details: entity name and what the link is for (`You can send files`, `You can download a file`, `You can send and download files`); `Folder: <label>`; `Expires <timestamp>` and `Uses remaining: <n>` (or `Unlimited`); Passphrase field (only if set); error box after a failed action; Available file with Download (read-only and read-write); Choose file and Upload file (write-only and read-write); the receipt after an upload.',
+          'Share details: entity name and what the link is for (`You can send files`, `You can download a file`, `You can send and download files`); `Folder: <label>`; `Expires <timestamp>` and `Uses remaining: <n>` (or `Unlimited`); error box after a failed action; Available file with Download (read-only and read-write); Choose file and Upload file (write-only and read-write); the receipt after an upload.',
+          'With a passphrase, the page first shows only "Passphrase needed", the field for it, and Continue. The rest comes after the right one.',
         ],
       },
       {
@@ -816,7 +817,7 @@ export const PAGES: DocPage[] = [
               cells: [
                 'Passphrase',
                 'Empty; placeholder "Enter passphrase provided by sender"',
-                'Sent trimmed on upload and download. Blank: "This dropbox requires a passphrase." or "This share link requires a passphrase."',
+                'Continue sends it, and the page shows what the link is for. It is then sent with each upload and download.',
               ],
             },
             {
@@ -903,22 +904,20 @@ export const PAGES: DocPage[] = [
           },
           {
             title: 'Upload to a dropbox',
-            body: 'Enter the passphrase if shown, click Choose file, choose one, and click Upload file. A receipt appears; "Received — held for review" includes a Receipt ID to give your contact. Uses remaining updates from the response. Upload again for more files while uses remain.',
+            body: 'If the page asks for a passphrase, enter it and click Continue. Click Choose file, choose one, and click Upload file. A receipt appears; "Received — held for review" includes a Receipt ID to give your contact. Uses remaining updates from the response. Upload again for more files while uses remain.',
           },
           {
             title: 'Download a shared file',
-            body: 'Enter the passphrase if shown and click Download. The browser saves the file and Uses remaining refreshes. On failure the server message appears in the red box.',
+            body: 'If the page asks for a passphrase, enter it and click Continue. Check the name and the marking of the file, and click Download. The browser saves the file and Uses remaining refreshes. On failure the server message appears in the red box.',
           },
         ],
       },
       {
         id: 'passphrase-shares',
         heading: 'Passphrase-protected shares',
-        callout: {
-          tone: 'warn',
-          title: 'Downloads are saved as shared-file.bin',
-          body: 'Until a correct passphrase is sent, the server hides identifying details. The page loads the details without the passphrase and never reloads them with it, so the heading (entity name) stays blank, no folder is shown, the file is listed as `shared-file.bin`, and a download is saved under that name. The content is correct; rename the file after saving.',
-        },
+        paragraphs: [
+          'Until the right passphrase is sent, the server does not say who the link is for, or what the file is called and how it is marked. Continue asks it again with the passphrase, which does not use the link up. After 10 wrong ones, the link ends, and whoever made it gets a mail.',
+        ],
       },
       {
         id: 'states',

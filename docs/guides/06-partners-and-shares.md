@@ -24,10 +24,10 @@ At the end of this guide, somebody outside your organisation can send you a file
 5. **Choose Marking of what they send.** Your partner sees it as `For files up to`. Leave the lowest one unless you agreed on more.
 6. **Set the limits:**
    - **Hours until it expires** starts at 24. The most is 8,760, which is one year.
-   - **How often it can be used** starts at 1. Each file counts as one use, so enter 5 for five files, or 2 if two people share the link. If a connection breaks off, that does not count.
+   - **How often it can be used** starts at 1. Each file counts as one use, so enter 5 for five files, or 2 if two people share the link. A download that breaks off does not count, three times at most. A file that they send counts as soon as Gantry has all of it, even if the connection breaks off after that.
    - **Days to keep files** starts at 30.
    - **Why they are kept** is for the record.
-7. **Set a passphrase.** Fill in **Passphrase (optional)**. It protects you if somebody else gets the link.
+7. **Set a passphrase.** Fill in **Passphrase (optional)**. It protects you if somebody else gets the link. Use letters from A to Z, digits, spaces, and plain signs. Gantry refuses accents and curly quotes, because the partner could not enter them.
 8. **Click Create share, and then Copy link.** Copy it now. Gantry does not keep the link, and cannot show it again.
 9. **Send the link** by email, and tell the partner the passphrase by phone. Do not send both the same way.
 
@@ -59,10 +59,12 @@ The partner sees the marking above the file. Tell them how they have to treat it
 Send them these lines:
 
 > 1. Open the link in your browser. You need no account.
-> 2. If you see **Passphrase**, enter the one that we told you.
+> 2. If you see **Passphrase needed**, enter the one that we told you, and click **Continue**. You then see who it is from and how it is marked.
 > 3. To send a file, click **Choose file**, and then **Upload file**.
 > 4. To get a file, click **Download**.
 > 5. If you see a **Receipt** number, send it to us.
+
+![The page of a partner: who it is from, the marking, how long and how often it works, and the file](../assets/screenshots/15-partner-page.png)
 
 After an upload, they read one of these:
 

@@ -91,11 +91,11 @@ For reviewers, administrators, and whoever sent the file, when a release was a m
 
 1. Open the transfer under **Quarantine**. **Released** in the row of filters helps to find it.
 2. Click **Take back the release**, write why, and click **Take back**.
-3. Read where the file has gone before: to people, links, drives, the folder or server of a connector, or a diode. Ask them to delete it, and delete it there: Gantry cannot do that. If you only sent the file, the page says how often it has gone out, and a reviewer can tell you to whom.
+3. Read where the file has gone before: to people, links, drives, the folder or server of a connector, or a diode. Ask them to delete it, and delete it there: Gantry cannot do that. If you only sent the file, the page says in how many ways it has gone out, and a reviewer can tell you to whom.
 
 ![A released file, with the buttons Share with a partner and Take back the release](../assets/screenshots/12-released.png)
 
-From then on, nobody can get the file from Gantry, and links to it end at once. The transfer counts as rejected, and the audit log has who took it back, and who had it. To release the file after all, it has to be sent again.
+From then on, nobody can get the file through this transfer, and its links end at once. If the same file was released in another transfer too, that release stays, so take it back there as well. Whoever opens the transfer later sees where the file had gone too, if they review or audit. The transfer counts as rejected, and the audit log has who took it back, and who had it. To release the file after all, it has to be sent again.
 
 A mail that has gone to the mail server cannot be taken back. One that still waits for the mail server can.
 

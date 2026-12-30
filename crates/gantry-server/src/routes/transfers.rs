@@ -2373,11 +2373,47 @@ pub async fn get_quarantine(
     Path(id): Path<String>,
 ) -> ApiResult<ApiJson<Value>> {
     let item = item_for(&state, &caller, &id)?;
-    ok(for_reviewers(&state, &item, &mut HashMap::new()))
+    let mut answer = for_reviewers(&state, &item, &mut HashMap::new());
+    let was_withdrawn = item
+        .approvals
+        .last()
+        .is_some_and(|it| it.action == "withdraw");
+    if was_withdrawn && (caller_can_approve(&caller) || caller_can_audit(&caller)) {
+        answer["had_left_to"] = json!(who_has_it(&state, &item, &[])?);
+    }
+    ok(answer)
 }
 
 /// A transfer, if the caller may see it.
 fn item_for(state: &AppState, caller: &CallerAuth, id: &str) -> ApiResult<TransferQuarantineItem> {
+    let item = item_they_are_cleared_for(state, caller, id)?;
+    if !caller_can_view_quarantine_item(caller, &item) {
+        return Err(ApiError::Forbidden(
+            "Insufficient permissions to view this quarantined transfer".to_string(),
+        ));
+    }
+    Ok(item)
+}
+
+/// The same for taking its release back. Whoever made the link that a file came through may do that too.
+fn item_to_take_back(
+    state: &AppState,
+    caller: &CallerAuth,
+    id: &str,
+) -> ApiResult<TransferQuarantineItem> {
+    let item = item_they_are_cleared_for(state, caller, id)?;
+    let name = &caller.user.username;
+    match &item.sponsor {
+        Some(sponsor) if sponsor.eq_ignore_ascii_case(name) => Ok(item),
+        _ => item_for(state, caller, id),
+    }
+}
+
+fn item_they_are_cleared_for(
+    state: &AppState,
+    caller: &CallerAuth,
+    id: &str,
+) -> ApiResult<TransferQuarantineItem> {
     let user = &caller.user;
     let trimmed = id.trim();
     let item = state
@@ -2388,11 +2424,6 @@ fn item_for(state: &AppState, caller: &CallerAuth, id: &str) -> ApiResult<Transf
     state.ensure_accessible(user, &item.target_classification)?;
     if let Some(ref detected_cls) = item.highest_detected_marking {
         state.ensure_accessible(user, detected_cls)?;
-    }
-    if !caller_can_view_quarantine_item(caller, &item) {
-        return Err(ApiError::Forbidden(
-            "Insufficient permissions to view this quarantined transfer".to_string(),
-        ));
     }
     Ok(item)
 }
@@ -2509,10 +2540,10 @@ async fn withdraw_release(
         decided_at: now,
         looked_at: None,
     });
-    let left = who_has_it(state, &item)?;
     let detail = json!({
         "filename": item.filename, "sha256": item.sha256, "action": "withdraw",
-        "submitter": item.submitter, "justification": justification, "had_left_to": left,
+        "submitter": item.submitter, "justification": justification,
+        "had_left_to": who_has_it(state, &item, &[])?,
     });
     let done = state.db().decide_about_quarantine_item(
         &item.id,
@@ -2528,6 +2559,8 @@ async fn withdraw_release(
     }
     // Without an approval, others may share the same file for reasons of their own.
     let links = state.db().revoke_shares_of(&item.id, had_approval)?;
+    // Only now, so that a download that was under way is in it. One that comes later is refused.
+    let left = who_has_it(state, &item, &links)?;
     let event = gantry_core::SinkEvent::from_transfer(
         "transfer_review",
         &item,
@@ -2541,14 +2574,27 @@ async fn withdraw_release(
     if caller_can_approve(caller) || caller_can_audit(caller) {
         answer["had_left_to"] = json!(left);
     }
-    answer["links_ended"] = json!(links);
+    answer["links_ended"] = json!(links.len());
     ok(answer)
 }
 
-/// Everybody and everything that got the file of a transfer from Gantry, as far as Gantry knows.
-fn who_has_it(state: &AppState, item: &TransferQuarantineItem) -> ApiResult<Vec<Value>> {
+/// Entries of the audit log that say that a file was handed out.
+const HANDED_OUT: [&str; 4] = [
+    "transfer.download",
+    "transfer.receipt.issue",
+    "connector.delivery",
+    "transfer.submit",
+];
+
+/// Everybody and everything that got the file of a transfer from Gantry, as far as Gantry knows. `ended` are links that
+/// ended with the release.
+fn who_has_it(
+    state: &AppState,
+    item: &TransferQuarantineItem,
+    ended: &[ExternalShare],
+) -> ApiResult<Vec<Value>> {
     let mut left = Vec::new();
-    for entry in state.db().audit_logs_about(&item.id)? {
+    for entry in state.db().audit_logs_about(&item.id, &HANDED_OUT)? {
         let connector = entry.detail["connector"].as_str();
         let who = match entry.action.as_str() {
             "transfer.download" if entry.outcome == "success" => entry.actor.clone(),
@@ -2575,7 +2621,12 @@ fn who_has_it(state: &AppState, item: &TransferQuarantineItem) -> ApiResult<Vec<
     for (import, who, at) in state.db().drives_with(&item.id)? {
         left.push(json!({ "who": format!("the drive of import {import} ({who})"), "at": at }));
     }
-    for share in state.db().shares_for_quarantine(&item.id)? {
+    // Links for the same file can have ended with it.
+    let own = state.db().shares_for_quarantine(&item.id)?;
+    let others = ended
+        .iter()
+        .filter(|it| own.iter().all(|own| own.id != it.id));
+    for share in own.iter().chain(others) {
         // Nobody knows how much of a download that broke off has arrived.
         if (share.use_count > 0 || share.broken_off > 0) && share.mode != ShareMode::WriteOnly {
             left.push(json!({ "who": share.entity_name, "at": share.last_accessed_at }));
@@ -2614,7 +2665,7 @@ pub async fn review_quarantine(
 ) -> ApiResult<ApiJson<Value>> {
     let user = &caller.user;
     if req.action.trim().eq_ignore_ascii_case("withdraw") {
-        let item = item_for(&state, &caller, &id)?;
+        let item = item_to_take_back(&state, &caller, &id)?;
         return withdraw_release(&state, &caller, item, req.justification.trim()).await;
     }
     if !caller_can_approve(&caller) {
@@ -3042,8 +3093,21 @@ pub async fn download_quarantine(
             "classification": item.target_classification,
         }),
     )?;
+    refuse_if_taken_back(&state, &item.id)?;
 
     Ok(build_download_response(bytes, item.released_filename()))
+}
+
+/// The last look before a file is handed out, after the entry in the audit log. Either whoever takes the release back at
+/// the same moment finds that entry, or this finds that it was taken back.
+fn refuse_if_taken_back(state: &AppState, id: &str) -> ApiResult<()> {
+    let now = state.db().get_quarantine_item(id)?;
+    match now.is_some_and(|it| it.status == QuarantineStatus::ApprovedReleased) {
+        true => Ok(()),
+        false => Err(ApiError::Forbidden(
+            "The release of this file was just taken back".to_string(),
+        )),
+    }
 }
 
 /// Refuses to hand over a file that has become known as malicious since it was released. If it was known
@@ -3429,6 +3493,12 @@ pub async fn create_share(
     // and bound concurrency with state.argon2_semaphore.
     let (passphrase_hash, has_passphrase) = match non_empty(req.passphrase) {
         Some(pass) => {
+            // It is sent in a header, which cannot have others. Phones like to write curly quotes.
+            if !pass.chars().all(|it| it == ' ' || it.is_ascii_graphic()) {
+                return Err(ApiError::BadRequest(
+                    "The partner could not enter this passphrase. Use letters from A to Z, digits, spaces, and plain signs, without curly quotes or accents".to_string(),
+                ));
+            }
             let _permit =
                 state.argon2_semaphore.acquire().await.map_err(|_| {
                     ApiError::Internal("Password hashing semaphore closed".to_string())
@@ -3770,14 +3840,10 @@ async fn clear_for_outsiders(
         let is_released =
             |it: &TransferQuarantineItem| it.status == QuarantineStatus::ApprovedReleased;
         // Whoever took back what nobody had approved has only withdrawn their own transfer.
-        let was_only_theirs = |it: &TransferQuarantineItem| {
-            let last = it
-                .approvals
-                .last()
-                .is_some_and(|it| it.action == "withdraw");
-            last && !it.approvals.iter().any(|it| it.action == "approve")
-        };
-        let transfers: Vec<_> = transfers.iter().filter(|it| !was_only_theirs(it)).collect();
+        let transfers: Vec<_> = transfers
+            .iter()
+            .filter(|it| !it.was_only_theirs())
+            .collect();
         let decisions = transfers.iter().flat_map(|it| &it.approvals);
         let last = decisions
             .filter(|it| ["approve", "reject", "withdraw"].contains(&it.action.as_str()))
@@ -4725,6 +4791,10 @@ pub async fn public_share_download(
             "use_count": share.use_count,
         }),
     )?;
+    if let Some(id) = &share.quarantine_id {
+        refuse_if_taken_back(&state, id)
+            .map_err(|_| ApiError::Forbidden("This file is not available any more".to_string()))?;
+    }
 
     note_passage(
         state.db(),
@@ -7508,6 +7578,7 @@ pub async fn get_transfer_receipt(
             "urgent_override": urgent_override,
         }),
     )?;
+    refuse_if_taken_back(&state, &item.id)?;
 
     if query.bundle.unwrap_or(false) {
         let receipt_json = serde_json::to_vec_pretty(&receipt)
@@ -8066,6 +8137,7 @@ pub async fn package_diode_transfer(
             "key_id": packed.receipt.key_id,
         }),
     )?;
+    refuse_if_taken_back(&state, &item.id)?;
 
     let fec_group_size = req
         .fec_group_size

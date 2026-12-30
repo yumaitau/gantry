@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HeldMailNote, type HeldMail } from '../components/HeldMail';
-import { HadLeftTo, TakeBack } from '../components/TakeBack';
+import { TakeBack, WhereItHadGone } from '../components/TakeBack';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -798,6 +798,8 @@ function QuarantineQueueTab({
     };
     if (!(await confirm(questions[action]))) return;
 
+    // Whatever comes of it is shown with this transfer, also when it moves down the list.
+    onSelectId(item.id);
     setSubmittingAction(action);
     setRefusal(null);
     try {
@@ -830,7 +832,11 @@ function QuarantineQueueTab({
     } catch (err) {
       setRefusal(err instanceof Error ? err.message : 'The server did not answer. Look whether the decision counts.');
       // A colleague may have been faster.
-      if (err instanceof ApiError && err.statusCode === 409) await onRefresh();
+      if (err instanceof ApiError && err.statusCode === 409) {
+        await onRefresh(
+          await apiRequest<unknown>(`/api/v4/transfer/quarantine/${encodeURIComponent(item.id)}`).catch(() => undefined)
+        );
+      }
     } finally {
       setSubmittingAction(null);
     }
@@ -1360,7 +1366,13 @@ function QuarantineQueueTab({
                         {refusal}
                       </p>
                     )}
-                    {takenBack?.id === selectedItem.id && <HadLeftTo answer={takenBack.answer} />}
+                    {selectedItem.approvals.at(-1)?.action === 'withdraw' && (
+                      <WhereItHadGone
+                        key={selectedItem.id}
+                        id={selectedItem.id}
+                        answer={takenBack?.id === selectedItem.id ? takenBack.answer : undefined}
+                      />
+                    )}
                     <div className="flex flex-wrap gap-2 pt-1">
                     {hasApproverRole && !isSelfSubmitter && isReleasedToPartners(selectedItem) && (
                       <button
@@ -2840,6 +2852,8 @@ export function TransfersPage() {
 
   const loadQuarantine = useCallback(async (reviewed?: unknown) => {
     setLoadingQuarantine(true);
+    // It counts, even if the list cannot be loaded now.
+    if (reviewed) setQuarantineItems((items) => mergeQuarantineItems([[reviewed]], items));
     try {
       // As many as were shown, so that a refresh does not take older ones away.
       const limit = Math.min(500, newestShown.current);

@@ -79,6 +79,42 @@ test('a marked file goes to a partner after somebody else released it', async ({
   await page.goto(`/transfers?id=${transfer.id}`);
   await expect(page.getByText('Agreed with the harbour master')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Take back the release' })).toHaveCount(0);
+  // Also for whoever opens it later.
+  await expect(page.getByText('The release is taken back. It had gone to these before.')).toBeVisible();
+  await expect(page.getByRole('listitem').filter({ hasText: 'Harbour Supplies' })).toBeVisible();
+});
+
+test('a partner sees what a file is after the passphrase, and before they take it', async ({ page, browser }) => {
+  await page.goto('/login');
+  await page.locator('#login-username').fill(ADMIN_USER);
+  await page.locator('#login-password').fill(ADMIN_PASS);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page).not.toHaveURL(/\/login$/);
+  const token = (await page.context().cookies()).find((c) => /xsrf/i.test(c.name))?.value ?? '';
+  const headers = { 'X-XSRF-TOKEN': token };
+  const share = { entity_name: 'Harbour Supplies', mode: 'write_only', folder_label: 'Drawings', max_uses: 3 };
+  const curly = await page.request.post('/api/v4/shares', { headers, data: { ...share, passphrase: 'the harbour’s light' } });
+  expect(curly.status()).toBe(400);
+  expect((await curly.json()).api_error_message).toContain('without curly quotes');
+  const made = await page.request.post('/api/v4/shares', { headers, data: { ...share, passphrase: "the harbour's light" } });
+  const { public_url: link } = (await made.json()).api_response;
+
+  const partner = await (await browser.newContext()).newPage();
+  await partner.goto(link);
+  await expect(partner.getByRole('heading', { name: 'Passphrase needed' })).toBeVisible();
+  await expect(partner.getByLabel('Choose file')).toHaveCount(0);
+  await partner.getByLabel('Passphrase').fill('wrong');
+  await partner.getByRole('button', { name: 'Continue' }).click();
+  await expect(partner.getByText('Invalid share passphrase')).toBeVisible();
+  await partner.getByLabel('Passphrase').fill("the harbour's light");
+  await partner.getByRole('button', { name: 'Continue' }).click();
+  await expect(partner.getByRole('heading', { name: 'Harbour Supplies' })).toBeVisible();
+  await expect(partner.getByText('Drawings')).toBeVisible();
+  await expect(partner.getByText(/For files up to/)).toBeVisible();
+  await expect(partner.getByLabel('Passphrase')).toHaveCount(0);
+  await partner.getByLabel('Choose file').setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('Depth 4 m\n') });
+  await partner.getByRole('button', { name: 'Upload file' }).click();
+  await expect(partner.getByText(/^Received/)).toBeVisible();
 });
 
 test('Status says when a certificate and the malware definitions need somebody', async ({ page }) => {

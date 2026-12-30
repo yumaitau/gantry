@@ -185,7 +185,9 @@ fn clean_up_quarantine(storage: &Storage) -> StoreResult<()> {
             break;
         }
         for item in waiting {
-            let revoked = storage.db.revoke_shares_for_quarantine(&item.id);
+            let revoked = storage
+                .db
+                .revoke_shares_of(&item.id, !item.was_only_theirs());
             if let Err(err) = &revoked {
                 warn!(error = %err, quarantine_id = %item.id, "could not revoke share links of a quarantined file");
             }

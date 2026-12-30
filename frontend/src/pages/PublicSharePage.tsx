@@ -70,8 +70,27 @@ export function PublicSharePage() {
   const [downloading, setDownloading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<PublicUploadReceipt | null>(null);
+  const [checking, setChecking] = useState(false);
 
-  const loadShare = useCallback(async () => {
+  /** The details of the share. With a passphrase, also those that the server only tells whoever knows it. */
+  const askForShare = useCallback(
+    async (secret: string): Promise<PublicShareMeta> => {
+      const res = await fetch(`/api/v4/public/share/${encodeURIComponent(token.trim())}`, {
+        headers: secret ? { 'X-Share-Passphrase': secret } : {},
+      });
+      const json = (await res.json().catch(() => null)) as {
+        api_response?: PublicShareMeta;
+        api_error_message?: string;
+      } | null;
+      if (!res.ok || !json?.api_response) {
+        throw new Error(json?.api_error_message || `Share unavailable (HTTP ${res.status})`);
+      }
+      return json.api_response;
+    },
+    [token]
+  );
+
+  const loadShare = useCallback(async (secret = '') => {
     if (!token.trim()) {
       setLoadError('Missing external share token.');
       setLoading(false);
@@ -80,33 +99,32 @@ export function PublicSharePage() {
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await fetch(`/api/v4/public/share/${encodeURIComponent(token.trim())}`);
-      const json = await res.json().catch(() => null);
-      if (!res.ok) {
-        const msg =
-          json && typeof json === 'object' && 'api_error_message' in json
-            ? String((json as Record<string, unknown>).api_error_message)
-            : `Share unavailable (HTTP ${res.status})`;
-        setLoadError(msg);
-        setMeta(null);
-      } else {
-        const payload =
-          json && typeof json === 'object' && 'api_response' in json
-            ? (json as { api_response: PublicShareMeta }).api_response
-            : (json as PublicShareMeta);
-        setMeta(payload);
-      }
+      setMeta(await askForShare(secret));
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Unable to reach Gantry server');
       setMeta(null);
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [askForShare, token]);
 
   useEffect(() => {
     void loadShare();
   }, [loadShare]);
+
+  /** Before that, nobody can see what the file is, or how it is marked. */
+  const handlePassphrase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setChecking(true);
+    setActionError(null);
+    try {
+      setMeta(await askForShare(passphrase.trim()));
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to reach Gantry server');
+    } finally {
+      setChecking(false);
+    }
+  };
 
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -114,11 +132,7 @@ export function PublicSharePage() {
       setActionError('Select a file to upload.');
       return;
     }
-    if (meta?.has_passphrase && !passphrase.trim()) {
-      setActionError('This dropbox requires a passphrase.');
-      return;
-    }
-        const fd = new FormData();
+    const fd = new FormData();
     fd.append('file', selectedFile, selectedFile.name);
     setLargestFile(meta?.max_file_size);
     const problem = whyTooLarge(fd);
@@ -165,10 +179,6 @@ export function PublicSharePage() {
   };
 
   const handleDownload = async () => {
-    if (meta?.has_passphrase && !passphrase.trim()) {
-      setActionError('This share link requires a passphrase.');
-      return;
-    }
     setDownloading(true);
     setActionError(null);
     try {
@@ -198,7 +208,7 @@ export function PublicSharePage() {
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      void loadShare();
+      void loadShare(passphrase.trim());
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Download failed');
     } finally {
@@ -206,8 +216,9 @@ export function PublicSharePage() {
     }
   };
 
-  const canUpload = meta?.mode === 'write_only' || meta?.mode === 'read_write';
-  const canDownload = meta?.mode === 'read_only' || meta?.mode === 'read_write';
+  const isLocked = Boolean(meta?.has_passphrase && meta.classification === undefined);
+  const canUpload = !isLocked && (meta?.mode === 'write_only' || meta?.mode === 'read_write');
+  const canDownload = !isLocked && (meta?.mode === 'read_only' || meta?.mode === 'read_write');
 
   return (
     <div className="min-h-screen relative flex flex-col items-center justify-center bg-[var(--color-paper)] text-[var(--color-ink)] px-4 py-10">
@@ -260,7 +271,7 @@ export function PublicSharePage() {
               <div className="pb-4 border-b border-[var(--color-rule)] space-y-1.5">
                 <div className="flex items-baseline justify-between gap-2">
                   <h1 className="text-[17px] font-semibold tracking-[-0.015em] text-[var(--color-ink)]">
-                    {meta.entity_name}
+                    {isLocked ? 'Passphrase needed' : meta.entity_name}
                   </h1>
                   <span className="text-xs text-[var(--color-muted)] text-right">{WHAT_THEY_CAN[meta.mode]}</span>
                 </div>
@@ -286,23 +297,30 @@ export function PublicSharePage() {
                 </div>
               </div>
 
-              {meta.has_passphrase && (
-                <div>
-                  <label
-                    htmlFor="share-passphrase"
-                    className="block text-xs font-medium text-[var(--color-ink-2)] mb-1.5"
-                  >
-                    Passphrase
-                  </label>
-                  <input
-                    id="share-passphrase"
-                    type="password"
-                    value={passphrase}
-                    onChange={(e) => setPassphrase(e.target.value)}
-                    className="g-input"
-                    placeholder="Enter passphrase provided by sender"
-                  />
-                </div>
+              {isLocked && (
+                <form onSubmit={handlePassphrase} className="space-y-3.5">
+                  <div>
+                    <label
+                      htmlFor="share-passphrase"
+                      className="block text-xs font-medium text-[var(--color-ink-2)] mb-1.5"
+                    >
+                      Passphrase
+                    </label>
+                    <input
+                      id="share-passphrase"
+                      type="password"
+                      value={passphrase}
+                      onChange={(e) => setPassphrase(e.target.value)}
+                      className="g-input"
+                      placeholder="Enter passphrase provided by sender"
+                      autoComplete="off"
+                    />
+                  </div>
+                  <button type="submit" disabled={checking || !passphrase.trim()} className="g-btn-primary w-full">
+                    {checking && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>{checking ? 'Checking…' : 'Continue'}</span>
+                  </button>
+                </form>
               )}
 
               {actionError && (

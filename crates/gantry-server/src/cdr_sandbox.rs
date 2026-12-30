@@ -65,10 +65,9 @@ struct WorkerMeta {
     decryption_passwords: Vec<String>,
 }
 
-/// Whether the computer runs this file as it is.
+/// Whether a file runs when it is opened.
 fn is_program(bytes: &[u8]) -> bool {
-    let kind = gantry_identify::identify_bytes(bytes).file_type;
-    kind.starts_with("executable/")
+    gantry_services::cdr::is_program(&identify_lightweight_file_type(bytes, ""))
 }
 
 fn identify_lightweight_file_type(bytes: &[u8], filename: &str) -> String {
@@ -1141,4 +1140,37 @@ pub fn run_sandbox_selftest(probe: Option<&str>) -> anyhow::Result<()> {
         })
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn programs_are_known_whatever_runs_them() {
+        for program in [
+            &b"MZ\x90\0\x03\0\0\0"[..],
+            b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0\x02\0\x3e\0",
+            b"\xca\xfe\xba\xbe\0\0\0\x41\0\x1d",
+            b"#!/bin/sh\necho hello\n",
+        ] {
+            let mut program = program.to_vec();
+            if program.contains(&0) {
+                // Shorter ones are none.
+                program.resize(256, 0);
+            }
+            assert!(is_program(&program), "{:?}", &program[..4]);
+        }
+        for document in [
+            &b"%PDF-1.7\n1 0 obj"[..],
+            b"Minutes of Tuesday\n",
+            b"PK\x03\x04",
+        ] {
+            assert!(
+                !is_program(document),
+                "{}",
+                String::from_utf8_lossy(document)
+            );
+        }
+    }
 }

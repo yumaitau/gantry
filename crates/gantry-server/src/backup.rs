@@ -282,8 +282,12 @@ pub fn restore(backup: &Path, data_dir: &Path) -> Result<BackupManifest> {
 const RESTORED: &str = "restored";
 
 /// When the backup was made that the data was restored from, at the first start after that.
-pub(crate) fn restored_from(data_dir: &Path) -> Option<String> {
-    fs::read_to_string(data_dir.join(RESTORED)).ok()
+pub(crate) fn restored_from(data_dir: &Path) -> Result<Option<String>> {
+    match fs::read_to_string(data_dir.join(RESTORED)) {
+        Ok(at) => Ok(Some(at)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err).context("the note about the restore cannot be read"),
+    }
 }
 
 pub(crate) fn forget_restore(data_dir: &Path) -> std::io::Result<()> {
