@@ -148,13 +148,13 @@ In the first round, this page said that hidden text before and after the parts o
 
 ## The fourth round, after 0.1.2
 
-On 31 December, version `0.1.2` ran again with made-up people, companies, and files. What went wrong is corrected after `0.1.2`, and is in no release yet.
+On 31 December, version `0.1.2` ran again with made-up people, companies, and files. What went wrong is corrected in `0.1.3`.
 
 **As its users:** an administrator who brings in the first of 300 people at two sites, three reviewers with about 60 files (one with the keyboard alone, one with what a screen reader gets from the page, one with a small laptop), and a security officer on a Friday evening whose partner's mailbox was taken over. They were played by programs that use the console as a person does. No blind person and no real screen reader were part of it.
 
 | What went wrong for them | Now |
 | :--- | :--- |
-| A file from a partner that passed the checks could not be fetched by anybody, and was deleted later | It is a transfer, and whoever made the link can open it |
+| A file from a partner that passed the checks could not be opened by anybody, and its content stayed on the disk without an end | It is a transfer, and whoever made the link can open it. Those from before are recovered by the update |
 | Rejecting one file ended the link for all others | The link goes on |
 | To stop one partner, the officer needed about 105 clicks, and two uploads, two mails, and one delivery of a folder still went through | One form stops all of it, and nothing is deleted |
 | An old form undid what a colleague had saved since, and turned an account on again that was just turned off | It is refused, with the name of the colleague |
@@ -177,7 +177,7 @@ What held in all of that: nobody approved their own file, a decision that was as
 
 A review of these corrections by somebody who had not made them found nine more points and some small ones, and all are corrected. The weightiest of them: a folder whose name does not say whose it is went on delivering to a stopped partner, an approved mail that waited was given up when its partner was stopped, a form that stayed open could still turn an account on again, and the hold after many files ended by itself after a day. All four have tests now.
 
-The review of the pull request found nine more, and all are corrected, with a test for each part on the server. The weightiest of them: more than 200 mails that waited for a stopped partner kept all others from being sent, such mails expired if the stop lasted long, a stop did not count for a mail that was just arriving or a visitor who was already at a station, and a colleague's change was lost if it came while somebody saved a new password for the same account. A look at those corrections led to one that is older: at a station, a file whose check ended after the next visitor had begun counted as theirs, and they could have got it. Now each file keeps the visit that it came with. Files from before the update go by the list that the station had made for the visit, and by the time if they are not on it.
+The review of the pull request found nine more, and all are corrected, with a test for each part on the server. The weightiest of them: more than 200 mails that waited for a stopped partner kept all others from being sent, such mails expired if the stop lasted long, a stop did not count for a mail that was just arriving or a visitor who was already at a station, and a colleague's change was lost if it came while somebody saved a new password for the same account. A look at those corrections led to one that is older: at a station, a file whose check ended after the next visitor had begun counted as theirs, and they could have got it. Now each file keeps the visit that it came with. Files from before the update go by the list that the station had made for the visit, and by the time if they are not on it. That can pick the wrong visit, if the next one had begun before the check ended.
 
 A second look by the same reviewer found four small points in that, also corrected: a link keeps the names of its last 200 uploads only, so older ones could miss a stop that goes by the title of the link, and a very large Office file could count as thousands of files.
 

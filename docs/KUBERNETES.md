@@ -95,7 +95,7 @@ Store both files somewhere that does not depend on the cluster. **If the master 
 
 ## Update
 
-[Make a backup](#back-up-and-restore), read the [changelog](../CHANGELOG.md), then run `helm upgrade` with the new chart and the same values. Gantry stops for the time of a restart. It changes the database itself if it has to. **An older version may not start with a database that a newer one has changed**, so `helm rollback` alone may not be a way back: restore the backup too.
+[Make a backup](#back-up-and-restore), read the [changelog](../CHANGELOG.md) and, for 0.1.3, [what to look at afterwards](admin/upgrade-to-0.1.3.md), then run `helm upgrade` with the new chart and the same values. Gantry stops for the time of a restart. It changes the database itself if it has to. **An older version may not start with a database that a newer one has changed**, so `helm rollback` alone may not be a way back: restore the backup too.
 
 **Backups can be turned on later,** and volumes can grow, if the storage class allows it: change the values and run `helm upgrade`. A volume cannot shrink, so keep the larger size in your values, and do not roll back to a release from before it grew. A claim that you named in `existingClaim` does not grow with the values: change its size with `kubectl -n gantry edit pvc`.
 

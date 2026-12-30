@@ -47,7 +47,7 @@ async fn link(server: &Server, who: &str) -> Value {
     link
 }
 
-/// Before, only its name was kept. Nobody could get the file, and the next clean-up deleted it.
+/// Before, only its name was kept, and its content without anything that led to it.
 #[tokio::test]
 async fn whoever_made_the_link_gets_a_file_that_passed_and_look_back_knows_it() {
     let server = Server::new();
@@ -176,4 +176,134 @@ async fn a_link_that_ends_with_a_rejection_is_in_the_audit_log() {
         (log[0].actor.as_str(), &log[0].detail["links"][0]["id"]),
         ("dana", &json!("shr-1"))
     );
+}
+
+/// Put a file there as version 0.1.2 left it: the content, a line in the list of the link, and an entry in the log.
+async fn as_before(
+    server: &Server,
+    link: &Value,
+    name: &str,
+    content: &str,
+    is_there: bool,
+) -> String {
+    use gantry_store::BlobStore;
+    let db = server.engine.db();
+    let sha256 = {
+        use sha2::Digest;
+        hex::encode(sha2::Sha256::digest(content.as_bytes()))
+    };
+    if is_there {
+        let files = &server.engine.storage().filestore;
+        files.put(&sha256, content.as_bytes()).await.unwrap();
+    }
+    let id = link["share"]["id"].as_str().unwrap();
+    let upload = json!({ "filename": name, "sha256": sha256, "size": content.len(), "uploaded_at": chrono::Utc::now(),
+        "gatekeeper_action": "allow", "quarantine_id": null });
+    db.append_external_share_upload(id, serde_json::from_value(upload).unwrap())
+        .unwrap();
+    let detail = json!({ "entity_name": "Pilots", "filename": name, "sha256": sha256, "clean_sha256": null,
+        "size": content.len(), "gatekeeper_action": "allow", "quarantine_id": null });
+    db.append_audit_log(
+        "external:Pilots",
+        "share.external_upload",
+        id,
+        "accepted",
+        detail,
+    )
+    .unwrap();
+    sha256
+}
+
+#[tokio::test]
+async fn files_that_an_older_version_kept_closed_can_be_opened_after_the_update() {
+    let server = Server::new();
+    let amira = person(&server, "amira", &[]);
+    let gus = person(&server, "gus", &[]);
+    let link = link(&server, &amira).await;
+    as_before(&server, &link, "tides.txt", "High tide 06:12", true).await;
+    as_before(&server, &link, "tides.txt", "High tide 06:12", true).await;
+    as_before(
+        &server,
+        &link,
+        "crew.txt",
+        "Tax file number: 123 456 782",
+        true,
+    )
+    .await;
+    as_before(&server, &link, "lost.txt", "Not there any more", false).await;
+    // One from now is no such file.
+    upload(&server, &link, "new.txt", "Berth 4").await;
+
+    let recover = || gantry_server::kept_uploads::recover(&server.state);
+    let found = recover().await.unwrap();
+    assert_eq!(
+        (found.opened, found.held, found.gone),
+        (2, 1, 1),
+        "{found:?}"
+    );
+    assert_eq!(recover().await.unwrap(), Default::default(), "only once");
+
+    let (_, shares) = call(&server, &amira, "get", "/api/v4/shares", Value::Null).await;
+    let files = shares["items"][0]["uploaded_files"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let transfer = |at: usize| files[at]["quarantine_id"].as_str().map(str::to_string);
+    let (first, second) = (transfer(0).unwrap(), transfer(1).unwrap());
+    assert_ne!(first, second, "each upload is one of its own");
+    assert!(transfer(3).is_none(), "{files:?}");
+    let path = |id: &str| format!("/api/v4/transfer/quarantine/{id}");
+    let get = async |who: &str, id: &str| {
+        server
+            .call(who, "get", &format!("{}/download", path(id)), &Value::Null)
+            .await
+    };
+    assert_eq!(
+        get(&amira, &first).await,
+        (200, "High tide 06:12".to_string())
+    );
+    assert_eq!(get(&gus, &first).await.0, 403);
+    // The rules of today count, and not what the older version had said.
+    assert_ne!(get(&amira, &transfer(2).unwrap()).await.0, 200);
+    let (_, item) = call(&server, &amira, "get", &path(&first), Value::Null).await;
+    assert!(
+        item["reason_details"]
+            .to_string()
+            .contains("nobody could open it"),
+        "{item}"
+    );
+}
+
+/// The link is deleted one day, and its files stay.
+#[tokio::test]
+async fn a_kept_file_is_found_without_its_link() {
+    let server = Server::new();
+    let amira = person(&server, "amira", &[]);
+    let mut link = link(&server, &amira).await;
+    let id = link["share"]["id"].as_str().unwrap().to_string();
+    let log = server
+        .engine
+        .db()
+        .audit_logs_about(&id, &["share.create"])
+        .unwrap();
+    let other = "shr-that-is-gone";
+    let db = server.engine.db();
+    db.append_audit_log(
+        "amira",
+        "share.create",
+        other,
+        "success",
+        log[0].detail.clone(),
+    )
+    .unwrap();
+    link["share"]["id"] = json!(other);
+    let sha256 = as_before(&server, &link, "tides.txt", "High tide 06:12", true).await;
+    let found = gantry_server::kept_uploads::recover(&server.state)
+        .await
+        .unwrap();
+    assert_eq!(found.opened, 1, "{found:?}");
+    let item = &db.quarantine_items_for_file(&sha256).unwrap()[0];
+    assert_eq!(item.sponsor.as_deref(), Some("amira"));
+    let path = format!("/api/v4/transfer/quarantine/{}/download", item.id);
+    assert_eq!(server.call(&amira, "get", &path, &Value::Null).await.0, 200);
 }

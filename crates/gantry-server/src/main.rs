@@ -984,6 +984,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     gantry_server::disk_watch::spawn_disk_watch(state.clone(), shutdown_tx.subscribe());
     gantry_server::dates_watch::spawn_dates_watch(state.clone(), shutdown_tx.subscribe());
     gantry_server::held_mail::spawn_deliveries(state.clone(), shutdown_tx.subscribe());
+    gantry_server::kept_uploads::spawn(state.clone());
     gantry_server::many_files::spawn_watch(state.clone(), shutdown_tx.subscribe());
     gantry_server::waiting::spawn_notices_to_reviewers(state.clone(), shutdown_tx.subscribe());
     let scheduler_handle = spawn_connector_scheduler(

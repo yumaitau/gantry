@@ -75,7 +75,7 @@ Put a copy of both into the safe. Without the master key, nobody can read the st
 The same drawing and the same rules as variant 1. Use the image of a release, by its digest:
 
 ```bash
-docker pull ghcr.io/yumaitau/gantry:0.1.2
+docker pull ghcr.io/yumaitau/gantry:0.1.3
 ```
 
 [`docker-compose.yml`](../../docker-compose.yml) has the safe defaults: no root, no capabilities, no new rights, and a port that only the machine itself can reach. Add your settings as environment variables, the keys as files, and a volume for backups on another disk. The [administrator guide](../ADMIN_GUIDE.md#option-a-docker-compose-recommended) has each step.
@@ -148,6 +148,8 @@ Do not let files through before all of this is done.
 Then write down the version, the settings, and the results, and who accepted them.
 
 ## Update, and go back
+
+**From 0.1.2 or older to 0.1.3,** read [this page](upgrade-to-0.1.3.md) too: there is something to look at afterwards.
 
 1. Read the [changelog](../../CHANGELOG.md), above all **Upgrade notes** and **Security**.
 2. Try it on the test installation.

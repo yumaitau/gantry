@@ -10,8 +10,8 @@ You need systemd and glibc 2.36 or later, as in Debian 12, Ubuntu 24.04, or RHEL
 1. Unpack `gantry-<version>-linux-<arch>.tar.gz` from the [release](https://github.com/yumaitau/gantry/releases), after you [checked it](RELEASES.md#check-what-you-downloaded), and run the installer:
 
    ```bash
-   tar -xzf gantry-0.1.2-linux-amd64.tar.gz
-   sudo gantry-0.1.2-linux-amd64/install.sh
+   tar -xzf gantry-0.1.3-linux-amd64.tar.gz
+   sudo gantry-0.1.3-linux-amd64/install.sh
    ```
 
    The program has to be able to run from the folder where you unpack it. If `/tmp` or `/home` are mounted with `noexec`, use another one, such as `/root`. If fapolicyd runs on the machine, it has to trust the program there, and `/usr/local/bin/gantry` after the installation. That has not been tried.
@@ -75,7 +75,7 @@ Take that file and Cosign itself over another way than the archive. Otherwise so
 ### 2. On the other side
 
 ```bash
-VERSION=0.1.2
+VERSION=0.1.3
 cosign verify-blob --bundle SHA256SUMS.sigstore.json --trusted-root trusted_root.json \
   --certificate-identity "https://github.com/yumaitau/gantry/.github/workflows/release.yml@refs/tags/v$VERSION" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS

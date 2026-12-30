@@ -157,7 +157,7 @@ Gantry makes and checks a backup every day if you give it a folder. Copy it to a
 
 ## 12. Update
 
-See [Update, and go back](deployment-guide.md#update-and-go-back). Install security updates within the time that your rules ask for. The ISM asks for 48 hours if a weakness is critical or is already used by attackers.
+See [Update, and go back](deployment-guide.md#update-and-go-back), and [what to look at after the update to 0.1.3](upgrade-to-0.1.3.md). Install security updates within the time that your rules ask for. The ISM asks for 48 hours if a weakness is critical or is already used by attackers.
 
 ## 13. Monthly and yearly reviews
 

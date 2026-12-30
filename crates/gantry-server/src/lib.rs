@@ -22,6 +22,7 @@ pub mod hunt;
 pub mod icap;
 mod icap_names;
 mod icap_text;
+pub mod kept_uploads;
 pub mod look_back;
 pub mod many_files;
 pub mod master_key;

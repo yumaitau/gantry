@@ -1,6 +1,6 @@
 services:
   gantry:
-    # A release, such as ghcr.io/yumaitau/gantry:0.1.2@sha256:..., in GANTRY_IMAGE. Without it, the image is built from
+    # A release, such as ghcr.io/yumaitau/gantry:0.1.3@sha256:..., in GANTRY_IMAGE. Without it, the image is built from
     # the source in this folder.
     image: "${GANTRY_IMAGE:-gantry:latest}"
     build:

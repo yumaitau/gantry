@@ -163,6 +163,14 @@ impl Storage {
         Ok(deleted)
     }
 
+    /// Delete the content of a file with the next clean-up, if nothing uses it.
+    pub fn delete_if_unused(&self, sha256: &str) -> StoreResult<()> {
+        if !self.db.is_blob_referenced(sha256)? {
+            self.filestore.defer_delete(sha256.to_string());
+        }
+        Ok(())
+    }
+
     /// Delete expired database records and remove any expired file blobs from the filestore.
     pub async fn purge_expired(&self, now: DateTime<Utc>) -> StoreResult<ExpiryReport> {
         let mut report = self.db.delete_expired(now)?;

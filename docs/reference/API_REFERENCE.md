@@ -6170,6 +6170,8 @@ curl -sS -X POST "$GANTRY/api/v4/public/share/$TOKEN/upload" \
   - `"Share link has no file attached for download"`
   - `"Shared file blob '<sha>' not found"`
 
+**Uploads that versions before 0.1.3 let pass** had no transfer. After an update, the server checks them again and makes one for each. It writes `share.upload_recovered` to the audit log, with the link as target, the outcome (`approved_released`, `pending_review`, `rejected`, or `gone`), and `entry` (the entry of the upload), `received_at`, `filename`, `sha256`, and `transfer`. Webhook event: `share.recovered`.
+
 **A download that breaks off** gives the browser that started it up to three more tries for the same use. The browser is known by the cookie `gantry_link` (`HttpOnly`, `SameSite=Strict`, only for `/api/v4/public/share`, 30 days), which the first download sets. A program has to keep that cookie to use the tries. Without it, each request is a new use.
 
 **Behaviour notes:**
@@ -8967,8 +8969,8 @@ The reply is the same whatever the URI. The `opt-body` is not read.
 ```
 ICAP/1.0 200 OK
 Methods: RESPMOD, REQMOD
-Service: Gantry CDR ICAP 0.1.2
-ISTag: "GANTRY-0.1.2"
+Service: Gantry CDR ICAP 0.1.3
+ISTag: "GANTRY-0.1.3"
 Max-Connections: 100
 Options-TTL: 3600
 Allow: 204
@@ -9027,7 +9029,7 @@ All header values are stripped of CR, LF and control characters. Response bodies
 **Clean, 204 allowed** (`icap.rs:1257-1282`):
 ```
 ICAP/1.0 204 No Modifications Needed
-ISTag: "GANTRY-0.1.2"
+ISTag: "GANTRY-0.1.3"
 X-Gantry-CDR-Outcome: clean
 X-Gantry-CDR-Engine: <engine>
 X-Gantry-CDR-Policy: <policy>
@@ -9050,7 +9052,7 @@ Encapsulated: null-body=0
 - ICAP headers:
   ```
   ICAP/1.0 200 OK
-  ISTag: "GANTRY-0.1.2"
+  ISTag: "GANTRY-0.1.3"
   X-Infection-Found: Type=0; Resolution=2; Threat=Gantry-Policy-Disallowed;
   X-Gantry-CDR-Outcome: disallowed
   X-Gantry-CDR-Engine: <engine>
@@ -9072,7 +9074,7 @@ Encapsulated: null-body=0
 | 9012 | `ICAP-MULTIPART-ENCODING` | Multipart part `Content-Transfer-Encoding` is not `7bit`, `8bit` or `binary` |
 | 9013 | `ICAP-MULTIPART-INVALID` | Bad boundary or malformed multipart body |
 
-**Error replies.** These have no body and are formatted as `ICAP/1.0 <status>\r\nISTag: "GANTRY-0.1.2"\r\nEncapsulated: null-body=0\r\n\r\n` (`icap.rs:1284-1297`):
+**Error replies.** These have no body and are formatted as `ICAP/1.0 <status>\r\nISTag: "GANTRY-0.1.3"\r\nEncapsulated: null-body=0\r\n\r\n` (`icap.rs:1284-1297`):
 
 | Status line | Cause | Connection afterwards |
 | --- | --- | --- |
@@ -9122,7 +9124,7 @@ Content-Length: 4
 Response:
 ```
 ICAP/1.0 200 OK
-ISTag: "GANTRY-0.1.2"
+ISTag: "GANTRY-0.1.3"
 X-Infection-Found: Type=0; Resolution=2; Threat=Gantry-Policy-Disallowed;
 X-Gantry-CDR-Outcome: disallowed
 X-Gantry-CDR-Engine: icap-guard

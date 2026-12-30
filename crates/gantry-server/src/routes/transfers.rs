@@ -4766,16 +4766,37 @@ impl Drop for ShareUse {
 /// Key in `gatekeeper_summary` for the title of the link that a transfer came through. A link only knows its last uploads.
 pub(crate) const LINK_TITLE: &str = "link_title";
 
-async fn receive_share_upload(
-    state: AppState,
-    share: ExternalShare,
-    filename: Option<String>,
+/// An upload that a version before 0.1.3 had checked and let pass, and that nobody could open.
+pub(crate) struct KeptUpload {
+    /// Its entry in the audit log.
+    pub entry: i64,
+    pub received_at: DateTime<Utc>,
+}
+
+/// Key in `gatekeeper_summary` for the entry of the audit log that such an upload has.
+pub(crate) const KEPT_ENTRY: &str = "kept_entry";
+
+/// What became of a file that somebody sent through a link.
+pub(crate) struct TakenUpload {
+    pub item: TransferQuarantineItem,
+    /// What the Gatekeeper says about it, and whether it would let it go.
+    action: String,
+    is_allowed: bool,
+    scan: Value,
+}
+
+/// Check a file that came through a link, and make a transfer of it.
+pub(crate) async fn take_upload(
+    state: &AppState,
+    share: &ExternalShare,
+    filename: Option<&str>,
     bytes: Vec<u8>,
-) -> ApiResult<Response> {
+    kept: Option<&KeptUpload>,
+) -> ApiResult<TakenUpload> {
     // X-70289359b9: Bound and sanitize external filename before persistence in share, quarantine,
     // and audit_log records.
     let final_filename = sanitize_metadata_filename(
-        filename.as_deref().unwrap_or("external_upload.bin"),
+        filename.unwrap_or("external_upload.bin"),
         "external_upload.bin",
     );
     let orig_sha = sha256_hex(&bytes);
@@ -4789,7 +4810,7 @@ async fn receive_share_upload(
 
     let (decrypt_outcome, effective_bytes, decrypt_failed_reason, content_report) =
         inspect_and_decrypt_off_thread(
-            &state,
+            state,
             bytes.clone(),
             final_filename.clone(),
             None,
@@ -4822,7 +4843,7 @@ async fn receive_share_upload(
         .await;
 
     let mut gk_eval = evaluate_gatekeeper_isolated(
-        &state,
+        state,
         effective_bytes.clone(),
         final_filename.clone(),
         scan.score,
@@ -4834,7 +4855,7 @@ async fn receive_share_upload(
     .await?;
     scan.annotate(&mut gk_eval.decision);
     let content_report = inspect_rebuilt(
-        &state,
+        state,
         content_report,
         &gk_eval,
         &effective_bytes,
@@ -4845,7 +4866,7 @@ async fn receive_share_upload(
     )
     .await?;
     let effective_src_cls = effective_source_classification(
-        &state,
+        state,
         state.markings().unrestricted(),
         content_report.highest_detected_marking.as_deref(),
     );
@@ -4906,11 +4927,22 @@ async fn receive_share_upload(
             decrypt_failed_reason,
             &content_report,
         );
+        if let Some(kept) = kept {
+            reason_details.push(format!(
+                "It came on {}. The version of Gantry that was running then let it pass, and nobody could open it, so \
+                 it was checked again",
+                kept.received_at.format("%-d %B %Y at %H:%M UTC")
+            ));
+        }
+        // Nobody could get a file that was kept, so its days begin now.
         let expires_at = share
             .retention_days
             .map(|d| now + Duration::days(i64::from(d.clamp(1, 3650))));
         let mut summary = gatekeeper_summary_json(&gk_eval, &scan, was_decrypted);
         summary[LINK_TITLE] = json!(share.folder_label);
+        if let Some(kept) = kept {
+            summary[KEPT_ENTRY] = json!(kept.entry);
+        }
         let q_item = TransferQuarantineItem {
             mail: None,
             id: format!("tx-{}", &Uuid::new_v4().simple().to_string()[..16]),
@@ -4930,7 +4962,7 @@ async fn receive_share_upload(
             policy_name: dir_policy.name.clone(),
             profile_name: profile.name.clone(),
             submitter: external_actor.clone(),
-            sponsor: Some(share.created_by.clone()),
+            sponsor: Some(share.created_by.clone()).filter(|it| !it.is_empty()),
             status: if content_report.block_recommended {
                 QuarantineStatus::Rejected
             } else if hold_in_quarantine {
@@ -4955,28 +4987,51 @@ async fn receive_share_upload(
             gatekeeper_summary: summary,
             quarantine_file_rel: None,
         };
-        note_contents(&state, &q_item.sha256, &scan);
+        note_contents(state, &q_item.sha256, &scan);
         state.db().put_quarantine_item(&q_item)?;
         let _ = state.db().append_audit_log(
             &external_actor,
             "transfer.submit",
             &q_item.id,
             q_item.status.as_str(),
-            with_arrival(json!({ "share": share.id }), &q_item),
+            with_arrival(
+                json!({ "share": share.id, "received_at": kept.map(|it| it.received_at) }),
+                &q_item,
+            ),
         );
         q_item
     };
-    let quarantine_id = hold_in_quarantine.then(|| q_item.id.clone());
+    Ok(TakenUpload {
+        item: q_item,
+        action: gk_eval.decision.final_action.as_str().to_string(),
+        is_allowed: gk_eval.decision.allowed,
+        scan: scan.audit_summary(),
+    })
+}
+
+async fn receive_share_upload(
+    state: AppState,
+    share: ExternalShare,
+    filename: Option<String>,
+    bytes: Vec<u8>,
+) -> ApiResult<Response> {
+    let size = bytes.len() as u64;
+    let taken = take_upload(&state, &share, filename.as_deref(), bytes, None).await?;
+    let q_item = taken.item;
+    let external_actor = &q_item.submitter;
+    // The partner does not learn the number of one that passed.
+    let is_open = q_item.status == QuarantineStatus::ApprovedReleased;
+    let quarantine_id = (!is_open).then(|| q_item.id.clone());
 
     let uploaded_record = ShareUploadedFile {
-        filename: final_filename.clone(),
-        sha256: orig_sha.clone(),
-        size: bytes.len() as u64,
-        uploaded_at: now,
-        gatekeeper_action: if quarantine_id.is_some() && gk_eval.decision.allowed {
+        filename: q_item.filename.clone(),
+        sha256: q_item.sha256.clone(),
+        size,
+        uploaded_at: q_item.created_at,
+        gatekeeper_action: if quarantine_id.is_some() && taken.is_allowed {
             "quarantine".to_string()
         } else {
-            gk_eval.decision.final_action.as_str().to_string()
+            taken.action.clone()
         },
         quarantine_id: Some(q_item.id.clone()),
     };
@@ -4985,7 +5040,7 @@ async fn receive_share_upload(
         .append_external_share_upload(&share.id, uploaded_record)?;
 
     let _ = state.db().append_audit_log(
-        &external_actor,
+        external_actor,
         "share.external_upload",
         &share.id,
         if quarantine_id.is_some() {
@@ -4995,13 +5050,15 @@ async fn receive_share_upload(
         },
         json!({
             "entity_name": share.entity_name,
-            "filename": final_filename,
-            "sha256": orig_sha,
-            "clean_sha256": clean_sha256,
-            "size": bytes.len(),
-            "gatekeeper_action": gk_eval.decision.final_action,
+            "filename": q_item.filename,
+            "sha256": q_item.sha256,
+            "clean_sha256": q_item.clean_sha256,
+            "size": size,
+            "gatekeeper_action": taken.action,
             "quarantine_id": quarantine_id,
-            "malware_scan": scan.audit_summary(),
+            // Entries of older versions do not have it.
+            "transfer": q_item.id,
+            "malware_scan": taken.scan,
         }),
     );
 
@@ -5038,9 +5095,9 @@ async fn receive_share_upload(
     );
     ok_no_store(json!({
         "share_id": share.id,
-        "filename": final_filename,
-        "sha256": orig_sha,
-        "size": bytes.len(),
+        "filename": q_item.filename,
+        "sha256": q_item.sha256,
+        "size": size,
         "status": status_label,
         "verdict": verdict_label,
         "quarantine_id": quarantine_id,
@@ -5323,7 +5380,13 @@ pub async fn public_share_download(
 }
 
 /// Mail whoever made a link about it. Nothing that is marked, and no name of a file, may be in the text.
-fn tell_the_owner(state: &AppState, owner: &str, event: &str, subject: &str, text: String) {
+pub(crate) fn tell_the_owner(
+    state: &AppState,
+    owner: &str,
+    event: &str,
+    subject: &str,
+    text: String,
+) {
     match state.db().get_user(owner) {
         Ok(owner) => {
             let owner = owner.into_iter().filter(|it| it.is_active).collect();

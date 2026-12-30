@@ -7445,6 +7445,48 @@ impl Datastore {
         Ok(usize::try_from(found).unwrap_or_default())
     }
 
+    /// Entries with this action, the oldest first.
+    pub fn audit_logs_of(&self, action: &str) -> StoreResult<Vec<AuditLogEntry>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, ts, actor, action, target, outcome, detail_json, prev_hash, entry_hash
+             FROM audit_log WHERE action = ?1 ORDER BY id",
+        )?;
+        let rows = stmt.query_map([action], row_to_audit_entry)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Say in the list of a link which transfer an upload has become, if the list still has the upload.
+    pub fn note_transfer_of_upload(
+        &self,
+        share: &str,
+        sha256: &str,
+        filename: &str,
+        transfer: &str,
+    ) -> StoreResult<()> {
+        self.in_transaction(|tx| {
+            let query = "SELECT data FROM external_shares WHERE id = ?1";
+            let found: Option<String> = tx.query_row(query, [share], |r| r.get(0)).optional()?;
+            let Some(mut share_now) = found
+                .map(|it| serde_json::from_str::<ExternalShare>(&it))
+                .transpose()?
+            else {
+                return Ok(());
+            };
+            let is_it = |it: &&mut gantry_models::ShareUploadedFile| {
+                it.quarantine_id.is_none() && it.sha256 == sha256 && it.filename == filename
+            };
+            if let Some(upload) = share_now.uploaded_files.iter_mut().find(is_it) {
+                upload.quarantine_id = Some(transfer.to_string());
+                tx.execute(
+                    "UPDATE external_shares SET data = ?2 WHERE id = ?1",
+                    params![share, serde_json::to_string(&share_now)?],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
     /// The newest entry of the audit log. 0 if there is none.
     pub fn newest_audit_id(&self) -> StoreResult<i64> {
         let query = "SELECT COALESCE(MAX(id), 0) FROM audit_log";

@@ -9,15 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-What a fourth round of using Gantry like its users found in 0.1.2.
+## [0.1.3] - 2026-12-31
+
+What a fourth round of using Gantry like its users found in 0.1.2. **Update if partners send you files through links, or if more than one administrator works with Gantry.** The same faults are in 0.1.0 and 0.1.1.
+
+**Who is affected in 0.1.2, in short:**
+
+- **Files that partners sent, and that passed the checks, could not be opened by anybody.** The update brings them back by itself.
+- **An account that was turned off could become active again,** when a colleague saved a form that was open since before.
+- **A reviewer's words could count for another file,** if a new one arrived while they wrote and they had not clicked on theirs.
+
+**[Read this page before and after the update](docs/admin/upgrade-to-0.1.3.md).** It says how to find such accounts and decisions, how long the files stay, and what cannot be repaired.
 
 ### Upgrade notes
 
 - **Gantry says when one person sends out 200 files or more in 24 hours.** Set `GANTRY_MANY_FILES` for your organisation, and list accounts of programs in `GANTRY_MANY_FILES_EXCEPT`. `GANTRY_MANY_FILES=0` turns it off. Nothing is held unless you set `GANTRY_MANY_FILES_HOLD=true`.
-- **Files that partners sent before the upgrade** and that passed the checks were deleted by the clean-up, and only their names are left. Ask the partners for them if you still need them.
+- **Files that partners sent before the update** and that nobody could open are checked again after the first start, and can be opened then. They stay for the days that their link says, counted from the update. Each has an entry `share.upload_recovered` in the audit log.
 - **The roles of groups in single sign-on** are checked when you save a provider: `admin`, `approver`, `auditor`, and `user`. A provider that is saved already goes on as it is.
 - The mails to people who sent a file have other words. If a program reads them, use the webhook instead, which has not changed.
-- You can go back to 0.1.2. Partners who are stopped are not stopped there.
+- To go back to 0.1.2, restore the backup from before the update. Partners who are stopped are not stopped there.
 
 ### Added
 
@@ -38,10 +48,10 @@ What a fourth round of using Gantry like its users found in 0.1.2.
 
 ### Fixed
 
-- **Files from partners that passed the checks could not be fetched by anybody,** and were deleted after a while. Whoever made the link can now open and download them.
+- **Files from partners that passed the checks could not be opened by anybody,** and their content stayed on the disk without an end. Whoever made the link can now open and download them, also those from before, and they are deleted after the days that the link says.
 - **Rejecting one file ended the whole link** that it came through. The partner could not send the corrected one.
 - **An old form undid what a colleague had changed since,** and could turn an account on again that somebody had just turned off. Gantry now refuses to save it, and says who made the other change.
-- **A reason could end up with another file.** If a new file arrived before a reviewer had clicked on one, it took the place of the one that they were writing about. Reasons now stay with their file.
+- **A new file could take the place of the one that a reviewer was writing about,** if they had not clicked on it. What they had written was gone, and what they wrote after that counted for the new file. The file and the reason now stay.
 - **With the keyboard,** the focus was lost after each decision, and the way to the details went through the whole list. The arrow keys move in the list now. Screen readers say which filter is on, when files arrive, and when a colleague was faster.
 - **The first change to a DLP policy that comes with Gantry** was in the audit log as a new policy, without what was changed.
 - **The audit log had changes of the highest marking of a policy** that nobody had made.
@@ -734,6 +744,8 @@ Nobody outside has tested or assessed it yet.
 - **SIEM Output Sinks & TLP 2.0 Classification:** CEF Syslog, Microsoft Sentinel DCE/DCR, Elastic ECS 8.11 (NDJSON / `_bulk`), and generic webhooks; full hierarchical TLP 2.0 lattice (`TLP:CLEAR` through `TLP:RED`) enforced across search, point lookups, WebSockets, workflows, and MCP.
 - **Packaging & CI:** Multi-stage non-root `Dockerfile`, hardened `docker-compose.yml`, and GitHub Actions CI covering frontend build/audit, Rust `fmt`/`clippy`/`test`, `cargo-audit`, and live container smoke tests.
 
-[Unreleased]: https://github.com/jusso-dev/gantry/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/jusso-dev/gantry/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/jusso-dev/gantry/compare/v0.1.2...v0.1.3
+[0.1.2]: https://github.com/jusso-dev/gantry/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/jusso-dev/gantry/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/jusso-dev/gantry/releases/tag/v0.1.0
