@@ -519,7 +519,9 @@ fn classify_ooxml_part(
 /// The parts that a list of relations points to, by their full path in the package.
 fn targets_of(rels_path: &str, xml: &str) -> Vec<String> {
     // `word/_rels/document.xml.rels` is about `word/document.xml`, and its targets start in `word/`.
-    let folder = rels_path.split("_rels/").next().unwrap_or_default();
+    let folder = rels_path
+        .rsplit_once("_rels/")
+        .map_or("", |(folder, _)| folder);
     let mut reader = Reader::from_str(xml);
     let mut targets = Vec::new();
     loop {
@@ -4411,10 +4413,8 @@ pub(crate) fn protect_ooxml_with_budget(
         .collect();
     // A list of relations counts only next to the part that it is about.
     let is_about_something = |rels: &str| {
-        let about = rels
-            .strip_suffix(".rels")
-            .map(|it| it.replacen("_rels/", "", 1));
-        about.is_some_and(|it| it.is_empty() || names.contains(&it))
+        rels == "_rels/.rels"
+            || owner_part_for_rels_path(rels).is_some_and(|it| names.contains(&it))
     };
     let targets: BTreeSet<String> = kept_entries
         .iter()

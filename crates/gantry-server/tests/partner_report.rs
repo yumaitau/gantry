@@ -660,6 +660,14 @@ async fn links_that_have_ended_stay_on_record() {
     disk.execute("UPDATE external_shares SET created_at = ?1", [long_ago])
         .unwrap();
     db.revoke_external_share(id).unwrap();
+    // Ending it again does not make it younger.
+    let ended = db.get_external_share_by_id(id).unwrap().unwrap().revoked_at;
+    assert!(ended.is_some());
+    db.revoke_external_share(id).unwrap();
+    assert_eq!(
+        db.get_external_share_by_id(id).unwrap().unwrap().revoked_at,
+        ended
+    );
     gantry_core::housekeeping::run_housekeeping_once(server.engine.storage()).await;
     assert!(db.get_external_share_by_id(id).unwrap().is_some());
     for (days, is_there) in [(60, true), (400, false)] {
@@ -673,4 +681,43 @@ async fn links_that_have_ended_stay_on_record() {
             "{days} days"
         );
     }
+}
+
+/// Two links to a public file from long ago, of which only one was used now. Both belong to what happened to the file.
+#[tokio::test]
+async fn the_report_has_the_other_links_to_a_file_too() {
+    let server = Server::new();
+    let olivia = person(&server, "olivia", &["auditor"]);
+    let at = |days: i64| chrono::Utc::now() - chrono::Duration::days(days);
+    let (sha256, db) = ("ab".repeat(32), server.engine.db());
+    let item = json!({
+        "id": "tx-old", "filename": "tides.txt", "sha256": sha256, "submitter": "maya", "status": "expired",
+        "direction": "lateral", "policy_name": "external-exchange", "target_domain": "Harbour Supplies",
+        "classification": "TLP:CLEAR", "target_classification": "TLP:CLEAR", "created_at": at(60), "updated_at": at(50),
+    });
+    server.put_transfer(&serde_json::from_value(item).unwrap());
+    let link = json!({ "entity_name": "Harbour Supplies", "sha256": sha256, "filename": "tides.txt",
+        "classification": "TLP:CLEAR" });
+    for id in ["shr-idle", "shr-used"] {
+        db.append_audit_log("tom", "share.create", id, "success", link.clone())
+            .unwrap();
+    }
+    // The period begins after both were made. Nobody can put an earlier time into the log.
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    let from = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    db.append_audit_log(
+        "external:Harbour Supplies",
+        "share.external_download",
+        "shr-used",
+        "success",
+        json!({}),
+    )
+    .unwrap();
+    let path =
+        format!("/api/v4/transfer/report?partner=harbour&from={from}&to=2099-01-01T00:00:00Z");
+    let (status, answer) = call(&server, &olivia, "get", &path, Value::Null).await;
+    assert_eq!((status, &answer["total"]), (200, &json!(1)), "{answer}");
+    let report: Value = serde_json::from_str(answer["payload"].as_str().unwrap()).unwrap();
+    let links = report["lines"][0]["links"].as_array().unwrap();
+    assert_eq!(links.len(), 2, "{report}");
 }

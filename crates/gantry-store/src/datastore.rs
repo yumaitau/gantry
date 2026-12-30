@@ -6106,8 +6106,11 @@ impl Datastore {
             return Ok(false);
         };
         let mut share: ExternalShare = serde_json::from_str(&d)?;
+        if share.revoked {
+            return Ok(true);
+        }
         share.revoked = true;
-        share.revoked_at.get_or_insert_with(Utc::now);
+        share.revoked_at = Some(Utc::now());
         let updated_json = serde_json::to_string(&share)?;
         tx.execute(
             "UPDATE external_shares SET revoked = 1, data = ?1 WHERE id = ?2",

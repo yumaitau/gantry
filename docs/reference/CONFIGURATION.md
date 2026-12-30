@@ -435,7 +435,7 @@ Put the new certificate and its key in the place of the old files, for the web p
 
 ### `--notify-reviewers-minutes` / `GANTRY_NOTIFY_REVIEWERS_MINUTES`
 
-- Reviewers with an email address get a mail when files or mails wait for their decision, or when an approved mail was given up. New ones are collected, so that nobody gets more than one mail in this time. If the mail server does not take a mail, Gantry tries again after this time.
+- Reviewers with an email address get a mail when files or mails wait for their decision, or when an approved mail was given up. New ones are collected, so that nobody gets more than one mail in this time. If no reviewer who may decide about a transfer got a mail, because the mail server did not take it, Gantry tries again after this time.
 - From 0 to 1440. `0` never sends any. Nothing is sent without `GANTRY_NOTIFY_SMTP_ADDR` or `GANTRY_NOTIFY_WEBHOOK_URL`.
 - The mail has only numbers: no names, no subjects, and nothing about what the person is not cleared for. The webhook gets `transfer.waiting` with `new` and `total`.
 - Nobody is told about their own files, or about what they have approved already.

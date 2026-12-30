@@ -186,29 +186,36 @@ fn lines(
     let mut items = state
         .db()
         .quarantine_items_in_period(Some(from), Some(to))?;
+    // One without a transfer belongs to the last time before it that the file was sent to a place like that. A transfer
+    // to a higher place has nothing to do with it.
+    let last_transfer = |link: &Link| -> ApiResult<Option<String>> {
+        let sent = state.db().quarantine_items_for_file(&link.sha256)?;
+        let before = sent
+            .into_iter()
+            .filter(|it| it.created_at <= link.made_at && is_public(state, it));
+        Ok(before.max_by_key(|it| it.created_at).map(|it| it.id))
+    };
+    let mut known: HashSet<String> = items.iter().map(|it| it.id.clone()).collect();
+    for link in links.iter_mut().filter(|it| has_news(it)) {
+        if link.transfer.is_none() {
+            link.transfer = last_transfer(link)?;
+        }
+        let Some(id) = link.transfer.as_ref().filter(|id| !known.contains(*id)) else {
+            continue;
+        };
+        if let Some(item) = state.db().get_quarantine_item(id)? {
+            known.insert(id.clone());
+            items.push(item);
+        }
+    }
+    // The other links to these files are a part of what happened to them.
     let files = items
         .iter()
         .flat_map(|it| [Some(&it.sha256), it.clean_sha256.as_ref()]);
     let files: HashSet<String> = files.flatten().cloned().collect();
-    let mut known: HashSet<String> = items.iter().map(|it| it.id.clone()).collect();
-    for link in &mut links {
-        // One without a transfer belongs to the last time before it that the file was sent to a place like that. A
-        // transfer to a higher place has nothing to do with it.
-        if link.transfer.is_none() && (has_news(link) || files.contains(&link.sha256)) {
-            let sent = state.db().quarantine_items_for_file(&link.sha256)?;
-            let before = sent
-                .into_iter()
-                .filter(|it| it.created_at <= link.made_at && is_public(state, it));
-            link.transfer = before.max_by_key(|it| it.created_at).map(|it| it.id);
-        }
-        let Some(id) = link.transfer.as_ref().filter(|_| has_news(link)) else {
-            continue;
-        };
-        if !known.contains(id) {
-            if let Some(item) = state.db().get_quarantine_item(id)? {
-                known.insert(id.clone());
-                items.push(item);
-            }
+    for link in links.iter_mut().filter(|it| !has_news(it)) {
+        if link.transfer.is_none() && files.contains(&link.sha256) {
+            link.transfer = last_transfer(link)?;
         }
     }
     let mut links_of: HashMap<&str, Vec<&Link>> = HashMap::new();

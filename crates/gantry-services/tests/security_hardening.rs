@@ -1507,6 +1507,41 @@ fn what_no_program_shows_does_not_leave_in_a_document() {
     }
 }
 
+/// A folder can have nearly any name, and a part that is in use stays wherever it is.
+#[test]
+fn a_part_that_another_one_points_to_stays() {
+    let types = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/my_rels/sub/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
+    let rels = |target: &str, kind: &str| {
+        format!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{target}"/></Relationships>"#
+        )
+    };
+    let document = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Weekly status</w:t></w:r></w:p></w:body></w:document>"#;
+    let notes = r#"<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:id="1"><w:p><w:r><w:t>See page 4</w:t></w:r></w:p></w:footnote></w:footnotes>"#;
+    let docx = make_zip(&[
+        ("[Content_Types].xml", types.as_bytes()),
+        (
+            "_rels/.rels",
+            rels("word/my_rels/sub/document.xml", "officeDocument").as_bytes(),
+        ),
+        ("word/my_rels/sub/document.xml", document.as_bytes()),
+        (
+            "word/my_rels/sub/_rels/document.xml.rels",
+            rels("notes.xml", "footnotes").as_bytes(),
+        ),
+        ("word/my_rels/sub/notes.xml", notes.as_bytes()),
+    ]);
+    let policy = CdrPolicy::preset_default();
+    let (report, out) = protect_bytes(&docx, "document/office/word", "a.docx", &policy);
+    let bytes = out.unwrap_or_else(|| panic!("{:?}", report.issue_items));
+    let zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    assert!(
+        zip.index_for_name("word/my_rels/sub/notes.xml").is_some(),
+        "{:?}",
+        report.remedy_items
+    );
+}
+
 /// The same for a mail that somebody sends as a file.
 #[test]
 fn what_is_around_the_parts_of_a_mail_does_not_leave() {
