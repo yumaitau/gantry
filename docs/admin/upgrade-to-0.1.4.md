@@ -60,9 +60,34 @@ As before each update: [how](deployment-guide.md#update-and-go-back).
 2. Send a small file. It arrives.
 3. Send yourself a mail through the gateway with a harmless attachment. It arrives.
 4. Look at **Transfers → Quarantine**. Files and mails that wait with **Could not be looked into** were not scanned. Have them sent again.
-5. **Do you scan cloud storage,** and had no antivirus until now? Click **Rescan everything** once for each store, so that all tags are from a scan with the antivirus.
+5. [Check past releases](#check-past-releases) and [earlier antivirus coverage](#check-earlier-antivirus-coverage), including storage tags.
 
 **It worked if** the file and the mail have arrived.
+
+### Check past releases
+
+Do this after upgrading if you used `zero-trust` or any profile that blacks out sensitive data. In 0.1.3 and earlier, a file released after a person approved it could still contain data that its record says was blacked out. Updating cannot recall a copy someone already has.
+
+1. Sign in as an administrator cleared to see the transfers. Open **Clean & transfer → Transfers → Report**. Leave **Partner** empty. Set **Sent from** and **to** to cover the whole period you used those profiles, up to the update. Click **Show**. Save **Spreadsheet (CSV)** and keep it with the audit records under the same access controls. Ask a cleared administrator to cover any markings you cannot see.
+2. Start with rows where `sensitive_data` contains `blacked out` and `released_at_utc` has a date. Group by `transfer_id` and retain all the link rows. Include releases later taken back or expired. Check `decisions` for a person's approval. A file released only by the policy, without a person, falls outside this particular fault. A file that was never released did not leave through that transfer.
+3. Cross-check the records, even if the spreadsheet found nothing. Its sensitive data column contains what the check reported and can be empty. With the same administrator account, read `GET /api/v4/transfer/quarantine?limit=100&offset=0`. Check `api_response.items`. Add 100 to `offset` while `api_response.has_more` is true. Look for `status` of `approved_released` and `gatekeeper_summary.redacted` set to `true`. Check past approvals and the audit log as well, including releases taken back, expired or put back for review. The current status alone can miss them.
+4. For each candidate, read `GET /api/v4/transfer/quarantine/{id}` with the transfer ID. Compare the following fields in `api_response` with the report.
+
+   | Record | What to do |
+   | :--- | :--- |
+   | `redacted` is true in `gatekeeper_summary`, but `clean_sha256` is missing, empty or the same as `sha256` | There is no evidence of a separate blacked-out copy. Treat the data as exposed. The spreadsheet calls the copy hash `sha256_of_copy`. |
+   | `gatekeeper_summary.clean_sha256_is_raw_plaintext` is true | The copy is the decrypted original. Treat it as exposed even though the hashes differ. |
+   | A different copy is recorded | Its hash identifies the bytes. It cannot prove the data was removed. This matters especially for a file held for its threat score. Have a cleared reviewer check the exact retained copy in an approved environment. If it is unavailable, the evidence is incomplete or the data remains, treat it as exposed. |
+
+5. For each exposed or uncertain release, open it in **Transfers** and choose **Take back the release** if still available. Give the reason. Check other releases of the same file and revoke any remaining links under **External shares**. Keep the transfer ID, dates, decisions, destinations and evidence. Follow your incident procedure, contact recipients through approved channels and arrange removal of copies. Ask the sender for a fresh submission and verify the new copy before releasing it.
+
+A release shows when access was granted. It cannot prove who read the file. Check `taken_at_utc` for completed link downloads, `broke_off_at_utc` for interrupted ones and the audit and delivery records for other routes. Missing entries cannot rule out access. Do not roll back to retrieve a file Gantry refuses to release.
+
+### Check earlier antivirus coverage
+
+- An update does not scan old releases again. Files and links released without an antivirus in 0.1.3 can still work until they expire or you withdraw access. Use the report above for the dates when coverage was missing or uncertain. Check the scan evidence for each release. Take back affected releases and revoke remaining links, then have the sender submit the file again with a working antivirus. Issue new links only after the checks pass.
+- A file that became known malware while it waited may now be refused at download even if an administrator previously approved it. Some older records with a high threat score from MetaDefender Core or ICAP antivirus cannot distinguish a malware finding from a score. If Gantry refuses approval, reject the waiting transfer and request a new scan through a fresh submission.
+- A storage tag of `clean` from a time without antivirus coverage does not show that an antivirus checked the file. After connecting and testing the engine, use **Rescan everything** on each affected store before relying on those tags.
 
 ## What else is different
 
@@ -70,7 +95,7 @@ As before each update: [how](deployment-guide.md#update-and-go-back).
 
 - **Nobody can release known malware,** also not with an urgent override. If the antivirus is wrong about a file, put it on the safelist and have it sent again. A different cleaned copy still needs a complete scan. If the badlist is wrong, take the entry away. That also counts if it became known while the file waited for a reviewer. Gantry also checks for known malware before it hands over a released file.
 - **Each download of a sample** from **Files** is in the audit log, as `file.download`, or as `file.download.restricted` for a restricted marking.
-- **The cleaned copy is scanned too,** for malware and for sensitive data. A photo or a scanned page takes about a third longer for that.
+- **The cleaned copy is scanned too,** for malware and for sensitive data. Allow extra time for photos and scanned pages. See the [measured times](deployment-guide.md#how-big-the-server-has-to-be).
 - **A check that did not finish** needs an administrator with an urgent override, as if it had found something.
 - **If somebody changes a rule while a file is checked,** the file is held, or the mail is tried again, so that the new rule counts.
 - **Storage scans** give files the tag `not-scanned`, and not `clean`, as long as no antivirus is set up and nobody has accepted that. A policy that lets people read only what is `clean` then keeps them from files that are scanned in this time.
@@ -78,4 +103,4 @@ As before each update: [how](deployment-guide.md#update-and-go-back).
 
 ## Go back
 
-Install 0.1.3 again. It works with the same data. What administrators accepted about the antivirus has no meaning there.
+If you must go back, pause transfers and access to shared files first. Install 0.1.3 with the same data. It ignores the antivirus exception and lacks the new checks on older records. Keep access paused until you can enforce those checks again.

@@ -8997,8 +8997,8 @@ The reply is the same whatever the URI. The `opt-body` is not read.
 ```
 ICAP/1.0 200 OK
 Methods: RESPMOD, REQMOD
-Service: Gantry CDR ICAP 0.1.3
-ISTag: "GANTRY-0.1.3"
+Service: Gantry CDR ICAP 0.1.4
+ISTag: "GANTRY-0.1.4"
 Max-Connections: 100
 Options-TTL: 3600
 Allow: 204
@@ -9057,7 +9057,7 @@ All header values are stripped of CR, LF and control characters. Response bodies
 **Clean, 204 allowed** (`icap.rs:1257-1282`):
 ```
 ICAP/1.0 204 No Modifications Needed
-ISTag: "GANTRY-0.1.3"
+ISTag: "GANTRY-0.1.4"
 X-Gantry-CDR-Outcome: clean
 X-Gantry-CDR-Engine: <engine>
 X-Gantry-CDR-Policy: <policy>
@@ -9080,7 +9080,7 @@ Encapsulated: null-body=0
 - ICAP headers:
   ```
   ICAP/1.0 200 OK
-  ISTag: "GANTRY-0.1.3"
+  ISTag: "GANTRY-0.1.4"
   X-Infection-Found: Type=0; Resolution=2; Threat=Gantry-Policy-Disallowed;
   X-Gantry-CDR-Outcome: disallowed
   X-Gantry-CDR-Engine: <engine>
@@ -9102,7 +9102,7 @@ Encapsulated: null-body=0
 | 9012 | `ICAP-MULTIPART-ENCODING` | Multipart part `Content-Transfer-Encoding` is not `7bit`, `8bit` or `binary` |
 | 9013 | `ICAP-MULTIPART-INVALID` | Bad boundary or malformed multipart body |
 
-**Error replies.** These have no body and are formatted as `ICAP/1.0 <status>\r\nISTag: "GANTRY-0.1.3"\r\nEncapsulated: null-body=0\r\n\r\n` (`icap.rs:1284-1297`):
+**Error replies.** These have no body and are formatted as `ICAP/1.0 <status>\r\nISTag: "GANTRY-0.1.4"\r\nEncapsulated: null-body=0\r\n\r\n` (`icap.rs:1284-1297`):
 
 | Status line | Cause | Connection afterwards |
 | --- | --- | --- |
@@ -9152,7 +9152,7 @@ Content-Length: 4
 Response:
 ```
 ICAP/1.0 200 OK
-ISTag: "GANTRY-0.1.3"
+ISTag: "GANTRY-0.1.4"
 X-Infection-Found: Type=0; Resolution=2; Threat=Gantry-Policy-Disallowed;
 X-Gantry-CDR-Outcome: disallowed
 X-Gantry-CDR-Engine: icap-guard

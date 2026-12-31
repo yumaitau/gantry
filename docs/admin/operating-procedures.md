@@ -103,7 +103,7 @@ A mail and **Status** say from when they are. Files are still scanned and still 
 
 ### The page says that no address is set
 
-`Files are to wait if ClamAV cannot scan them, but no address is set for it`: somebody wants files to be held without the antivirus, and Gantry does not know where it is. Look for a mistyped name in the settings: it is `GANTRY_CLAMD_ADDR`.
+`Files are to wait if ClamAV cannot scan them, but no address is set for it`: somebody wants files to be held without the antivirus, and Gantry does not know where it is. Look for a mistyped name in the settings: it is `GANTRY_CLAMD_ADDR`. **Until you set the address, ClamAV scans no files.**
 
 ## 6. The disk is full
 
@@ -176,7 +176,7 @@ Gantry makes and checks a backup every day if you give it a folder. Copy it to a
 
 ## 12. Update
 
-See [Update, and go back](deployment-guide.md#update-and-go-back), [what to do before the update to 0.1.4](upgrade-to-0.1.4.md), and [what to look at after the update to 0.1.3](upgrade-to-0.1.3.md). Install security updates within the time that your rules ask for. The ISM asks for 48 hours if a weakness is critical or is already used by attackers.
+See [Update, and go back](deployment-guide.md#update-and-go-back), [what to check before and after upgrading to 0.1.4](upgrade-to-0.1.4.md), and [what to look at after the update to 0.1.3](upgrade-to-0.1.3.md). Install security updates within the time that your rules ask for. The ISM asks for 48 hours if a weakness is critical or is already used by attackers.
 
 ## 13. Monthly and yearly reviews
 

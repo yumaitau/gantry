@@ -873,7 +873,7 @@ Source: `crates/gantry-services/src/clamav.rs`.
 | :--- | :--- | :--- | :--- |
 | `GANTRY_CLAMD_ADDR` | `host:port`, optionally prefixed `tcp://` or `clamd://` | Unset (service does nothing) | `clamd` TCP address. |
 | `CLAMD_ADDR` | Same | Unset | Alias, used only if `GANTRY_CLAMD_ADDR` is unset or empty. |
-| `GANTRY_CLAMAV_FAIL_CLOSED` | `true` or `false` | Unset | Treat an unreachable `clamd` as a blocking detection (`CLAMAV-2`). It needs `GANTRY_CLAMD_ADDR`: without an address, nobody is asked. **Overview** and **Status** then have a warning, and so has the log. The same goes for the switches of the other engines. |
+| `GANTRY_CLAMAV_FAIL_CLOSED` | `true` or `false` | Unset | Treat an unreachable `clamd` as a blocking detection (`CLAMAV-2`). It needs `GANTRY_CLAMD_ADDR`: without an address, Gantry cannot ask ClamAV. Other engines and the default antivirus requirement still apply. **Overview** and **Status** then have a warning, and so has the log. The same goes for the switches of the other engines. |
 
 - Fail-closed is on if the environment variable or the service parameter `fail_closed` says so.
 - While a fail-closed engine cannot scan, its submissions get 1,000 points (500 for Defender), and files on their way out are held. Alerts, storage scans, indicators for Defender, and exports to other platforms leave these points out, because nobody has found anything.
@@ -1205,7 +1205,7 @@ Compose-only interpolation variables (read by Docker Compose, not by Gantry):
 | :--- | :--- | :--- |
 | `GANTRY_BIND_HOST` | `127.0.0.1` | Host interface for the published port. |
 | `GANTRY_PORT` | `8080` | Host port. |
-| `GANTRY_IMAGE` | `gantry:latest`, built from source | The image, such as `ghcr.io/yumaitau/gantry:0.1.3`. Use `docker compose up --no-build` with it. |
+| `GANTRY_IMAGE` | `gantry:latest`, built from source | The image, such as `ghcr.io/yumaitau/gantry:0.1.4`. Use `docker compose up --no-build` with it. |
 | `GANTRY_MEMORY` | `4g` | The most memory that the container gets. `/tmp` counts. Give a gateway 8 to 16 GiB. |
 | `GANTRY_TMP_SIZE` | `1g` | The most that `/tmp` can hold. |
 

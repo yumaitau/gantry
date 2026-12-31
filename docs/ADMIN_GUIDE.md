@@ -104,7 +104,7 @@ The bundled [`docker-compose.yml`](../docker-compose.yml) already hardens the co
 
 ```bash
 mkdir gantry && cd gantry
-curl -fsSLO https://raw.githubusercontent.com/yumaitau/gantry/v0.1.3/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/yumaitau/gantry/v0.1.4/docker-compose.yml
 ```
 
    Then create a `.env` file next to it (never commit it). This makes new secrets for you:
@@ -112,7 +112,7 @@ curl -fsSLO https://raw.githubusercontent.com/yumaitau/gantry/v0.1.3/docker-comp
 ```bash
 umask 077
 cat <<EOF > .env
-GANTRY_IMAGE=ghcr.io/yumaitau/gantry:0.1.3
+GANTRY_IMAGE=ghcr.io/yumaitau/gantry:0.1.4
 GANTRY_BIND_HOST=127.0.0.1
 GANTRY_PORT=8080
 GANTRY_ADMIN_PASSWORD=$(openssl rand -hex 16)

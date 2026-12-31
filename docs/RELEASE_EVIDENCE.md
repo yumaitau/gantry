@@ -1,8 +1,31 @@
-# What was tested for versions 0.1.0 to 0.1.3
+# What was tested for versions 0.1.0 to 0.1.4
+
+## 0.1.4
+
+On 31 December 2026 and 1 January 2027 the project tested the changes for 0.1.4. The checks below used synthetic files, accounts and local services. Separate AI reviewers checked the changes. These are the project's own tests.
+
+| What we checked | What we saw |
+| :--- | :--- |
+| [Release decisions](../crates/gantry-server/tests/assurance_matrix.rs) | A test covers 11 routes and 14 outcomes, including incomplete checks, a separate cleaned copy and rules changing while a file waits. It checks the result where the rule applies. [A second test](../crates/gantry-server/tests/ways_out.rs) checks the list of calls in the server source. It cannot tell whether a caller uses the answer correctly. |
+| [Held files](../crates/gantry-server/tests/real_users.rs) and [older records](../crates/gantry-server/tests/older_records.rs) | The approved file contained the names and omitted the test numbers. Review refused records with a missing copy or a decrypted original in its place. Download also refused a released file with no separate copy. |
+| Review of the release checks | Reviewers found cases involving mail policy, incomplete scans, the safelist, antivirus exceptions and rules that changed during a scan. The corrections include tests for the original and the copy. |
+| Review of the guides and the held-file changes | Reviewers compared the deployment and assurance claims with the code, checked decisions on older records and checked the restore advice. The guides now specify which checks need settings and which access to review after restoring a backup. |
+| Console on `62ff660` | All 111 browser tests passed. The storage test used a local fixture. No cloud account was used. |
+| Installation on `62ff660` | The local CI run passed, including an upgrade from the published 0.1.3 image with ClamAV and a mail server, rollback and another upgrade. |
+
+### Following the upgrade guide
+
+We started the published 0.1.3 image without an antivirus and made four synthetic transfers. Two were waiting. One had been released by a person and one by the policy. We started the 0.1.4 build with the same data and followed the [record checks](admin/upgrade-to-0.1.4.md#check-past-releases) through the API.
+
+- The CSV contained four transfers. The paged quarantine list and the individual records identified the same one released file marked as blacked out without a separate copy. Download returned `403`. Taking back the release succeeded. The other released file still downloaded and matched the original.
+- The ordinary approver could not release a waiting file without an antivirus. A new file waited too. After an administrator accepted working without one, the approver could release the second waiting file and a new submission went through. We restarted 0.1.3 on the same data and sent another file successfully.
+- A separate [timing run](admin/deployment-guide.md#how-big-the-server-has-to-be) measured six file types and a batch of 60 mixed files. It did not measure antivirus latency.
+
+## 0.1.3
 
 From 29 to 31 December 2026, by the makers of Gantry. This table is for 0.1.3, with the commit of the release. The release workflow only makes a release if CI passed for that commit, which is what has a star. The rest are steps that we did by hand. Rows that say so were tested with older commits. Nobody outside has tested it.
 
-The proofs and the tests of the console ran on a Mac, and everything else in a virtual machine with Docker (Ubuntu 24.04, ARM) that was made for this. It is still used for later tests, and will be deleted after them. GitHub repeats the rows with a star on Intel/AMD for pushes to `main` (a newer push ends the run of an older one), and for the commit of the release.
+The proofs and the tests of the console ran on a Mac, and everything else in a virtual machine with Docker (Ubuntu 24.04, ARM) that was made for this. Later tests used the same machine. GitHub repeats the rows with a star on Intel/AMD for pushes to `main` (a newer push ends the run of an older one), and for the commit of the release.
 
 | What | How | Result |
 | :--- | :--- | :--- |
@@ -200,7 +223,7 @@ A review of the recovery found twelve points before the release, and all are cor
 
 ## The fifth round, after 0.1.3
 
-On 31 December, version `0.1.3` ran with made-up people and files again. This time it was about ordinary days, and a long time. What went wrong is corrected for the next version.
+On 31 December, version `0.1.3` ran with made-up people and files again. This time it was about ordinary days, and a long time. The corrections are in 0.1.4.
 
 **As its users:** the employee of a partner who sends three large files with a phone over a poor connection, one of them the wrong one; a deputy with only the guides, on a day when the certificate runs out, the disk is 90 % full, the antivirus is old, and the director wants a held file; and a records officer who has to tell a lawyer everything that went to one partner in a year. They were played by programs that use the pages as a person does.
 
@@ -215,7 +238,7 @@ On 31 December, version `0.1.3` ran with made-up people and files again. This ti
 | The report had `peter`, and nobody knew any more who that was | It has the full names, also of people who left |
 | A backup that was deleted was still "the last good one" | Status looks at what is there |
 | A new certificate with the wrong key was refused, and only the server log said so | Status and a mail say why |
-| Nobody noticed that the address of the antivirus was mistyped | Overview, Status, and the log say it |
+| When the antivirus address was missing, files could go out without the intended scan and there was no warning | Overview, Status, and the log say it |
 | The first page said "No active alerts" on a day with four problems | It has them at the top |
 
 **300 people at the same time, and half a year in half an hour:** the [figures, and the computer that they are from](admin/deployment-guide.md#how-big-the-server-has-to-be). Two faults showed only there:
@@ -223,7 +246,7 @@ On 31 December, version `0.1.3` ran with made-up people and files again. This ti
 | What went wrong | Now |
 | :--- | :--- |
 | Of 300 people who signed in within seconds, half were turned away: eight passwords are checked at a time, and nobody waited | They wait for their turn. All 300 got in, and the longest took 1.2 seconds |
-| With thousands of transfers, the clean-up of old files took too long | It is quick now. The same 26 weeks went through without a refusal, and files whose time was over were gone |
+| With thousands of transfers, repeated searches during clean-up blocked writes. Some submissions failed and audit entries were lost | Clean-up now makes one pass. The same 26 weeks went through without a refusal, and files whose time was over were gone |
 
 What held: the lists stayed quick, no decision and no download was lost, the 185 files in the report were the right ones with the right people, a corrected file reached the partner within minutes, and nobody could approve their own.
 

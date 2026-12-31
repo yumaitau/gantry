@@ -61,17 +61,22 @@ Put a copy of both into the safe. Without the master key, nobody can read the st
 
 **In short:** for 300 people, start with 4 cores, 8 GiB of memory, and a disk for what you keep. If many scans and photos go through, more cores help most. Then measure with your own files.
 
-These figures are from 31 December 2026, from the version after 0.1.3, with made-up office files. The container was limited to **4 cores and 8 GiB of memory**, on an Apple M5 Max with an external SSD, while other work ran on the same machine. **There was no antivirus**, and its time comes on top of all of this. A core of an ordinary server is slower, so count on up to twice the time.
+On 1 January 2027 we measured the 0.1.4 build with made-up files. The container had **4 cores and 8 GiB of memory** on a Mac with an external SSD. Other jobs ran on the same machine. We explicitly accepted operation without an antivirus for this test. Include your antivirus and your own files when sizing a server.
 
-**What one file costs:**
+**One file at a time.** We sent three different files of each kind through `external-exchange` and checked that each was released. These are the middle times from submission to the response.
 
-| File | Time until it is checked |
-| :--- | :--- |
-| Text, PDF, Word, or Excel of usual size | 0.1 to 0.4 seconds |
-| A photo of 1 MB | 2.7 seconds |
-| A scanned page (A4) | 3 seconds |
+| File | Time |
+| :--- | ---: |
+| Text | 0.06 s |
+| PDF | 0.11 s |
+| Word | 0.13 s |
+| Excel | 0.20 s |
+| A photo of 1 MB | 3.24 s |
+| A scanned page (A4) | 4.13 s |
 
-Pictures take long because Gantry reads the text in them, and that uses all cores. So 4 cores get through **about 23 scanned pages a minute**, however many come at once. Small text files get through at 1,500 to 2,000 a minute.
+Gantry reads text in pictures and checks changed copies again. In a separate run with four submissions at a time, all 60 mixed files were released in 15.63 seconds. The median was about 0.35 seconds and the 95th percentile was about 5.45 seconds. A batch of scans can take much longer.
+
+**Earlier load tests.** The 300-person, queue and retention tests below ran on 31 December 2026 with earlier builds, the same CPU and memory limits and no antivirus. They predate the extra checks on copies. Repeat them with your workload before using the figures for 0.1.4.
 
 **300 people on a Monday morning.** The busiest hour was taken to have 600 files sent, 120 decisions, 150 downloads and 60 uploads by partners, and 200 mails, with 60 pages open all the time. One file in seven was a photo or a scan.
 
@@ -128,7 +133,7 @@ An example: 300 people send 2,000 files of 2 MB on a day, and you keep them for 
 The same drawing and the same rules as variant 1. Use the image of a release, by its digest:
 
 ```bash
-docker pull ghcr.io/yumaitau/gantry:0.1.3
+docker pull ghcr.io/yumaitau/gantry:0.1.4
 ```
 
 [`docker-compose.yml`](../../docker-compose.yml) has the safe defaults: no root, no capabilities, no new rights, and a port that only the machine itself can reach. Add your settings as environment variables, the keys as files, and a volume for backups on another disk. The [administrator guide](../ADMIN_GUIDE.md#option-a-docker-compose-recommended) has each step.
@@ -204,7 +209,7 @@ Then write down the version, the settings, and the results, and who accepted the
 
 **To 0.1.4,** read [this page](upgrade-to-0.1.4.md) **before** the update: an antivirus is required by default.
 
-**From 0.1.2 or older to 0.1.3,** read [this page](upgrade-to-0.1.3.md) too: there is something to look at afterwards.
+**If you are upgrading from 0.1.2 or older,** read [this page](upgrade-to-0.1.3.md) too: there is something to look at afterwards.
 
 1. Read the [changelog](../../CHANGELOG.md), above all **Upgrade notes** and **Security**.
 2. Try it on the test installation.

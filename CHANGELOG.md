@@ -9,10 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-What a fifth round found: a partner on a phone, a deputy with four problems on one day, a records officer who answers a lawyer, 300 people on a Monday morning, and half a year of files.
+## [0.1.4] - 2027-01-01
 
-**Who is affected in 0.1.3 and older, in short:**
+Read the [upgrade guide](docs/admin/upgrade-to-0.1.4.md) before installing this version. It covers antivirus settings, mail policies and past releases.
 
+### Who is affected in 0.1.3 and older
+
+- **Sites using `zero-trust` or a custom profile that blacks out sensitive data.** If a file was held and a person approved it, the released file could still contain the data the record says was blacked out. [Check past releases](docs/admin/upgrade-to-0.1.4.md#check-past-releases).
+- **Mail gateways.** Mail could go through without the transfer policy enforcing approval, direction, cleaning or sensitive data rules.
+- **Sites using approvals or profiles that only report threats or allow high scores.** Known malware could be released, even by urgent override. Gantry did not always recognise findings from MetaDefender Core or ICAP antivirus as malware.
+- **Sites that clean files.** The original could pass inspection while the copy that went out had no scan of its own. This also affected the web gateway and the API.
+- **Sites without a working antivirus.** Files could go out with a scan marked complete on the strength of built-in checks alone, even with signatures or extraction switched off. [Check old releases and links](docs/admin/upgrade-to-0.1.4.md#check-earlier-antivirus-coverage).
+- **Sites where checks stopped early or rules changed during a check.** An approver could release a file or mail with an unfinished check. A transfer could use an older rule after the administrator changed it.
+- **Sites with thousands of transfers.** While Gantry cleaned up old files, submissions could fail with `Internal server error` and audit entries could be lost. Check **Status** for missed entries.
 - **The report about a partner left out files that went to them under another spelling of the name,** and did not say so.
 
 ### Before you update
@@ -28,7 +37,7 @@ What a fifth round found: a partner on a phone, a deputy with four problems on o
 - The spreadsheet of the report, if it is signed, has some rows below the table that say what was looked for. If a program reads it, take the one without a signature.
 - The spreadsheet of the report has two more columns at the end, `sent_by_name` and `link_made_by_name`, and names in `decisions` look like `Peter Voss (peter)`.
 - Too many sign-ins at once are answered with 503 after 10 seconds of waiting, and not with 429 at once.
-- To go back to 0.1.3, install it. It works with the same data.
+- If you must go back to 0.1.3, [pause access first](docs/admin/upgrade-to-0.1.4.md#go-back). The data is compatible, but the old release lacks these checks.
 
 ### Added
 
@@ -61,7 +70,8 @@ What a fifth round found: a partner on a phone, a deputy with four problems on o
 
 ### Fixed
 
-- **With thousands of transfers,** the clean-up of old files is quick, and keeps nobody waiting.
+- **A held file keeps its copy with sensitive data blacked out.** Gantry checks the copy before approval and download. If Gantry cannot establish which copy may leave, ask the sender to submit the file again.
+- **The clean-up of old files** makes one pass through the transfers. It no longer holds up other writes while it searches for every expired file.
 - **If the connection of a partner broke off after the last byte,** the page said `Failed to fetch`, although the file had arrived and the link was used up. The page now looks whether it is there, and the same file is never taken twice.
 - **A file that a partner chose while another one was sent** could not be sent.
 - **When more than eight people signed in at the same moment,** the others were turned away. Now they wait for their turn.
@@ -807,7 +817,8 @@ Nobody outside has tested or assessed it yet.
 - **SIEM Output Sinks & TLP 2.0 Classification:** CEF Syslog, Microsoft Sentinel DCE/DCR, Elastic ECS 8.11 (NDJSON / `_bulk`), and generic webhooks; full hierarchical TLP 2.0 lattice (`TLP:CLEAR` through `TLP:RED`) enforced across search, point lookups, WebSockets, workflows, and MCP.
 - **Packaging & CI:** Multi-stage non-root `Dockerfile`, hardened `docker-compose.yml`, and GitHub Actions CI covering frontend build/audit, Rust `fmt`/`clippy`/`test`, `cargo-audit`, and live container smoke tests.
 
-[Unreleased]: https://github.com/jusso-dev/gantry/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/yumaitau/gantry/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/yumaitau/gantry/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/jusso-dev/gantry/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/jusso-dev/gantry/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/jusso-dev/gantry/compare/v0.1.0...v0.1.1
