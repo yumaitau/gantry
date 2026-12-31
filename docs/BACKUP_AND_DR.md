@@ -216,6 +216,7 @@ Compose puts the name of the project in front of the names of its volumes. `dock
 - Check revoked links and [stopped partners](reference/console/transfers.md#stopped-partners) against `share.revoke`, `transfer.links_ended` and `partner.stop`.
 - Check disabled, deleted and inactive accounts against `user.update`, `user.delete` and `user.unused`.
 - A previous password or authentication method may work again. Check `user.password_change`, `user.mfa.reset`, `auth.passkey.remove`, `auth.apikey.create` and `auth.apikey.delete`. Disable affected accounts until credentials and access have been checked.
+- Look for successful `auth.mfa_enabled` and `auth.passkey.add` events. Enabling authenticator codes or adding a first passkey (`is_first` is `true`) revokes the user’s API keys. A restore can bring those keys back and remove the new sign-in method. Delete any restored keys that enrolment revoked. Verify each affected user’s identity and have them [set up the missing codes or passkeys again](reference/console/account.md) before restoring normal access.
 
 **Reimport [vulnerability data](reference/console/gatekeeper.md#vulnerability-data).** The backup excludes the `advisories/` directory. Under **Gatekeeper → Vulnerability data**, import the OSV ZIP files for each ecosystem you use and check **Data from** before resuming package checks.
 
@@ -226,7 +227,7 @@ Compose puts the name of the project in front of the names of its volumes. `dock
 2. `gantry --healthcheck` exits `0` (Gantry answers, and its database and filestore are there).
 3. `gantry --sandbox-selftest` exits `0` (the worker sandbox works, on Linux).
 4. Log in as an administrator, open **Clean & transfer → Policies** and **System → Status**, and run a test file through **Clean file**.
-5. Compare the last entry of the audit log with your SIEM. What happened after the backup is only there.
+5. Compare the restored audit log with your SIEM or separate records. Check that users have re-enrolled missing sign-in methods and that revoked API keys are gone.
 6. Open **Transfers → Quarantine**, and decide about the mails with the notes `This mail was approved before, …` and `This mail comes from a restored backup. …`.
 
 ---

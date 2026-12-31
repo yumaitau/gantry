@@ -225,7 +225,7 @@ export const PAGES: DocPage[] = [
               cells: [
                 '**Hidden sheets and data**',
                 '`ooxml.hidden_data`',
-                'Sanitise makes hidden sheets, slides and Word text visible. Hidden Excel rows and columns stay hidden and keep their data',
+                'Sanitise reveals hidden sheets and slides. It removes Word’s Hidden formatting but leaves font colours unchanged. White text on white can still be invisible. Hidden Excel rows and columns stay hidden. Other rules can change their contents',
                 's / s / a',
               ],
             },

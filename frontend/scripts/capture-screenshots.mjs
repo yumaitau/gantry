@@ -526,6 +526,10 @@ async function main() {
     await page.waitForTimeout(400);
     await page.screenshot({ path: path.join(OUT_DIR, '07-cdr-policies.png') });
     console.log('Captured 07-cdr-policies.png');
+    const hiddenData = page.getByText('Hidden sheets and data', { exact: true });
+    await hiddenData.evaluate(el => el.scrollIntoView({ block: 'center' }));
+    await hiddenData.locator('../..').screenshot({ path: path.join(OUT_DIR, '07-hidden-data.png') });
+    console.log('Captured 07-hidden-data.png');
 
     // 08 - Gatekeeper Workbench (with live evaluation)
     await page.goto(`${BASE_URL}/gatekeeper`, { waitUntil: 'networkidle' });

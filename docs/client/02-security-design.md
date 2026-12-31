@@ -61,7 +61,7 @@ Some simple reading is still done by the server: the kind of a file, its hashes,
 
 ## Cleaning
 
-The cleaning policy determines which features Gantry removes, permits or blocks. For example, the default PDF rules remove known keys for scripts, actions and embedded files. Other keys can remain. In Office files, the default policy makes hidden sheets, slides and Word text visible. Hidden Excel rows and columns retain their data and stay hidden. Review the copy before sharing it. [What happens to each kind of file](../FILE_KINDS.md) describes the limits. The cleaning report lists what changed.
+The cleaning policy determines which features Gantry removes, permits or blocks. For example, the default PDF rules remove known keys for scripts, actions and embedded files. Other keys can remain. In Office files, the default hidden data rule reveals hidden sheets and slides. It removes Word’s Hidden formatting but leaves font colours unchanged. White text on white can still be invisible. Hidden Excel rows and columns stay hidden. Other rules can change their contents. Review the copy before sharing it. [What happens to each kind of file](../FILE_KINDS.md) describes the limits. The cleaning report lists what changed.
 
 ## Malware engines
 

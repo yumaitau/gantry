@@ -152,7 +152,7 @@ const OOXML_RULES: Array<RuleDefinition<Exclude<keyof OoxmlPolicy, 'dde_connecti
   {
     key: 'hidden_data',
     label: 'Hidden sheets and data',
-    description: 'Sanitise makes hidden sheets, slides and Word text visible. Hidden Excel rows and columns stay hidden and keep their data.',
+    description: 'Sanitise reveals hidden sheets and slides. It removes Word’s Hidden formatting but leaves font colours unchanged. White text on white can still be invisible. Hidden Excel rows and columns stay hidden. Other rules can change their contents.',
   },
   {
     key: 'digital_signatures',

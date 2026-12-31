@@ -57,6 +57,8 @@ The last column has the settings that the policies come with: `default` / `stric
 
 ### Microsoft Office
 
+![Hidden sheets and data with Sanitise selected in the default policy](../../assets/screenshots/07-hidden-data.png)
+
 | Rule | Field | What it is about | d / s / p |
 | --- | --- | --- | --- |
 | **Macros** | `ooxml.macros` | VBA code, which can do anything that the user can | s / d / s |
@@ -70,7 +72,7 @@ The last column has the settings that the policies come with: `default` / `stric
 | **Embedded fonts** | `ooxml.embedded_fonts` | Damaged fonts can attack the program that shows them | s / s / a |
 | **Comments** | `ooxml.review_comments` | Review comments and their author lists in Word, Excel and PowerPoint | s / s / a |
 | **Tracked changes** | `ooxml.tracked_changes` | Text that was deleted or changed, and by whom | s / s / a |
-| **Hidden sheets and data** | `ooxml.hidden_data` | Sanitise makes hidden sheets, slides and Word text visible. Hidden Excel rows and columns stay hidden and keep their data | s / s / a |
+| **Hidden sheets and data** | `ooxml.hidden_data` | Sanitise reveals hidden sheets and slides. It removes Word’s Hidden formatting but leaves font colours unchanged. White text on white can still be invisible. Hidden Excel rows and columns stay hidden. Other rules can change their contents | s / s / a |
 | **Digital signatures** | `ooxml.digital_signatures` | A cleaned document is another file, so its signatures are no longer valid | s / s / a |
 | **Document details** | `ooxml.metadata` | Author, company, dates, and versions | s / s / a |
 
