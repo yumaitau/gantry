@@ -1017,7 +1017,7 @@ Sources: `clamav.rs`, `icap_av.rs`, `metadefender_core.rs`, `mde.rs`, `external_
 
 - **Not configured:** returns an empty result. No section, no score, no error. The result list simply has no entry for that engine.
 - **Unreachable or HTTP error:** by default (fail-open) also an empty result, except where noted below.
-- **Restricted classification:** cloud connectors (`MetaDefender`, `VirusTotal`, `MicrosoftDefenderCloud`) do not send anything when the file's classification is restricted for egress, and instead emit a section titled "... Outbound Lookup Blocked ..." with no score. Connectors to something that you run yourself (`ClamAV`, `IcapMultiAv`, `MetaDefenderCore`, `CapeSandbox`) do the same only when it is not on a private or loopback address. See section 12.2 for what "restricted" means.
+- **Restricted classification:** cloud connectors (`MetaDefender`, `VirusTotal`, `MicrosoftDefenderCloud`) do not send anything when the file's classification is restricted for egress, and instead emit a section titled "... Outbound Lookup Blocked ..." with no score. ClamAV, ICAP antivirus and MetaDefender Core also check the destination address. CAPE permits restricted lookups and optional uploads only when every address is private or loopback and no outbound proxy is used. See section 12.2 for what "restricted" means.
 - **Hash-only lookups** (`MetaDefender`, `VirusTotal`, `MicrosoftDefenderCloud`, `CapeSandbox` without `submit_on_miss`) return nothing for files the service has never seen.
 
 ### 11.2 Engine details

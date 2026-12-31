@@ -161,7 +161,7 @@ All REST API endpoints return the Assemblyline v4 JSON envelope (unless serving 
 
 ## Server, ICAP, External Engine, CDR & SIEM Environment Variables
 - **Security & ICAP:** `GANTRY_CORS_ORIGINS` (comma-separated allowed origins; default same-origin only), `GANTRY_SERVICE_API_KEY` (dedicated `/api/v1/service/*` worker secret), `GANTRY_COOKIE_SECURE` (`true` forces `Secure` cookies), `GANTRY_ICAP_BIND` (e.g., `0.0.0.0:1344`), `GANTRY_ICAP_POLICY` (default `default`)
-- **External Analyzers** (gracefully skipped when unset; `MetaDefender`, `VirusTotal`, and `CapeSandbox` block `TLP:AMBER+STRICT` and `TLP:RED` outbound):
+- **External analyzers** skip unconfigured services. MetaDefender Cloud and VirusTotal skip restricted lookups. CAPE can receive restricted hashes and optional file uploads only when every resolved address is private or loopback and the connection does not use the outbound proxy.
   - `GANTRY_CLAMD_ADDR` (alias `CLAMD_ADDR`), `GANTRY_METADEFENDER_API_KEY` (`GANTRY_METADEFENDER_URL`), `GANTRY_VT_API_KEY` (`GANTRY_VT_URL`), `GANTRY_CAPE_URL` (`GANTRY_CAPE_TOKEN`)
 - **SIEM Output Sinks** (auto-loaded on startup; `GANTRY_SIEM_MIN_SCORE` default `0`; `TLP:AMBER+STRICT`/`TLP:RED` blocked outbound unless `GANTRY_SIEM_ALLOW_RESTRICTED=true`):
   - `GANTRY_SYSLOG_ADDR` (`udp://`, `tcp://`, `tls://` or bare `host:port`; `tls://` requires `GANTRY_SYSLOG_CA_PEM` PEM text), `GANTRY_SENTINEL_WEBHOOK_URL` (`GANTRY_SENTINEL_TOKEN`), `GANTRY_ELASTIC_URL` / `GANTRY_ELASTIC_NDJSON_PATH` (`GANTRY_ELASTIC_INDEX`, default `logs-gantry.triage-default`; `GANTRY_ELASTIC_API_KEY`), `GANTRY_WEBHOOK_URL` (`GANTRY_WEBHOOK_SECRET`), `GANTRY_SINK_HOSTNAME`

@@ -934,7 +934,7 @@ Source: `crates/gantry-services/src/mde.rs`.
 
 ## 13. Cloud and external intelligence services
 
-These services send data (hashes, or for CAPE possibly files) to external endpoints. All of them skip restricted classifications and use DNS-pinned HTTP clients that ignore proxy environment variables and refuse redirects. Variables are read each time the service runs.
+These services send data (hashes, or for CAPE possibly files) to external endpoints. Cloud intelligence services skip restricted classifications. CAPE can receive restricted hashes and, with `submit_on_miss`, files under the address rules below. Variables are read each time the service runs.
 
 ### Microsoft Defender for Endpoint cloud reputation (`MicrosoftDefenderCloud`)
 
@@ -986,7 +986,7 @@ Same precedence rules as MetaDefender Cloud (`api_key`, `base_url` service param
 
 - Precedence: environment variable, then service parameter (`url`, `token`). The `url` parameter is used only when no token is configured in the environment.
 - `submit_on_miss` is a service parameter only (default `false`).
-- **Your own CAPE server can be on a private network.** Then it also gets files with restricted markings, because they do not leave the organisation. A CAPE server on a public address does not.
+- For restricted markings such as `TLP:RED`, CAPE lookups and optional uploads require a direct connection without the outbound proxy. Every resolved address must be private or loopback. Restrict access to approved destinations because address type alone cannot establish ownership. A lookup sends the SHA-256. A file upload after a lookup miss requires `submit_on_miss=true`.
 - A file that CAPE is still running is shown as such. Submit it again later to see the report.
 - Example: `GANTRY_CAPE_URL=http://127.0.0.1:8000`, `GANTRY_CAPE_TOKEN=...`
 
@@ -1042,9 +1042,9 @@ Environment sink IDs: `env-cef-syslog`, `env-splunk-hec`, `env-sentinel-webhook`
 | `GANTRY_SIEM_ALLOW_RESTRICTED` | `true` or `false` | Unset (`false`) | Allow export of restricted classifications. Read for every event. |
 | `GANTRY_SINK_HOSTNAME` | String | Falls back to `HOSTNAME`, then `gantry` | Source host name in events. Non-printable characters removed, maximum 255 characters. |
 
-`GANTRY_SIEM_ALLOW_RESTRICTED`: by default events are dropped if their classification is empty, unparseable, or restricted under the active preset (TLP: `TLP:AMBER+STRICT` and above; PSPF: `PROTECTED` and above, or any caveat or dissemination group). Setting it sends everything.
+`GANTRY_SIEM_ALLOW_RESTRICTED`: by default events are dropped if their classification is empty, unparseable, or restricted under the active preset (TLP: `TLP:AMBER+STRICT` and above; PSPF: `PROTECTED` and above, or any caveat or dissemination group). Enabling it permits restricted events and their file hashes, subject to the filters and format of each sink.
 
-`GANTRY_SIEM_AUDIT_EVENTS`: sinks added in the console or API have their own setting, `audit_events`. Every audit log entry is sent, whatever the minimum score, with its time, actor, action, outcome, number, and hash. The target is sent if it is an account, a setting, a share, or a transfer ID, and sign-ins include the address and the reason for a refusal. File names and other details are not sent, because they can be classified. The number and hash let the SIEM show whether Gantry's own log was altered or cut short: compare them with `GET /api/v4/system/audit/export`.
+`GANTRY_SIEM_AUDIT_EVENTS`: sinks added in the console or API have their own setting, **Also send the audit log** (`audit_events`, default `false`). Defender indicator sinks do not support it. Enabled sinks receive audit entries regardless of minimum score, with its time, actor, action, outcome, number, and hash. The target is sent if it is an account, a setting, a share, or a transfer ID, and sign-ins include the address and the reason for a refusal. File names and other details are not sent, because they can be classified. The number and hash let the SIEM show whether Gantry's own log was altered or cut short: compare them with `GET /api/v4/system/audit/export`.
 
 In containers `HOSTNAME` is usually the container ID; set `GANTRY_SINK_HOSTNAME` for a stable name.
 

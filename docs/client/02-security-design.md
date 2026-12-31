@@ -163,7 +163,9 @@ Keep both outside of the data folder and of its backups, and a copy in a place t
 
 # Audit and monitoring
 
-Each entry in the audit log has the hash of the one before it. The database refuses changes, and `gantry --verify-audit-log` finds an entry that was changed. **It cannot find that the last entries are missing, or that somebody has written the whole log again.** Enable `GANTRY_SIEM_AUDIT_EVENTS` and compare the log with events received by an independently managed SIEM. Monitor delivery failures and dropped events.
+Each entry in the audit log has the hash of the one before it. The database refuses changes, and `gantry --verify-audit-log` finds an entry that was changed. **It cannot find that the last entries are missing, or that somebody has written the whole log again.** Compare the log with events received by an independently managed SIEM. Monitor delivery failures and dropped events.
+
+Audit forwarding is off by default. For sinks configured through the environment, set `GANTRY_SIEM_AUDIT_EVENTS=true`. For each sink added in the console, select **Also send the audit log**. Through the API, set `audit_events` to `true` on each sink. Defender indicator sinks do not accept audit events. Each sink retains at most 5,000 undelivered events for retry.
 
 Every month, Gantry leads an auditor through what went out: it compares each transfer with the log and the rules, shows exceptions and a sample, and signs a report.
 

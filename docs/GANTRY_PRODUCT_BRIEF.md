@@ -32,7 +32,7 @@ Everything below is in the free release:
 - **Data diodes:** signed bundles that you move across with the software of your diode. A library for sending them over UDP exists, but the server does not use it yet. [How it fits together](DIODE_INTEGRATION.md).
 - **Markings and sensitive data:** PSPF/ISM and TLP 2.0, detection of markings in the text, and Australian tax file, business, Medicare, bank and passport numbers, payment cards, and secrets.
 - **Approvals:** rules for each direction, one to ten approvers who did not send the file themselves, signed release receipts on request, and an audit log in which changes are found. A second factor or a passkey can be made a must for approvals and changes; that is a setting, and off by default.
-- **SIEM and threat intelligence:** Splunk, Microsoft Sentinel, Elastic and syslog over TLS, with events kept and sent again after an outage; STIX/TAXII, OpenCTI and MISP.
+- **SIEM and threat intelligence.** Gantry supports Splunk, Microsoft Sentinel, Elastic, syslog over TLS, STIX/TAXII, OpenCTI and MISP. Each SIEM sink keeps its newest 5,000 undelivered events for retry. Older events beyond that limit are discarded.
 
 ### 2. Built to Take Hostile Files
 

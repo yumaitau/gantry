@@ -614,7 +614,7 @@ All 21 built-in services register automatically on startup. External connectors 
 | **Microsoft Defender: block malicious files** | `GANTRY_MDE_INDICATOR_PUSH=true`, `GANTRY_MDE_INDICATOR_ACTION=Block\|BlockAndRemediate\|Warn\|Audit` (or add it under **Status → Connections → Add destination**) | Entra ID OAuth2 (`Ti.ReadWrite.All`) closed-loop SHA-256 push to `POST /api/indicators`, only for files that analysis found malicious; **strictly blocks `TLP:RED` / `PROTECTED+`** |
 | **`MetaDefender`** | `GANTRY_METADEFENDER_API_KEY` (optional `GANTRY_METADEFENDER_URL`) | Hash lookup only; **strictly blocks `TLP:RED` / `PROTECTED+`** outbound queries |
 | **`VirusTotal`** | `GANTRY_VT_API_KEY` (optional `GANTRY_VT_URL`) | Hash lookup only; **strictly blocks `TLP:RED` / `PROTECTED+`** outbound queries |
-| **`CapeSandbox`** | `GANTRY_CAPE_URL` (optional `GANTRY_CAPE_TOKEN`) | On-prem/private sandbox; **strictly blocks `TLP:RED` / `PROTECTED+`** outbound queries |
+| **`CapeSandbox`** | `GANTRY_CAPE_URL` (optional `GANTRY_CAPE_TOKEN`) | CAPE can receive restricted hashes and optional file uploads only when every resolved address is private or loopback and the connection does not use the outbound proxy. Restrict the destination to an approved sandbox. |
 
 On-premises multi-AV services `IcapMultiAv` (`GANTRY_ICAP_AV_ENDPOINTS`) and `MetaDefenderCore` (`GANTRY_METADEFENDER_CORE_URL`) are configured the same way; see the [Detection & Scoring Reference](reference/DETECTION_REFERENCE.md#11-external-engines) for every engine's variables and fail-closed scoring.
 
@@ -655,6 +655,8 @@ Returns a synchronous flat `StrelkaScanEvent` JSON verdict and an optional sanit
 
 Open **System → Status → Connections** and use **Add destination**, **Test**, and **Delete** under **Results go to**, or set environment variables:
 
+For each destination added in the console, select **Also send the audit log** to forward audit entries. The API setting is `audit_events` and defaults to `false`. Defender indicator sinks do not support audit entries. Each sink retains the newest 5,000 undelivered events for retry.
+
 ![System status](assets/screenshots/06-siem-status.png)
 
 | Destination | Environment Variables | Notes |
@@ -663,7 +665,7 @@ Open **System → Status → Connections** and use **Add destination**, **Test**
 | **Microsoft Sentinel** | `GANTRY_SENTINEL_WEBHOOK_URL`, `GANTRY_SENTINEL_TOKEN` | Azure Monitor DCE/DCR JSON ingestion |
 | **Elasticsearch** (ECS 8.11) | `GANTRY_ELASTIC_URL`, `GANTRY_ELASTIC_INDEX` (default `logs-gantry.triage-default`), `GANTRY_ELASTIC_API_KEY`, `GANTRY_ELASTIC_NDJSON_PATH` | `_bulk` API and/or local NDJSON file for Filebeat/Vector |
 | **Webhook (JSON)** | `GANTRY_WEBHOOK_URL`, `GANTRY_WEBHOOK_SECRET` | JSON POST for SOAR, Slack, Teams, or Logic Apps |
-| **Filtering & Guardrail** | `GANTRY_SIEM_MIN_SCORE` (default `0`), `GANTRY_SIEM_AUDIT_EVENTS` (`false`, sends the audit log too), `GANTRY_SIEM_ALLOW_RESTRICTED` (`false`) | Cloud metadata IPs (`169.254.169.254`, etc.) are always blocked |
+| **Filtering & Guardrail** | `GANTRY_SIEM_MIN_SCORE` (default `0`), `GANTRY_SIEM_AUDIT_EVENTS` (default `false`, environment sinks except Defender), `GANTRY_SIEM_ALLOW_RESTRICTED` (default `false`) | Cloud metadata IPs (`169.254.169.254`, etc.) are always blocked |
 
 ### 5. Connecting SOC & AI Agents to the Built-in 24-Tool MCP Server
 

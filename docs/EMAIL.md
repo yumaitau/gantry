@@ -119,7 +119,7 @@ flowchart LR
 | Gantry says `Could not ask the mail server` | Port 25 to the outside is blocked, or the name in step 2 is wrong |
 | Senders get `550 5.7.51` from Microsoft | They still use the old MX record. That ends when its time to live is over. |
 
-A message in which nothing has to change arrives as it was, with its signature.
+Check DKIM at the receiving server. MIME rebuilding can change the signed body even if no attachment needs cleaning.
 
 **Do not send mail from Microsoft 365 to Gantry and back.** [Microsoft advises against it](https://learn.microsoft.com/en-us/defender-office-365/mdo-integrate-security-service#integration-via-in-and-out-mail-routing): what comes back counts as new mail from an unknown sender.
 
@@ -131,14 +131,16 @@ Gantry can also check what your people send, for example for tax file numbers. U
 
 | Message | What the sender's server hears | Where it is |
 | :--- | :--- | :--- |
-| Nothing to change | `250` | The next server accepted the original body with gateway headers |
+| No attachment needs cleaning | `250` | The next server accepted the message. Gantry adds gateway headers and may still rebuild the MIME body. |
 | Active content that can be taken out, such as a script in a web page, a picture that tells the sender who opened the mail, or a form that sends a password to somebody. Links in the text of a mail stay, those in attached PDF and Office files go: [what happens to each kind of file](FILE_KINDS.md) | `250` | Delivered, with cleaned attachments |
 | Malware, macros, a marking that is too high, sensitive data, a locked or damaged file, or one that cannot be cleaned | `550`, with a number and the kind of reason | **Held.** The recipient does not get it, and most senders get a notice from their own server |
 | Temporary processing failure, such as a retryable scan error | `451` | The sending server decides when to retry and when to give up. Check its queue and retry period. |
 
-**When a message is held,** reviewers see it under **Transfers**, with the reasons. With outgoing mail configured, reviewers with an email address get a notice at most once in 15 minutes, and see the number in the menu and on **Overview**. What they see is the attachment that was the problem, or the text.
+**When a message is held,** reviewers see the reason and the affected attachment or text under **Transfers**. The menu and **Overview** show the waiting count even if outgoing mail is off. With outgoing mail configured, reviewers with an email address get a notice at most once every 15 minutes.
 
-A held mail goes this way:
+Gantry can rebuild a multipart message even when its parts are unchanged. It removes text outside the parts unless it recognises a standard MIME preamble. It can also convert text to UTF-8.
+
+### What happens to held mail
 
 ```mermaid
 stateDiagram-v2
@@ -154,7 +156,7 @@ stateDiagram-v2
 **After final approval, Gantry checks the whole message again before attempting delivery.** An approval covers only the problems that were listed, for exactly that part. If anything else is found, in that part or in another one, the mail is held again, and the transfer has a link to what has to be decided next. Text that is there twice, as plain text and as a page, is approved once if both have the same numbers and words in them. If your mail server does not answer, Gantry tries again after 2, 4, 8, 16, 32, and 64 minutes, and then about each hour, for up to five days. After a restart, it tries at once. **Send now** in the transfer does that too, also for a mail that Gantry has given up. The transfer and the audit log (`smtp.gateway.release`) say what became of it.
 
 - **Most held mails need an administrator.** A part with a problem that is still in it can only be approved by an administrator, with **Urgent override**, one by one, if the policy allows that. That is so for sensitive data, macros, locked archives, a marking that is too high, and unknown kinds of files. Approvers can decide about the rest, and can reject everything. Plan who does it on a normal day.
-- **A part is cleaned if that is possible.** If it is not, the mail is held for that too, and goes as it came only if somebody approves that as well.
+- **A part is cleaned if that is possible.** If cleaning fails, the message is held. Sending that part without cleaning requires approval where the policy permits it.
 - **There are 30 days to decide.** After that the mail expires, and has to be sent again.
 - **A mail that says twice who wrote it, or what it is about, and not the same,** is held and cannot be approved. The reviewer would see one, and the mail program of the recipient could show the other.
 - **Text before the first and after the last part of a mail is taken out.** No mail program shows it, and a program could read it.
