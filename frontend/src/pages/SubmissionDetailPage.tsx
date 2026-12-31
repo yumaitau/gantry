@@ -367,7 +367,7 @@ function SummaryStrip({ summary }: { summary: ExtractedSummary }) {
                     key={h.id}
                     type="button"
                     onClick={() => toggleHighlight(key)}
-                    className="inline-flex max-w-full items-center gap-1.5 px-2 py-0.5 rounded-[3px] border text-[11px] tabular-nums transition-[background-color,border-color,color] cursor-pointer"
+                    className="inline-flex flex-wrap max-w-full items-center gap-1.5 px-2 py-0.5 rounded-[3px] border text-[11px] tabular-nums transition-[background-color,border-color,color] cursor-pointer"
                     style={
                       active
                         ? {
@@ -385,7 +385,7 @@ function SummaryStrip({ summary }: { summary: ExtractedSummary }) {
                     <span className="font-semibold" style={{ color: vStyle.fg }}>
                       {scorePrefix}
                     </span>
-                    <span className="whitespace-nowrap text-[var(--color-ink)]">{h.id}</span>
+                    <span className="min-w-0 [overflow-wrap:anywhere] text-[var(--color-ink)]">{h.id}</span>
                     <span className="min-w-0 truncate max-w-[240px]">{h.name}</span>
                   </button>
                 );

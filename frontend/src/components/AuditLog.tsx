@@ -139,7 +139,8 @@ export function AuditLog() {
   const [filter, setFilter] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [downloading, setDownloading] = useState(false);
+  const [downloadFilter, setDownloadFilter] = useState<string | null>(null);
+  const downloading = downloadFilter !== null;
   const [error, setError] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [refused, setRefused] = useState(false);
@@ -265,7 +266,7 @@ export function AuditLog() {
 
   /** All entries as one spreadsheet, for whoever has to show what happened. */
   const download = async () => {
-    setDownloading(true);
+    setDownloadFilter(filter);
     setDownloadError(null);
     try {
       const parts: string[] = [];
@@ -289,7 +290,7 @@ export function AuditLog() {
     } catch (err) {
       setDownloadError(`The audit log was not downloaded: ${err instanceof Error ? err.message : 'no answer'}`);
     } finally {
-      setDownloading(false);
+      setDownloadFilter(null);
     }
   };
 
@@ -314,7 +315,7 @@ export function AuditLog() {
         {!refused && (
           <FilterBar
             choices={[{
-              label: 'CSV and table',
+              label: downloading ? 'Table' : 'CSV and table',
               value: filter,
               clear: () => { setTyped(''); setFilter(''); },
             }]}
@@ -367,6 +368,12 @@ export function AuditLog() {
           </FilterBar>
         )}
       </div>
+
+      {downloading && (
+        <p role="status" className="px-4 py-2 text-xs [overflow-wrap:anywhere]">
+          {downloadFilter ? `Downloading CSV with "${downloadFilter}".` : 'Downloading CSV with all entries.'}
+        </p>
+      )}
 
       {refused ? (
         <div className="p-5 flex items-center gap-2.5 text-xs text-[var(--color-muted)]">

@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Route } from '@playwright/test';
 
 const ADMIN_USER = process.env.GANTRY_E2E_USER || 'admin';
 const ADMIN_PASS = process.env.GANTRY_E2E_PASS || 'e2e-test-password-123';
@@ -177,12 +177,46 @@ test.describe('Console layout', () => {
     await search.press('Enter');
     const chip = page.getByRole('button', { name: 'Remove CSV and table: auth.login' });
     await expect(chip).toBeVisible();
-    const request = page.waitForRequest('**/api/v4/system/audit/export?*');
+    let capture!: (route: Route) => void;
+    const pending = new Promise<Route>((resolve) => { capture = resolve; });
+    await page.route('**/api/v4/system/audit/export?*', capture);
     await page.getByRole('button', { name: 'Download CSV' }).click();
-    expect(new URL((await request).url()).searchParams.get('text')).toBe('auth.login');
-    await chip.press('Enter');
+    const route = await pending;
+    expect(new URL(route.request().url()).searchParams.get('text')).toBe('auth.login');
+    await search.fill('transfer');
+    await search.press('Enter');
+    const tableChip = page.getByRole('button', { name: 'Remove Table: transfer' });
+    await expect(tableChip).toBeVisible();
+    const scope = page.getByText('Downloading CSV with "auth.login".');
+    await expect(scope).toBeVisible();
+    await tableChip.press('Enter');
     await expect(search).toBeFocused();
     await expect(search).toHaveValue('');
+    await expect(scope).toBeVisible();
+    const download = page.waitForEvent('download');
+    await route.continue();
+    await download;
+    await expect(scope).toBeHidden();
+  });
+
+  test('removing the same alert chip retries a failed request', async ({ page }) => {
+    let failOnce = true;
+    await page.route('**/api/v4/alert/?*', (route) => {
+      if (!new URL(route.request().url()).searchParams.has('q') && failOnce) {
+        failOnce = false;
+        return route.fulfill({ status: 503 });
+      }
+      return route.fulfill({ json: { api_status_code: 200, api_response: { items: [], total: 0 } } });
+    });
+    await page.goto('/alerts?q=example');
+    const chip = page.getByRole('button', { name: 'Remove Search: example' });
+    await chip.click();
+    const error = page.getByText(/Showing the previous results/);
+    await expect(error).toBeVisible();
+    await chip.click();
+    await expect(chip).toHaveCount(0);
+    await expect(error).toBeHidden();
+    await expect(page.getByText('No alerts match your filters.')).toBeVisible();
   });
 
   test('a failed first alert request keeps the requested priority and shows an error', async ({ page }) => {

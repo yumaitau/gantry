@@ -116,6 +116,12 @@ export function AlertsPage() {
 
   useLiveReload('alert', load);
 
+  function clearFilter(value: string, setValue: (value: string) => void) {
+    if (value) setValue('');
+    // After a failed removal the chip still describes the old rows, but the URL is already clear.
+    else if (loadError && !loading) void load();
+  }
+
   // Open alert from ?id=... query parameter
   useEffect(() => {
     const id = searchParams.get('id');
@@ -357,10 +363,10 @@ export function AlertsPage() {
         <FilterBar
           className="px-4 py-3 border-b border-[var(--color-rule)]"
           choices={[
-            { label: 'Search', value: shown.q, clear: () => { setQueryInput(''); setQ(''); } },
-            { label: 'Status', value: shown.status && alertStatus(shown.status), clear: () => setStatusFilter('') },
-            { label: 'Priority', value: shown.priority && inWords(shown.priority), clear: () => setPriorityFilter('') },
-            { label: 'Verdict', value: shown.verdict && inWords(shown.verdict), clear: () => setVerdictFilter('') },
+            { label: 'Search', value: shown.q, clear: () => { setQueryInput(''); clearFilter(q, setQ); } },
+            { label: 'Status', value: shown.status && alertStatus(shown.status), clear: () => clearFilter(statusFilter, setStatusFilter) },
+            { label: 'Priority', value: shown.priority && inWords(shown.priority), clear: () => clearFilter(priorityFilter, setPriorityFilter) },
+            { label: 'Verdict', value: shown.verdict && inWords(shown.verdict), clear: () => clearFilter(verdictFilter, setVerdictFilter) },
           ]}
           more={
             <>

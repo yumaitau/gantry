@@ -58,7 +58,15 @@ export function Tabs<Id extends string>({
           role="tab"
           aria-selected={selected === tab.id}
           onFocus={(event) => { focused.current = event.currentTarget; }}
-          onBlur={(event) => { if (event.relatedTarget) focused.current = null; }}
+          onBlur={(event) => {
+            const tab = event.currentTarget;
+            // A background click and removal can both blur to null. Let removal finish first.
+            queueMicrotask(() => {
+              if (focused.current === tab && tab.isConnected && document.activeElement !== tab) {
+                focused.current = null;
+              }
+            });
+          }}
           onClick={() => onSelect(tab.id)}
           className="g-tab"
         >

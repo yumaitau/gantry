@@ -58,7 +58,7 @@ export function WhatWaits({ waiting }: { waiting: Waiting | undefined }) {
           <li key={line.text}>
             <Link to={line.to} className="flex items-center justify-between gap-3 px-4 py-3 text-xs g-row-hover">
               {line.number !== undefined && (
-                <span className="text-[38px] leading-tight font-semibold tabular-nums">{line.number}</span>
+                <span className="text-[38px] leading-tight font-semibold tabular-nums">{line.number.toLocaleString()}</span>
               )}
               <span className="min-w-0 flex-1 text-sm">
                 <span className={`font-medium ${line.isBad ? 'text-[var(--verdict-critical)]' : 'text-[var(--color-ink)]'}`}>
