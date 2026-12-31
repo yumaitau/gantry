@@ -28,10 +28,13 @@ async fn done(server: &Server, who: &str, method: &str, path: &str, body: Value)
     reply
 }
 
+// The name must not occur by chance in hexadecimal key IDs or file hashes.
+const IMPORTER: &str = "ada-inspector";
+
 /// Ada, who brings a drive, and the policy for it. What is marked is held.
 async fn ready() -> (Server, String, String) {
     let server = Server::new();
-    let ada = server.person("ada", true);
+    let ada = server.person(IMPORTER, true);
     let policy = json!({
         "name": "from-drives", "allow_low_to_high": true, "allow_lateral": true,
         "max_target_classification": "TLP:RED", "dirty_words": ["falcon"],
@@ -165,7 +168,7 @@ async fn the_list_for_another_drive_has_what_was_released_and_nothing_else() {
     assert!(report.is_as_released(), "{report:?}");
     // What leaves on the drive does not say who took it from where, or why.
     let about = signed["about"].as_str().unwrap();
-    for secret in ["ada", "Camera\"", "Photos", "falcon"] {
+    for secret in [IMPORTER, "Camera\"", "Photos", "falcon"] {
         assert!(!about.contains(secret), "{secret} is in {about}");
     }
 
