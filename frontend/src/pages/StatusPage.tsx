@@ -940,8 +940,8 @@ export function StatusPage() {
 
           {/* Kind-Specific Target Fields */}
           {sinkKind === 'cef_syslog' ? (
-            <div className="grid grid-cols-12 gap-2.5">
-              <Field label="Protocol" className="col-span-3">
+            <div className="grid grid-cols-12 gap-4">
+              <Field label="Protocol" className="col-span-12 sm:col-span-3">
                 <select
                   value={syslogProto}
                   onChange={(e) => {
@@ -958,7 +958,7 @@ export function StatusPage() {
                   <option value="udp">UDP</option>
                 </select>
               </Field>
-              <Field label="Syslog Host / IP" className="col-span-6">
+              <Field label="Syslog Host / IP" className="col-span-7 sm:col-span-6">
                 <input
                   type="text"
                   required
@@ -968,7 +968,7 @@ export function StatusPage() {
                   className="g-input font-mono"
                 />
               </Field>
-              <Field label="Port" className="col-span-3">
+              <Field label="Port" className="col-span-5 sm:col-span-3">
                 <input
                   type="number"
                   min={1}

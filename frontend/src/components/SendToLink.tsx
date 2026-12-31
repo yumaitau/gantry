@@ -291,7 +291,7 @@ export function SendToLink({
                 // So that the same file can be chosen again, and the field does not name one that is gone.
                 e.target.value = '';
               }}
-              className="block w-full text-transparent file:mr-3 file:h-11 file:px-4 file:rounded-[var(--radius-sm)] file:border file:border-[var(--color-rule-strong)] file:bg-[var(--color-paper-2)] file:text-[15px] file:font-medium file:text-[var(--color-ink)] hover:file:bg-[var(--color-paper-3)] disabled:opacity-50 cursor-pointer"
+              className="block w-full text-transparent file:mr-3 file:h-11 file:px-4 file:rounded-[var(--radius-sm)] file:border file:border-[var(--color-control)] file:bg-[var(--color-paper-2)] file:text-[15px] file:font-medium file:text-[var(--color-ink)] hover:file:bg-[var(--color-paper-3)] disabled:opacity-50 cursor-pointer"
             />
             <p className="mt-1.5 text-xs text-[var(--color-muted)]">
               Up to {bytesToSize(maxFileSize)} each. They go one after another, so keep this page open until all are there.

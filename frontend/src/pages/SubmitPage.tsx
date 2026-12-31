@@ -220,7 +220,7 @@ export function SubmitPage() {
                     className={`rounded-[var(--radius-sm)] border border-dashed px-5 py-6 transition-[background-color,border-color] duration-[var(--dur-short)] ${
                       dragOver
                         ? 'border-[var(--color-focus)] bg-[var(--color-accent-soft)]'
-                        : 'border-[var(--color-rule-strong)] bg-[var(--color-paper-inset)] hover:border-[var(--color-muted)]'
+                        : 'border-[var(--color-control)] bg-[var(--color-paper-inset)] hover:border-[var(--color-muted)]'
                     }`}
                   >
                     <input

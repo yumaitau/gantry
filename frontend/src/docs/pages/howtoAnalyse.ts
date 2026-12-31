@@ -582,7 +582,7 @@ export const PAGES: DocPage[] = [
         paragraphs: ['Both are in the address, so you can send somebody a link to the same list.'],
         bullets: [
           'Type a name, a hash, or a submitter, and press **Enter**. Queries work too, such as `owner:alice`, `max_score:>=500`, or `created:>now-7d`. See Search.',
-          '**Malicious**, **Suspicious**, **Info**, and **Safe** show only submissions with that verdict. **Malicious** includes critical ones.',
+          '**Malicious**, **Suspicious**, **Info**, and **Safe** show only submissions with that verdict. **Malicious** includes critical ones. The labels above the results show the search and verdict in use. Use the × beside one to clear it.',
         ],
       },
       {

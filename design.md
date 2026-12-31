@@ -1,67 +1,19 @@
-# Design — Gantry
+# Gantry console
 
-A locked design system for the Gantry file sanitization, malware triage, and cross-domain transfer workbench. Every page reads this file before emitting code.
+An operator should see which file is selected, why it was held, and who can act before making a decision. Keep the Gantry mark, ink primary action, steel blue focus and links, and pine for reconstruction. The console must work without internet access.
 
-## Aesthetic Direction
-**Clean Neutral Workbench** — inspired by Tailscale Admin, Linear, and Stripe Dashboard. Warm stone/off-white paper surfaces, unified neutral sidebar rail on the same tonal plane as the workspace (no dark-navy header/rail clash), hairline borders instead of nested cards, IBM Plex Sans + IBM Plex Mono typography, crisp dark-ink primary buttons, underline tabs, and terse operator copy with zero marketing pills or buzzword taglines.
+## Layout
 
-## Genre
-`modern-minimal` (Swiss neutral workbench)
+- Use white for the workspace and a lightly tinted navigation rail. In dark mode use graphite surfaces and a light ink action. Use fine dividers between sections. Reserve elevation for menus and dialogs.
+- Use steps of 4, 6, 8, 12, 16, 20, 24 and 32 px. Align the title, tabs and content. Allow 24 px at desktop edges and 16 px on phones. Keep the navigation footer reachable on short screens and the drawer available on narrow ones.
+- Use the system sans face and local IBM Plex Mono for code and byte layouts. No remote fonts. Use 18–20 px semibold page headings, 14 px body and field labels, 12 px supporting text, and tabular figures. Lead with the real waiting count on Overview. Never invent a trend.
+- Use Lucide icons with rounded strokes. Pair each status with words. Keep one ink primary action per task, outlined secondary controls and plain utility actions. A destructive action retains its warning treatment.
+- Tabs form a single horizontally scrollable row. Give the current tab a soft fill. Keep keyboard navigation, an inset focus ring in scrollers and an outline in forced colours.
 
-## Macrostructure Family
-- **App pages:** `Workbench` — full-height unified left rail + minimal workspace top bar + hairline-divided flat sections, underline tabs, and compact tabular ledgers.
-- **Auth & external share pages (`LoginPage`, `PublicSharePage`):** Minimal off-white paper sheet, single-column focused form, zero dark banner headers or decorative accent stripes.
+## Working with records
 
-## Theme
-
-### Light Mode (Default — Warm Stone Paper)
-- `--color-paper`       `oklch(97.4% 0.004 80)` (`#F7F6F3`)
-- `--color-paper-2`     `oklch(99.6% 0.002 80)` (`#FDFDFC`)
-- `--color-paper-3`     `oklch(94.6% 0.006 80)` (`#EFECE6`)
-- `--color-paper-inset` `oklch(95.9% 0.005 80)` (`#F3F1EC`)
-- `--color-rule`        `oklch(89.5% 0.007 80)` (`#E2DFD9`)
-- `--color-rule-strong` `oklch(81.5% 0.009 80)` (`#CCC7BE`)
-- `--color-ink`         `oklch(18.5% 0.008 75)` (`#171614`)
-- `--color-ink-2`       `oklch(38.0% 0.008 75)` (`#484540`)
-- `--color-muted`       `oklch(52.5% 0.007 75)` (`#706C65`)
-- `--color-rail-bg`     `oklch(96.2% 0.005 80)` (`#F4F2EE`)
-- `--color-rail-surface``oklch(92.2% 0.007 80)` (`#E8E5DE`)
-- `--color-accent`      `oklch(22.0% 0.010 75)` (primary ink button)
-- `--color-accent-hover``oklch(30.0% 0.010 75)`
-- `--color-accent-ink`  `oklch(99.0% 0.002 80)`
-- `--color-focus`       `oklch(48.0% 0.130 252)` (restrained steel cobalt focus/link accent)
-- `--color-teal`        `oklch(43.0% 0.095 168)` (restrained pine-teal for CDR reconstructed state)
-
-### Dark Mode (Warm Matte Graphite)
-- `--color-paper`       `oklch(14.5% 0.004 75)`
-- `--color-paper-2`     `oklch(18.2% 0.005 75)`
-- `--color-paper-3`     `oklch(22.5% 0.005 75)`
-- `--color-paper-inset` `oklch(12.8% 0.004 75)`
-- `--color-rule`        `oklch(26.5% 0.005 75)`
-- `--color-rule-strong` `oklch(34.5% 0.006 75)`
-- `--color-ink`         `oklch(94.5% 0.004 80)`
-- `--color-ink-2`       `oklch(75.5% 0.006 80)`
-- `--color-muted`       `oklch(60.5% 0.006 80)`
-- `--color-rail-bg`     `oklch(13.2% 0.004 75)`
-- `--color-rail-surface``oklch(21.5% 0.005 75)`
-- `--color-accent`      `oklch(93.5% 0.004 80)`
-- `--color-accent-hover``oklch(86.5% 0.005 80)`
-- `--color-accent-ink`  `oklch(14.5% 0.004 75)`
-- `--color-focus`       `oklch(69.0% 0.120 250)`
-- `--color-teal`        `oklch(72.0% 0.095 168)`
-
-## Typography
-Self-hosted air-gap bundles only (`@fontsource/ibm-plex-sans`, `@fontsource/ibm-plex-mono` — zero external CDN links).
-- Display / UI: `"IBM Plex Sans", ui-sans-serif, system-ui, sans-serif` (weights 400, 500, 600, 700)
-- Mono: `"IBM Plex Mono", ui-monospace, SFMono-Regular, monospace` (weights 400, 500, 600)
-- Page titles: `1.25rem` (`20px`), `font-semibold`, `tracking-[-0.02em]`, sentence case, no pill tags next to `<h1>`.
-- Section headings: `0.8125rem` (`13px`), `font-semibold`, sentence case, no icon-prefix + uppercase kicker bars.
-- Tabular figures (`tabular-nums`) required on every metric, score, size, timestamp, and counter.
-
-## Component Rules (Anti-Slop Rails)
-1. **No marketing badges or buzzword taglines** next to page headings (`5-STAGE AIR-GAP PIPELINE`, `CROSS-DOMAIN GUARD`, `Pure-Rust Local Enforcement`, `Air-Gap Safe · Two-Person Audit`, `CDR` next to logo).
-2. **No card-in-card nesting**: Use flat hairline dividers (`border-b border-[var(--color-rule)]`), clean `.g-surface` containers, and whitespace instead of stacking `.g-surface-inset` cards inside `.g-surface` panels.
-3. **No tinted panel header bars everywhere**: `.g-panel-header` sits on the same plane as `.g-surface` (`bg-transparent`), separated only by a 1px bottom rule.
-4. **Underline tabs (`.g-tabs` / `.g-tab`)** for multi-view pages (`Gatekeeper`, `Transfers`, `Clean File`, `Status`) instead of solid-fill button rows.
-5. **Dot + text status indicators** over heavy bordered pill stacks in tables.
-6. **Terse human operator copy**: Short titles and concise 1-line descriptions only when genuinely needed.
+- Align search, frequent filters and refresh in one row at 1024 px and up. Use a filled search well, 38 px controls and 8 px gaps. Put less frequent filters behind **Filter**. Show the applied choices and removal controls outside the disclosure. Counts and chips must describe the rows on screen. Keep the actual scope of a download visible even during editing or selection.
+- Give table headings a quiet surface and 12 px medium text. Use hairline row dividers, roughly 44 px single-line rows and tabular numeric columns. Give long identifiers room or a local scroll area. Do not break ordinary words just to make a column fit.
+- Put labels above fields and help or errors below, 6 px away. Allow 16 px between related fields and 24 px between sections. Keep select arrows clear of the value. Keep partner and station controls large enough for touch. Preserve read-only values and native control behaviour.
+- Keep verdicts, classification, scanner outages, incomplete checks, redaction, refusals, restrictions and release actions explicit. Never mute a warning, infer a result or use a colour alone. Reserve quieter fills for routine states.
+- Target at least 4.5:1 text contrast and 3:1 control edges. Keep disabled controls distinct and focus visible. Return focus when a chip or focused tab disappears. Check light and dark, 1440, 1024, 390 and 360 px, and a 200% zoom equivalent. Include long names and failure states.

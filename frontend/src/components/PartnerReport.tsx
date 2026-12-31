@@ -154,8 +154,8 @@ export function PartnerReport({ about = '', onOpen }: { about?: string; onOpen: 
         }}
         className="g-surface p-4 space-y-3"
       >
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
-          <Field label="Partner" className="sm:col-span-2">
+        <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_10rem_10rem_auto] gap-3 items-end">
+          <Field label="Partner">
             <input
               value={partner}
               onChange={(e) => setPartner(e.target.value)}
@@ -169,11 +169,11 @@ export function PartnerReport({ about = '', onOpen }: { about?: string; onOpen: 
           <Field label="to">
             <input type="date" required value={to} min={from} onChange={(e) => setTo(e.target.value)} className="g-input text-xs" />
           </Field>
-        </div>
-        <div className="flex flex-wrap gap-2">
           <button type="submit" disabled={isBusy} className="g-btn-primary">
             Show
           </button>
+        </div>
+        <div className="flex flex-wrap gap-2">
           <button type="button" disabled={isBusy} onClick={() => void download('csv')} className="g-btn-secondary">
             <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
             Spreadsheet (CSV)

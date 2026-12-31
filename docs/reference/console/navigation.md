@@ -120,7 +120,7 @@ On screens narrower than `lg` the rail is a drawer. It opens from the **Toggle n
 From left to right (`Layout.tsx:307-424`):
 
 1. **Toggle navigation** button (small screens only).
-2. **Global search** field, placeholder `Search hashes, submissions, alerts, YARA…`, with a `/` key hint on screens `sm` and wider.
+2. **Global search** field, placeholder `Search Gantry…`, with a `/` key hint on screens `sm` and wider.
 3. **Docs** link to `/docs` (hidden below `sm`).
 4. **Theme toggle** (sun or moon icon, tooltip `Switch to light theme` or `Switch to dark theme`).
 5. **User menu** button: a circle with the first two letters of the username (upper case), followed by the display name (or username) on screens `md` and wider.

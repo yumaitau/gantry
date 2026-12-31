@@ -57,7 +57,7 @@ An inspector asks: what did you give Harbour Supplies from October to December, 
 3. **Look at the other names.** People write the same partner in different ways: `Fairlight Shipyard`, `Fair Light Shipyard`, or just `FSY`. Above the table, Gantry lists **everybody else that files went to in these days**, with the number of files. These are **not in the report**. If one of them is the same partner, click it, and then **Show** again. Whoever gets the report has to know which names you looked for: the signed one says so, and lists the others too.
 4. **Look since when there are records.** If the period begins before this Gantry was set up, the page says from which day it knows anything. An empty report about the time before is no proof that nothing was sent.
 5. **Read the lines.** Each has when it was sent and by whom, the file, its marking and the one that it was released under, who decided and why, and whether the partner took it. **Released** alone does not say that they have it: look under **Links**. A mail says whether it was **Delivered**. `The policy let it go. No person decided.` is also an answer. People stand there with their full name and their account, also those who have left. For accounts that were deleted under version 0.1.3 or older, only the name of the account is known. A line in red does not fit the audit log: tell your security officer.
-6. **Save it.** **Spreadsheet (CSV)** is for working with. **Signed report** gives four files: the report as a spreadsheet (`….signed.csv`) and as data (`….json`), each with its signature. Both have the same files, and say below or above them which names and days you looked for, and which names are left out. A court or an auditor can read the spreadsheet. **Public key** gives the key to check them with. [How to check the signature](../LOG_CHECKS.md#the-report).
+6. **Save it.** Check the partner and dates in the fields before downloading. If you changed them, click **Show** again to check the matching rows. The download buttons are below the fields. **Spreadsheet (CSV)** is for working with. **Signed report** gives four files: the report as a spreadsheet (`….signed.csv`) and as data (`….json`), each with its signature. Both have the same files, and say below or above them which names and days you looked for, and which names are left out. A court or an auditor can read the spreadsheet. **Public key** gives the key to check them with. [How to check the signature](../LOG_CHECKS.md#the-report).
 
 ![The report about a partner: what went out, under which marking, who decided, and when it was downloaded](../assets/screenshots/16-partner-report.png)
 
@@ -97,7 +97,7 @@ The report leaves out transfers above your clearance, and says how many. Mail an
 | `lookback` | Files that turned out to be malicious after they went out |
 
 17. **Click a row for its details.** For a changed setting, you see the value before and after. Entries in red were refused or failed.
-18. **Load older entries** goes further back. **Download CSV** saves the entries that you searched for, or all, as a table. The row `transfer.review` has the name of the file, who decided, and why.
+18. **Load older entries** goes further back. Check **CSV and table** for the search in use. Select the × beside it to clear the search. **Download CSV** saves the entries that you searched for, or all, as a table. The row `transfer.review` has the name of the file, who decided, and why.
 
 ### Check that nobody changed the log
 

@@ -1,3 +1,5 @@
+import { FilterInput } from '../components/FilterInput';
+import { FilterBar } from '../components/FilterBar';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { HeldMailNote, type HeldMail } from '../components/HeldMail';
 import { TRANSFERS_CHANGED_EVENT } from '../hooks/useWaiting';
@@ -1186,6 +1188,17 @@ function QuarantineQueueTab({
     { id: 'expired', label: 'Expired' },
   ];
 
+  const statusButton = ({ id, label }: (typeof filterButtons)[number]) => (
+    <button key={id} type="button" aria-pressed={statusFilter === id} onClick={() => setStatusFilter(id)}>
+      {label}
+      {counts[id] > 0 && <span className="g-tab-count">{counts[id]}</span>}
+    </button>
+  );
+  // Keep undelivered mail visible even with Filter closed.
+  const frequent = filterButtons.filter(({ id }) => ['all', 'pending_review', 'undelivered'].includes(id));
+  const extra = filterButtons.filter((option) => !frequent.includes(option));
+  const selected = filterButtons.find(({ id }) => id !== 'all' && id === statusFilter);
+
   return (
     <div className="space-y-4">
       {isLooking && selectedItem && (
@@ -1198,52 +1211,35 @@ function QuarantineQueueTab({
         />
       )}
       {confirmDialog}
-      {/* Filter & Search Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div role="group" aria-label="Show transfers" className="flex flex-wrap items-center gap-1">
-          {filterButtons.map((btn) => {
-            const active = statusFilter === btn.id;
-            return (
-              <button
-                key={btn.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setStatusFilter(btn.id)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-sm)] text-xs transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[var(--color-paper-3)] text-[var(--color-ink)] font-medium'
-                    : 'text-[var(--color-muted)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-3)]/50'
-                }`}
-              >
-                <span>{btn.label}</span>
-                {counts[btn.id] > 0 && (
-                  <span className="text-[11px] tabular-nums text-[var(--color-muted)]">{counts[btn.id]}</span>
-                )}
-              </button>
-            );
-          })}
+      <FilterBar
+        choices={[
+          { label: 'Status', value: selected?.label ?? '', clear: () => setStatusFilter('all') },
+        ]}
+        more={
+          <div className="g-segments" role="group" aria-label="Other transfer states">
+            {extra.map(statusButton)}
+          </div>
+        }
+      >
+        <FilterInput
+          label="Filter transfers"
+          value={searchTerm}
+          onChange={setSearchTerm}
+          placeholder="Name, subject, or sender"
+        />
+        <div role="group" aria-label="Show transfers" className="g-segments">
+          {frequent.map(statusButton)}
         </div>
-
-        <div className="flex items-center gap-2 flex-1 sm:flex-initial min-w-[300px]">
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            aria-label="Filter transfers"
-            placeholder="Name, subject, or sender"
-            className="g-input h-8 text-xs"
-          />
-          <button
-            type="button"
-            onClick={() => void onRefresh()}
-            disabled={loading}
-            className="g-btn-secondary h-8 px-2.5 text-xs shrink-0"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} strokeWidth={1.75} />
-            Refresh
-          </button>
-        </div>
-      </div>
+        <button
+          type="button"
+          onClick={() => void onRefresh()}
+          disabled={loading}
+          className="g-btn-secondary"
+        >
+          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} strokeWidth={1.5} />
+          Refresh
+        </button>
+      </FilterBar>
 
       {(search === 'more' || search === 'failed') && (
         <p role="status" className="text-xs text-[var(--verdict-suspicious)]">
@@ -1258,7 +1254,7 @@ function QuarantineQueueTab({
         {/* Queue List. On a narrow screen it scrolls by itself, so that the details are never far away. */}
         <section
           aria-label="List of transfers"
-          className="group lg:col-span-5 xl:col-span-7 g-surface overflow-x-hidden max-lg:max-h-[45vh] max-lg:overflow-y-auto"
+          className="g-queue group lg:col-span-5 xl:col-span-6 g-surface overflow-x-hidden max-lg:max-h-[45vh] max-lg:overflow-y-auto"
         >
           <p className="sr-only group-has-[[data-line]:focus-visible]:not-sr-only px-4! py-1.5! text-[11px] text-[var(--color-muted)] border-b border-[var(--color-rule)]">
             The arrow keys move in the list, and Enter opens a transfer. Tab goes on to its details.
@@ -1325,7 +1321,7 @@ function QuarantineQueueTab({
                               e.stopPropagation();
                               open(item.id);
                             }}
-                            className="font-semibold text-left text-[var(--color-ink)] break-all cursor-pointer hover:underline"
+                            className="font-semibold text-left text-[var(--color-ink)] cursor-pointer hover:underline"
                           >
                             {item.filename}
                           </button>
@@ -1427,7 +1423,7 @@ function QuarantineQueueTab({
         <aside
           ref={details}
           aria-label="The transfer that is open"
-          className="lg:col-span-7 xl:col-span-5 g-surface overflow-x-hidden scroll-mt-14 lg:sticky lg:top-16 lg:max-h-[calc(100dvh-5rem)] lg:overflow-y-auto"
+          className="lg:col-span-7 xl:col-span-6 g-surface overflow-x-hidden scroll-mt-14 lg:sticky lg:top-16 lg:max-h-[calc(100dvh-5rem)] lg:overflow-y-auto"
         >
           {!selectedItem ? (
             <div className="p-6 text-center text-xs text-[var(--color-muted)]">
@@ -1441,11 +1437,11 @@ function QuarantineQueueTab({
             <div className="p-4 space-y-4">
               {/* Metadata Summary */}
               <div className="space-y-3 text-xs">
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex max-sm:flex-col items-start justify-between gap-3">
                   <h2
                     ref={heading}
                     tabIndex={-1}
-                    className="text-[13px] font-semibold text-[var(--color-ink)] break-all"
+                    className="text-sm font-semibold text-[var(--color-ink)] [overflow-wrap:anywhere]"
                   >
                     {selectedItem.filename}
                   </h2>
@@ -1475,7 +1471,7 @@ function QuarantineQueueTab({
                   </div>
                 )}
 
-                <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs [&_dt]:text-[11px]">
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs [&_dt]:text-[11px] [&_dd]:[overflow-wrap:anywhere]">
                   <div>
                     <dt className="text-[var(--color-muted)]">Submitter</dt>
                     <dd className="text-[var(--color-ink)]">{selectedItem.submitter}</dd>
@@ -2339,7 +2335,7 @@ function DirectionalTransferTab({
                           setPasteFilename(sample.filename);
                           setPasteContent(sample.content);
                         }}
-                        className="g-btn-ghost h-6 px-2 text-[11px] border border-[var(--color-rule)]"
+                        className="g-btn-ghost min-h-[38px] px-2 text-xs border border-[var(--color-control)]"
                       >
                         {sample.label}
                       </button>
@@ -2648,7 +2644,7 @@ function DirectionalTransferTab({
               </div>
 
               {/* Quarantine ID & Summary */}
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs [&_dt]:text-[11px]">
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs [&_dt]:text-[11px] [&_dd]:[overflow-wrap:anywhere]">
                 <div>
                   <dt className="text-[var(--color-muted)]">Threat score</dt>
                   <dd className="text-[var(--color-ink)] tabular-nums">{outcome.threat_score}</dd>

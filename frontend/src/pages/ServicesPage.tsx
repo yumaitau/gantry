@@ -210,7 +210,7 @@ export function ServicesPage() {
                                 className={`relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-full p-[2px] cursor-pointer transition-colors duration-[140ms] ${
                                   svc.enabled
                                     ? 'bg-[var(--color-accent)]'
-                                    : 'bg-[var(--color-rule-strong)]'
+                                    : 'bg-[var(--color-control)]'
                                 }`}
                               >
                                 <span

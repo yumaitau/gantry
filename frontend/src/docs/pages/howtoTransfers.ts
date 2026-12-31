@@ -335,7 +335,7 @@ export const PAGES: DocPage[] = [
         id: 'quarantine',
         heading: 'Quarantine',
         paragraphs: [
-          'The list has those that wait for a decision first, then the newest. **All**, **Pending review**, **Released**, **Rejected**, **Remediated**, and **Expired** narrow it, and so does the text field (name, subject, submitter, domain, ID, or reason). Both only look at the transfers that are loaded. **Load older transfers** gets more.',
+          'Transfers waiting for a decision come first, then the newest. Choose **All** or **Pending review** beside the search field. **Mail not delivered** appears when there is any. Open **Filter** for **Released**, **Rejected**, **Remediated** or **Expired**. Close **Filter** and the chosen status stays above the list. Use the × beside it to return to **All**. The counts cover loaded transfers. **Load older transfers** gets more. Search by name, subject, submitter, domain, ID or reason. The search also looks through older transfers.',
           'Each entry says from where to where the file goes, its marking, who sent it, and, while it waits, why it is held and when it expires. Released ones have **Download**.',
           'A click shows the transfer on the right, or below on a narrow screen: the submitter, direction, domains, marking, policy, profile, ID, SHA-256, purpose, how long it is kept, and **Why it is held**.',
           'Only administrators see which word of the policy a file matched.',

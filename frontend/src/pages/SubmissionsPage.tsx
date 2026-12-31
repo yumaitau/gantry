@@ -1,3 +1,4 @@
+import { FilterBar } from '../components/FilterBar';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -42,6 +43,7 @@ export function SubmissionsPage() {
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
   const [activeQuery, setActiveQuery] = useUrlValue('q');
+  const [shown, setShown] = useState({ query: '', verdict: 'all' });
   const [searchInput, setSearchInput] = useState(activeQuery);
   const [verdictFilter, setVerdictFilter] = useUrlValue('verdict', 'all');
   const [loading, setLoading] = useState(true);
@@ -59,6 +61,7 @@ export function SubmissionsPage() {
         rows: PAGE_SIZE,
       });
       setItems(res.items ?? []);
+      setShown({ query: activeQuery, verdict: verdictFilter });
       setTotal(res.total ?? (res.items?.length ?? 0));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to load submissions');
@@ -133,14 +136,25 @@ export function SubmissionsPage() {
 
       {/* Unified Filter Toolbar + Hairline Ledger Table */}
       <section className="g-surface overflow-hidden">
-        <div className="px-4 py-3 border-b border-[var(--color-rule)] flex flex-wrap items-center justify-between gap-3">
+        <FilterBar
+          className="px-4 py-3 border-b border-[var(--color-rule)]"
+          choices={[{
+            label: 'Search',
+            value: shown.query,
+            clear: () => { setOffset(0); setSearchInput(''); setActiveQuery(''); },
+          }, {
+            label: 'Verdict',
+            value: shown.verdict === 'all' ? '' : VERDICT_FILTERS.find((v) => v.id === shown.verdict)?.label ?? '',
+            clear: () => { setOffset(0); setVerdictFilter('all'); },
+          }]}
+        >
           <form
             onSubmit={(e) => {
               e.preventDefault();
               setOffset(0);
               setActiveQuery(searchInput.trim());
             }}
-            className="relative flex-1 min-w-[220px] max-w-md"
+            className="relative"
           >
             <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-muted)] pointer-events-none" />
             <input
@@ -149,38 +163,30 @@ export function SubmissionsPage() {
               onChange={(e) => setSearchInput(e.target.value)}
               aria-label="Filter submissions"
               placeholder="Name, hash, or submitter"
-              className="g-input h-8 pl-8 text-xs"
+              className="g-input g-search pl-9 text-xs"
             />
           </form>
 
           <div
             role="group"
             aria-label="Filter by verdict"
-            className="inline-flex flex-wrap items-center rounded-[4px] border border-[var(--color-rule)] bg-[var(--color-paper-inset)] p-0.5"
+            className="g-segments"
           >
-            {VERDICT_FILTERS.map((opt) => {
-              const active = verdictFilter === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => {
-                    setOffset(0);
-                    setVerdictFilter(opt.id);
-                  }}
-                  className={`px-2.5 py-1 rounded-[3px] text-xs font-medium whitespace-nowrap transition-[background-color,color] ${
-                    active
-                      ? 'bg-[var(--color-paper-3)] text-[var(--color-ink)]'
-                      : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
+            {VERDICT_FILTERS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={verdictFilter === opt.id}
+                onClick={() => {
+                  setOffset(0);
+                  setVerdictFilter(opt.id);
+                }}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
-        </div>
+        </FilterBar>
 
         <div className="overflow-x-auto">
           <table className="w-full min-w-[640px] text-xs text-left border-collapse">
@@ -206,7 +212,7 @@ export function SubmissionsPage() {
                   <td className="px-4 py-2.5 whitespace-nowrap">
                     <VerdictBadge score={sub.max_score} compact />
                   </td>
-                  <td className="px-4 py-2.5 max-w-md">
+                  <td className="px-4 py-2.5 max-w-md lg:max-xl:max-w-[240px]">
                     <div className="flex items-center gap-3">
                       <Link
                         to={`/submission/${sub.sid}`}

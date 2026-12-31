@@ -387,9 +387,9 @@ export function FileInspector({
       {/* File Metadata Header & Compact 2-Column Hash/Entropy Ledger */}
       <section className="g-surface overflow-hidden">
         <div className="p-4 flex flex-wrap items-start justify-between gap-3 border-b border-[var(--color-rule)]">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 basis-56">
             <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="text-sm font-bold text-[var(--color-ink)] break-all">
+              <h3 className="text-sm font-bold text-[var(--color-ink)] [overflow-wrap:anywhere]">
                 {fileName || sha256}
               </h3>
               <VerdictBadge score={totalScore} compact />
@@ -400,7 +400,7 @@ export function FileInspector({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 max-w-full">
             <button
               type="button"
               onClick={() => void handleOpenCdr()}

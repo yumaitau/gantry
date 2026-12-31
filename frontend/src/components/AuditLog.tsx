@@ -1,3 +1,4 @@
+import { FilterBar } from './FilterBar';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Download, Loader2, Lock, RefreshCw, Search } from 'lucide-react';
 import { ApiError, apiRequest, systemApi } from '../api/client';
@@ -311,7 +312,13 @@ export function AuditLog() {
         </div>
 
         {!refused && (
-          <div className="flex flex-wrap items-center gap-2">
+          <FilterBar
+            choices={[{
+              label: 'CSV and table',
+              value: filter,
+              clear: () => { setTyped(''); setFilter(''); },
+            }]}
+          >
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -328,7 +335,7 @@ export function AuditLog() {
                 value={typed}
                 onChange={(e) => setTyped(e.target.value)}
                 placeholder="Person, partner, file, or action"
-                className="g-input h-7 w-full sm:w-56 pl-7 text-[11px]"
+                className="g-input g-search pl-8 text-xs"
                 aria-label="Show entries with"
               />
             </form>
@@ -336,7 +343,7 @@ export function AuditLog() {
               type="button"
               onClick={() => void download()}
               disabled={downloading}
-              className="g-btn-secondary h-7 px-2.5 text-[11px]"
+              className="g-btn-secondary"
             >
               {downloading ? (
                 <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.75} />
@@ -349,7 +356,7 @@ export function AuditLog() {
               type="button"
               onClick={() => void refresh()}
               disabled={refreshing}
-              className="g-btn-secondary h-7 px-2.5 text-[11px]"
+              className="g-btn-secondary"
             >
               <RefreshCw
                 className={`w-3 h-3 ${refreshing ? 'animate-spin' : ''}`}
@@ -357,7 +364,7 @@ export function AuditLog() {
               />
               Refresh
             </button>
-          </div>
+          </FilterBar>
         )}
       </div>
 
@@ -389,7 +396,7 @@ export function AuditLog() {
             </button>
           )}
           <div className="overflow-x-auto">
-            <table className="w-full sm:min-w-[620px] text-xs text-left border-collapse">
+            <table className="w-full min-w-[620px] text-xs text-left border-collapse">
               <thead>
                 <tr className="border-b border-[var(--color-rule)] text-[11px] font-medium text-[var(--color-muted)]">
                   <th className="pl-4 pr-1 py-2 w-6">
@@ -438,11 +445,11 @@ export function AuditLog() {
                         >
                           {formatTimestamp(entry.ts)}
                         </td>
-                        <td className="px-2 sm:px-4 py-2 align-middle font-semibold text-[var(--color-ink)] break-all sm:whitespace-nowrap">
+                        <td className="px-2 sm:px-4 py-2 align-middle font-semibold text-[var(--color-ink)] whitespace-nowrap">
                           {entry.actor || 'system'}
                         </td>
                         <td className="px-2 sm:px-4 py-2 align-middle sm:whitespace-nowrap">
-                          <span className="text-[var(--color-ink)] break-all">{entry.action}</span>
+                          <span className="text-[var(--color-ink)] whitespace-nowrap">{entry.action}</span>
                           <span className="sm:hidden block mt-1">
                             <OutcomeBadge entry={entry} />
                           </span>

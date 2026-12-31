@@ -606,7 +606,7 @@ export const PAGES: DocPage[] = [
         id: 'find-alerts',
         heading: 'Find alerts',
         paragraphs: [
-          'Type a name, a hash, an indicator, or a label and press **Enter**, or choose a status, a priority, or a verdict. Queries work too, such as `labels:PHISHING`, `score:[500 TO *]`, or `owner:alice`. The filters are in the address, so you can send somebody a link to the same list.',
+          'Type a name, a hash, an indicator, or a label and press **Enter**. Choose a status beside the search field. Open **Filter** to choose a priority or verdict. The choices above the table show which filters produced these rows, even when you select alerts. Use the × beside a choice to remove it. Queries work too, such as `labels:PHISHING`, `score:[500 TO *]`, or `owner:alice`. The filters are in the address, so you can send somebody a link to the same list.',
           'The page shows the newest 50 that match. Narrow the list to get to older ones.',
           'The list follows along when alerts change. An alert that is open does not.',
         ],

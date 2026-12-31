@@ -60,6 +60,7 @@ export const PAGES: DocPage[] = [
           ],
         },
         paragraphs: [
+          '**All** and **Not scanned** are beside the search field. Open **Filter** for the other verdicts. Use the × beside a search or verdict to clear it.',
           'If files are marked higher than your clearance, you see how many, but not which.',
         ],
       },

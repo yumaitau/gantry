@@ -1,3 +1,4 @@
+import { FilterBar } from '../components/FilterBar';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
@@ -67,6 +68,8 @@ export function AlertsPage() {
   const [priorityFilter, setPriorityFilter] = useUrlValue('priority');
   const [verdictFilter, setVerdictFilter] = useUrlValue('verdict');
 
+  const [shown, setShown] = useState({ q: '', status: '', priority: '', verdict: '' });
+
   // Selection & Batch
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [batchLabel, setBatchLabel] = useState('');
@@ -91,6 +94,7 @@ export function AlertsPage() {
         offset: 0,
       });
       setAlerts(found.items ?? []);
+      setShown({ q, status: statusFilter, priority: priorityFilter, verdict: verdictFilter });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to load alerts');
     } finally {
@@ -264,18 +268,19 @@ export function AlertsPage() {
 
       {/* Inline Batch Action Bar */}
       {selectedIds.size > 0 && (
-        <div className="rounded-[var(--radius-sm)] border border-[var(--color-accent)] bg-[var(--color-accent-soft)] px-3.5 py-2 flex flex-wrap items-center gap-2 text-xs">
-          <span className="font-semibold tabular-nums text-[var(--color-accent)] mr-1">
+        <div className="rounded-[var(--radius-sm)] border border-[var(--color-control)] bg-[var(--color-paper-inset)] p-3 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 text-xs">
+          <span className="max-sm:col-span-2 font-semibold tabular-nums text-[var(--color-accent)]">
             {selectedIds.size} selected
           </span>
 
           <select
+            aria-label="Set status"
             defaultValue=""
             onChange={(e) => {
               if (e.target.value) void runBatch('status', e.target.value);
               e.target.value = '';
             }}
-            className="g-input h-8! w-auto! text-xs"
+            className="g-input sm:w-auto! text-xs"
           >
             <option value="">Set status…</option>
             {STATUSES.map((s) => (
@@ -286,12 +291,13 @@ export function AlertsPage() {
           </select>
 
           <select
+            aria-label="Set priority"
             defaultValue=""
             onChange={(e) => {
               if (e.target.value) void runBatch('priority', e.target.value);
               e.target.value = '';
             }}
-            className="g-input h-8! w-auto! text-xs"
+            className="g-input sm:w-auto! text-xs"
           >
             <option value="">Set priority…</option>
             {PRIORITIES.map((p) => (
@@ -301,18 +307,19 @@ export function AlertsPage() {
             ))}
           </select>
 
-          <div className="inline-flex items-center gap-1.5">
+          <div className="max-sm:col-span-2 flex flex-1 min-w-36 items-center gap-2">
             <input
               type="text"
               value={batchLabel}
               onChange={(e) => setBatchLabel(e.target.value)}
               placeholder="Add label…"
-              className="g-input h-8! w-36! text-xs"
+              aria-label="Add label"
+              className="g-input min-w-0 text-xs"
             />
             <button
               type="button"
               onClick={() => batchLabel.trim() && void runBatch('label', batchLabel.trim().toUpperCase())}
-              className="g-btn-primary h-8! px-3!"
+              className="g-btn-primary px-3"
             >
               Add
             </button>
@@ -321,7 +328,7 @@ export function AlertsPage() {
           <button
             type="button"
             onClick={() => void runBatch('ownership')}
-            className="g-btn-secondary h-8!"
+            className="g-btn-secondary px-2"
           >
             <UserCheck className="w-3.5 h-3.5" strokeWidth={1.75} />
             Claim ownership
@@ -330,7 +337,7 @@ export function AlertsPage() {
           <button
             type="button"
             onClick={() => setSelectedIds(new Set())}
-            className="g-btn-ghost ml-auto"
+            className="g-btn-ghost ml-auto min-h-[38px] px-1"
           >
             Clear
           </button>
@@ -339,13 +346,50 @@ export function AlertsPage() {
 
       {/* Alerts Ledger Table */}
       <div className="g-surface overflow-hidden">
-        <div className="px-4 py-3 border-b border-[var(--color-rule)] flex flex-wrap items-center gap-2">
+        <FilterBar
+          className="px-4 py-3 border-b border-[var(--color-rule)]"
+          choices={[
+            { label: 'Search', value: shown.q, clear: () => { setQueryInput(''); setQ(''); } },
+            { label: 'Status', value: shown.status && alertStatus(shown.status), clear: () => setStatusFilter('') },
+            { label: 'Priority', value: shown.priority && inWords(shown.priority), clear: () => setPriorityFilter('') },
+            { label: 'Verdict', value: shown.verdict && inWords(shown.verdict), clear: () => setVerdictFilter('') },
+          ]}
+          more={
+            <>
+              <select
+                aria-label="Priority"
+                value={priorityFilter}
+                onChange={(e) => setPriorityFilter(e.target.value)}
+                className="g-input text-xs"
+              >
+                <option value="">Any priority</option>
+                {PRIORITIES.map((p) => (
+                  <option key={p} value={p}>
+                    {inWords(p)}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Verdict"
+                value={verdictFilter}
+                onChange={(e) => setVerdictFilter(e.target.value)}
+                className="g-input text-xs"
+              >
+                <option value="">Any verdict</option>
+                <option value="malicious">Malicious</option>
+                <option value="suspicious">Suspicious</option>
+                <option value="info">Info</option>
+                <option value="safe">Safe</option>
+              </select>
+            </>
+          }
+        >
           <form
             onSubmit={(e) => {
               e.preventDefault();
               setQ(queryInput.trim());
             }}
-            className="contents"
+            className="min-w-0"
           >
             <FilterInput
               label="Filter alerts"
@@ -358,7 +402,7 @@ export function AlertsPage() {
             aria-label="Status"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="g-input h-8! w-auto! text-xs ml-auto"
+            className="g-input w-auto! text-xs"
           >
             <option value="">Any status</option>
             {STATUSES.map((s) => (
@@ -367,32 +411,7 @@ export function AlertsPage() {
               </option>
             ))}
           </select>
-          <select
-            aria-label="Priority"
-            value={priorityFilter}
-            onChange={(e) => setPriorityFilter(e.target.value)}
-            className="g-input h-8! w-auto! text-xs"
-          >
-            <option value="">Any priority</option>
-            {PRIORITIES.map((p) => (
-              <option key={p} value={p}>
-                {inWords(p)}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Verdict"
-            value={verdictFilter}
-            onChange={(e) => setVerdictFilter(e.target.value)}
-            className="g-input h-8! w-auto! text-xs"
-          >
-            <option value="">Any verdict</option>
-            <option value="malicious">Malicious</option>
-            <option value="suspicious">Suspicious</option>
-            <option value="info">Info</option>
-            <option value="safe">Safe</option>
-          </select>
-        </div>
+        </FilterBar>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[700px] text-xs text-left border-collapse">
             <thead>

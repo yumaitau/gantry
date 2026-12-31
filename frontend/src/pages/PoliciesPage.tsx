@@ -350,7 +350,7 @@ function ActionSegmentedControl({
     <div
       role="group"
       aria-label={ariaLabel}
-      className="inline-flex items-center rounded-[var(--radius-sm)] border border-[var(--color-rule-strong)] bg-[var(--color-paper-inset)] p-0.5 gap-0.5 shrink-0"
+      className="inline-flex items-center rounded-[var(--radius-sm)] border border-[var(--color-control)] bg-[var(--color-paper-inset)] p-0.5 gap-0.5 shrink-0"
     >
       {options.map((opt) => {
         const selected = value === opt.id;
@@ -400,8 +400,8 @@ function BooleanToggleButton({
         disabled ? 'cursor-not-allowed' : 'cursor-pointer'
       } ${
         checked
-          ? 'border-[var(--color-teal-rule)] bg-[var(--color-teal-soft)] text-[var(--color-teal)]'
-          : 'border-[var(--color-rule-strong)] bg-[var(--color-paper-inset)] text-[var(--color-muted)]'
+          ? 'border-[var(--color-teal)] bg-[var(--color-teal-soft)] text-[var(--color-teal)]'
+          : 'border-[var(--color-control)] bg-[var(--color-paper-inset)] text-[var(--color-muted)]'
       }`}
     >
       <span

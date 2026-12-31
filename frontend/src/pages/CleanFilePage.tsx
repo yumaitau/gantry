@@ -492,7 +492,7 @@ export function CleanFilePage() {
             className={`rounded-[var(--radius-sm)] border border-dashed px-6 py-7 text-center cursor-pointer transition-[background-color,border-color] duration-[var(--dur-short)] ${
               dragActive
                 ? 'border-[var(--color-focus)] bg-[var(--color-accent-soft)]'
-                : 'border-[var(--color-rule-strong)] bg-[var(--color-paper-inset)] hover:border-[var(--color-muted)]'
+                : 'border-[var(--color-control)] bg-[var(--color-paper-inset)] hover:border-[var(--color-muted)]'
             }`}
           >
             <input

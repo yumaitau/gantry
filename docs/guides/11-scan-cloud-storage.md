@@ -38,7 +38,7 @@ You also need somebody who can set permissions in your cloud account.
 
 ### Read the results
 
-11. **Look at the numbers next to the store:** **Malicious**, **Data spill**, and **Not scanned**. A dash means that no scan has succeeded yet. Click a number to see the files.
+11. **Look at the numbers next to the store:** **Malicious**, **Data spill**, and **Not scanned**. A dash means that no scan has succeeded yet. Click a number to see the files. **All** and **Not scanned** are beside the search field. Open **Filter** for the other verdicts. Use the × beside a search or verdict to clear it.
 12. **Read the list below.** You can choose one of these:
 
 | Choice | What it means |

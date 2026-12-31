@@ -198,7 +198,7 @@ export const PAGES: DocPage[] = [
         heading: 'Top bar and user menu',
         bullets: [
           'Toggle navigation button (small screens only).',
-          'Global search field, placeholder `Search hashes, submissions, alerts, YARA…`, with a `/` key hint on wider screens.',
+          'Global search field, placeholder `Search Gantry…`, with a `/` key hint on wider screens.',
           'Docs link to `/docs` (hidden on the smallest screens).',
           'Theme toggle (sun or moon icon; tooltip Switch to light theme or Switch to dark theme).',
           'User menu button: a circle with the first two letters of your username in upper case, then your display name on medium and wider screens.',
@@ -1092,7 +1092,7 @@ export const PAGES: DocPage[] = [
         ],
         bullets: [
           '**Show entries with** finds a text anywhere in an entry: a person, a partner, a file, the ID of a transfer, or an action, such as `auth` for everything about signing in.',
-          '**Download CSV** saves the entries that you searched for, or all, as a table, for whoever has to show what happened.',
+          'Check **CSV and table** for the search in use. Select the × beside it to clear the search. **Download CSV** saves the entries that you searched for, or all, as a table, for whoever has to show what happened.',
           'Click a row for its details: the exact time with the time zone, the number of the entry, and what else was recorded. For a changed setting, it has each field with its value before and after. That a secret changed is shown, but not what it was.',
           'What was refused or went wrong is red.',
           '**Load older entries** goes further back. Entries that are written in the meantime wait behind **Show … new entries**, so that rows stay in place while you read.',

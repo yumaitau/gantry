@@ -22,10 +22,10 @@ export function Field({
   const id = useId();
   const hintId = `${id}-hint`;
   return (
-    <div className={className}>
+    <div className={`min-w-0 [overflow-wrap:anywhere] ${className ?? ''}`}>
       <label
         htmlFor={id}
-        className={`block mb-1 font-medium text-[var(--color-ink-2)] ${compact ? 'text-[11px]' : 'text-xs'}`}
+        className={`block mb-1.5 font-medium text-[var(--color-ink-2)] ${compact ? 'text-xs' : 'text-sm'}`}
       >
         {label}
       </label>
@@ -35,12 +35,12 @@ export function Field({
         ...(error ? { 'aria-invalid': true } : {}),
       })}
       {error && (
-        <p id={hintId} role="alert" className="mt-1 text-[11px] text-[var(--verdict-critical)]">
+        <p id={hintId} role="alert" className="mt-1.5 text-xs text-[var(--verdict-critical)]">
           {error}
         </p>
       )}
       {hint && !error && (
-        <p id={hintId} className="mt-1 text-[11px] text-[var(--color-muted)]">
+        <p id={hintId} className="mt-1.5 text-xs text-[var(--color-muted)]">
           {hint}
         </p>
       )}
@@ -87,7 +87,7 @@ export function CheckField({
           {label}
         </label>
         {hint && (
-          <p id={hintId} className="text-[11px] text-[var(--color-muted)]">
+          <p id={hintId} className="mt-1.5 text-xs text-[var(--color-muted)]">
             {hint}
           </p>
         )}
@@ -99,11 +99,11 @@ export function CheckField({
 /** A part of a long form, below a line. */
 export function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <fieldset className="border-t border-[var(--color-rule)] pt-4">
-      <legend className="float-left w-full mb-3 text-xs font-semibold text-[var(--color-ink)]">
+    <fieldset className="border-t border-[var(--color-rule)] pt-6">
+      <legend className="float-left w-full mb-4 text-sm font-semibold text-[var(--color-ink)]">
         {title}
       </legend>
-      <div className="clear-both space-y-3">{children}</div>
+      <div className="clear-both space-y-4">{children}</div>
     </fieldset>
   );
 }

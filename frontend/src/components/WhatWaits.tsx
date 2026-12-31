@@ -8,10 +8,11 @@ const count = (n: number, one: string, more: string) => `${n.toLocaleString()} $
 export function WhatWaits({ waiting }: { waiting: Waiting | undefined }) {
   if (!waiting) return null;
   const { to_decide, after_restore, mails_to_send, mails_failed, many_files, without_reviewer = 0 } = waiting;
-  const lines: Array<{ text: string; more?: string; to: string; isBad?: boolean }> = [];
+  const lines: Array<{ text: string; number?: number; more?: string; to: string; isBad?: boolean }> = [];
   if (to_decide > 0) {
     lines.push({
-      text: `${count(to_decide, 'file or mail waits', 'files and mails wait')} for your decision`,
+      number: to_decide,
+      text: `${to_decide === 1 ? 'file or mail waits' : 'files and mails wait'} for your decision`,
       more: after_restore
         ? `${count(after_restore, 'of them comes', 'of them come')} from a restored backup and may have arrived already. Ask the recipients first.`
         : undefined,
@@ -56,7 +57,10 @@ export function WhatWaits({ waiting }: { waiting: Waiting | undefined }) {
         {lines.map((line) => (
           <li key={line.text}>
             <Link to={line.to} className="flex items-center justify-between gap-3 px-4 py-3 text-xs g-row-hover">
-              <span className="min-w-0">
+              {line.number !== undefined && (
+                <span className="text-[38px] leading-tight font-semibold tabular-nums">{line.number}</span>
+              )}
+              <span className="min-w-0 flex-1 text-sm">
                 <span className={`font-medium ${line.isBad ? 'text-[var(--verdict-critical)]' : 'text-[var(--color-ink)]'}`}>
                   {line.text}
                 </span>

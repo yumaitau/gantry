@@ -113,7 +113,7 @@ The record then says **Released with an urgent override**. All other administrat
 
 For reviewers, administrators, and whoever sent the file, when a release was a mistake.
 
-1. Open the transfer under **Quarantine**. **Released** in the row of filters helps to find it.
+1. Under **Quarantine**, open **Filter** and choose **Released**. Open the transfer.
 2. Click **Take back the release**, write why, and click **Take back**.
 3. Read where the file has gone before: to people, links, drives, the folder or server of a connector, or a diode. People with an account who downloaded it get a mail that asks them to delete their copy. Ask the others, and delete it there: Gantry cannot do that. If you only sent the file, the page says in how many ways it has gone out, and a reviewer can tell you to whom.
 
@@ -127,7 +127,7 @@ A mail that has gone to the mail server cannot be taken back. One that still wai
 
 You rejected the wrong file on Friday evening. For 7 days, any reviewer who did not send it can put that right:
 
-1. Open the transfer under **Quarantine**. **Rejected** in the row of filters helps to find it. The page says until when it can be put back.
+1. Under **Quarantine**, open **Filter** and choose **Rejected**. Open the transfer. The page says until when it can be put back.
 2. Click **Put back for review**, write why, and click **Put back**.
 3. Decide again, or let a colleague do it. All approvals that the policy asks for are needed again.
 

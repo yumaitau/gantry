@@ -1,5 +1,9 @@
 # What was tested for versions 0.1.0 to 0.1.4
 
+## Console layout under review
+
+On 1 January 2027 we used a local Gantry server and Chromium to compare the console at 1440, 1024 and 390 px, check reflow at 360 and 720 px (equivalent to 200% zoom on a 1440 px window), and check light and dark contrast. [Browser tests](../frontend/e2e/finding_things.spec.ts) cover filter layout, keyboard focus, selection and export scope. The pictures use synthetic data, with simulated responses for refusal, unfinished checks, a scanner outage, undelivered mail and an unscanned file. These are display checks. They do not establish how well a scanner detects threats.
+
 ## 0.1.4
 
 On 31 December 2026 and 1 January 2027 the project tested the changes for 0.1.4. The checks below used synthetic files, accounts and local services. Separate AI reviewers checked the changes. These are the project's own tests.

@@ -34,6 +34,8 @@ The second line says how often the store is scanned, and how the last run went. 
 
 ### Files
 
+**All** and **Not scanned** are beside the search field. Open **Filter** for the other verdicts. Use the × beside a search or verdict to clear it.
+
 | Control | Type | Default | Notes |
 | --- | --- | --- | --- |
 | Search | Text | empty | Part of a name, capital or small. Press Enter. |

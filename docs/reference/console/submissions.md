@@ -15,7 +15,7 @@ Everything that was submitted, newest first, 20 on a page. Click one to [open it
 ## Find a submission
 
 - Type a name, a hash, or a submitter, and press **Enter**. Queries work too, such as `owner:alice`, `max_score:>=500`, or `created:>now-7d`. See [Search](search.md#query-syntax).
-- **Malicious**, **Suspicious**, **Info**, and **Safe** show only submissions with that verdict. **Malicious** includes critical ones.
+- **Malicious**, **Suspicious**, **Info**, and **Safe** show only submissions with that verdict. **Malicious** includes critical ones. The labels above the results show the search and verdict in use. Use the × beside one to clear it.
 
 Both are in the address, so you can send somebody a link to the same list.
 

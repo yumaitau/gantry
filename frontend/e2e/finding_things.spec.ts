@@ -84,3 +84,176 @@ test('new alerts appear by themselves, and many at once cause few requests', asy
   const seconds = (Date.now() - started) / 1000;
   expect(requests).toBeLessThan(Math.max(8, seconds / 2 + 2));
 });
+
+test.describe('Console layout', () => {
+  test.use({ viewport: { width: 1024, height: 900 } });
+
+  test('filters share a row and the last navigation item clears the footer', async ({ page }) => {
+    for (const path of ['/transfers', '/alerts', '/submissions', '/status?tab=audit']) {
+      await page.goto(path);
+      const row = page.locator('.g-filter-row');
+      await expect(row).toBeVisible();
+      const layout = await row.evaluate((el) => {
+        const boxes = Array.from(el.children, (child) => child.getBoundingClientRect());
+        const nav = document.querySelector('aside nav')!;
+        return {
+          top: boxes.map((r) => Math.round(r.top)),
+          heights: boxes.map((r) => Math.round(r.height)),
+          gaps: boxes.slice(1).map((r, i) => Math.round(r.left - boxes[i].right)),
+          overflow: el.scrollWidth - el.clientWidth,
+          rail: nav.scrollHeight - nav.clientHeight,
+        };
+      });
+      expect(new Set(layout.top).size, path).toBe(1);
+      expect([...new Set(layout.heights)], path).toEqual([38]);
+      expect([...new Set(layout.gaps)], path).toEqual([8]);
+      expect(layout.overflow, path).toBe(0);
+      expect(layout.rail, path).toBe(0);
+    }
+  });
+
+  test('policy and connection fields keep their labels and fit the dialog', async ({ page }) => {
+    for (const [url, action] of [
+      ['/transfers?tab=policies', 'New policy'],
+      ['/status?tab=connections', 'Add destination'],
+    ]) {
+      await page.goto(url);
+      await page.getByRole('button', { name: action }).first().click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.getByLabel('Name', { exact: true })).toBeVisible();
+      for (const width of [1024, 720, 390, 360]) {
+        await page.setViewportSize({ width, height: 900 });
+        const fields = await dialog.locator('input.g-input:visible, select.g-input:visible').evaluateAll((inputs) =>
+          inputs.map((input) => {
+            const field = input as HTMLInputElement | HTMLSelectElement;
+            const rect = field.getBoundingClientRect();
+            const label = field.labels?.[0];
+            return {
+              height: Math.round(rect.height),
+              gap: label && Math.round(rect.top - label.getBoundingClientRect().bottom),
+              fits: rect.left >= 0 && rect.right <= window.innerWidth,
+            };
+          })
+        );
+        expect(fields.length).toBeGreaterThan(1);
+        for (const field of fields) {
+          expect(field, action + ' at ' + width).toEqual({ height: 38, gap: 6, fits: true });
+        }
+      }
+    }
+  });
+
+  test('chips follow the loaded alerts through editing, selection and keyboard removal', async ({ page }) => {
+    const alert = { alert_id: 'example', priority: 'HIGH', status: 'NEW', ts: new Date().toISOString() };
+    await page.route('**/api/v4/alert/?*', (route) =>
+      route.fulfill({ json: { api_status_code: 200, api_response: { items: [alert], total: 1 } } })
+    );
+    await page.goto('/alerts?q=example');
+    const search = page.getByLabel('Filter alerts');
+    const toggle = page.getByRole('button', { name: /^Filter/ });
+    const chip = page.getByRole('button', { name: 'Remove Search: example' });
+    await expect(chip).toBeVisible();
+    await search.fill('draft');
+    await expect(chip).toBeVisible();
+    await toggle.click();
+    const priority = page.getByLabel('Priority', { exact: true });
+    await priority.selectOption('HIGH');
+    await expect(toggle).toHaveText(/Filter\s*2/);
+    await priority.press('Escape');
+    await expect(toggle).toBeFocused();
+    await page.getByLabel('Select alert example').check();
+    await expect(chip).toBeVisible();
+    await chip.press('Enter');
+    await expect(chip).toHaveCount(0);
+    await expect(toggle).toBeFocused();
+    await expect(toggle).toHaveText(/Filter\s*1/);
+    await expect(page).toHaveURL(/alerts\?priority=HIGH$/);
+  });
+
+  test('the CSV scope stays visible and agrees with the requested download', async ({ page }) => {
+    await page.goto('/status?tab=audit');
+    const search = page.getByLabel('Show entries with');
+    await search.fill('auth.login');
+    await search.press('Enter');
+    const chip = page.getByRole('button', { name: 'Remove CSV and table: auth.login' });
+    await expect(chip).toBeVisible();
+    const request = page.waitForRequest('**/api/v4/system/audit/export?*');
+    await page.getByRole('button', { name: 'Download CSV' }).click();
+    expect(new URL((await request).url()).searchParams.get('text')).toBe('auth.login');
+    await chip.press('Enter');
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue('');
+  });
+
+  test('storage keeps Not scanned in view and shows the loaded name and verdict', async ({ page }) => {
+    const store = {
+      id: 'records', kind: 's3', name: 'Records', bucket: 'records', path: '', classification: 'TLP:CLEAR',
+      interval_minutes: 60, files: 1, withheld: 0, is_running: false,
+      counts: { 'not-scanned': 1, 'put-away': 0, malicious: 0, spill: 0, suspicious: 0, clean: 0 },
+    };
+    await page.route('**/api/v4/storage', (route) =>
+      route.fulfill({ json: { api_status_code: 200, api_response: { items: [store] } } })
+    );
+    await page.route('**/api/v4/storage/records/objects?*', (route) =>
+      route.fulfill({ json: { api_status_code: 200, api_response: { items: [], total: 0 } } })
+    );
+    await page.goto('/storage');
+    const files = page.getByRole('region', { name: 'Files in Records' });
+    await expect(files.getByRole('button', { name: 'Not scanned 1' })).toBeVisible();
+    await files.getByRole('button', { name: 'Filter', exact: true }).click();
+    await files.getByRole('button', { name: 'Suspicious 0' }).click();
+    const field = files.getByLabel('Find files by name');
+    await field.fill('berth');
+    await field.press('Enter');
+    await expect(files.getByRole('button', { name: 'Remove Name: berth' })).toBeVisible();
+    await field.fill('a draft');
+    await files.getByRole('button', { name: /^Filter/ }).click();
+    await expect(files.getByRole('button', { name: 'Remove Verdict: Suspicious' })).toBeVisible();
+    await expect(files.getByRole('button', { name: 'Remove Name: berth' })).toBeVisible();
+  });
+
+  test('a transfer state remains visible with Filter closed', async ({ page }) => {
+    await page.goto('/transfers');
+    const toggle = page.getByRole('button', { name: /^Filter/ });
+    await toggle.click();
+    await page.getByRole('button', { name: /^Released/ }).click();
+    await toggle.click();
+    const chip = page.getByRole('button', { name: 'Remove Status: Released' });
+    await expect(chip).toBeVisible();
+    await chip.press('Enter');
+    await expect(toggle).toBeFocused();
+    await expect(page.getByRole('button', { name: /^All\b/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('undelivered mail stays beside search without overlapping Refresh', async ({ page }) => {
+    const item = {
+      id: 'tx-212', filename: 'cargo.pdf', status: 'approved_released', submitter: 'operator',
+      classification: 'TLP:CLEAR', target_classification: 'TLP:CLEAR', created_at: new Date().toISOString(),
+      approvals: [], reasons: [],
+      mail: { sender: 'desk@partner.example', recipients: ['crew@agency.example'], delivery: { state: 'failed' } },
+    };
+    await page.route('**/api/v4/transfer/quarantine?*', (route) =>
+      route.fulfill({ json: { api_status_code: 200, api_response: { items: [item], has_more: false } } })
+    );
+    await page.goto('/transfers');
+    const states = page.getByRole('group', { name: 'Show transfers' });
+    await expect(states.getByRole('button', { name: /Mail not delivered/ })).toBeVisible();
+    await expect(page.getByText('Approved, but not delivered').first()).toBeVisible();
+    expect(await states.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  });
+
+  test('report heading keeps the displayed partner while a new download uses the visible fields', async ({ page }) => {
+    await page.goto('/transfers?tab=report');
+    const partner = page.getByLabel('Partner', { exact: true });
+    await partner.fill('North');
+    await page.getByRole('button', { name: 'Show', exact: true }).click();
+    const report = page.getByRole('region', { name: 'Report' });
+    await expect(report.getByRole('heading').first()).toContainText('North');
+    await partner.fill('South');
+    await expect(report.getByRole('heading').first()).toContainText('North');
+    await expect(report.getByRole('status')).toContainText('Click Show again');
+    const request = page.waitForRequest('**/api/v4/transfer/report?*format=csv');
+    await page.getByRole('button', { name: 'Spreadsheet (CSV)' }).click();
+    expect(new URL((await request).url()).searchParams.get('partner')).toBe('South');
+  });
+});

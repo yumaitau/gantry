@@ -1,13 +1,12 @@
-/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
-
 @import "tailwindcss";
 @import "./tokens.css";
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-display: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --text-xs: 0.8125rem;
+  --font-display: system-ui, -apple-system, sans-serif;
+  --font-sans: system-ui, -apple-system, sans-serif;
+  --font-mono: system-ui, -apple-system, sans-serif;
   --font-code: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
@@ -56,7 +55,7 @@
   select,
   textarea {
     outline: 2px solid transparent;
-    outline-offset: 1px;
+    outline-offset: 2px;
   }
 
   button:focus-visible,
@@ -65,7 +64,7 @@
   select:focus-visible,
   textarea:focus-visible {
     outline: 2px solid var(--color-focus);
-    outline-offset: 1px;
+    outline-offset: 2px;
   }
 
   button:disabled,
@@ -98,7 +97,7 @@
 }
 
 @layer components {
-  /* Workbench Surfaces — clean flat paper with crisp hairlines */
+  /* Surfaces */
   .g-surface {
     /* Text for screen readers is clipped with the rest of a table that scrolls. */
     position: relative;
@@ -124,29 +123,26 @@
     background-color: transparent;
   }
 
-  /* Underline Tabs (Linear / Stripe / Tailscale style — single scrollable row on mobile) */
+  /* Tabs scroll within their row. */
   .g-tabs {
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
     gap: 0.25rem;
     overflow-x: auto;
-    scrollbar-width: none;
+    padding-block: 8px;
+    scrollbar-width: thin;
     border-bottom: 1px solid var(--color-rule);
-  }
-
-  .g-tabs::-webkit-scrollbar {
-    display: none;
   }
 
   .g-tab {
     position: relative;
     display: inline-flex;
     align-items: center;
-    gap: 0.4375rem;
-    padding: 0.5rem 0.75rem 0.625rem;
-    margin-bottom: -1px;
-    border-bottom: 2px solid transparent;
+    gap: 6px;
+    padding: 8px 12px;
+    min-height: 38px;
+    border-radius: var(--radius-sm);
     font-size: 0.8125rem;
     font-weight: 500;
     line-height: 1.2;
@@ -157,14 +153,17 @@
     transition: color var(--dur-short) var(--ease-out), border-color var(--dur-short) var(--ease-out);
   }
 
+  .g-tab:focus-visible { outline-offset: -2px; }
+
   .g-tab:hover {
+    background: var(--color-paper-inset);
     color: var(--color-ink);
   }
 
   .g-tab[aria-selected="true"],
   .g-tab-active {
     color: var(--color-ink);
-    border-bottom-color: var(--color-ink);
+    background: var(--color-paper-3);
   }
 
   /* With forced colours, the browser drops the ones that say what is chosen. */
@@ -179,7 +178,11 @@
   }
 
   .g-tab-count {
-    font-size: 0.6875rem;
+    padding: 2px 6px;
+    border-radius: var(--radius-xs);
+    background: var(--color-paper-2);
+    border: 1px solid var(--color-rule);
+    font-size: 12px;
     font-weight: 500;
     font-variant-numeric: tabular-nums;
     color: var(--color-muted);
@@ -192,7 +195,7 @@
     justify-content: center;
     gap: 0.375rem;
     white-space: nowrap;
-    height: 2.125rem;
+    min-height: 38px;
     padding: 0 0.875rem;
     border-radius: var(--radius-sm);
     border: 1px solid transparent;
@@ -217,10 +220,10 @@
     justify-content: center;
     gap: 0.375rem;
     white-space: nowrap;
-    height: 2.125rem;
+    min-height: 38px;
     padding: 0 0.75rem;
     border-radius: var(--radius-sm);
-    border: 1px solid var(--color-rule-strong);
+    border: 1px solid var(--color-control);
     background-color: var(--color-paper-2);
     color: var(--color-ink);
     font-size: 0.8125rem;
@@ -265,7 +268,7 @@
     justify-content: center;
     gap: 0.375rem;
     white-space: nowrap;
-    height: 2.125rem;
+    min-height: 38px;
     padding: 0 0.75rem;
     border-radius: var(--radius-sm);
     border: 1px solid var(--verdict-critical-rule);
@@ -303,18 +306,33 @@
     font-size: 1rem;
   }
 
-  /* Inputs — crisp white/paper-2 wells with hairline border (Stripe/Tailscale style) */
+  /* Text and choice fields */
   .g-input {
     width: 100%;
-    height: 2.125rem;
-    padding: 0 0.6875rem;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--color-rule-strong);
+    min-height: 38px;
+    padding: 6px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--color-control);
     background-color: var(--color-paper-2);
     color: var(--color-ink);
     font-size: 0.8125rem;
     transition: border-color var(--dur-short) var(--ease-out), background-color var(--dur-short) var(--ease-out);
   }
+  select.g-input:not([multiple]) {
+    appearance: none;
+    padding-inline-end: 32px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%2359606b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+  }
+  .dark select.g-input:not([multiple]) {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23d4d7df' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  }
+  @media (forced-colors: active) {
+    select.g-input:not([multiple]) { appearance: auto; background-image: none; }
+  }
+  :is(.g-input, .g-textarea)[aria-invalid=true] { border-color: var(--verdict-critical); }
+  :is(.g-input, .g-textarea):disabled { background-color: var(--color-paper-3); }
   .g-input::placeholder {
     color: var(--color-muted);
   }
@@ -334,9 +352,9 @@
 
   .g-textarea {
     width: 100%;
-    padding: 0.5625rem 0.6875rem;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--color-rule-strong);
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--color-control);
     background-color: var(--color-paper-2);
     color: var(--color-ink);
     font-size: 0.8125rem;
@@ -351,6 +369,15 @@
   .g-textarea:focus {
     border-color: var(--color-focus);
   }
+
+  .g-input:is([type=search], [aria-label^="Filter "], .g-search),
+  .lucide-search + .g-input { background-color: var(--color-field); }
+
+  .g-surface table { font-variant-numeric: tabular-nums; }
+  .g-surface thead { background: var(--color-paper-inset); }
+  .g-surface thead th { font-size: 12px; font-weight: 500; color: var(--color-muted); }
+  .g-surface tbody tr { height: 44px; }
+  .g-surface th { white-space: nowrap; }
 
   .g-row-hover {
     transition: background-color var(--dur-short) var(--ease-out);
@@ -391,4 +418,97 @@
   .no-print {
     display: none !important;
   }
+}
+
+/* The rail scrolls separately, leaving room for its footer at any zoom. */
+.g-rail { background: var(--rail-tint); }
+.g-rail nav a { min-height: 34px; }
+.g-rail nav a > svg { color: var(--color-muted); }
+.g-rail nav a[aria-current] > svg { color: var(--color-ink); }
+@media (min-width: 1024px) and (max-height: 940px) {
+  .g-rail nav a { min-height: 30px; }
+  .g-rail nav { padding-block: 4px; }
+}
+.g-surface > .g-panel-header h2 { font-size: 14px; }
+.g-queue [data-line] { font-size: 14px; overflow-wrap: anywhere; }
+.g-queue li:focus-within { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.g-filters {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+.g-filter-row, .g-filter-more, .g-filter-chips, .g-segments {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.g-filter-row > :first-child { flex: 1 1 16rem; min-width: 0; max-width: none; }
+.g-filter-row form > .relative { max-width: none; }
+.g-filter-row > button, .g-filter-row > .g-segments { flex-shrink: 0; }
+.g-filter-more, .g-filter-chips { flex-wrap: wrap; }
+.g-filter-more {
+  padding: 12px;
+  background: var(--color-paper-inset);
+  border-radius: 8px;
+}
+.g-filter-more[hidden] { display: none; }
+.g-filter-more select { flex: 1 1 10rem; max-width: 20rem; }
+.g-filter-chips button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 4px 8px;
+  background: var(--color-paper-3);
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.g-filter-chips button:hover { color: var(--color-link); }
+.g-segments {
+  gap: 4px;
+  padding: 2px;
+  background: var(--color-field);
+  border-radius: 8px;
+}
+.g-segments button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: auto;
+  gap: 6px;
+  min-height: 34px;
+  padding: 4px 12px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--color-ink-2);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.g-segments button:hover { background: var(--color-paper-3); }
+.g-segments button[aria-pressed=true] {
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  box-shadow: 0 0 0 1px var(--color-control);
+}
+.g-segments button span { font-variant-numeric: tabular-nums; }
+@media (min-width: 768px) and (max-width: 1160px) {
+  .g-filter-row .g-segments button { padding-inline: 8px; }
+}
+@media (max-width: 767px) {
+  .g-filter-row { flex-wrap: wrap; }
+  .g-filter-row > :first-child { flex-basis: 100%; }
+  .g-filter-row > .g-segments { flex: 1 1 auto; }
+  .g-segments button { padding-inline: 8px; }
+  .g-filter-row > select, .g-filter-row > button { flex: auto; }
+  .g-filter-more select { max-width: none; }
+  .g-filter-more .g-segments { width: 100%; flex-wrap: wrap; }
+  .g-segments { flex-wrap: wrap; }
+  .g-filter-row > .g-segments:has(> :nth-child(4)) { flex-basis: 100%; }
+  .g-filter-row > .g-segments:has(+ button + button) { flex-basis: 100%; }
+  .g-filter-row > .g-segments:has(> :nth-child(4)) button { padding-inline: 4px; font-size: 12px; }
 }

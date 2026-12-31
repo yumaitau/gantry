@@ -13,9 +13,9 @@ export function FilterInput({
   onChange: (value: string) => void;
 }) {
   return (
-    <div className="relative flex-1 min-w-[220px] max-w-md">
+    <div className="relative flex-1 min-w-0 max-w-lg">
       <Search
-        className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-muted)] pointer-events-none"
+        className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-muted)] pointer-events-none"
         strokeWidth={1.75}
       />
       <input
@@ -24,7 +24,7 @@ export function FilterInput({
         onChange={(e) => onChange(e.target.value)}
         aria-label={label}
         placeholder={placeholder}
-        className="g-input h-8 pl-8! text-xs"
+        className="g-input g-search pl-9 text-xs"
       />
     </div>
   );

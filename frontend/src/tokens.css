@@ -1,20 +1,19 @@
-/* Hallmark · genre: modern-minimal · macrostructure: Workbench · theme: warm-stone-neutral
- * design-system: design.md · designed-as-app
- */
-
 :root {
   color-scheme: light;
-  /* Light Mode (Default — warm stone paper, unified neutral rail) */
-  --color-paper: oklch(97.4% 0.004 80);
-  --color-paper-2: oklch(99.6% 0.002 80);
-  --color-paper-3: oklch(94.6% 0.006 80);
-  --color-paper-inset: oklch(95.9% 0.005 80);
-  --color-rule: oklch(89.5% 0.007 80);
-  --color-rule-strong: oklch(81.5% 0.009 80);
+  --color-field: #f2f4f8;
+  --color-control: #79818d;
+  --rail-tint: linear-gradient(100deg, var(--color-rail-bg), #f6f7fb);
+  /* Workspace and navigation */
+  --color-paper: #ffffff;
+  --color-paper-2: #ffffff;
+  --color-paper-3: #edf0f4;
+  --color-paper-inset: #f7f8fa;
+  --color-rule: #e2e6ec;
+  --color-rule-strong: #cdd2da;
 
-  --color-ink: oklch(18.5% 0.008 75);
-  --color-ink-2: oklch(38.0% 0.008 75);
-  --color-muted: oklch(52.5% 0.007 75);
+  --color-ink: #17181b;
+  --color-ink-2: #3e424b;
+  --color-muted: #59606b;
 
   /* Crisp near-black ink primary button + restrained steel cobalt link/focus accent */
   --color-accent: oklch(22.0% 0.010 75);
@@ -29,12 +28,12 @@
   --color-teal-soft: oklch(43.0% 0.095 168 / 0.08);
   --color-teal-rule: oklch(43.0% 0.095 168 / 0.24);
 
-  /* Unified Neutral Sidebar Rail (same warm tonal plane — no dark navy clash) */
-  --color-rail-bg: oklch(96.2% 0.005 80);
-  --color-rail-surface: oklch(92.2% 0.007 80);
-  --color-rail-rule: oklch(89.5% 0.007 80);
-  --color-rail-ink: oklch(18.5% 0.008 75);
-  --color-rail-muted: oklch(47.0% 0.008 75);
+  /* Navigation */
+  --color-rail-bg: #faf9f8;
+  --color-rail-surface: #e9e9ee;
+  --color-rail-rule: #e8e8ec;
+  --color-rail-ink: #1b1c20;
+  --color-rail-muted: #41454d;
   --color-rail-accent: oklch(18.5% 0.008 75);
 
   /* Semantic verdict tokens — calm, high-contrast instrument palette */
@@ -64,10 +63,10 @@
   --tlp-amber: oklch(50.0% 0.140 68);
   --tlp-red: oklch(45.0% 0.185 22);
 
-  /* Typography — IBM Plex Sans + IBM Plex Mono (self-hosted, air-gap safe) */
-  --font-display: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-body: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-mono: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  /* Typography — System UI + IBM Plex Mono (self-hosted, air-gap safe) */
+  --font-display: system-ui, -apple-system, sans-serif;
+  --font-body: system-ui, -apple-system, sans-serif;
+  --font-mono: system-ui, -apple-system, sans-serif;
 
   /* 4-pt spacing scale */
   --space-3xs: 0.25rem;
@@ -79,9 +78,9 @@
   --space-xl: 3rem;
 
   /* Clean workbench geometry */
-  --radius-xs: 3px;
-  --radius-sm: 5px;
-  --radius-md: 7px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
 
   /* Motion */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
@@ -98,17 +97,20 @@
 
 .dark {
   color-scheme: dark;
-  /* Dark Mode — warm matte graphite (zero navy/cyan tint) */
-  --color-paper: oklch(14.5% 0.004 75);
-  --color-paper-2: oklch(18.2% 0.005 75);
-  --color-paper-3: oklch(22.5% 0.005 75);
-  --color-paper-inset: oklch(12.8% 0.004 75);
-  --color-rule: oklch(26.5% 0.005 75);
-  --color-rule-strong: oklch(34.5% 0.006 75);
+  --color-field: #272a30;
+  --color-control: #939dac;
+  --rail-tint: linear-gradient(100deg, var(--color-rail-bg), #191c21);
+  /* Graphite */
+  --color-paper: #161719;
+  --color-paper-2: #1d1f22;
+  --color-paper-3: #30343b;
+  --color-paper-inset: #24272c;
+  --color-rule: #373b43;
+  --color-rule-strong: #494f59;
 
-  --color-ink: oklch(94.5% 0.004 80);
-  --color-ink-2: oklch(75.5% 0.006 80);
-  --color-muted: oklch(65% 0.006 80);
+  --color-ink: #f6f7fa;
+  --color-ink-2: #dee2e9;
+  --color-muted: #b3bac6;
 
   /* Crisp light-ink primary CTA on matte graphite */
   --color-accent: oklch(93.5% 0.004 80);
@@ -123,11 +125,11 @@
   --color-teal-rule: oklch(72.0% 0.095 168 / 0.28);
 
   /* Unified Dark Rail */
-  --color-rail-bg: oklch(13.2% 0.004 75);
-  --color-rail-surface: oklch(21.5% 0.005 75);
-  --color-rail-rule: oklch(24.5% 0.005 75);
-  --color-rail-ink: oklch(94.5% 0.004 80);
-  --color-rail-muted: oklch(62.0% 0.006 80);
+  --color-rail-bg: #191a1d;
+  --color-rail-surface: #292d34;
+  --color-rail-rule: #35383d;
+  --color-rail-ink: #f6f7fa;
+  --color-rail-muted: #d4d7df;
   --color-rail-accent: oklch(94.5% 0.004 80);
 
   --verdict-safe: oklch(72.0% 0.115 154);
@@ -142,16 +144,16 @@
   --verdict-suspicious-bg: oklch(78.0% 0.130 74 / 0.12);
   --verdict-suspicious-rule: oklch(78.0% 0.130 74 / 0.28);
 
-  --verdict-malicious: oklch(69.0% 0.165 28);
-  --verdict-malicious-bg: oklch(69.0% 0.165 28 / 0.13);
-  --verdict-malicious-rule: oklch(69.0% 0.165 28 / 0.30);
+  --verdict-malicious: oklch(78.0% 0.145 28);
+  --verdict-malicious-bg: oklch(78.0% 0.145 28 / 0.13);
+  --verdict-malicious-rule: oklch(78.0% 0.145 28 / 0.30);
 
-  --verdict-critical: oklch(69.0% 0.185 22);
-  --verdict-critical-bg: oklch(69.0% 0.185 22 / 0.14);
+  --verdict-critical: oklch(79.0% 0.145 22);
+  --verdict-critical-bg: oklch(79.0% 0.145 22 / 0.14);
   --verdict-critical-rule: oklch(66.0% 0.185 22 / 0.34);
 
   --tlp-clear: oklch(70.0% 0.006 80);
   --tlp-green: oklch(72.0% 0.115 154);
   --tlp-amber: oklch(78.0% 0.130 74);
-  --tlp-red: oklch(67.0% 0.185 22);
+  --tlp-red: oklch(79.0% 0.145 22);
 }

@@ -210,7 +210,7 @@ export function ListsPage({ kind }: { kind: 'badlist' | 'safelist' }) {
                         } ${
                           entry.enabled
                             ? 'bg-[var(--color-accent)]'
-                            : 'bg-[var(--color-rule-strong)]'
+                            : 'bg-[var(--color-control)]'
                         }`}
                       >
                         <span

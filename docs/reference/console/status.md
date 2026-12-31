@@ -128,7 +128,7 @@ Each with a button to copy it:
 Newest first. An auditor needs the highest clearance too, because entries can name files of any classification.
 
 - **Show entries with** finds a text anywhere in an entry: a person, a partner, a file, the ID of a transfer, or an action, such as `auth` for everything about signing in.
-- **Download CSV** saves the entries that you searched for, or all, as a table, for whoever has to show what happened. The download is in the log too. `GET /api/v4/system/audit/export?format=csv&sign=true` gives a signed one.
+- Check **CSV and table** for the search in use. Select the × beside it to clear the search. **Download CSV** saves the entries that you searched for, or all, as a table, for whoever has to show what happened. The download is in the log too. `GET /api/v4/system/audit/export?format=csv&sign=true` gives a signed one.
 - Click a row for its details: the exact time with the time zone, the number of the entry, and what else was recorded. For a changed setting, it has each field with its value before and after. That a secret changed is shown, but not what it was.
 - What was refused or went wrong is red.
 - **Load older entries** goes further back. Entries that are written in the meantime wait behind **Show … new entries**, so that rows stay in place while you read.

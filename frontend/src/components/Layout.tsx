@@ -221,16 +221,16 @@ export function Layout() {
         />
       )}
 
-      {/* Unified Neutral Left Rail (full height, same tonal plane as workspace) */}
+      {/* Navigation */}
       <aside
-        className={`fixed lg:sticky top-0 left-0 z-[var(--z-drawer)] lg:z-[var(--z-base)] h-screen border-r border-[var(--color-rail-rule)] bg-[var(--color-rail-bg)] text-[var(--color-rail-ink)] flex flex-col shrink-0 transition-[transform,width] duration-[var(--dur-short)] ${
-          collapsed ? 'w-[56px]' : 'w-[224px]'
+        className={`g-rail fixed lg:sticky top-0 left-0 z-[var(--z-drawer)] lg:z-[var(--z-base)] h-dvh text-[var(--color-rail-ink)] flex flex-col shrink-0 transition-[transform,width] duration-[var(--dur-short)] ${
+          collapsed ? 'w-[56px]' : 'w-[232px] xl:w-[248px]'
         } ${mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
       >
         {/* Brand Row */}
         <div
-          className={`h-12 border-b border-[var(--color-rail-rule)] flex items-center shrink-0 ${
-            collapsed ? 'justify-center px-2' : 'justify-between px-3.5'
+          className={`h-14 flex items-center shrink-0 ${
+            collapsed ? 'justify-center px-2' : 'justify-between px-5'
           }`}
         >
           <Link
@@ -241,11 +241,11 @@ export function Layout() {
             <img
               src="/logo.png"
               alt="Gantry"
-              className="w-6 h-6 rounded-[var(--radius-sm)] border border-[var(--color-rule-strong)] shrink-0"
+              className="w-7 h-7 rounded-[var(--radius-sm)] border border-[var(--color-rule-strong)] shrink-0"
             />
             {!collapsed && (
               <span
-                className="font-semibold text-[14px] tracking-[-0.015em] text-[var(--color-ink)] leading-none"
+                className="font-semibold text-base tracking-[-0.015em] text-[var(--color-ink)] leading-none"
                 style={{ fontFamily: 'var(--font-display)' }}
               >
                 Gantry
@@ -264,7 +264,7 @@ export function Layout() {
         </div>
 
         {/* Navigation Groups */}
-        <nav className="flex-1 overflow-y-auto py-2 px-2 space-y-3">
+        <nav className="flex-1 min-h-0 overflow-y-auto py-3 px-3 space-y-2">
           {NAV_SECTIONS.map((section) => {
             const visibleItems = section.items.filter(
               (item) =>
@@ -275,7 +275,7 @@ export function Layout() {
             return (
               <div key={section.label} className="space-y-0.5">
                 {!collapsed && (
-                  <div className="px-2.5 pb-1 text-[11px] font-medium text-[var(--color-muted)]">
+                  <div className="px-2 pb-1 text-xs font-medium text-[var(--color-muted)]">
                     {section.label}
                   </div>
                 )}
@@ -289,14 +289,14 @@ export function Layout() {
                       onClick={() => setMobileOpen(false)}
                       title={collapsed ? item.label : undefined}
                       className={({ isActive }) =>
-                        `relative ${item.inTopBar ? 'flex lg:hidden' : 'flex'} items-center gap-2.5 rounded-[var(--radius-sm)] px-2.5 py-[5px] text-[13px] whitespace-nowrap transition-[background-color,color] duration-[var(--dur-short)] ${
+                        `relative ${item.inTopBar ? 'flex lg:hidden' : 'flex'} items-center gap-2 rounded-[var(--radius-sm)] px-2 py-1 text-sm whitespace-nowrap transition-[background-color,color] duration-[var(--dur-short)] ${
                           isActive
                             ? 'bg-[var(--color-rail-surface)] text-[var(--color-ink)] font-medium'
-                            : 'text-[var(--color-rail-muted)] hover:bg-[var(--color-paper-3)] hover:text-[var(--color-ink)] font-normal'
+                            : 'text-[var(--color-rail-muted)] hover:bg-[var(--color-paper-3)] hover:text-[var(--color-ink)] font-medium'
                         } ${collapsed ? 'justify-center px-0' : ''}`
                       }
                     >
-                      <Icon className="w-[15px] h-[15px] shrink-0" strokeWidth={1.6} />
+                      <Icon className="w-[18px] h-[18px] shrink-0" strokeWidth={1.5} />
                       {!collapsed && <span className="truncate">{item.label}</span>}
                       {counts[item.to] > 0 && (
                         <span
@@ -351,8 +351,8 @@ export function Layout() {
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Quiet Workspace Top Bar */}
-        <header className="sticky top-0 z-[var(--z-header)] h-12 border-b border-[var(--color-rule)] bg-[var(--color-paper)]/95 backdrop-blur-sm px-4 lg:px-7 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2.5 flex-1 min-w-0">
+        <header className="sticky top-0 z-[var(--z-header)] h-14 border-b border-[var(--color-rule)] bg-[var(--color-paper)] px-3 sm:px-6 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 flex-1 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen((o) => !o)}
@@ -362,7 +362,7 @@ export function Layout() {
               <Menu className="w-4 h-4" strokeWidth={1.75} />
             </button>
 
-            <form onSubmit={handleQuickSearch} className="flex-1 max-w-md">
+            <form onSubmit={handleQuickSearch} className="flex-1 min-w-0 max-w-md">
               <div className="relative">
                 <Search
                   className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--color-muted)] pointer-events-none"
@@ -374,8 +374,8 @@ export function Layout() {
                   value={quickQuery}
                   onChange={(e) => setQuickQuery(e.target.value)}
                   aria-label="Search"
-                  placeholder="Search hashes, submissions, alerts, YARA…"
-                  className="g-input h-8 pl-8 pr-3 sm:pr-8 text-xs bg-[var(--color-paper-2)]"
+                  placeholder="Search Gantry…"
+                  className="g-input g-search pl-8 pr-3 sm:pr-8 text-xs"
                 />
                 <kbd className="hidden sm:inline-block pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[10px] font-mono leading-none rounded-[var(--radius-xs)] border border-[var(--color-rule)] bg-[var(--color-paper-inset)] text-[var(--color-muted)]">
                   /
@@ -412,7 +412,7 @@ export function Layout() {
               <button
                 type="button"
                 onClick={() => setMenuOpen((o) => !o)}
-                className="inline-flex items-center gap-2 h-8 pl-1.5 pr-2.5 rounded-[var(--radius-sm)] border border-[var(--color-rule)] bg-[var(--color-paper-2)] hover:bg-[var(--color-paper-3)] transition-colors duration-[var(--dur-short)] text-xs cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-2 h-[38px] pl-1.5 pr-2.5 rounded-[var(--radius-sm)] border border-[var(--color-control)] bg-[var(--color-paper-2)] hover:bg-[var(--color-paper-3)] transition-colors duration-[var(--dur-short)] text-xs cursor-pointer whitespace-nowrap"
               >
                 <span className="w-5 h-5 rounded-full bg-[var(--color-paper-3)] border border-[var(--color-rule-strong)] text-[var(--color-ink)] font-medium text-[10px] flex items-center justify-center uppercase shrink-0">
                   {(user?.username || 'OP').slice(0, 2)}
@@ -461,7 +461,7 @@ export function Layout() {
         </header>
 
         {/* Main Workspace */}
-        <main id="content" tabIndex={-1} className="flex-1 min-w-0 px-3.5 py-4 sm:px-5 sm:py-5 lg:px-8 lg:py-7 overflow-x-clip">
+        <main id="content" tabIndex={-1} className="flex-1 min-w-0 p-4 sm:px-6 sm:py-5 overflow-x-clip">
           <div className="max-w-[1440px] mx-auto min-w-0">
             {user?.second_factor_missing && (
               <div

@@ -367,7 +367,7 @@ function SummaryStrip({ summary }: { summary: ExtractedSummary }) {
                     key={h.id}
                     type="button"
                     onClick={() => toggleHighlight(key)}
-                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[3px] border text-[11px] tabular-nums transition-[background-color,border-color,color] cursor-pointer"
+                    className="inline-flex max-w-full items-center gap-1.5 px-2 py-0.5 rounded-[3px] border text-[11px] tabular-nums transition-[background-color,border-color,color] cursor-pointer"
                     style={
                       active
                         ? {
@@ -385,8 +385,8 @@ function SummaryStrip({ summary }: { summary: ExtractedSummary }) {
                     <span className="font-semibold" style={{ color: vStyle.fg }}>
                       {scorePrefix}
                     </span>
-                    <span className="text-[var(--color-ink)]">{h.id}</span>
-                    <span className="truncate max-w-[240px]">{h.name}</span>
+                    <span className="whitespace-nowrap text-[var(--color-ink)]">{h.id}</span>
+                    <span className="min-w-0 truncate max-w-[240px]">{h.name}</span>
                   </button>
                 );
               })}
@@ -624,7 +624,7 @@ export function SubmissionDetailPage() {
         {/* Compact Authoritative Header Panel */}
         <header className="g-surface p-4 lg:p-5 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-            <div className="flex items-start gap-4 min-w-0 flex-1">
+            <div className="flex max-[390px]:flex-col items-start gap-4 min-w-0 flex-1">
               {/* Crisp Verdict Score Block */}
               <div
                 className="rounded-[4px] border px-3.5 py-2.5 min-w-[84px] sm:min-w-[120px] text-center shrink-0"
@@ -645,7 +645,7 @@ export function SubmissionDetailPage() {
                 </div>
               </div>
 
-              <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="min-w-0 max-w-full flex-1 space-y-1.5">
                 <div className="flex flex-wrap items-center gap-3">
                   <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-[var(--color-ink)] leading-snug [overflow-wrap:anywhere]">
                     {submissionName(sub)}
@@ -658,7 +658,7 @@ export function SubmissionDetailPage() {
                     {formatTimestamp(sub.times?.submitted)}
                     {sub.params?.submitter && ` by ${sub.params.submitter}`}
                   </span>
-                  <span className="inline-flex items-center gap-1 font-mono">
+                  <span className="inline-flex max-w-full items-center gap-1 font-mono [overflow-wrap:anywhere]">
                     {sub.sid}
                     <CopyButton value={sub.sid} />
                   </span>

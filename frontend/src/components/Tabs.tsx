@@ -16,6 +16,15 @@ export function Tabs<Id extends string>({
   className?: string;
 }) {
   const row = useRef<HTMLDivElement>(null);
+  const focused = useRef<HTMLButtonElement | null>(null);
+  // If permissions or data remove the focused tab, keep the keyboard in this row.
+  useEffect(() => {
+    if (focused.current && !focused.current.isConnected && document.activeElement === document.body) {
+      const target = row.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')
+        ?? row.current?.querySelector<HTMLButtonElement>('button');
+      target?.focus();
+    }
+  }, [tabs]);
   // On a narrow screen the row scrolls, and the selected tab can be outside of it.
   useEffect(() => {
     const tab = row.current?.querySelector<HTMLElement>('[aria-selected="true"]');
@@ -48,6 +57,8 @@ export function Tabs<Id extends string>({
           type="button"
           role="tab"
           aria-selected={selected === tab.id}
+          onFocus={(event) => { focused.current = event.currentTarget; }}
+          onBlur={(event) => { if (event.relatedTarget) focused.current = null; }}
           onClick={() => onSelect(tab.id)}
           className="g-tab"
         >

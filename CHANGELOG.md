@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The console aligns search fields, filters and actions across file lists. **Filter** holds additional choices on Transfers, Alerts and Storage. The choices in use stay above the results, including the search that limits an audit CSV.
+- The overview leads with the number of decisions waiting. Policy and connection forms give labels, help and errors more room. The guides and screenshots show the new layout.
+
 ## [0.1.4] - 2027-01-01
 
 Read the [upgrade guide](docs/admin/upgrade-to-0.1.4.md) before installing this version. It covers antivirus settings, mail policies and past releases.

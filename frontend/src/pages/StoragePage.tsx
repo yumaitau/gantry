@@ -1,3 +1,4 @@
+import { FilterBar } from '../components/FilterBar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Loader2, Plus, Search } from 'lucide-react';
@@ -500,6 +501,11 @@ function StoreFiles({
     };
   }, [path, offset, filter, text, state]);
 
+  const verdictButton = ({ id, label }: (typeof FILTERS)[number]) => (
+    <button key={id} type="button" aria-pressed={filter === id} onClick={() => onFilter(id)}>
+      {label} <span>{count(store.counts[id])}</span>
+    </button>
+  );
   const total = list?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
@@ -509,14 +515,24 @@ function StoreFiles({
         <h2 id="store-files" className="text-[13px] font-semibold text-[var(--color-ink)]">
           Files in {store.name}
         </h2>
-        <div className="flex flex-wrap items-center gap-2">
+        <FilterBar
+          choices={[
+            { label: 'Name', value: list ? text : '', clear: () => { setTyped(''); setText(''); } },
+            { label: 'Verdict', value: list ? FILTERS.find((f) => f.id === filter)?.label ?? '' : '', clear: () => onFilter(null) },
+          ]}
+          more={
+            <div role="group" aria-label="Show files by verdict" className="g-segments flex-wrap">
+              {FILTERS.filter(({ id }) => id !== 'not-scanned').map(verdictButton)}
+            </div>
+          }
+        >
           <form
             role="search"
             onSubmit={(e) => {
               e.preventDefault();
               setText(typed.trim());
             }}
-            className="relative w-56"
+            className="relative"
           >
             <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-muted)] pointer-events-none" />
             <input
@@ -528,33 +544,16 @@ function StoreFiles({
               }}
               aria-label="Find files by name"
               placeholder="Part of a name"
-              className="g-input h-8 pl-8 text-xs"
+              className="g-input g-search pl-9 text-xs"
             />
           </form>
-          <div
-            role="group"
-            aria-label="Show files by verdict"
-            className="inline-flex flex-wrap items-center rounded-[4px] border border-[var(--color-rule)] bg-[var(--color-paper-inset)] p-0.5"
-          >
-            {[{ id: null, label: 'All', n: store.files }, ...FILTERS.map((f) => ({ ...f, n: store.counts[f.id] }))].map(
-              ({ id, label, n }) => (
-                <button
-                  key={label}
-                  type="button"
-                  aria-pressed={filter === id}
-                  onClick={() => onFilter(id)}
-                  className={`px-2.5 py-1 rounded-[3px] text-xs font-medium whitespace-nowrap transition-[background-color,color] ${
-                    filter === id
-                      ? 'bg-[var(--color-paper-3)] text-[var(--color-ink)]'
-                      : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
-                  }`}
-                >
-                  {label} <span className="tabular-nums font-normal">{count(n)}</span>
-                </button>
-              )
-            )}
+          <div className="g-segments" role="group" aria-label="Scan coverage">
+            <button type="button" aria-pressed={filter === null} onClick={() => onFilter(null)}>
+              All <span>{count(store.files)}</span>
+            </button>
+            {FILTERS.filter(({ id }) => id === 'not-scanned').map(verdictButton)}
           </div>
-        </div>
+        </FilterBar>
       </div>
 
       {store.withheld > 0 && (

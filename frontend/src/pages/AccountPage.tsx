@@ -206,10 +206,10 @@ export function AccountPage() {
               <button
                 type="button"
                 onClick={() => setTheme('dark')}
-                className={`flex items-center justify-center gap-2 h-9 rounded-[var(--radius-sm)] border text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors duration-[140ms] ${
+                className={`flex items-center justify-center gap-2 h-[38px] rounded-[var(--radius-sm)] border text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors duration-[140ms] ${
                   theme === 'dark'
                     ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] text-[var(--color-ink)]'
-                    : 'border-[var(--color-rule-strong)] bg-[var(--color-paper-inset)] text-[var(--color-muted)] hover:text-[var(--color-ink)]'
+                    : 'border-[var(--color-control)] bg-[var(--color-paper-inset)] text-[var(--color-muted)] hover:text-[var(--color-ink)]'
                 }`}
               >
                 <Moon className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -218,10 +218,10 @@ export function AccountPage() {
               <button
                 type="button"
                 onClick={() => setTheme('light')}
-                className={`flex items-center justify-center gap-2 h-9 rounded-[var(--radius-sm)] border text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors duration-[140ms] ${
+                className={`flex items-center justify-center gap-2 h-[38px] rounded-[var(--radius-sm)] border text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors duration-[140ms] ${
                   theme === 'light'
                     ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] text-[var(--color-ink)]'
-                    : 'border-[var(--color-rule-strong)] bg-[var(--color-paper-inset)] text-[var(--color-muted)] hover:text-[var(--color-ink)]'
+                    : 'border-[var(--color-control)] bg-[var(--color-paper-inset)] text-[var(--color-muted)] hover:text-[var(--color-ink)]'
                 }`}
               >
                 <Sun className="w-3.5 h-3.5" strokeWidth={1.75} />

@@ -219,15 +219,15 @@ export function TransferPolicyDialog({
           </>
         }
       >
-        <form id="transfer-policy" onSubmit={(e) => void save(e)} className="space-y-5">
-          <div className="space-y-3">
+        <form id="transfer-policy" onSubmit={(e) => void save(e)} className="space-y-6">
+          <div className="space-y-4">
             {policy ? (
               <p className="text-xs text-[var(--color-muted)]">
                 Directions, the highest classification, and more approvals also count for transfers that are
                 waiting. Words, caveats, labels, and passwords count only for new ones.
               </p>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <Field label="Name" hint="Letters, digits, - and _. It cannot be changed later.">
                   <input
                     type="text"
@@ -265,7 +265,7 @@ export function TransferPolicyDialog({
                 className="g-textarea"
               />
             </Field>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Field label="From" hint="Suggested when somebody sends a file. It limits nothing.">
                 <input
                   type="text"
@@ -443,7 +443,7 @@ export function TransferPolicyDialog({
             <p className="text-[11px] text-[var(--color-muted)]">
               Only an administrator can release these files, and only if that is allowed under Approval.
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Field
                 label="Words and phrases"
                 hint="One on each line, such as project names. Whole words, in upper or lower case."

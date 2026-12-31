@@ -37,7 +37,7 @@ With an API key, administration also needs the `E` permission, and a share for d
 
 ## Quarantine
 
-The list has those that wait for a decision first, then the newest. **All**, **Pending review**, **Released**, **Rejected**, **Remediated**, and **Expired** narrow it, and **Mail not delivered** while there is any, and so does the text field (name, subject, submitter, domain, ID, or reason). The text field looks through all transfers, also through those that are not in the list yet. The filters and their numbers cover those that are loaded: **Load older transfers** gets more.
+Transfers waiting for a decision come first, then the newest. Choose **All** or **Pending review** beside the search field. **Mail not delivered** appears when there is any. Open **Filter** for **Released**, **Rejected**, **Remediated** or **Expired**. Close **Filter** and the chosen status stays above the list. Use the × beside it to return to **All**. The counts cover loaded transfers. **Load older transfers** gets more. Search by name, subject, submitter, domain, ID or reason. The search also looks through older transfers.
 
 Each entry says from where to where the file goes, its marking, who sent it, and, while it waits, why it is held and when it expires. Released ones have **Download**. A transfer whose release was taken back says **Taken back**, and one that its sender called off **Called off**. An approved mail says whether it was **Delivered**. The list loads again every 20 seconds.
 
