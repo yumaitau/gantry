@@ -43,7 +43,7 @@ What a fifth round found: a partner on a phone, a deputy with four problems on o
 
 - **Review and download** check the recorded copy. Review also uses the outcome of individual checks to decide who can approve. [Upgrade steps](docs/admin/upgrade-to-0.1.4.md) explain when to request a fresh submission.
 - **Cleaning policies** cover Office comment author lists and PDF application data. The [file guide](docs/FILE_KINDS.md) explains which Office content can still be hidden after cleaning.
-- **[Restore instructions](docs/BACKUP_AND_DR.md)** cover account changes, re-enrolment and revoked API keys, vulnerability data and channel names for diode senders.
+- **[Restore instructions](docs/BACKUP_AND_DR.md)** cover account changes, used recovery codes, revoked API keys, vulnerability data and channel names for diode senders.
 - **One gate for all ways out.** Transfers, partners, connectors, diodes, mail, the web, and the API let a file go only if every check has finished, and none of them can leave one out: a test sends a file through each of them, with each way in which a check can end.
 - **The copy that cleaning makes is scanned too,** for malware and for sensitive data.
 - **Deployment and assurance guidance.** The client designs and diagrams explain where Linux isolation applies, how mail retries work and which controls need configuration. The ISM matrix lists 27 controls met by default. The assurance ledger distinguishes verified contracts from tests and trusted dependencies. The guides also explain which files are exempt from antivirus checks, how to restrict CAPE destinations and how to enable audit forwarding for each SIEM sink.
