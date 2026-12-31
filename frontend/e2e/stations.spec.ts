@@ -222,16 +222,23 @@ test('an unfinished check can go on after a copy that failed', async ({ page, br
   const gate = await context.newPage();
   await gate.goto(link);
   await gate.getByRole('button', { name: 'Open the station' }).click();
-  let isHeld = true;
+  let started = 0;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
   await gate.route('**/api/v4/transfer/submit', async (route) => {
-    while (isHeld) await new Promise((resolve) => setTimeout(resolve, 100));
+    started++;
+    await held;
     await route.continue();
   });
   const names = ['a', 'b', 'c', 'd', 'e'];
-  await comeWith(gate, 'Kim', Object.fromEntries(names.map((name) => [`${name}.txt`, `${name} of ${Date.now()}`])));
-  // Three are sent at once, and the other two are left.
-  await gate.getByRole('button', { name: 'Stop' }).click();
-  isHeld = false;
+  try {
+    await comeWith(gate, 'Kim', Object.fromEntries(names.map((name) => [`${name}.txt`, `${name} of ${Date.now()}`])));
+    // Stop is visible while the station is still recording the drive, before any uploads start.
+    await expect.poll(() => started).toBe(3);
+    await gate.getByRole('button', { name: 'Stop' }).click();
+  } finally {
+    release();
+  }
   await expect(gate.getByRole('heading', { name: 'The check is not finished' })).toBeVisible({ timeout: 30_000 });
   await gate.getByRole('button', { name: 'Copy 3 files that can go in' }).click();
   await gate.route('**/api/v4/transfer/quarantine/*/download', (route) => route.fulfill({ status: 500, body: '{}' }));
