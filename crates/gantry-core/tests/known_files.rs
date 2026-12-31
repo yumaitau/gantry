@@ -14,6 +14,9 @@ fn engine(dir: &std::path::Path) -> GantryEngine {
     let storage = Storage::open(dir, ClassificationEngine::default()).unwrap();
     let engine = GantryEngine::with_defaults(storage);
     engine.bootstrap().unwrap();
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
     for (name, clearance) in [("boss", "TLP:RED"), ("jo", "TLP:CLEAR")] {
         let user: User = serde_json::from_value(json!({
             "username": name, "name": name, "classification": clearance, "roles": ["user"],

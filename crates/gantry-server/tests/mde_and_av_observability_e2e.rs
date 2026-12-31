@@ -93,6 +93,9 @@ async fn unified_av_health_live_test_and_mde_integration_e2e() {
     let storage = Storage::open(tmp.path(), ClassificationEngine::default()).expect("open storage");
     let engine = GantryEngine::new(storage, EngineConfig::default());
     engine.bootstrap().expect("bootstrap");
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
 
     let admin_user = User {
         username: "admin".to_string(),

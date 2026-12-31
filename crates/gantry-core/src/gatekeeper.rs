@@ -92,7 +92,84 @@ pub fn evaluate_gatekeeper(
         take_marked(&mut cdr_result, marked, &label);
     }
     let packages = packages_in(bytes, &state.ident.file_type, filename, &state.ident.sha256);
-    finalize_stages_4_and_5(&mut state, threat_score, profile, cdr_result, Ok(packages))
+    let mut done =
+        finalize_stages_4_and_5(&mut state, threat_score, profile, cdr_result, Ok(packages));
+    if let Some((copy, file_type, policy)) = copy_to_look_at(&done, bytes, profile, dlp_policy) {
+        let found = scan_bytes_dlp(&copy, &file_type, filename, &policy);
+        note_data_in_copy(&mut done, Ok(found), profile, dlp_policy);
+    }
+    done
+}
+
+/// The copy that leaves, if it is another file than the one that sensitive data was looked for in, with its kind and the
+/// policy to look with. Cleaning can bring to light what was hidden, and black-out can miss something.
+fn copy_to_look_at(
+    done: &GatekeeperEvalOutput,
+    original: &[u8],
+    profile: &GatekeeperProfile,
+    dlp_policy: &DlpPolicy,
+) -> Option<(Vec<u8>, String, DlpPolicy)> {
+    let (policy, _) = dlp_wanted(profile, dlp_policy)?;
+    let copy = done.cleaned_bytes().filter(|copy| *copy != original)?;
+    let name = done
+        .cdr_report
+        .as_ref()
+        .map(|it| it.sanitized_filename.as_str());
+    let kind = identify_bytes_with_name(copy, name).file_type;
+    Some((copy.to_vec(), kind, policy))
+}
+
+/// Hold the file if sensitive data that the policy does not let out is in the copy, or if nobody could look.
+fn note_data_in_copy(
+    done: &mut GatekeeperEvalOutput,
+    looked: Result<DlpReport, NotAnswered>,
+    profile: &GatekeeperProfile,
+    dlp_policy: &DlpPolicy,
+) {
+    let (status, why) = match looked {
+        Ok(found) => {
+            let is_refused = |it: &gantry_services::dlp::DlpFinding| {
+                matches!(it.action_taken, DlpAction::Block | DlpAction::Redact)
+            };
+            let is_refused = found.blocked || found.findings.iter().any(is_refused);
+            // If not all of the file itself could be searched, that has been judged already.
+            let was_partial = done.dlp_report.as_ref().is_some_and(|it| it.truncated);
+            let (count, is_partial) = (found.total_matches, found.truncated && !was_partial);
+            // What is only reported counts as well: a transfer policy can ask for files that have none.
+            if count > done.decision.dlp_matches && !done.decision.redacted {
+                done.decision.dlp_matches = count;
+                done.dlp_report = Some(found);
+            }
+            if !is_refused && !is_partial {
+                return;
+            }
+            let why = match is_refused {
+                true => format!(
+                    "Sensitive data that policy '{}' does not let out is in the cleaned copy: {count} found",
+                    dlp_policy.name
+                ),
+                false => "Not all of the cleaned copy could be searched for sensitive data".to_string(),
+            };
+            (if is_refused { "blocked" } else { "incomplete" }, why)
+        }
+        Err(why) => (
+            status_of(&why),
+            format!("Gantry could not look for sensitive data in the cleaned copy: {why}"),
+        ),
+    };
+    let decision = &mut done.decision;
+    decision.allowed = false;
+    decision.final_action = escalate_action(decision.final_action, fail_closed_action(profile));
+    (decision.redacted, decision.copy_only_lacks_data) = (false, false);
+    decision.blocked_reasons.push(why.clone());
+    if let Some(stage) = decision
+        .stages
+        .iter_mut()
+        .find(|it| it.stage == "proactive_dlp")
+    {
+        (stage.status, stage.detail) = (status.to_string(), why);
+    }
+    (done.output_bytes, done.held_bytes) = (None, None);
 }
 
 /// Async variant of [`evaluate_gatekeeper`] that delegates Stage 4 Deep CDR to an injected
@@ -197,12 +274,22 @@ where
         Err(why) => Err(why),
     };
     // There can be many packages to compare with what is known about them.
-    let profile = profile.clone();
-    on_own_thread(move || {
-        finalize_stages_4_and_5(&mut state, threat_score, &profile, cdr_result, packages)
+    let own = profile.clone();
+    let mut done = on_own_thread(move || {
+        finalize_stages_4_and_5(&mut state, threat_score, &own, cdr_result, packages)
     })
     .await
-    .unwrap_or_else(|failed| std::panic::resume_unwind(failed.into_panic()))
+    .unwrap_or_else(|failed| std::panic::resume_unwind(failed.into_panic()));
+    if let Some((copy, file_type, policy)) = copy_to_look_at(&done, bytes, profile, dlp_policy) {
+        let looked = checks::dlp(copy, &file_type, filename, &policy, false, None).await;
+        note_data_in_copy(
+            &mut done,
+            looked.map(|(found, _)| found),
+            profile,
+            dlp_policy,
+        );
+    }
+    done
 }
 
 /// The status of a stage that did not take place because there was too much to do.

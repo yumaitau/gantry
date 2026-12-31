@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use gantry_core::checks::{self, About};
 use gantry_core::{
     evaluate_directional_transfer, GantryEngine, ReleaseScan, ReleaseScanRequest, ScanScope,
@@ -686,6 +686,7 @@ async fn handle_mod_request<W: AsyncWriteExt + Unpin>(
         _ => None,
     };
 
+    let as_stored = (policy_source != "fallback").then(|| policy.clone());
     // A browser loads this page from the internet right now, and its pictures with it.
     if is_respmod && upload.is_none() {
         policy.html_svg.remote_content = PolicyAction::Allow;
@@ -695,7 +696,8 @@ async fn handle_mod_request<W: AsyncWriteExt + Unpin>(
         }
     }
 
-    let trip = WebTrip::new(engine, parsed, effective_req_hdr.as_deref(), !is_respmod);
+    let mut trip = WebTrip::new(engine, parsed, effective_req_hdr.as_deref(), !is_respmod);
+    trip.policy = as_stored;
 
     // 5. Fail closed on compressed HTTP Content-Encoding (gzip/br/deflate/zstd/etc.) so
     //    compressed payloads cannot evade CDR inspection.
@@ -912,6 +914,13 @@ async fn handle_mod_request<W: AsyncWriteExt + Unpin>(
     }
 
     if matches!(report.outcome, CdrOutcome::Clean | CdrOutcome::Sanitised) {
+        let (rules, file) = ((&policy, policy_source), (names.filename.as_str(), &*body));
+        let refusal = trip
+            .refusal_if_rules_changed(engine, upload.as_ref(), rules, file)
+            .or_else(|| trip.refusal_if_listed(engine, (&report, &contents), rules, &body));
+        if let Some(report) = refusal {
+            return write_disallowed_response(writer, metrics, &report).await;
+        }
         let copy = sanitized_opt.as_deref();
         trip.note(engine, &report, &contents, copy).await;
     }
@@ -948,6 +957,9 @@ struct WebTrip {
     person: String,
     is_upload: bool,
     classification: String,
+    /// The stored policy that it is cleaned with, as it was when that began.
+    policy: Option<CdrPolicy>,
+    started: DateTime<Utc>,
 }
 
 impl WebTrip {
@@ -967,7 +979,71 @@ impl WebTrip {
                 .unwrap_or_else(|| "somebody".to_string()),
             is_upload,
             classification: engine.markings().unrestricted().to_string(),
+            policy: None,
+            started: Utc::now(),
         }
+    }
+
+    /// The answer if a file, something in it, or its cleaned copy is on the badlist by now. Cleaning, and the other
+    /// files of a form, take time after its scan.
+    fn refusal_if_listed(
+        &self,
+        engine: &GantryEngine,
+        (file, contents): (&CdrAnalysisReport, &[ContainedFile]),
+        (policy, policy_source): (&CdrPolicy, &str),
+        body: &[u8],
+    ) -> Option<CdrAnalysisReport> {
+        let db = engine.db();
+        let is_listed = || -> gantry_store::StoreResult<bool> {
+            for sha256 in [&file.original_sha256, &file.sanitized_sha256] {
+                if !sha256.is_empty()
+                    && db.find_badlist_by_hash(Some(sha256), None, None)?.is_some()
+                {
+                    return Ok(true);
+                }
+            }
+            Ok(db.badlisted_since(contents, self.started)?.is_some())
+        };
+        let why = match is_listed() {
+            Ok(false) => return None,
+            Ok(true) => "The file is on the badlist".to_string(),
+            Err(err) => format!("The badlist could not be read: {err}"),
+        };
+        Some(build_icap_disallowed_report(
+            &policy.name,
+            policy_source,
+            &file.original_filename,
+            body,
+            9019,
+            "ICAP-MALWARE",
+            why,
+        ))
+    }
+
+    /// The answer if somebody has changed the rules since. Checking can take minutes.
+    fn refusal_if_rules_changed(
+        &self,
+        engine: &GantryEngine,
+        upload: Option<&UploadRules>,
+        (policy, policy_source): (&CdrPolicy, &str),
+        (filename, body): (&str, &[u8]),
+    ) -> Option<CdrAnalysisReport> {
+        let is_same = self.policy.as_ref().is_none_or(|before| {
+            let now = engine.db().get_cdr_policy(&before.name).ok().flatten();
+            json!(now) == json!(before)
+        });
+        if is_same && upload.is_none_or(|rules| rules.still_count(engine)) {
+            return None;
+        }
+        Some(build_icap_disallowed_report(
+            &policy.name,
+            policy_source,
+            filename,
+            body,
+            9018,
+            "ICAP-RULES-CHANGED",
+            "Somebody changed the rules while the file was checked. Send it again".to_string(),
+        ))
     }
 
     /// Remember a file that goes through. What makes up a web page is left out, or there would be
@@ -1067,7 +1143,7 @@ async fn inspect_object(
         policy.clone(),
         cdr_sandbox,
     );
-    if !policy.sys.icap_malware_scan {
+    if !scans_web(engine, policy) {
         let (report, output) = disarm.await?;
         let copy = output.as_deref();
         if let Some(why) = refusal_of_copy(engine, metrics, upload, body, copy, filename).await? {
@@ -1098,6 +1174,12 @@ async fn inspect_object(
         if let Some(ref rebuilt) = output {
             scan = scan_object(engine, rebuilt, filename).await;
         }
+    } else if !rejected {
+        // What Gantry wrote is what arrives, so an engine has to have seen that too.
+        let request = scan_request(engine, body, filename);
+        engine
+            .scan_copy(&mut scan, output.as_deref(), threshold, &request)
+            .await;
     }
 
     if let Some((item_id, code, reason)) = scan_refusal(metrics, &scan, threshold, rejected) {
@@ -1126,6 +1208,13 @@ async fn inspect_object(
         output,
         contents,
     })
+}
+
+/// Whether web traffic is scanned for malware. A cleaning policy can turn that off, but only where an administrator has
+/// accepted that files go without an antivirus.
+fn scans_web(engine: &GantryEngine, policy: &CdrPolicy) -> bool {
+    let is_accepted = || matches!(engine.db().without_antivirus(), Ok(Some(_)));
+    policy.sys.icap_malware_scan || !is_accepted()
 }
 
 /// Why the copy that Gantry wrote may not be uploaded, although the original may: the two can be read in different
@@ -1205,6 +1294,7 @@ async fn inspect_text(
         let reason = format!("The request has more than {MAX_FILES_IN_TEXT} files inside its text");
         return Ok(block(9017, "ICAP-FILE-IN-TEXT", reason));
     }
+    let mut contents = Vec::new();
     for file in &request.files {
         let (bytes, file_type) = (&file.bytes, file.file_type);
         let name = match file_type {
@@ -1223,6 +1313,7 @@ async fn inspect_text(
             upload,
         )
         .await?;
+        contents.append(&mut found.contents);
         match found.report.outcome {
             // Typed markup is only text. A file has to be the copy that Gantry wrote, which cannot go there.
             CdrOutcome::Clean
@@ -1242,8 +1333,9 @@ async fn inspect_text(
     }
 
     let mut engines = String::new();
-    if policy.sys.icap_malware_scan && !text.is_empty() {
-        let scan = scan_object(engine, text, NAME).await;
+    if scans_web(engine, policy) && !text.is_empty() {
+        let mut scan = scan_object(engine, text, NAME).await;
+        contents.append(&mut scan.contents);
         let threshold = engine.config().alert_threshold;
         if let Some((item_id, code, reason)) = scan_refusal(metrics, &scan, threshold, false) {
             return Ok(block(item_id, code, reason));
@@ -1264,7 +1356,7 @@ async fn inspect_text(
         ),
         output: None,
         engines,
-        contents: Vec::new(),
+        contents,
     })
 }
 
@@ -1296,6 +1388,14 @@ impl UploadRules {
             target_classification: settings.target_classification.clone(),
             origin: json!({ "client_ip": client_ip, "user": user, "destination": http_host }),
         })
+    }
+
+    /// Whether nobody has changed them since. Checking can take minutes.
+    fn still_count(&self, engine: &GantryEngine) -> bool {
+        let db = engine.db();
+        let policy = db.get_directional_policy(&self.policy.name).ok().flatten();
+        let dlp = policies::dlp_policy(db, "default").ok();
+        json!([policy, dlp]) == json!([self.policy, self.dlp])
     }
 
     /// Why `bytes` may not leave, or `None` if it may. Records refusals in the audit log.
@@ -1377,19 +1477,22 @@ impl UploadRules {
     }
 }
 
+fn scan_request(engine: &GantryEngine, bytes: &[u8], filename: &str) -> ReleaseScanRequest {
+    ReleaseScanRequest {
+        bytes: bytes.to_vec(),
+        filename: filename.to_string(),
+        source: "icap".to_string(),
+        classification: engine.markings().unrestricted().to_string(),
+        actor: "icap".to_string(),
+        clearance: None,
+        scope: ScanScope::LocalOnly,
+        timeout_secs: ICAP_SCAN_TIMEOUT_SECS,
+    }
+}
+
 async fn scan_object(engine: &GantryEngine, bytes: &[u8], filename: &str) -> ReleaseScan {
-    engine
-        .scan_for_release(ReleaseScanRequest {
-            bytes: bytes.to_vec(),
-            filename: filename.to_string(),
-            source: "icap".to_string(),
-            classification: engine.markings().unrestricted().to_string(),
-            actor: "icap".to_string(),
-            clearance: None,
-            scope: ScanScope::LocalOnly,
-            timeout_secs: ICAP_SCAN_TIMEOUT_SECS,
-        })
-        .await
+    let request = scan_request(engine, bytes, filename);
+    engine.scan_for_release(request).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1608,6 +1711,7 @@ async fn handle_reqmod_multipart<W: AsyncWriteExt + Unpin>(
             if scan_engines.is_empty() {
                 scan_engines = found.engines;
             }
+            files.push((found.report, found.contents, None));
         }
         Ok(found) => return write_disallowed_response(writer, metrics, &found.report).await,
         Err(err) => {
@@ -1617,6 +1721,18 @@ async fn handle_reqmod_multipart<W: AsyncWriteExt + Unpin>(
         }
     }
 
+    let (rules, file) = ((policy, policy_source), ("multipart-upload", &*body));
+    let refusal = trip
+        .refusal_if_rules_changed(engine, upload, rules, file)
+        .or_else(|| {
+            let mut files = files.iter();
+            files.find_map(|(file, contents, _)| {
+                trip.refusal_if_listed(engine, (file, contents), rules, &body)
+            })
+        });
+    if let Some(report) = refusal {
+        return write_disallowed_response(writer, metrics, &report).await;
+    }
     for (report, contents, copy) in &files {
         trip.note(engine, report, contents, copy.as_deref()).await;
     }

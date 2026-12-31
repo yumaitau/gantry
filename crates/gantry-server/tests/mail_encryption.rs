@@ -73,6 +73,9 @@ async fn gateway(upstream: MailServer, tls: Option<SmtpTls>) -> Gateway {
     let storage = gantry_store::Storage::open(dir.path(), Default::default()).unwrap();
     let engine = GantryEngine::with_defaults(storage);
     engine.bootstrap().unwrap();
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let config = SmtpGatewayConfig {

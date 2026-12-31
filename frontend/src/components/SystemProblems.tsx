@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { NoAntivirus } from './NoAntivirus';
 import type { SystemStatusResponse } from '../api/types';
 import { bytesToSize, formatRelativeTime, formatTimestamp } from '../lib/format';
 
@@ -9,10 +10,12 @@ const CERTIFICATE_FOR = {
 };
 
 /** What an administrator has to see to, on the first page that they open and on Status. */
-export function SystemProblems({ status }: { status: SystemStatusResponse | null }) {
+export function SystemProblems({ status, onChanged }: { status: SystemStatusResponse | null; onChanged: () => void }) {
   if (!status) return null;
   return (
     <>
+      <NoAntivirus antivirus={status.antivirus} onChanged={onChanged} />
+
       {!!status.audit_write_failures && (
         <p
           role="alert"

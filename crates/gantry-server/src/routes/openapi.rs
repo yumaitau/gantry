@@ -1548,6 +1548,13 @@ fn catalog_sink_worker_mcp_paths() -> Value {
             "get": { "tags": ["SIEM Sinks"], "summary": "List configured SIEM/telemetry sinks", "responses": { "200": { "description": "Sink statuses" } } },
             "post": { "tags": ["SIEM Sinks"], "summary": "Add a SIEM/telemetry sink (Admin)", "responses": { "200": { "description": "Created sink status" } } }
         },
+        "/api/v4/system/without-antivirus": {
+            "put": {
+                "tags": ["System & ICAP"],
+                "summary": "Accept that files go although no antivirus has scanned them, or end that (administrators)",
+                "responses": { "200": { "description": "Who has accepted it, when, and why" }, "202": { "description": "A second administrator has to agree" }, "400": { "description": "Without a reason" } }
+            }
+        },
         "/api/v4/system/sinks/{id}": {
             "delete": {
                 "tags": ["SIEM Sinks"],

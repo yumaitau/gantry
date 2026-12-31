@@ -101,6 +101,9 @@ async fn priority1_cds_controls_markings_mip_keywords_decrypt_receipts_and_month
         },
     );
     engine.bootstrap().expect("bootstrap");
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
 
     let admin = User {
         username: "admin".to_string(),

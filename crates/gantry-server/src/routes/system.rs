@@ -14,7 +14,7 @@ use gantry_core::{
 use gantry_models::{ServiceStage, User, API_SERVER_VERSION};
 use gantry_services::{check_mde_local_health, mde_cloud_status};
 use gantry_store::disk::DiskSpace;
-use gantry_store::BlobStore;
+use gantry_store::{BlobStore, WithoutAntivirus};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -865,6 +865,7 @@ pub async fn system_status(
             "disk": DiskSpace::at(&state.data_dir()),
             "certificates": crate::dates_watch::certificates(chrono::Utc::now()),
             "definitions": crate::dates_watch::definitions(),
+            "antivirus": crate::scanners::antivirus(&state)?,
             "strict_without_address": crate::scanners::ScannerSettings::of(&state).strict_without_address(),
             "notices_reach_no_administrator": crate::notices::reach_no_administrator(&state)?,
             "counts": counts,
@@ -1396,6 +1397,79 @@ fn is_secret_of_a_sink(field: &str) -> bool {
     ];
     let name = field.strip_prefix("kind.");
     name.is_some_and(|name| secrets.contains(&name))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WithoutAntivirusRequest {
+    /// Whether files may go although no antivirus has scanned them.
+    accept: bool,
+    #[serde(default)]
+    why: String,
+}
+
+/// `PUT /api/v4/system/without-antivirus`: an administrator takes it upon themselves that files go without an antivirus, or
+/// ends that. Without this, every file is held that no engine has scanned.
+pub async fn put_without_antivirus(
+    State(state): State<AppState>,
+    AdminUser(admin): AdminUser,
+    Json(req): Json<WithoutAntivirusRequest>,
+) -> ApiResult<ApiJson<Value>> {
+    let why = req.why.trim().to_string();
+    if req.accept && why.is_empty() {
+        return Err(ApiError::BadRequest(
+            "Say why files may go without an antivirus. It stays visible".to_string(),
+        ));
+    }
+    if why.chars().count() > 500 {
+        return Err(ApiError::BadRequest(
+            "The reason is longer than 500 characters".to_string(),
+        ));
+    }
+    let after = json!({ "files_go_without_antivirus": req.accept, "why": why });
+    let change = Change::new("system.without_antivirus", "antivirus", after);
+    let now = {
+        let db = state.db().clone();
+        move || {
+            let known = db.without_antivirus()?;
+            let why = known.as_ref().map(|it| it.why.clone()).unwrap_or_default();
+            Ok(json!({ "files_go_without_antivirus": known.is_some(), "why": why }))
+        }
+    };
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            let accepted = req
+                .accept
+                .then(|| WithoutAntivirus::new(&admin.username, &why));
+            state.db().set_without_antivirus(accepted.as_ref())?;
+            state.db().append_audit_log(
+                &admin.username,
+                "system.without_antivirus",
+                "antivirus",
+                "success",
+                json!({ "files_go_without_antivirus": req.accept, "why": why }),
+            )?;
+            let news = match req.accept {
+                true => format!(
+                    "{} has accepted that files go although no antivirus has scanned them. The reason: {why}\n\nThis stays \
+                     until an administrator ends it under Status, also after an antivirus is set up. If you did not expect it, ask them.",
+                    admin.name
+                ),
+                false => format!(
+                    "{} has ended that files go without an antivirus. From now on, files are held that none has scanned.",
+                    admin.name
+                ),
+            };
+            crate::notices::tell_administrators(
+                &state,
+                "antivirus.not_needed",
+                "Files without an antivirus",
+                news,
+            )?;
+            ok(json!({ "accepted": accepted }))
+        }
+    };
+    agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
 }
 
 /// `DELETE /api/v4/system/sinks/{id}` (Admin only)

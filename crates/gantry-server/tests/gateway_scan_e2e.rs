@@ -1,6 +1,9 @@
 //! Every way into Gantry must malware-scan files and fail closed, and connectors must run
 //! unattended without losing or repeating files.
 
+#[path = "support/clamd.rs"]
+mod clamd;
+
 use std::collections::BTreeMap;
 use std::path::Path as FsPath;
 use std::sync::{Arc, Mutex};
@@ -54,6 +57,9 @@ impl Harness {
             .unwrap();
         let engine = GantryEngine::with_defaults(storage);
         engine.bootstrap().unwrap();
+        // These tests are about something else than the antivirus.
+        let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+        engine.db().set_without_antivirus(Some(&nobody)).unwrap();
         let session = engine.db().create_session("admin", 3600).unwrap();
         // The test binary cannot act as the `--cdr-worker` child, so CDR runs in-process.
         let state = AppState::new(engine, false, None, 500).with_runtime_flags(false, false);
@@ -274,6 +280,15 @@ async fn icap_blocks_malware_and_failed_scans_unless_the_policy_opts_out() {
     assert!(reply.contains("ICAP-MALWARE"), "{reply}");
     assert!(reply.contains("HTTP/1.1 403 Forbidden"), "{reply}");
     assert!(!reply.contains(EICAR));
+    // The policy can only turn the scan off where files may go without an antivirus.
+    let accepted = h.state.db().without_antivirus().unwrap();
+    h.state.db().set_without_antivirus(None).unwrap();
+    let reply = icap_respmod(&addr, "unscanned", &infected).await;
+    assert!(reply.contains("HTTP/1.1 403 Forbidden"), "{reply}");
+    h.state
+        .db()
+        .set_without_antivirus(accepted.as_ref())
+        .unwrap();
     let reply = icap_respmod(&addr, "unscanned", &infected).await;
     assert!(reply.starts_with("ICAP/1.0 204"), "{reply}");
     assert!(!reply.contains("X-Gantry-Scan-Engines"));
@@ -314,8 +329,80 @@ async fn icap_blocks_malware_and_failed_scans_unless_the_policy_opts_out() {
 
     let status = metrics.snapshot(true, None, "default".to_string());
     assert_eq!(status.malware_blocked_count, 1);
-    assert_eq!(status.scan_incomplete_count, 1);
-    assert_eq!(status.disallowed_count, 2);
+    assert_eq!(status.scan_incomplete_count, 2);
+    assert_eq!(status.disallowed_count, 3);
+}
+
+/// The antivirus looks at the text last, and somebody lists the file in it just then.
+#[tokio::test]
+async fn a_file_in_the_text_of_a_request_that_is_listed_meanwhile_does_not_go() {
+    let h = Harness::new();
+    let page = "<html><body><p>Hi there</p></body></html>";
+    let listed = hex::encode(Sha256::digest(page.as_bytes()));
+    let db = h.state.db().clone();
+    db.set_without_antivirus(None).unwrap();
+    let is_listing = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let listing = is_listing.clone();
+    let address = clamd::antivirus(move |file| {
+        let is_text = String::from_utf8_lossy(file).contains(r#""file":"#);
+        if is_text && listing.load(std::sync::atomic::Ordering::Relaxed) {
+            let now = Utc::now();
+            let entry = json!({
+                "id": listed, "type": "file", "hashes": { "sha256": listed }, "enabled": true,
+                "classification": "TLP:CLEAR", "added": now, "updated": now,
+                "sources": [{ "name": "test", "type": "user", "reason": ["seen elsewhere"], "classification": "TLP:CLEAR" }],
+            });
+            db.put_badlist(&serde_json::from_value(entry).unwrap()).unwrap();
+        }
+        clamd::NOTHING
+    })
+    .await;
+    let service = ClamAvService::with_addr(&address);
+    h.state.engine.registry().register_native(Arc::new(service));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    tokio::spawn(serve_icap(
+        listener,
+        h.state.engine.clone(),
+        Arc::new(IcapMetrics::new()),
+        "default".to_string(),
+        std::future::pending(),
+    ));
+    let send = async |kind: &str, body: String| {
+        let http =
+            format!("POST /post HTTP/1.1\r\nHost: paste.example\r\nContent-Type: {kind}\r\n\r\n");
+        let request = format!(
+            "REQMOD icap://{addr}/reqmod ICAP/1.0\r\nHost: {addr}\r\nAllow: 204\r\nConnection: close\r\n\
+             Encapsulated: req-hdr=0, req-body={}\r\n\r\n{http}{:x}\r\n{body}\r\n0\r\n\r\n",
+            http.len(),
+            body.len()
+        );
+        let mut stream = TcpStream::connect(&addr).await.unwrap();
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut reply = Vec::new();
+        stream.read_to_end(&mut reply).await.unwrap();
+        String::from_utf8_lossy(&reply).into_owned()
+    };
+    let text = json!({ "file": STANDARD.encode(page) }).to_string();
+    let form =
+        format!("--F\r\nContent-Disposition: form-data; name=\"text\"\r\nContent-Type: application/json\r\n\r\n{text}\r\n--F--\r\n");
+    let ways = [
+        ("application/json", text),
+        ("multipart/form-data; boundary=F", form),
+    ];
+    for (kind, body) in &ways {
+        let reply = send(kind, body.clone()).await;
+        assert!(reply.starts_with("ICAP/1.0 204"), "{kind}: {reply}");
+    }
+    for (kind, body) in ways {
+        is_listing.store(true, std::sync::atomic::Ordering::Relaxed);
+        let reply = send(kind, body).await;
+        assert!(reply.contains("403 Forbidden"), "{kind}: {reply}");
+        is_listing.store(false, std::sync::atomic::Ordering::Relaxed);
+        let db = h.state.db();
+        let listed = hex::encode(Sha256::digest(page.as_bytes()));
+        assert!(db.delete_badlist(&listed).unwrap());
+    }
 }
 
 #[tokio::test]

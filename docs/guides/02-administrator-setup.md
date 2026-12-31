@@ -35,12 +35,18 @@ Keep this order. Later steps depend on earlier ones.
 
 ### Connect the antivirus
 
+**Until an antivirus is connected, Gantry holds every file and mail.** The signatures that come with Gantry are no antivirus.
+
 9. **Set the address of the engine.** For ClamAV, set `GANTRY_CLAMD_ADDR`, and set `GANTRY_CLAMAV_FAIL_CLOSED=true`. For Microsoft Defender on the same server, set `GANTRY_MDE_LOCAL_CMD` and `GANTRY_MDE_LOCAL_FAIL_CLOSED=true`. Restart Gantry.
 10. **Test it.** Open **System → Status**. On the tab **Health**, find the engine under **Antivirus and threat intelligence**, and click **Test**. It must say **Works**.
 
 ![The Services page, with engines that have no address yet marked as Not set up](../assets/screenshots/05-services.png)
 
-On **Detection → Services**, an engine without an address says **Not set up**. Without any antivirus, Gantry finds only what its own rules and lists know.
+On **Detection → Services**, an engine without an address says **Not set up**. ClamAV is set up in this picture, and the three others are not.
+
+**If you have to work without an antivirus,** for example because another system scans everything: open **System → Status**. At the top, click **Let files go without an antivirus…**, write why, and confirm. With two administrators, the other one has to agree. Your name, the day, and the reason stay at the top of **Status** and **Overview**, and all administrators get a mail. The same place ends it again. End it once an antivirus is set up, because it does not end by itself.
+
+![Status says that no antivirus is set up, and asks for the reason before files go without one](../assets/screenshots/19-no-antivirus.png)
 
 ### Create accounts and roles
 
@@ -113,6 +119,7 @@ Go through this list before you let people in:
 | Gantry does not start, and the log says `classification preset mismatch` | The data has files with other markings. Set the first scheme again, or start with an empty data directory. |
 | You sign in, and the sign-in page comes back | You opened Gantry with `http` while secure cookies are on. Use the `https` address. |
 | `Cross-origin state-changing request rejected by CSRF protection` | The proxy in front of Gantry changes the `Host` header. Let it pass on the original one. |
+| `No antivirus is set up, so every file and mail is held` | Set the address of an engine (step 9). Look for a mistyped name of the setting. |
 | **Does not answer, so files are held** | Gantry cannot reach the antivirus. Start the engine or correct its address. |
 | Single sign-on does not work | Open **System → Status → Audit log**, and type `auth.oidc`. The entry has the reason. |
 | `This is the only active administrator; promote another user first` | Create another administrator first. |

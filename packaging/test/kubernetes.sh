@@ -113,7 +113,9 @@ echo "--- backups, turned on later"
 echo 'backup: { enabled: true, size: 1Gi, storageClass: disk }' >> "$work/values.yaml"
 upgrade
 use https --cacert "$work/tls.crt"
-if k logs gantry-0 | grep '"level":"ERROR"'; then exit 1; fi
+# There is no antivirus here, and Gantry says so.
+k logs gantry-0 | grep '"level":"ERROR"' | grep -q "no antivirus is set up"
+if k logs gantry-0 | grep '"level":"ERROR"' | grep -v "no antivirus is set up"; then exit 1; fi
 backup=$(k exec gantry-0 -- /usr/local/bin/gantry --backup /backups/gantry 2>&1 | sed -n 's|^Backed up to /backups/gantry/||p')
 [ -n "$backup" ]
 

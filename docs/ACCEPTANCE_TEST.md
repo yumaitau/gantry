@@ -51,6 +51,7 @@ python3 scripts/acceptance-test.py --url https://gantry.example.org \
 
 - `--policy` and `--profile` choose your own policy. A policy that asks for approval of everything also holds the two harmless files, and the script says so.
 - `--ca-file` is for a server with a certificate by your own authority.
+- **Without an antivirus, nothing goes.** Start with an empty Gantry that has none, and send a note: it has to be held, and **Status** has to say why.
 - **The antivirus test file is also in Gantry's own rules.** That it is held does not show that your antivirus works. Look into the log of the antivirus: it has to have found it too.
 - **See it fail once.** With `--protected-marking OFFICIAL`, the marked files may go where they are sent, so the script has to report two failures. Otherwise its other answers are worth nothing.
 

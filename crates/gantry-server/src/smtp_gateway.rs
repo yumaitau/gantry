@@ -21,14 +21,14 @@ use anyhow::{bail, Context, Result};
 use chrono::Utc;
 use gantry_core::checks::{self, About};
 use gantry_core::{
-    dlp_wanted, evaluate_gatekeeper_with_cdr, ContentInspectionReport, DecryptOutcome,
-    GantryEngine, GatekeeperEvalOutput, MailServer, MailStream, ReleaseScan, ReleaseScanRequest,
-    ScanScope, SmtpClient, SmtpRefusal,
+    dlp_wanted, evaluate_gatekeeper_with_cdr, evaluate_stated_and_found, ContentInspectionReport,
+    DecryptOutcome, GantryEngine, GatekeeperEvalOutput, MailServer, MailStream, ReleaseScan,
+    ReleaseScanRequest, ScanScope, SmtpClient, SmtpRefusal,
 };
 use gantry_models::{
-    CdrPolicy, CveSeverityGate, DirectionalPolicy, DlpGateMode, GatekeeperAction,
-    GatekeeperProfile, HeldMail, HeldPart, Passage, QuarantineReason, QuarantineStatus,
-    TransferDirection, TransferQuarantineItem,
+    CdrPolicy, CveSeverityGate, DirectionalEvalResult, DirectionalPolicy, DlpGateMode,
+    GatekeeperAction, GatekeeperProfile, HeldMail, HeldPart, Passage, QuarantineReason,
+    QuarantineStatus, TransferDirection, TransferQuarantineItem,
 };
 use gantry_services::cdr::{
     collect_mime_leaves, mail_headlines, replace_mime_leaves, without_signatures, LeafReplacement,
@@ -55,7 +55,11 @@ use crate::audit_detail::with_arrival;
 use crate::cdr_sandbox::{protect_bytes_with_isolation, was_busy};
 use crate::look_back::{note_copy, note_passage};
 use crate::policies;
-use crate::routes::transfers::{apply_content_reasons, gatekeeper_reasons};
+use crate::release_gate::{unfinished_stages, Rules};
+use crate::routes::transfers::{
+    apply_content_reasons, gatekeeper_reasons, is_cdr_clean_or_sanitized, is_dlp_blocked,
+    push_unique_reason,
+};
 use crate::tls::TLS_HANDSHAKE_TIMEOUT;
 
 const MAX_SMTP_CONNECTIONS: usize = 64;
@@ -988,24 +992,84 @@ pub(crate) enum MessageOutcome {
     },
 }
 
+fn scan_request(name: &str, bytes: Vec<u8>, classification: &str) -> ReleaseScanRequest {
+    ReleaseScanRequest {
+        bytes,
+        filename: name.to_string(),
+        source: "smtp-gateway".to_string(),
+        classification: classification.to_string(),
+        actor: "smtp-gateway".to_string(),
+        clearance: None,
+        scope: ScanScope::LocalOnly,
+        timeout_secs: SMTP_SCAN_TIMEOUT_SECS,
+    }
+}
+
 async fn scan_part(
     engine: &GantryEngine,
     name: &str,
     bytes: Vec<u8>,
     classification: &str,
 ) -> ReleaseScan {
-    engine
-        .scan_for_release(ReleaseScanRequest {
-            bytes,
-            filename: name.to_string(),
-            source: "smtp-gateway".to_string(),
-            classification: classification.to_string(),
-            actor: "smtp-gateway".to_string(),
-            clearance: None,
-            scope: ScanScope::LocalOnly,
-            timeout_secs: SMTP_SCAN_TIMEOUT_SECS,
-        })
-        .await
+    let request = scan_request(name, bytes, classification);
+    engine.scan_for_release(request).await
+}
+
+/// What the transfer policy says about a mail or a part of it, as a transfer would hear it.
+fn asked_policy(
+    markings: &gantry_markings::ClassificationEngine,
+    policy: &DirectionalPolicy,
+    (found, target): (&str, &str),
+    is_clean: bool,
+    has_sensitive_data: bool,
+) -> DirectionalEvalResult {
+    // Nobody states a marking for a mail, so it is the lowest one until another is found in it.
+    let stated = markings.unrestricted();
+    let found = (stated, found);
+    evaluate_stated_and_found(
+        markings,
+        policy,
+        found,
+        target,
+        is_clean,
+        has_sensitive_data,
+    )
+}
+
+/// The same as problems that a reviewer can accept.
+fn policy_problems(asked: &DirectionalEvalResult) -> Vec<String> {
+    let mut problems: Vec<String> = Vec::new();
+    if !asked.allowed {
+        problems.extend(asked.reasons.iter().map(|why| format!("policy: {why}")));
+        if problems.is_empty() {
+            problems.push("policy: it does not let this go".to_string());
+        }
+    }
+    if asked.requires_human_approval {
+        problems.push("policy: somebody has to approve it".to_string());
+    }
+    problems
+}
+
+fn note_policy(
+    asked: &DirectionalEvalResult,
+    reasons: &mut Vec<QuarantineReason>,
+    details: &mut Vec<String>,
+) {
+    if !asked.allowed {
+        push_unique_reason(reasons, QuarantineReason::DirectionalBlocked);
+    }
+    if asked.requires_human_approval {
+        let goes_down = asked.direction == TransferDirection::HighToLow;
+        push_unique_reason(
+            reasons,
+            match goes_down {
+                true => QuarantineReason::HighToLowRelease,
+                false => QuarantineReason::ManualHold,
+            },
+        );
+    }
+    details.extend(asked.reasons.iter().cloned());
 }
 
 /// What reviewers accepted for exactly this part.
@@ -1089,6 +1153,7 @@ fn is_in_text(problem: &str) -> bool {
         || problem == check_of(&QuarantineReason::DlpViolation)
         || problem == "check: proactive_dlp blocked"
         || problem == "check: proactive_dlp quarantined"
+        || problem.ends_with(gantry_core::directional::SENSITIVE_DATA_STOPS)
 }
 
 /// The text of a mail as people see it.
@@ -1231,7 +1296,13 @@ fn scan_verdict(
     profile: &GatekeeperProfile,
 ) -> Option<(QuarantineReason, String)> {
     if let Some(ref reason) = scan.hold_reason {
-        return Some((QuarantineReason::ManualHold, format!("'{name}': {reason}")));
+        let kind = match (scan.known_malware, scan.complete) {
+            (true, _) => QuarantineReason::ThreatScoreExceeded,
+            (_, true) => QuarantineReason::ManualHold,
+            // Nobody knows what is in it. That needs an administrator, as for a file.
+            (_, false) => QuarantineReason::NotChecked,
+        };
+        return Some((kind, format!("'{name}': {reason}")));
     }
     let blocks = matches!(
         profile.on_threat_action,
@@ -1316,6 +1387,12 @@ pub(crate) async fn process_and_relay_message(
         })?;
     let cdr_policy = policies::cdr_policy(&storage.db, &profile.cdr_policy_name)?;
     let dlp_policy = policies::dlp_policy(&storage.db, &profile.dlp_policy_name)?;
+    let rules = Rules {
+        profile: profile.clone(),
+        cdr: cdr_policy.clone(),
+        dlp: dlp_policy.clone(),
+        policy: dir_policy.clone(),
+    };
 
     let target_cls = if config.target_classification.trim().is_empty() {
         storage.markings.unrestricted().to_string()
@@ -1370,6 +1447,44 @@ pub(crate) async fn process_and_relay_message(
             reasons,
             details,
             eml_report.block_recommended,
+            Value::Null,
+        )
+        .await?;
+        return Ok(MessageOutcome::Quarantined {
+            quarantine_id: qid,
+            summary,
+        });
+    }
+
+    // The policy counts for mail as it does for transfers. What it says about the content comes with each part.
+    let asked = asked_policy(
+        &storage.markings,
+        &dir_policy,
+        (&message_cls, &target_cls),
+        true,
+        false,
+    );
+    let problems = policy_problems(&asked);
+    if !problems.iter().all(|it| for_whole.contains(it.as_str())) {
+        let (mut reasons, mut details) = (Vec::new(), Vec::new());
+        note_policy(&asked, &mut reasons, &mut details);
+        let summary = for_the_sender(&reasons);
+        let qid = quarantine_smtp_message(
+            storage,
+            arrived,
+            HeldPart {
+                problems,
+                ..whole.clone()
+            },
+            raw_msg,
+            &dir_policy,
+            &profile,
+            &message_cls,
+            &target_cls,
+            &eml_report,
+            reasons,
+            details,
+            false,
             Value::Null,
         )
         .await?;
@@ -1587,7 +1702,6 @@ pub(crate) async fn process_and_relay_message(
         if scan.retryable {
             bail!("malware scan unavailable: {:?}", scan.hold_reason);
         }
-        let threat = scan_verdict(&scan, &att_name, &profile);
         let threat_score = scan.score;
 
         let look = |profile: GatekeeperProfile| {
@@ -1602,6 +1716,30 @@ pub(crate) async fn process_and_relay_message(
             )
         };
         let (mut gk_eval, mut att_report) = look(leaf_profile.clone()).await?;
+        let scan_of_file = scan.clone();
+        let request = scan_request(&att_name, eff_bytes.clone(), &message_cls);
+        let threshold = profile.max_threat_score;
+        engine
+            .scan_copy(&mut scan, gk_eval.cleaned_bytes(), threshold, &request)
+            .await;
+        let mut threat = scan_verdict(&scan, &att_name, &profile);
+        // What is marked no higher than the mail itself was asked about with that.
+        let own_marking = att_report.highest_detected_marking.as_deref().filter(|it| {
+            !storage
+                .markings
+                .document_dominates(&message_cls, it)
+                .unwrap_or(false)
+        });
+        let own_marking = own_marking.unwrap_or(storage.markings.unrestricted());
+        // Plain text has nothing in it that cleaning could take out.
+        let is_clean = dec_err.is_none() && (is_plain_body || is_cdr_clean_or_sanitized(&gk_eval));
+        let asked = asked_policy(
+            &storage.markings,
+            &dir_policy,
+            (own_marking, &target_cls),
+            is_clean,
+            is_dlp_blocked(&gk_eval),
+        );
         let mut part = HeldPart {
             sha256: received,
             name: att_name.clone(),
@@ -1625,10 +1763,12 @@ pub(crate) async fn process_and_relay_message(
         }
         part.problems.extend(content_problems(&att_report));
         part.problems.extend(gatekeeper_problems(&gk_eval));
+        part.problems.extend(policy_problems(&asked));
 
         let mut blocked =
             !part.problems.is_empty() || att_report.block_recommended || !gk_eval.decision.allowed;
-        if blocked && !approved.is_empty() && !att_report.block_recommended {
+        // Nobody can accept known malware.
+        if blocked && !approved.is_empty() && !att_report.block_recommended && !scan.known_malware {
             // Nobody can have seen what could not be read.
             let is_read = part.is_text && !att_report.is_unread;
             let shown = is_read.then(|| Shown::of(&eff_bytes, &part));
@@ -1679,7 +1819,22 @@ pub(crate) async fn process_and_relay_message(
                 if !has_copy && !part.problems.iter().any(|it| it == NOT_CLEANED) {
                     part.problems.push(NOT_CLEANED.to_string());
                 }
-                blocked = part.problems.iter().any(is_new);
+                // It is another copy than the one that was scanned above.
+                let mut again = scan_of_file.clone();
+                engine
+                    .scan_copy(&mut again, gk_eval.cleaned_bytes(), threshold, &request)
+                    .await;
+                let why = again.hold_reason.iter().map(|why| format!("scan: {why}"));
+                let is_known = again.known_malware.then(|| MALWARE.to_string());
+                for problem in why.chain(is_known) {
+                    if !part.problems.contains(&problem) {
+                        part.problems.push(problem);
+                    }
+                }
+                // Nobody can accept known malware, whatever they have accepted before.
+                blocked = again.known_malware || part.problems.iter().any(is_new);
+                threat = scan_verdict(&again, &att_name, &profile);
+                scan = again;
             }
             if let Some(shown) = shown.filter(|_| !blocked) {
                 approved_texts.push((accepted, shown.text));
@@ -1703,6 +1858,14 @@ pub(crate) async fn process_and_relay_message(
                 ));
             }
             apply_content_reasons(&mut reasons, &mut details, dec_err, &att_report);
+            // The scan has said so already if it was the scan.
+            let mut unfinished = unfinished_stages(&gk_eval).into_iter();
+            if let Some(stage) = unfinished.find(|stage| *stage != "malware_scan") {
+                if !reasons.contains(&QuarantineReason::NotChecked) {
+                    reasons.push(QuarantineReason::NotChecked);
+                    details.push(format!("'{att_name}': the check '{stage}' did not finish"));
+                }
+            }
             if !gk_eval.decision.allowed && !only_threat {
                 let mut why = Vec::new();
                 gatekeeper_reasons(&gk_eval, &mut reasons, &mut why);
@@ -1710,6 +1873,9 @@ pub(crate) async fn process_and_relay_message(
                     reasons.push(QuarantineReason::CdrDisallowed);
                 }
                 details.extend(why.iter().map(|why| format!("'{att_name}': {why}")));
+            }
+            if !policy_problems(&asked).is_empty() {
+                note_policy(&asked, &mut reasons, &mut details);
             }
             let summary = for_the_sender(&reasons);
             let qid = quarantine_smtp_message(
@@ -1842,6 +2008,9 @@ pub(crate) async fn process_and_relay_message(
         .chain([sender]);
     if let Some(stop) = crate::partner_stops::stop_of(&storage.db, all)? {
         bail!("{} was stopped while this mail was checked", stop.name);
+    }
+    if !rules.still_count(&storage.db) {
+        bail!("somebody changed the rules while this mail was checked, so it is checked again");
     }
     let refused = forward_smtp_message(
         upstream,
@@ -2390,7 +2559,12 @@ pub(crate) mod tests {
             .unwrap();
         let why = held[0].reason_details.join(" ");
         assert!(why.contains("Sensitive data"), "{why}");
-        assert_eq!(held[0].reasons, [QuarantineReason::DlpViolation]);
+        // The policy asks for mails without any, as it does for transfers.
+        let expected = [
+            QuarantineReason::DlpViolation,
+            QuarantineReason::DirectionalBlocked,
+        ];
+        assert_eq!(held[0].reasons, expected);
     }
 
     #[tokio::test]
@@ -2751,6 +2925,9 @@ pub(crate) mod tests {
         let markings = ClassificationEngine::new(au_pspf_ism_config()).unwrap();
         let engine = GantryEngine::with_defaults(Storage::open(dir, markings).unwrap());
         engine.bootstrap().unwrap();
+        // These tests are about something else than the antivirus.
+        let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+        engine.db().set_without_antivirus(Some(&nobody)).unwrap();
         engine
     }
 
@@ -2855,7 +3032,11 @@ pub(crate) mod tests {
         }
         let held = engine.db().list_quarantine_items(None, 10).unwrap();
         assert_eq!(held.len(), 2);
-        assert_eq!(held[0].reasons, [QuarantineReason::ThreatScoreExceeded]);
+        let expected = [
+            QuarantineReason::ThreatScoreExceeded,
+            QuarantineReason::DirectionalBlocked,
+        ];
+        assert_eq!(held[0].reasons, expected);
         assert_eq!(
             held[0].gatekeeper_summary["malware_evidence"]["complete"],
             true

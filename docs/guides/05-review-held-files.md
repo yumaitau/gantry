@@ -79,12 +79,12 @@ The page says `Only an administrator can release this one` if you cannot. If a f
 | Reason | Who can release it |
 | --- | --- |
 | **Goes to a lower marking**, **Needs approval** | An approver, if there is no other reason |
-| **May be malicious**, **Not what its name says**, **Has a known vulnerability** | An approver, if there is a cleaned copy. Otherwise only an administrator. |
+| **May be malicious**, **Not what its name says**, **Has a known vulnerability** | An approver, if there is a cleaned copy. Otherwise only an administrator. If an antivirus or the badlist **knows the malware, nobody**: not with an override, and not as a cleaned copy. |
 | **Could not be cleaned**, **Locked with a password** | Only an administrator, because there is no cleaned copy |
 | **Unknown kind of file** | Only an administrator, if the policy asks for cleaned files. The three policies that come with Gantry do. |
 | **Has sensitive data** | Only an administrator, if the policy asks for files without it. The page says how much was found, also for a file that was released with it. |
 | **Not allowed by the policy**, **The marking does not fit**, **The Purview label does not fit**, **Has a word on the list**, **Has a caveat that is not allowed**, **A kind of file that is not allowed** | Only an administrator |
-| **The signature does not match the file**, **No signature that the policy trusts**, **Does not match its checksum**, **Data does not fit its schema**, **Could not be looked into** | Only an administrator |
+| **The signature does not match the file**, **No signature that the policy trusts**, **Does not match its checksum**, **Data does not fit its schema**, **Could not be looked into** | Only an administrator. A check did not finish, or no antivirus has scanned the file, so nobody knows what is in it. Have it sent again when the check works. |
 | **Protected by rights management** | Nobody. The sender has to remove the protection. |
 | The policy does not let files go down | Nobody |
 
@@ -150,7 +150,10 @@ Nothing leaves by putting it back. **Decided before** keeps the old decisions, w
 | `Something was found that cleaning does not take away. …` | An approver cannot release this file. Reject it, or ask an administrator. |
 | `The policy does not allow this to go. …` | The same. Somebody may have changed the policy since the file was sent. |
 | `Policy '<name>' prohibits high-to-low release; …` | This policy never lets files go down. Reject the file. |
-| `This file is known as malicious, and its scan did not say so. …` | Reject it. Tell your SOC. |
+| `This file has become known as malware since it was scanned, …` | Reject it, and tell your SOC. Nobody can release it. If the badlist or the antivirus is wrong, ask an administrator to correct that, and have the file sent again. |
+| `No antivirus has scanned this file to the end. …` | It came when there was none, or when the antivirus broke off. Reject it, and have it sent again. |
+| `An older version scanned this file, …` | Reject it, and have it sent again. |
+| `This file is known as malicious, and its scan did not say so. …` | A later scan gave it many points. Reject it. Tell your SOC. |
 | `A connector is just delivering this file. …` | Click **Take back** again in a minute. The page then says where the file went, so that you can delete it there. |
 | `<name> has released this transfer already. …` or `… rejected …` | A colleague was faster. Only their decision counts. |
 | `The record of this transfer does not fit the audit log, …` | Somebody changed the database without Gantry. Tell an administrator at once, and release nothing. |

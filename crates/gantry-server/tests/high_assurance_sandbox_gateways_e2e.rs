@@ -310,6 +310,17 @@ async fn login_cookie(client: &reqwest::Client, base: &str, user: &str, pass: &s
                 .then(|| part.to_string())
         })
         .expect("gantry_session cookie");
+    // These tests are about something else than the antivirus.
+    if user == "admin" {
+        let answer = client
+            .put(format!("{base}/api/v4/system/without-antivirus"))
+            .header(header::COOKIE, &cookie)
+            .json(&json!({ "accept": true, "why": "a test without one" }))
+            .send()
+            .await
+            .unwrap();
+        assert!(answer.status().is_success(), "{answer:?}");
+    }
     cookie
 }
 

@@ -451,18 +451,21 @@ pub async fn download_file(
         .trim()
         .to_ascii_lowercase();
 
-    if state.is_restricted_classification(&file_info.classification) {
-        state.audit_before_handing_over(
-            &user.username,
-            "file.download.restricted",
-            &sha_lower,
-            json!({
-                "classification": file_info.classification,
-                "encoding": encoding,
-                "size": bytes.len(),
-            }),
-        )?;
-    }
+    // It may be malware, so somebody has to be able to find out who has it, whatever its marking.
+    let action = match state.is_restricted_classification(&file_info.classification) {
+        true => "file.download.restricted",
+        false => "file.download",
+    };
+    state.audit_before_handing_over(
+        &user.username,
+        action,
+        &sha_lower,
+        json!({
+            "classification": file_info.classification,
+            "encoding": encoding,
+            "size": bytes.len(),
+        }),
+    )?;
 
     let safe_name = safe_name(query.name.as_deref().unwrap_or(&sha_lower), "sample.bin");
 

@@ -36,6 +36,9 @@ async fn embedded_files_are_checked_like_any_other() {
     let markings = ClassificationEngine::new(au_pspf_ism_config()).unwrap();
     let engine = GantryEngine::with_defaults(Storage::open(dir.path(), markings).unwrap());
     engine.bootstrap().unwrap();
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
     let scan = |name: &'static str, bytes: Vec<u8>| {
         engine.scan_for_release(ReleaseScanRequest {
             bytes,

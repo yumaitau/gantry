@@ -587,6 +587,7 @@ An answer to a `GET` of accounts, transfer policies, connectors, DLP and CDR pol
 | 230 | POST | `/api/v4/partners/stops/preview` | Approver or admin | Stopped partners |
 | 231 | POST | `/api/v4/partners/stops/{id}/end` | Admin | Stopped partners |
 | 232 | POST | `/api/v4/public/share/{token}/sent/{number}/withdraw` | None (share token; passphrase if set; only the browser that sent the file) | External shares |
+| 233 | PUT | `/api/v4/system/without-antivirus` | Admin | System |
 
 ---
 
@@ -2109,7 +2110,7 @@ The global middleware also adds `X-Frame-Options: DENY`, `Referrer-Policy: no-re
 
 **Behaviour notes:** CaRT and ZIP packing are limited by `packing_semaphore` and run on blocking threads.
 
-**Audit log:** `file.download.restricted`.
+**Audit log:** `file.download`, or `file.download.restricted` for a restricted marking, with the marking, the `encoding`, and the size. If that cannot be written, the file is not handed over (`503`).
 
 ```bash
 curl -sS -OJ "$GANTRY/api/v4/file/download/$SHA?encoding=zip&name=sample.exe" -H "Authorization: Bearer $APIKEY"
@@ -4275,7 +4276,7 @@ Returns the decision and any releasable output.
 
 **Scanning rule:**
 
-- If `run_scan=false`, the threat score is 0, and the `malware_scan` stage is rewritten to `status: "skipped"` with `detail: "Malware scan skipped by explicit caller request"`.
+- If `run_scan=false`, the threat score is 0, and the `malware_scan` stage is rewritten to `status: "skipped"` with `detail: "Malware scan skipped by explicit caller request"`. `output_base64` is null then: nobody has scanned the file.
 - Otherwise the file is scanned through `scan_ingress_for_user`:
   - `persist: Never`
   - `timeout_secs: 30`
@@ -5750,7 +5751,7 @@ When the end was sent, the reviewer counts as having looked at this file. If the
 6. Approval also needs an effective override when:
    - there is no `clean_sha256` and either an active hazard is present or `require_cdr_before_release` is set, **or**
    - a content-policy hazard is present (`marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `signature_broken`, `signature_missing`, `checksum_mismatch`, `not_checked`, `structured_data_invalid`).
-7. Approval needs an effective override too if the file, its cleaned copy, or a file inside of them is known as malicious and the scan of the transfer did not say so: they are on the badlist, or a later scan result has 500 points or more.
+7. Nobody can approve a file if it, its cleaned copy, or a file inside of them has become known as malware since it was scanned: it is on the badlist, or a later scan by an antivirus named it. If a later scan only gave it as many points as malware, approval needs an effective override.
 8. A reviewer cannot approve the same item twice.
 9. The required count is the larger of the item's and the live policy's `required_approvals`. The status becomes `approved_released` only when the distinct approvals including this one reach that count; otherwise it stays `pending_review`.
 
@@ -5797,6 +5798,9 @@ With `"action": "send"`, Gantry tries at once to deliver an approved mail that w
   - `"RMS-encrypted files cannot be inspected by the gateway and cannot be approved for release; remove RMS protection and resubmit"`
   - `"Policy '<p>' prohibits high-to-low release; this unidirectional block cannot be approved"`
   - `"Policy '<p>' does not permit urgent_override"`
+  - `"This file has become known as malware since it was scanned, so nobody can let it go. …"`
+  - `"An older version scanned this file, and its record does not say all that this version asks for. …"`
+  - `"No antivirus has scanned this file to the end. …"`: approval needs an effective override
   - `"This file is known as malicious, and its scan did not say so. …"`
   - `"The policy does not allow this to go. Only an administrator can release it, with Urgent override, if the policy allows that"`
   - `"Something was found that cleaning does not take away. Only an administrator can release it, with Urgent override, if the policy allows that"`
@@ -7529,6 +7533,15 @@ curl -fsS https://gantry.example/metrics
 
 ### System status and configuration
 
+#### `PUT /api/v4/system/without-antivirus`
+**Auth:** administrator. With `GANTRY_TWO_ADMINISTRATORS`, a second one has to agree.
+
+**Purpose:** Accept that files go although no antivirus has scanned them, or end that.
+
+**Request body:** `accept` (bool), and `why` (string, up to 500 characters, required with `accept: true`).
+
+**Response:** `api_response` = `{ "accepted": { by, at, why } }`, or `{ "accepted": null }`. Audit action `system.without_antivirus`. All administrators get a mail.
+
 #### `GET /api/v4/system/status`
 **Auth:** `CallerAuth`, so any authenticated user. The response shape depends on `is_effective_admin()`.
 **Purpose:** Server status, service summary and record counts.
@@ -7547,6 +7560,7 @@ curl -fsS https://gantry.example/metrics
 | `audit_write_failures` | integer | Audit log entries that could not be written since start-up |
 | `audit_log_works` | bool | Whether the newest entry could be written |
 | `certificates` | array | `{ used_for, not_after, days_left, is_ending, refused }` for each TLS certificate that Gantry shows. `used_for` is `web`, `mail`, or `icap`. `is_ending` is true with less than 30 days left. `refused` says why new files that lie there cannot be used, or is null. |
+| `antivirus` | object | `{ is_set_up, works_without }`. `works_without` is `{ by, at, why }` of the administrator who accepted that files go without an antivirus, or null. |
 | `strict_without_address` | string[] | Engines that files are to wait for (`…_FAIL_CLOSED`), and whose address is not set. Files go without them. |
 | `definitions` | object or null | `{ made_at, is_old }` for the definitions of ClamAV, as of the last hour, or of the last minute while they are old. Null if it is not used, or did not say. |
 | `backups` | object or null | `null` without `GANTRY_BACKUP_DIR`. `{ every_hours, keep, is_running, last, checked_at, problem, failed_at }`, where `last` is `null` or `{ name, made_at, files, bytes }`, and `problem` says why the last try failed |

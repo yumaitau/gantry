@@ -30,6 +30,9 @@ fn open_engine(dir: &Path) -> GantryEngine {
     let storage = Storage::open(dir, ClassificationEngine::default()).expect("storage");
     let engine = GantryEngine::with_defaults(storage);
     engine.bootstrap().expect("bootstrap");
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
     engine
 }
 
@@ -421,10 +424,35 @@ async fn detections_uninspectable_contents_and_missing_engines_are_reported() {
         status_of(&no_engine, "YaraScanner"),
         EngineRunStatus::Disabled
     );
-    assert!(no_engine
-        .hold_reason
-        .unwrap()
-        .contains("no malware engine is enabled"));
+    let why = |scan: gantry_core::ReleaseScan| {
+        assert!(!scan.complete, "{scan:?}");
+        scan.hold_reason.unwrap()
+    };
+    assert!(why(no_engine).contains("no signatures"));
+    yara.enabled = true;
+    engine.db().put_service(&yara).unwrap();
+    assert!(
+        scan(&engine, "note.txt", b"hello", "TLP:CLEAR")
+            .await
+            .complete
+    );
+
+    // Rules that somebody wrote are no antivirus, unless an administrator has said that they will do.
+    let accepted = engine.db().without_antivirus().unwrap();
+    engine.db().set_without_antivirus(None).unwrap();
+    let nobody = scan(&engine, "note.txt", b"hello", "TLP:CLEAR").await;
+    assert!(why(nobody).contains(gantry_core::NO_ANTIVIRUS));
+    engine
+        .db()
+        .set_without_antivirus(accepted.as_ref())
+        .unwrap();
+
+    // Nobody looks into a file that is not unpacked.
+    let mut extract = engine.db().get_service("Extract").unwrap().unwrap();
+    extract.enabled = false;
+    engine.db().put_service(&extract).unwrap();
+    let packed = scan(&engine, "many.zip", &many, "TLP:CLEAR").await;
+    assert!(why(packed).contains("is turned off"));
 
     // The analysis API reports the same evidence.
     let event = engine

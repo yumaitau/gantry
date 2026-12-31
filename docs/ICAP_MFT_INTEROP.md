@@ -56,12 +56,12 @@ gantry \
 - **Not checked:** the page address and headers of a request, and ordinary downloads.
 - **Your proxy must inspect HTTPS.** Uploads it cannot decrypt never reach Gantry.
 
-**Hardening guarantees:**
+**What it does to be safe:**
 - HTTP `206 Partial Content` / `Content-Range` responses in `RESPMOD` fail closed (ICAP `200 OK` carrying an encapsulated HTTP `403 Forbidden`) to prevent fragmenting malicious payloads across range requests.
 - Untrusted document reconstruction executes inside Gantry's isolated `--cdr-worker` sandbox (`GANTRY_CDR_SANDBOX=true`).
-- Files are malware-scanned with Gantry's local engines (hash lists, YARA, and ClamAV or Defender if configured) as well as rebuilt. Known malware is always blocked. A file that only looks suspicious is delivered if its rebuilt copy scans clean.
+- Files are malware-scanned with Gantry's local engines (hash lists, YARA, and ClamAV or Defender if configured) as well as rebuilt. Known malware is blocked. A file that only looks suspicious is delivered if its rebuilt copy scans clean.
 - If a configured engine is down or a file cannot be fully inspected, the file is blocked. Alert on `scan_incomplete_count`, or `gantry_icap_scan_blocks_total{cause="scan_incomplete"}` in Prometheus: a rising count usually means antivirus is unavailable.
-- To skip scanning because another product already does it, set `sys.icap_malware_scan` to `false` on a custom CDR policy and select it with `?policy=`. Files are still rebuilt.
+- To skip scanning because another product already does it, set `sys.icap_malware_scan` to `false` on a custom CDR policy and select it with `?policy=`. That only counts if an administrator has [accepted to work without an antivirus](reference/CONFIGURATION.md#working-without-an-antivirus). Files are still rebuilt, and files on the badlist are still blocked.
 - Pages that a browser loads keep the pictures that they load from elsewhere, whatever **Content from the internet** says in the CDR policy. They also keep their forms, so that people can sign in, unless the server sends the page as a file to save (`Content-Disposition: attachment`). Uploads keep neither, unless the policy allows it.
 - Scanned files carry `X-Gantry-Scan-Engines`, naming the engines that cleared them. Log it at the proxy as evidence.
 - Every `RESPMOD`/`REQMOD` result emits `X-Gantry-CDR-Outcome` (`clean`, `sanitised`, `disallowed`), `X-Gantry-CDR-Policy`, `X-Applied-Policy`, and `X-Gantry-Result-Code`. `OPTIONS` replies and ICAP error replies (`400`/`404`/`405`/`408`/`500`/`503`) carry none of these headers.

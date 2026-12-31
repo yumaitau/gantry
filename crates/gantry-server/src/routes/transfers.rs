@@ -16,13 +16,14 @@ use base64::Engine as _;
 use chrono::{DateTime, Duration, Utc};
 use gantry_core::checks::{self, About};
 use gantry_core::{
-    azure_put_to, deliver_status_callback, evaluate_gatekeeper, evaluate_gatekeeper_with_cdr,
-    evaluate_stated_and_found, pack_diode_bundle, remediation_steps_for_reasons,
-    resolve_confined_transfer_dir, sign_release_receipt, spawn_transfer_notification,
-    validate_callback_url, verify_and_unpack_diode_bundle, verify_signed_release_receipt,
-    ContentInspectionReport, DecryptOutcome, GatekeeperEvalOutput, ObjectStore,
-    ReleaseReceiptManifest, ReleaseScan, ReleaseScanRequest, ScanScope, SignedReleaseReceipt,
-    TransferNotificationEvent, TransferNotificationPayload, MAX_DIODE_PAYLOAD_BYTES,
+    antivirus_has_looked, azure_put_to, deliver_status_callback, evaluate_gatekeeper,
+    evaluate_gatekeeper_with_cdr, evaluate_stated_and_found, names_known_malware,
+    pack_diode_bundle, remediation_steps_for_reasons, resolve_confined_transfer_dir,
+    sign_release_receipt, spawn_transfer_notification, validate_callback_url,
+    verify_and_unpack_diode_bundle, verify_signed_release_receipt, ContentInspectionReport,
+    DecryptOutcome, GatekeeperEvalOutput, ObjectStore, ReleaseReceiptManifest, ReleaseScan,
+    ReleaseScanRequest, ScanScope, SignedReleaseReceipt, TransferNotificationEvent,
+    TransferNotificationPayload, MAX_DIODE_PAYLOAD_BYTES,
 };
 use gantry_models::{
     check_separation_of_duties, ApiEnvelope, ApprovalDecision, CdrOutcome, CdrPolicy,
@@ -63,6 +64,7 @@ use crate::partner_stops::{
     ensure_folder_not_stopped, ensure_item_not_stopped, ensure_not_stopped,
 };
 use crate::policies;
+use crate::release_gate::{rule, Evidence, Rules, Ruling};
 use crate::request::{check_size, file_in_json, Json, OtherBody, Query, RawBody, Upload};
 use crate::response::{ok, save_as, ApiJson};
 use crate::routes::auth::MaybeClientIp;
@@ -508,22 +510,6 @@ fn quarantine_item_dlp_blocked(item: &TransferQuarantineItem) -> bool {
     true
 }
 
-fn note_hold_of_scan(
-    scan: &ReleaseScan,
-    reasons: &mut Vec<QuarantineReason>,
-    details: &mut Vec<String>,
-) {
-    let Some(hold) = &scan.hold_reason else {
-        return;
-    };
-    push_unique_reason(reasons, QuarantineReason::ManualHold);
-    // As if the scan had found it itself, so that the same people can approve it.
-    if scan.known_malware {
-        push_unique_reason(reasons, QuarantineReason::ThreatScoreExceeded);
-    }
-    details.push(hold.clone());
-}
-
 fn quarantine_item_has_active_hazard(item: &TransferQuarantineItem) -> bool {
     item.reasons.iter().any(|r| {
         matches!(
@@ -858,7 +844,7 @@ fn compute_transfer_request_hash(parts: &[&str]) -> String {
     hex::encode(hasher.finalize())
 }
 
-fn push_unique_reason(reasons: &mut Vec<QuarantineReason>, reason: QuarantineReason) {
+pub(crate) fn push_unique_reason(reasons: &mut Vec<QuarantineReason>, reason: QuarantineReason) {
     if !reasons.contains(&reason) {
         reasons.push(reason);
     }
@@ -883,6 +869,10 @@ pub(crate) fn gatekeeper_reasons(
             }
             ("vuln_sbom", "blocked" | "quarantined") => {
                 push_unique_reason(reasons, QuarantineReason::CveGateBlocked);
+            }
+            // Nobody knows what is in the file, which is no better than if something had been found.
+            (_, "error" | "busy" | "incomplete") => {
+                push_unique_reason(reasons, QuarantineReason::NotChecked);
             }
             _ => {}
         }
@@ -909,7 +899,7 @@ pub(crate) fn gatekeeper_reasons(
     }
 }
 
-fn collect_quarantine_reasons(
+pub(crate) fn collect_quarantine_reasons(
     gk_eval: &GatekeeperEvalOutput,
     dir_eval: Option<&DirectionalEvalResult>,
     urgent: bool,
@@ -959,7 +949,7 @@ fn collect_quarantine_reasons(
 
 /// Council H6: CDR gate passes ONLY when CDR actually ran and returned `Clean` or `Sanitised`.
 /// Unsupported formats hold for human review when `require_cdr_before_release` is enabled.
-fn is_cdr_clean_or_sanitized(gk_eval: &GatekeeperEvalOutput) -> bool {
+pub(crate) fn is_cdr_clean_or_sanitized(gk_eval: &GatekeeperEvalOutput) -> bool {
     gk_eval
         .cdr_report
         .as_ref()
@@ -968,7 +958,7 @@ fn is_cdr_clean_or_sanitized(gk_eval: &GatekeeperEvalOutput) -> bool {
 
 /// Council H6: DLP gate fails closed when DLP did not run (`None`), did not finish, or detected any matches
 /// (even in detect-only mode) or blocked the payload.
-fn is_dlp_blocked(gk_eval: &GatekeeperEvalOutput) -> bool {
+pub(crate) fn is_dlp_blocked(gk_eval: &GatekeeperEvalOutput) -> bool {
     match gk_eval.dlp_report.as_ref() {
         Some(rep) => {
             rep.blocked || rep.truncated || rep.total_matches > 0 || !rep.findings.is_empty()
@@ -1948,10 +1938,9 @@ async fn check_and_send(
         }
     }
 
-    let profile = policies::gatekeeper_profile(state.db(), &effective_profile_name)?;
-    let cdr_policy = policies::cdr_policy(state.db(), &profile.cdr_policy_name)?;
-    let dlp_policy = policies::dlp_policy(state.db(), &profile.dlp_policy_name)?;
-    let dir_policy = policies::directional_policy(state.db(), &effective_policy_name)?;
+    let rules = Rules::read(state.db(), &effective_profile_name, &effective_policy_name)?;
+    let (profile, dir_policy) = (rules.profile.clone(), rules.policy.clone());
+    let (cdr_policy, dlp_policy) = (rules.cdr.clone(), rules.dlp.clone());
     let places = [
         source_domain.as_ref().unwrap_or(&dir_policy.source_domain),
         target_domain.as_ref().unwrap_or(&dir_policy.target_domain),
@@ -1994,20 +1983,18 @@ async fn check_and_send(
     };
 
     let should_scan = run_scan.unwrap_or(true);
+    let scan_request = ReleaseScanRequest {
+        bytes: effective_bytes.clone(),
+        filename: final_filename.clone(),
+        source: format!("transfer:{}", dir_policy.name),
+        classification: classification.clone(),
+        actor: user.username.clone(),
+        clearance: Some(user.classification.clone()),
+        scope: ScanScope::Full,
+        timeout_secs: crate::seconds_to_scan(effective_bytes.len()),
+    };
     let mut scan = if should_scan {
-        state
-            .engine
-            .scan_for_release(ReleaseScanRequest {
-                bytes: effective_bytes.clone(),
-                filename: final_filename.clone(),
-                source: format!("transfer:{}", dir_policy.name),
-                classification: classification.clone(),
-                actor: user.username.clone(),
-                clearance: Some(user.classification.clone()),
-                scope: ScanScope::Full,
-                timeout_secs: crate::seconds_to_scan(effective_bytes.len()),
-            })
-            .await
+        state.engine.scan_for_release(scan_request.clone()).await
     } else {
         ReleaseScan::not_run(
             "Inline malware scan disabled by caller, so a person has to look at it",
@@ -2028,6 +2015,16 @@ async fn check_and_send(
         dlp_policy.clone(),
     )
     .await?;
+    let copy = gk_eval.cleaned_bytes();
+    let engine = &state.engine;
+    engine
+        .scan_copy(
+            &mut scan,
+            copy,
+            rules.profile.max_threat_score,
+            &scan_request,
+        )
+        .await;
     scan.annotate(&mut gk_eval.decision);
     let content_report = inspect_rebuilt(
         &state,
@@ -2081,8 +2078,6 @@ async fn check_and_send(
     state
         .engine
         .hold_if_listed_since(&mut scan, &orig_sha, clean);
-    let content_hold_required =
-        !content_report.hold_reasons.is_empty() || content_report.block_recommended;
     let urgent_flag = urgent.unwrap_or(false);
     // What comes in is no loss, however much it is.
     let comes_in = matches!(
@@ -2095,46 +2090,26 @@ async fn check_and_send(
         true => None,
         false => crate::many_files::why_it_waits(&state, &user)?,
     };
-    // Council H6 + ISM controls: Fail closed whenever inline scan skipped, decryption failed,
-    // or embedded protective markings / MIP labels / RMS / dirty words / caveats triggered.
-    let hold_in_quarantine = !dir_eval.allowed
-        || dir_eval.requires_human_approval
-        || !gk_eval.decision.allowed
-        || urgent_flag
-        || scan.hold_reason.is_some()
-        || decrypt_failed_reason.is_some()
-        || content_hold_required
-        || too_many.is_some();
-    let released = !hold_in_quarantine;
-
-    let (mut reasons, mut reason_details) = collect_quarantine_reasons(
-        &gk_eval,
-        Some(&dir_eval),
-        urgent_flag,
-        urgent_justification.as_deref(),
-    );
-    note_hold_of_scan(&scan, &mut reasons, &mut reason_details);
-    apply_content_reasons(
-        &mut reasons,
-        &mut reason_details,
-        decrypt_failed_reason,
-        &content_report,
-    );
-    if let Some(why) = too_many {
-        push_unique_reason(&mut reasons, QuarantineReason::ManualHold);
-        reason_details.push(why);
-    }
+    let evidence = Evidence {
+        scan: &scan,
+        gatekeeper: &gk_eval,
+        content: &content_report,
+        direction: &dir_eval,
+        not_opened: decrypt_failed_reason,
+        rules: &rules,
+        urgent: urgent_flag.then_some(urgent_justification.as_deref()),
+        also: too_many
+            .map(|why| (QuarantineReason::ManualHold, why))
+            .into_iter()
+            .collect(),
+    };
+    let (ruling, reasons, reason_details) = rule(&state, evidence);
+    let released = ruling == Ruling::Goes;
+    let item_status = ruling.status();
     let remediation_steps = remediation_steps_for_reasons(&reasons);
 
     let now = Utc::now();
     let expires_at = state.db().end_of_transfer(retention_days, now);
-    let item_status = if content_report.block_recommended {
-        QuarantineStatus::Rejected
-    } else if released {
-        QuarantineStatus::ApprovedReleased
-    } else {
-        QuarantineStatus::PendingReview
-    };
 
     let mut summary = gatekeeper_summary_json(&gk_eval, &scan, was_decrypted);
     if let Some(visit) = visit {
@@ -2506,20 +2481,39 @@ fn for_reviewers(
     known: &mut HashMap<String, Option<DirectionalPolicy>>,
 ) -> Value {
     let is_waiting = item.status == QuarantineStatus::PendingReview;
+    let leaves = item.clean_sha256.as_ref().unwrap_or(&item.sha256);
+    // What cannot be read counts as bad news.
+    let (has_news, is_malware) = match is_waiting {
+        false => (false, false),
+        true => match news_since(state, item, &[leaves, &item.sha256], None) {
+            Err(_) => (true, true),
+            Ok(news) => {
+                let is_malware = |it| {
+                    let said = says_known_malware(state, it);
+                    said.map_or(true, |said| said.unwrap_or(true))
+                };
+                (!news.is_empty(), news.iter().any(is_malware))
+            }
+        },
+    };
     let needs_administrator = is_waiting && {
         let policy = known
             .entry(item.policy_name.clone())
             .or_insert_with(|| policies::directional_policy(state.db(), &item.policy_name).ok());
         policy.as_ref().is_none_or(|policy| {
             let direction = live_direction(state, item, policy);
-            let leaves = item.clean_sha256.as_ref().unwrap_or(&item.sha256);
-            refused_to_approvers(item, &direction, policy).is_some()
-                || !news_since(state, item, &[leaves, &item.sha256], None)
-                    .is_ok_and(|news| news.is_none())
+            has_news
+                || lacks_an_antivirus(state, item).unwrap_or(true)
+                || refused_to_approvers(item, &direction, policy).is_some()
         })
     };
     let until = reopen_until(state, item);
-    let who_can_release = is_waiting.then(|| who_can_release(state, item, needs_administrator));
+    let who_can_release = is_waiting.then(|| {
+        match is_malware || is_known_malware(item) || may_be_known_malware(item) {
+            true => "nobody",
+            false => who_can_release(state, item, needs_administrator),
+        }
+    });
     let is_public = item
         .classification
         .eq_ignore_ascii_case(state.markings().unrestricted());
@@ -3132,6 +3126,52 @@ fn may_have_got_it(share: &ExternalShare) -> bool {
     (share.use_count > 0 || share.broken_off > 0) && share.mode != ShareMode::WriteOnly
 }
 
+const KNOWN_MALWARE: &str =
+    "This is known malware, so nobody can let it go. If the antivirus is wrong, an administrator \
+     puts the file on the safelist, and it is sent again";
+
+const KNOWN_SINCE: &str =
+    "This file has become known as malware since it was scanned, so nobody can let it go. Reject \
+     it. If the badlist or the antivirus is wrong, an administrator corrects the entry, or puts the \
+     file on the safelist, and it is sent again";
+
+/// Whether an antivirus or the badlist knew the file, something in it, or its cleaned copy when it came.
+fn is_known_malware(item: &TransferQuarantineItem) -> bool {
+    item.gatekeeper_summary["malware_evidence"]["known_malware"] == true
+}
+
+const FROM_BEFORE: &str =
+    "An older version scanned this file, and its record does not say all that this version asks for. So nobody can let it go or get \
+     it. Have it sent again";
+
+/// Whether a record comes from an older version, and lacks what this one needs to judge a file with a high score.
+fn may_be_known_malware(item: &TransferQuarantineItem) -> bool {
+    let scan = &item.gatekeeper_summary["malware_evidence"];
+    let mut engines = scan["engines"].as_array().into_iter().flatten();
+    let was_asked = |it: &Value| it["name"] == "MetaDefenderCore" || it["name"] == "IcapMultiAv";
+    // Both give 1,000 points if they name malware. A profile that only reports threats noted no reason.
+    let has_the_points = scan["score"].as_i64().is_some_and(|it| it >= 1000);
+    let is_threat = has_the_points
+        || item
+            .reasons
+            .contains(&QuarantineReason::ThreatScoreExceeded);
+    // A mail is scanned again before it goes.
+    item.mail.is_none()
+        && is_threat
+        && scan["asked_each_antivirus"] != true
+        && engines.any(|it| was_asked(it) && it["status"] == "completed")
+}
+
+/// Whether no antivirus has scanned a file that waits, and that is not accepted now. An older version held it for
+/// another reason, or it was accepted when the file came.
+fn lacks_an_antivirus(state: &AppState, item: &TransferQuarantineItem) -> ApiResult<bool> {
+    let evidence = &item.gatekeeper_summary["malware_evidence"];
+    // A mail is scanned again before it goes.
+    Ok(item.mail.is_none()
+        && !antivirus_has_looked(evidence)
+        && state.db().without_antivirus()?.is_none())
+}
+
 /// Why only an administrator can release a transfer, with an urgent override.
 fn refused_to_approvers(
     item: &TransferQuarantineItem,
@@ -3329,6 +3369,12 @@ pub async fn review_quarantine(
     let new_status = match action.as_str() {
         "approve" => {
             ensure_item_not_stopped(&state, &user.username, &item)?;
+            if is_known_malware(&item) {
+                return Err(ApiError::Forbidden(KNOWN_MALWARE.to_string()));
+            }
+            if may_be_known_malware(&item) {
+                return Err(ApiError::Forbidden(FROM_BEFORE.to_string()));
+            }
             // X-de4cc246b4 & X-67cd454859: Fail closed if the governing directional policy was
             // deleted, and ALWAYS re-evaluate against the live DirectionalPolicy.
             let dir_policy =
@@ -3371,7 +3417,19 @@ pub async fn review_quarantine(
 
             // The scan is from when the file came, and the reviewer sees only that.
             let files = [leaves.as_str(), &item.sha256];
-            if !effective_override && news_since(&state, &item, &files, None)?.is_some() {
+            let news = news_since(&state, &item, &files, None)?;
+            for reason in &news {
+                if says_known_malware(&state, reason)?.unwrap_or(true) {
+                    return Err(ApiError::Forbidden(KNOWN_SINCE.to_string()));
+                }
+            }
+            if !effective_override && lacks_an_antivirus(&state, &item)? {
+                return Err(ApiError::Forbidden(
+                    "No antivirus has scanned this file to the end. Reject it, and have it sent again. If it has to go out, an administrator can approve it with an urgent override"
+                        .to_string(),
+                ));
+            }
+            if !effective_override && !news.is_empty() {
                 return Err(ApiError::Forbidden(
                     "This file is known as malicious, and its scan did not say so. Reject it. If it has to go out, an administrator can approve it with an urgent override"
                         .to_string(),
@@ -3705,7 +3763,18 @@ fn malicious_since_release(
 ) -> ApiResult<Option<LookBackReason>> {
     let approvals = item.approvals.iter().filter(|it| it.action == "approve");
     let released_at = approvals.map(|it| it.decided_at).max();
-    news_since(state, item, &[blob_sha, &item.sha256], released_at)
+    let files = [blob_sha, &item.sha256];
+    let news = news_since(state, item, &files, released_at)?;
+    if let Some(reason) = news.into_iter().next() {
+        return Ok(Some(reason));
+    }
+    // Whatever was decided before, and by which version.
+    for reason in news_since(state, item, &files, None)? {
+        if says_known_malware(state, &reason)? == Some(true) {
+            return Ok(Some(reason));
+        }
+    }
+    Ok(None)
 }
 
 /// Why `files` are known as malicious, if neither the scan of the transfer said so, nor could the reviewer know who
@@ -3716,7 +3785,7 @@ fn news_since(
     item: &TransferQuarantineItem,
     files: &[&str],
     decided_at: Option<DateTime<Utc>>,
-) -> ApiResult<Option<LookBackReason>> {
+) -> ApiResult<Vec<LookBackReason>> {
     let known = state.db().known_as_malicious(files)?;
     let is_listed = |it: &KnownAsMalicious| it.reason.kind == "badlist";
     let was_known = |it: &KnownAsMalicious| decided_at.is_some_and(|at| it.at <= at);
@@ -3762,8 +3831,18 @@ fn news_since(
             // Another list names the same file.
             || known.iter().filter(is_same).any(|it| is_listed(it) && was_known(it))
     };
-    let news = known.iter().find(|it| !is_covered(it));
-    Ok(news.map(|it| it.reason.clone()))
+    let news = known.iter().filter(|it| !is_covered(it));
+    Ok(news.map(|it| it.reason.clone()).collect())
+}
+
+/// Whether the badlist or an antivirus says so, and not only many points from something else. `None` if nobody knows any
+/// more what the result said, because results are only kept for a time.
+fn says_known_malware(state: &AppState, reason: &LookBackReason) -> ApiResult<Option<bool>> {
+    if reason.kind == "badlist" {
+        return Ok(Some(true));
+    }
+    let result = state.db().get_result(&reason.reference)?;
+    Ok(result.map(|it| names_known_malware(&it.sections)))
 }
 
 /// Decide which stored blob may leave for an approved transfer, re-checking expiry and the live
@@ -3786,6 +3865,12 @@ pub(crate) fn authorise_release_blob(
         return Err(refuse_changed_record(state, item, changed));
     }
 
+    if is_known_malware(item) {
+        return Err(ApiError::Forbidden(KNOWN_MALWARE.to_string()));
+    }
+    if may_be_known_malware(item) {
+        return Err(ApiError::Forbidden(FROM_BEFORE.to_string()));
+    }
     // X-de4cc246b4 & X-67cd454859: Fail closed if the directional policy was deleted and
     // re-enforce current directional prohibitions (direction & max_target_classification).
     let dir_policy = policies::directional_policy(state.db(), &item.policy_name).map_err(|_| {
@@ -4690,9 +4775,9 @@ async fn check_before_sharing(
 ) -> ApiResult<CheckedBeforeSharing> {
     let bytes = state.filestore().get(sha256).await?;
     let bytes = bytes.ok_or_else(|| ApiError::NotFound(format!("File '{sha256}' not found")))?;
-    let cdr_policy = policies::cdr_policy(state.db(), &profile.cdr_policy_name)?;
-    let dlp_policy = policies::dlp_policy(state.db(), &profile.dlp_policy_name)?;
-    let dir_policy = policies::directional_policy(state.db(), "external-exchange")?;
+    let rules = Rules::read(state.db(), &profile.name, "external-exchange")?;
+    let (profile, dir_policy) = (rules.profile.clone(), rules.policy.clone());
+    let (cdr_policy, dlp_policy) = (rules.cdr.clone(), rules.dlp.clone());
     let marking = state.markings().unrestricted().to_string();
 
     let (opened, _, not_opened, content_report) = inspect_and_decrypt_off_thread(
@@ -4705,19 +4790,17 @@ async fn check_before_sharing(
         dir_policy.clone(),
     )
     .await?;
-    let scan = state
-        .engine
-        .scan_for_release(ReleaseScanRequest {
-            bytes: bytes.clone(),
-            filename: filename.to_string(),
-            source: "share".to_string(),
-            classification: marking.clone(),
-            actor: "share".to_string(),
-            clearance: Some(marking.clone()),
-            scope: ScanScope::Full,
-            timeout_secs: crate::seconds_to_scan(bytes.len()),
-        })
-        .await;
+    let scan_request = ReleaseScanRequest {
+        bytes: bytes.clone(),
+        filename: filename.to_string(),
+        source: "share".to_string(),
+        classification: marking.clone(),
+        actor: "share".to_string(),
+        clearance: Some(marking.clone()),
+        scope: ScanScope::Full,
+        timeout_secs: crate::seconds_to_scan(bytes.len()),
+    };
+    let mut scan = state.engine.scan_for_release(scan_request.clone()).await;
     let mut gk_eval = evaluate_gatekeeper_isolated(
         state,
         bytes.clone(),
@@ -4729,6 +4812,13 @@ async fn check_before_sharing(
         dlp_policy,
     )
     .await?;
+    let (copy, threshold) = (gk_eval.cleaned_bytes(), rules.profile.max_threat_score);
+    let engine = &state.engine;
+    engine
+        .scan_copy(&mut scan, copy, threshold, &scan_request)
+        .await;
+    let clean = gk_eval.cleaned_bytes().map(sha256_hex);
+    engine.hold_if_listed_since(&mut scan, sha256, clean.as_deref());
     scan.annotate(&mut gk_eval.decision);
     let content_report = inspect_rebuilt(
         state,
@@ -4757,13 +4847,17 @@ async fn check_before_sharing(
         is_dlp_blocked(&gk_eval),
     );
 
-    let (_, mut reasons) = collect_quarantine_reasons(&gk_eval, Some(&dir_eval), false, None);
-    let mut kinds = Vec::new();
-    if let Some(hold) = &scan.hold_reason {
-        reasons.push(hold.clone());
-    }
-    let not_opened = not_opened.or(was_locked.then(|| "The file is locked with a password".into()));
-    apply_content_reasons(&mut kinds, &mut reasons, not_opened, &content_report);
+    let evidence = Evidence {
+        scan: &scan,
+        gatekeeper: &gk_eval,
+        content: &content_report,
+        direction: &dir_eval,
+        not_opened: not_opened.or(was_locked.then(|| "The file is locked with a password".into())),
+        rules: &rules,
+        urgent: None,
+        also: Vec::new(),
+    };
+    let (ruling, _, mut reasons) = rule(state, evidence);
     note_contents(state, sha256, &scan);
     // Look back would report it as malicious right after, so it does not go out whatever the profile allows.
     // Engines give points too if they cannot scan.
@@ -4772,14 +4866,7 @@ async fn check_before_sharing(
     if is_malicious {
         reasons.push("The malware scan takes it for malicious".to_string());
     }
-    let is_held = !dir_eval.allowed
-        || dir_eval.requires_human_approval
-        || !gk_eval.decision.allowed
-        || is_malicious
-        || scan.hold_reason.is_some()
-        || was_locked
-        || !content_report.hold_reasons.is_empty()
-        || content_report.block_recommended;
+    let is_held = ruling != Ruling::Goes || is_malicious || was_locked;
     if is_held && reasons.is_empty() {
         reasons.push("The profile or the policy does not let it out".to_string());
     }
@@ -4790,7 +4877,8 @@ async fn check_before_sharing(
     let mut checked = CheckedBeforeSharing {
         sha256: sha256.to_string(),
         filename: name_after_cleaning(filename, &gk_eval).unwrap_or_else(|| filename.to_string()),
-        is_passing: (scan.retryable || scan.slow) && !scan.known_malware,
+        // An engine that cannot take the copy would never take it, and the link would say "not now" for ever.
+        is_passing: (scan.retryable || scan.slow) && !scan.known_malware && !scan.copy_unscanned,
         reasons,
         scan: json!(scan.audit_summary()),
     };
@@ -5226,10 +5314,9 @@ pub(crate) async fn take_upload(
     let orig_sha = sha256_hex(&bytes);
     state.filestore().put(&orig_sha, &bytes).await?;
 
-    let profile = policies::gatekeeper_profile(state.db(), &share.profile_name)?;
-    let cdr_policy = policies::cdr_policy(state.db(), &profile.cdr_policy_name)?;
-    let dlp_policy = policies::dlp_policy(state.db(), &profile.dlp_policy_name)?;
-    let dir_policy = policies::directional_policy(state.db(), "external-exchange")?;
+    let rules = Rules::read(state.db(), &share.profile_name, "external-exchange")?;
+    let (profile, dir_policy) = (rules.profile.clone(), rules.policy.clone());
+    let (cdr_policy, dlp_policy) = (rules.cdr.clone(), rules.dlp.clone());
     let external_actor = format!("external:{}", share.entity_name);
 
     let (decrypt_outcome, effective_bytes, decrypt_failed_reason, content_report) =
@@ -5252,19 +5339,17 @@ pub(crate) async fn take_upload(
     } else {
         None
     };
-    let mut scan = state
-        .engine
-        .scan_for_release(ReleaseScanRequest {
-            bytes: effective_bytes.clone(),
-            filename: final_filename.clone(),
-            source: format!("share:{}", share.id),
-            classification: share.classification.clone(),
-            actor: external_actor.clone(),
-            clearance: Some(state.markings().unrestricted().to_string()),
-            scope: ScanScope::Full,
-            timeout_secs: crate::seconds_to_scan(effective_bytes.len()),
-        })
-        .await;
+    let scan_request = ReleaseScanRequest {
+        bytes: effective_bytes.clone(),
+        filename: final_filename.clone(),
+        source: format!("share:{}", share.id),
+        classification: share.classification.clone(),
+        actor: external_actor.clone(),
+        clearance: Some(state.markings().unrestricted().to_string()),
+        scope: ScanScope::Full,
+        timeout_secs: crate::seconds_to_scan(effective_bytes.len()),
+    };
+    let mut scan = state.engine.scan_for_release(scan_request.clone()).await;
 
     let mut gk_eval = evaluate_gatekeeper_isolated(
         state,
@@ -5277,6 +5362,16 @@ pub(crate) async fn take_upload(
         dlp_policy.clone(),
     )
     .await?;
+    let copy = gk_eval.cleaned_bytes();
+    let engine = &state.engine;
+    engine
+        .scan_copy(
+            &mut scan,
+            copy,
+            rules.profile.max_threat_score,
+            &scan_request,
+        )
+        .await;
     scan.annotate(&mut gk_eval.decision);
     let content_report = inspect_rebuilt(
         state,
@@ -5332,15 +5427,6 @@ pub(crate) async fn take_upload(
         .engine
         .hold_if_listed_since(&mut scan, &orig_sha, clean);
     let now = Utc::now();
-    let content_hold_required =
-        !content_report.hold_reasons.is_empty() || content_report.block_recommended;
-    let hold_in_quarantine = !dir_eval.allowed
-        || dir_eval.requires_human_approval
-        || !gk_eval.decision.allowed
-        || scan.hold_reason.is_some()
-        || decrypt_failed_reason.is_some()
-        || content_hold_required
-        || kept.is_some_and(|it| it.is_profile_unknown);
     // It has waited for long. It need not be held because an antivirus is just starting.
     if kept.is_some() && scan.retryable {
         return Err(ApiError::ServiceUnavailable(
@@ -5349,28 +5435,31 @@ pub(crate) async fn take_upload(
     }
     // It is a transfer in any case. Otherwise nobody could find it or get it, and Look back would not know it.
     let q_item = {
-        let (mut reasons, mut reason_details) =
-            collect_quarantine_reasons(&gk_eval, Some(&dir_eval), false, None);
-        note_hold_of_scan(&scan, &mut reasons, &mut reason_details);
-        apply_content_reasons(
-            &mut reasons,
-            &mut reason_details,
-            decrypt_failed_reason,
-            &content_report,
-        );
+        let mut also = Vec::new();
+        if kept.is_some_and(|it| it.is_profile_unknown) {
+            also.push((
+                QuarantineReason::ManualHold,
+                "Its link or the Gatekeeper profile of that is deleted, so nobody knows how strict the check had to be"
+                    .to_string(),
+            ));
+        }
+        let evidence = Evidence {
+            scan: &scan,
+            gatekeeper: &gk_eval,
+            content: &content_report,
+            direction: &dir_eval,
+            not_opened: decrypt_failed_reason,
+            rules: &rules,
+            urgent: None,
+            also,
+        };
+        let (ruling, reasons, mut reason_details) = rule(state, evidence);
         if let Some(kept) = kept {
             reason_details.push(format!(
                 "It came on {}. The version of Gantry that was running then let it pass, and nobody could open it, so \
                  it was checked again",
                 kept.received_at.format("%-d %B %Y at %H:%M UTC")
             ));
-        }
-        if kept.is_some_and(|it| it.is_profile_unknown) {
-            push_unique_reason(&mut reasons, QuarantineReason::ManualHold);
-            reason_details.push(
-                "Its link or the Gatekeeper profile of that is deleted, so nobody knows how strict the check had to be"
-                    .to_string(),
-            );
         }
         // Nobody could get a file that was kept, so its days begin now.
         let expires_at = state.db().end_of_transfer(share.retention_days, now);
@@ -5399,13 +5488,7 @@ pub(crate) async fn take_upload(
             profile_name: profile.name.clone(),
             submitter: external_actor.clone(),
             sponsor: Some(share.created_by.clone()).filter(|it| !it.is_empty()),
-            status: if content_report.block_recommended {
-                QuarantineStatus::Rejected
-            } else if hold_in_quarantine {
-                QuarantineStatus::PendingReview
-            } else {
-                QuarantineStatus::ApprovedReleased
-            },
+            status: ruling.status(),
             reasons,
             reason_details,
             urgent: false,
@@ -6598,10 +6681,14 @@ async fn sweep_connector_locked(
         .map_err(|e| ApiError::Internal(format!("Failed creating quarantine directory: {e}")))?;
 
     // Resolve policies before pulling, so a misconfigured connector never empties its source.
-    let profile = policies::gatekeeper_profile(state.db(), &conn.profile_name)?;
-    let cdr_policy = policies::cdr_policy(state.db(), &profile.cdr_policy_name)?;
-    let dlp_policy = policies::dlp_policy(state.db(), &profile.dlp_policy_name)?;
-    let dir_policy = policies::directional_policy(state.db(), &conn.directional_policy_name)?;
+    let read_rules = || {
+        Rules::read(
+            state.db(),
+            &conn.profile_name,
+            &conn.directional_policy_name,
+        )
+    };
+    read_rules()?;
 
     let (classification, target_classification) = markings_of_connector(state, conn)?;
 
@@ -6704,6 +6791,10 @@ async fn sweep_connector_locked(
         if ensure_folder_not_stopped(state, &run.actor, conn).is_err() {
             break;
         }
+        // For each file: there can be dozens, and somebody can tighten a rule meanwhile.
+        let rules = read_rules()?;
+        let (profile, dir_policy) = (rules.profile.clone(), rules.policy.clone());
+        let (cdr_policy, dlp_policy) = (rules.cdr.clone(), rules.dlp.clone());
         if !is_staging && settled_file_stamp(&path).await.is_none() {
             file_results.push(json!({
                 "filename": orig_name,
@@ -6830,19 +6921,17 @@ async fn sweep_connector_locked(
             content_report.highest_detected_marking.as_deref(),
         );
 
-        let mut scan = state
-            .engine
-            .scan_for_release(ReleaseScanRequest {
-                bytes: effective_bytes.clone(),
-                filename: orig_name.clone(),
-                source: connector_actor.clone(),
-                classification: effective_src_cls.clone(),
-                actor: connector_actor.clone(),
-                clearance: Some(run.clearance.clone()),
-                scope: ScanScope::Full,
-                timeout_secs: crate::seconds_to_scan(effective_bytes.len()),
-            })
-            .await;
+        let scan_request = ReleaseScanRequest {
+            bytes: effective_bytes.clone(),
+            filename: orig_name.clone(),
+            source: connector_actor.clone(),
+            classification: effective_src_cls.clone(),
+            actor: connector_actor.clone(),
+            clearance: Some(run.clearance.clone()),
+            scope: ScanScope::Full,
+            timeout_secs: crate::seconds_to_scan(effective_bytes.len()),
+        };
+        let mut scan = state.engine.scan_for_release(scan_request.clone()).await;
 
         let evaluated = evaluate_gatekeeper_isolated(
             state,
@@ -6866,6 +6955,16 @@ async fn sweep_connector_locked(
                 continue;
             }
         };
+        let copy = gk_eval.cleaned_bytes();
+        let engine = &state.engine;
+        engine
+            .scan_copy(
+                &mut scan,
+                copy,
+                rules.profile.max_threat_score,
+                &scan_request,
+            )
+            .await;
         scan.annotate(&mut gk_eval.decision);
         let inspected = inspect_rebuilt(
             state,
@@ -6943,17 +7042,22 @@ async fn sweep_connector_locked(
         state
             .engine
             .hold_if_listed_since(&mut scan, &orig_sha, clean);
-        let content_hold_required =
-            !content_report.hold_reasons.is_empty() || content_report.block_recommended;
-        let released = dir_eval.allowed
-            && !dir_eval.requires_human_approval
-            && gk_eval.decision.allowed
-            && scan.hold_reason.is_none()
-            && lift_error_reason.is_none()
-            && decrypt_failed_reason.is_none()
-            && !content_hold_required;
+        let evidence = Evidence {
+            scan: &scan,
+            gatekeeper: &gk_eval,
+            content: &content_report,
+            direction: &dir_eval,
+            not_opened: decrypt_failed_reason,
+            rules: &rules,
+            urgent: None,
+            also: lift_error_reason
+                .map(|why| (QuarantineReason::DirectionalBlocked, why))
+                .into_iter()
+                .collect(),
+        };
+        let (ruling, reasons, reason_details) = rule(state, evidence);
 
-        if released {
+        if ruling == Ruling::Goes {
             // Checking it can have taken minutes.
             if ensure_folder_not_stopped(state, &run.actor, conn).is_err() {
                 break;
@@ -7057,19 +7161,6 @@ async fn sweep_connector_locked(
             }));
         } else {
             let now = Utc::now();
-            let (mut reasons, mut reason_details) =
-                collect_quarantine_reasons(&gk_eval, Some(&dir_eval), false, None);
-            note_hold_of_scan(&scan, &mut reasons, &mut reason_details);
-            if let Some(lift_msg) = lift_error_reason {
-                push_unique_reason(&mut reasons, QuarantineReason::DirectionalBlocked);
-                reason_details.push(lift_msg);
-            }
-            apply_content_reasons(
-                &mut reasons,
-                &mut reason_details,
-                decrypt_failed_reason,
-                &content_report,
-            );
             let expires_at = state.db().end_of_transfer(conn.retention_days, now);
             let q_id = format!("tx-{}", &Uuid::new_v4().simple().to_string()[..16]);
             let q_filename = format!("{q_id}_{safe_name}");
@@ -7113,11 +7204,7 @@ async fn sweep_connector_locked(
                 profile_name: profile.name.clone(),
                 submitter: connector_actor.clone(),
                 sponsor: Some(sponsor.to_string()),
-                status: if content_report.block_recommended {
-                    QuarantineStatus::Rejected
-                } else {
-                    QuarantineStatus::PendingReview
-                },
+                status: ruling.status(),
                 reasons,
                 reason_details,
                 urgent: false,
@@ -9409,10 +9496,9 @@ pub async fn ingest_diode_bundle(
         .unwrap_or("default")
         .trim()
         .to_ascii_lowercase();
-    let dir_policy = policies::directional_policy(state.db(), &policy_name)?;
-    let profile = policies::gatekeeper_profile(state.db(), &profile_name)?;
-    let cdr_policy = policies::cdr_policy(state.db(), &profile.cdr_policy_name)?;
-    let dlp_policy = policies::dlp_policy(state.db(), &profile.dlp_policy_name)?;
+    let rules = Rules::read(state.db(), &profile_name, &policy_name)?;
+    let (profile, dir_policy) = (rules.profile.clone(), rules.policy.clone());
+    let (cdr_policy, dlp_policy) = (rules.cdr.clone(), rules.dlp.clone());
 
     // Keep the payload even if Pass-2 holds it. The sender cannot be asked for another copy.
     let received_sha = sha256_hex(&verified.payload_bytes);
@@ -9443,40 +9529,42 @@ pub async fn ingest_diode_bundle(
         )
         .await
         .map_err(or_later)?;
-    let mut scan = state
-        .engine
-        .scan_for_release(ReleaseScanRequest {
-            bytes: effective_bytes.clone(),
-            filename: verified.payload_filename.clone(),
-            source: format!("diode:{channel_id}"),
-            classification: target_classification.clone(),
-            actor: admin.username.clone(),
-            clearance: None,
-            scope: ScanScope::LocalOnly,
-            timeout_secs: crate::seconds_to_scan(effective_bytes.len()),
-        })
-        .await;
+    let scan_request = ReleaseScanRequest {
+        bytes: effective_bytes.clone(),
+        filename: verified.payload_filename.clone(),
+        source: format!("diode:{channel_id}"),
+        classification: target_classification.clone(),
+        actor: admin.username.clone(),
+        clearance: None,
+        scope: ScanScope::LocalOnly,
+        timeout_secs: crate::seconds_to_scan(effective_bytes.len()),
+    };
+    let mut scan = state.engine.scan_for_release(scan_request.clone()).await;
     // Scan before recording the sequence number. A recorded bundle is rejected as a replay, and a
     // one-way link has no way to ask for another copy, so an engine outage must not use it up.
-    if scan.retryable {
-        state
-            .db()
-            .defer_diode_receive_sequence(&channel_id, verified.sequence_number)?;
+    let defer = |scan: &ReleaseScan| -> ApiError {
+        let number = verified.sequence_number;
+        if let Err(err) = state.db().defer_diode_receive_sequence(&channel_id, number) {
+            return err.into();
+        }
         let _ = state.db().append_audit_log(
             &admin.username,
             "diode.ingest",
             &channel_id,
             "deferred_scan_unavailable",
             json!({
-                "sequence_number": verified.sequence_number,
+                "sequence_number": number,
                 "transfer_id": verified.manifest.transfer_id,
                 "malware_scan": scan.audit_summary(),
             }),
         );
-        return Err(ApiError::ServiceUnavailable(format!(
-            "{}. The bundle was not accepted and its sequence number was not used; ingest it again once scanning is available",
-            scan.hold_reason.unwrap_or_default()
-        )));
+        let why = scan.hold_reason.as_deref().unwrap_or_default();
+        ApiError::ServiceUnavailable(format!(
+            "{why}. The bundle was not accepted and its sequence number was not used; ingest it again once scanning is available"
+        ))
+    };
+    if (scan.retryable || scan.lacks_antivirus) && !scan.known_malware {
+        return Err(defer(&scan));
     }
     let was_decrypted = matches!(dec_outcome, DecryptOutcome::Decrypted { .. });
     let was_locked = !matches!(dec_outcome, DecryptOutcome::NotEncrypted);
@@ -9496,6 +9584,19 @@ pub async fn ingest_diode_bundle(
     )
     .await
     .map_err(or_later)?;
+    let copy = gk_eval.cleaned_bytes();
+    let engine = &state.engine;
+    engine
+        .scan_copy(
+            &mut scan,
+            copy,
+            rules.profile.max_threat_score,
+            &scan_request,
+        )
+        .await;
+    if scan.copy_unscanned && !scan.known_malware {
+        return Err(defer(&scan));
+    }
     scan.enforce(&mut gk_eval.decision);
     let content_report = inspect_rebuilt(
         &state,
@@ -9538,30 +9639,22 @@ pub async fn ingest_diode_bundle(
     state
         .engine
         .hold_if_listed_since(&mut scan, &received_sha, clean_sha.as_deref());
-    let pass2_clean = gk_eval.decision.allowed
-        && dir_eval.allowed
-        && !dir_eval.requires_human_approval
-        && decrypt_err.is_none()
-        && scan.hold_reason.is_none()
-        && content_report.hold_reasons.is_empty()
-        && !content_report.block_recommended;
-
     let stored_sha = clean_sha.clone().unwrap_or_else(|| received_sha.clone());
 
     // Every received bundle becomes a transfer record: accepted ones can be downloaded, held ones
     // reviewed.
-    let (mut reasons, mut reason_details) = if pass2_clean {
-        (Vec::new(), Vec::new())
-    } else {
-        collect_quarantine_reasons(&gk_eval, Some(&dir_eval), false, None)
+    let evidence = Evidence {
+        scan: &scan,
+        gatekeeper: &gk_eval,
+        content: &content_report,
+        direction: &dir_eval,
+        not_opened: decrypt_err,
+        rules: &rules,
+        urgent: None,
+        also: Vec::new(),
     };
-    note_hold_of_scan(&scan, &mut reasons, &mut reason_details);
-    apply_content_reasons(
-        &mut reasons,
-        &mut reason_details,
-        decrypt_err,
-        &content_report,
-    );
+    let (ruling, reasons, reason_details) = rule(&state, evidence);
+    let pass2_clean = ruling == Ruling::Goes;
     let now = Utc::now();
     let item = TransferQuarantineItem {
         mail: None,
@@ -9583,13 +9676,7 @@ pub async fn ingest_diode_bundle(
         profile_name,
         submitter: format!("diode:{channel_id}"),
         sponsor: Some(admin.username.clone()),
-        status: if content_report.block_recommended {
-            QuarantineStatus::Rejected
-        } else if pass2_clean {
-            QuarantineStatus::ApprovedReleased
-        } else {
-            QuarantineStatus::PendingReview
-        },
+        status: ruling.status(),
         reasons,
         reason_details,
         urgent: false,

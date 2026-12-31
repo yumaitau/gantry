@@ -162,6 +162,9 @@ async fn setup_gantry_app_with(require_mfa: bool) -> (tempfile::TempDir, Router,
         },
     );
     engine.bootstrap().expect("bootstrap");
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
 
     let admin = User {
         username: "admin".to_string(),
@@ -859,6 +862,9 @@ async fn an_open_page_does_not_keep_a_session_alive() {
     .unwrap();
     let engine = GantryEngine::new(storage, EngineConfig::default());
     engine.bootstrap().unwrap();
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
     engine
         .db()
         .seed_default_admin("AdminPass!2026", "TOP SECRET")

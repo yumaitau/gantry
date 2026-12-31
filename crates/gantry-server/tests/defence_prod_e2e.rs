@@ -351,6 +351,9 @@ async fn native_https_tls13_mtls_hsts_and_healthcheck_e2e() {
     let storage = Storage::open(dir.path(), ClassificationEngine::default()).unwrap();
     let engine = GantryEngine::new(storage, EngineConfig::default());
     engine.bootstrap().unwrap();
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
     let state = AppState::new(engine, false, None, 500)
         .with_security(Vec::new(), None, true)
         .with_runtime_flags(false, false);
@@ -519,6 +522,9 @@ async fn persistent_siem_dlq_replay_crash_recovery_and_ism_password_policy_e2e()
     // an error and not stay pending.
     let engine = GantryEngine::new(storage, EngineConfig::default());
     engine.bootstrap().unwrap();
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
     assert_eq!(engine.recover_interrupted_submissions().unwrap(), 1);
     let mut recovered = stranded;
     for _ in 0..100 {

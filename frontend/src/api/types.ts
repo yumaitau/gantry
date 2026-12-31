@@ -620,6 +620,8 @@ export interface SystemStatusResponse {
   definitions?: { made_at: string; is_old: boolean } | null;
   /** Mails are set up, and no administrator has an address for them. Administrators only. */
   notices_reach_no_administrator?: boolean;
+  /** Whether an antivirus is set up, and who has accepted that files go without one. Administrators only. */
+  antivirus?: { is_set_up: boolean; works_without: { by: string; at: string; why: string } | null };
   /** Engines that files are to wait for, and whose address is not set. Administrators only. */
   strict_without_address?: string[];
   /** Backups that Gantry makes by itself, if it does. Administrators only. */

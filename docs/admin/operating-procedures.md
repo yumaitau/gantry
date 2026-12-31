@@ -86,7 +86,7 @@ Files are held and mail waits with the sender. That is right, and nothing is los
 
 1. Look at the engine: does it run, does it have memory, are its signatures loaded?
 2. Look at the network between them.
-3. When it answers again, files that were held stay held. Send them again, or let approvers decide.
+3. When it answers again, files that were held stay held. **Have them sent again:** then they are scanned. Nobody knows what is in a file that was not scanned, so only an administrator can release one as it is, with an urgent override, if the policy allows that.
 
 **Never** turn off the check to get rid of the queue. If it takes longer than a day, tell people, and think of a second engine.
 
@@ -176,7 +176,7 @@ Gantry makes and checks a backup every day if you give it a folder. Copy it to a
 
 ## 12. Update
 
-See [Update, and go back](deployment-guide.md#update-and-go-back), and [what to look at after the update to 0.1.3](upgrade-to-0.1.3.md). Install security updates within the time that your rules ask for. The ISM asks for 48 hours if a weakness is critical or is already used by attackers.
+See [Update, and go back](deployment-guide.md#update-and-go-back), [what to do before the update to 0.1.4](upgrade-to-0.1.4.md), and [what to look at after the update to 0.1.3](upgrade-to-0.1.3.md). Install security updates within the time that your rules ask for. The ISM asks for 48 hours if a weakness is critical or is already used by attackers.
 
 ## 13. Monthly and yearly reviews
 

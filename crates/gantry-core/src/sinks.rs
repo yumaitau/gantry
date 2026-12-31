@@ -4827,6 +4827,9 @@ mod tests {
         let storage = gantry_store::Storage::open(dir.path(), Default::default()).unwrap();
         let engine = crate::GantryEngine::with_defaults(storage);
         engine.bootstrap().unwrap();
+        // These tests are about something else than the antivirus.
+        let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+        engine.db().set_without_antivirus(Some(&nobody)).unwrap();
         let down = ClamAvService::with_addr_fail_closed("127.0.0.1:1", true);
         engine.registry().register_native(Arc::new(down));
         let db = engine.db().clone();

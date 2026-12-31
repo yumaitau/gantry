@@ -65,6 +65,7 @@ const executablePath = resolveChromiumExecutable();
 
 export default defineConfig({
   testDir: './e2e',
+  globalSetup: './e2e/without-antivirus.ts',
   fullyParallel: false,
   workers: 1,
   retries: process.env.CI ? 1 : 0,

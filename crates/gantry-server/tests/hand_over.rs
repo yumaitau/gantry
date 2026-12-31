@@ -75,6 +75,35 @@ async fn nothing_is_handed_over_that_cannot_be_recorded() {
     assert_eq!(status["api_response"]["audit_log_works"], false);
 }
 
+/// A sample can be malware whatever its marking, so somebody has to be able to find out who has it.
+#[tokio::test]
+async fn each_download_of_a_sample_is_recorded() {
+    let server = Server::new();
+    let boss = server.person("boss", true);
+    let [sample, ..] = store_content(&server).await;
+    let sha256 = sample.rsplit('/').next().unwrap();
+    let db = server.engine.db();
+    for (marking, action) in [
+        ("TLP:CLEAR", "file.download"),
+        ("TLP:RED", "file.download.restricted"),
+    ] {
+        let mut file = db.get_file(sha256).unwrap().unwrap();
+        file.classification = marking.to_string();
+        let data_dir = server.engine.storage().filestore.root().parent().unwrap();
+        let disk = rusqlite::Connection::open(data_dir.join("gantry.db")).unwrap();
+        disk.execute("DELETE FROM files", []).unwrap();
+        db.put_file(&file).unwrap();
+        for encoding in ["raw", "zip", "cart"] {
+            let path = format!("{sample}?encoding={encoding}");
+            let (status, body) = server.call(&boss, "get", &path, &Value::Null).await;
+            assert_eq!(status, 200, "{body}");
+        }
+        let count = "SELECT COUNT(*) FROM audit_log WHERE action = ?1 AND actor = 'boss'";
+        let recorded: i64 = disk.query_row(count, [action], |row| row.get(0)).unwrap();
+        assert_eq!(recorded, 3, "{marking}");
+    }
+}
+
 #[tokio::test]
 async fn a_released_file_that_changed_on_disk_is_not_handed_over() {
     let server = Server::new();

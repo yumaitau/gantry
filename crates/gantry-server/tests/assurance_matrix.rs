@@ -27,6 +27,7 @@ use gantry_server::{
     build_router, serve_icap_with_options, serve_smtp_gateway, AppState, IcapMetrics, IcapOptions,
     IcapUploadPolicy, SmtpGatewayConfig, SmtpGatewayMetrics,
 };
+use gantry_services::dlp::DlpPolicy;
 use gantry_services::{extract_mime_parts, ClamAvService, MimePartKind};
 use gantry_store::{BlobStore, Storage};
 use serde_json::{json, Value};
@@ -618,9 +619,12 @@ enum Entry {
     IcapUpload,
     IcapDownload,
     IngestApi,
+    /// Only cleaning, without a Gatekeeper profile
+    IngestCleaning,
+    EvaluateApi,
 }
 
-const ENTRIES: [Entry; 9] = [
+const ENTRIES: [Entry; 10] = [
     Entry::Transfer,
     Entry::Share,
     Entry::ShareOut,
@@ -630,6 +634,7 @@ const ENTRIES: [Entry; 9] = [
     Entry::IcapUpload,
     Entry::IcapDownload,
     Entry::IngestApi,
+    Entry::EvaluateApi,
 ];
 
 struct Gantry {
@@ -639,10 +644,17 @@ struct Gantry {
     cookie: String,
     dir: tempfile::TempDir,
     share_token: String,
+    /// Only one sweep of a connector runs at a time, and its name says which one it is.
+    connector: String,
     diode_key: AgencySigningKey,
     diode_sequence: u64,
     address: String,
     mailbox: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+fn next_number() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Gantry {
@@ -659,6 +671,9 @@ impl Gantry {
         storage.db.put_directional_policy(&policy).unwrap();
         let engine = GantryEngine::with_defaults(storage);
         engine.bootstrap().unwrap();
+        // These tests are about something else than the antivirus.
+        let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+        engine.db().set_without_antivirus(Some(&nobody)).unwrap();
         let session = engine.db().create_session("admin", 3600).unwrap();
         // The test binary cannot act as the `--cdr-worker` child, so CDR runs in-process.
         let state = AppState::new(engine, false, None, 500).with_runtime_flags(false, false);
@@ -669,6 +684,7 @@ impl Gantry {
             cookie: format!("gantry_session={}", session.token),
             dir,
             share_token: String::new(),
+            connector: format!("c-{}", next_number()),
             diode_key: AgencySigningKey::generate().unwrap(),
             diode_sequence: 0,
             address: String::new(),
@@ -687,14 +703,13 @@ impl Gantry {
             }
             Entry::Connector => {
                 let body = json!({
-                    "id": "c", "name": "c",
+                    "id": self.connector, "name": "c",
                     "watch_subdir": "in", "output_subdir": "out", "quarantine_subdir": "quar",
                     "directional_policy_name": POLICY,
                     "classification": "OFFICIAL", "target_classification": "OFFICIAL",
                 });
-                let (status, reply) = self
-                    .call(Method::PUT, "/api/v4/transfer/connectors/c", body)
-                    .await;
+                let path = format!("/api/v4/transfer/connectors/{}", self.connector);
+                let (status, reply) = self.call(Method::PUT, &path, body).await;
                 assert_eq!(status, StatusCode::OK, "{reply}");
             }
             Entry::IcapUpload | Entry::IcapDownload => {
@@ -735,7 +750,12 @@ impl Gantry {
                     std::future::pending(),
                 ));
             }
-            Entry::Transfer | Entry::ShareOut | Entry::Diode | Entry::IngestApi => {}
+            Entry::Transfer
+            | Entry::ShareOut
+            | Entry::Diode
+            | Entry::IngestApi
+            | Entry::IngestCleaning
+            | Entry::EvaluateApi => {}
         }
     }
 
@@ -811,9 +831,8 @@ impl Gantry {
                 let earlier = std::time::SystemTime::now() - std::time::Duration::from_secs(5);
                 let file = std::fs::File::options().write(true).open(&path).unwrap();
                 file.set_modified(earlier).unwrap();
-                let (status, reply) = self
-                    .post("/api/v4/transfer/connectors/c/run", Value::Null)
-                    .await;
+                let path = format!("/api/v4/transfer/connectors/{}/run", self.connector);
+                let (status, reply) = self.post(&path, Value::Null).await;
                 assert_eq!(status, StatusCode::OK, "{reply}");
                 assert_eq!(reply["processed"], 1, "{reply}");
                 let output = reply["results"][0]["output_file"].as_str()?;
@@ -842,6 +861,20 @@ impl Gantry {
                 let (status, reply) = self.post("/api/v4/ingest/", body).await;
                 assert_eq!(status, StatusCode::OK, "{reply}");
                 decode(&reply["sanitized_base64"])
+            }
+            Entry::IngestCleaning => {
+                let body = json!({ "name": sample.name, "content_base64": content, "cdr": true });
+                let (status, reply) = self.post("/api/v4/ingest/", body).await;
+                assert_eq!(status, StatusCode::OK, "{reply}");
+                decode(&reply["sanitized_base64"])
+            }
+            Entry::EvaluateApi => {
+                let body = json!({
+                    "filename": sample.name, "content_base64": content, "profile": "default",
+                });
+                let (status, reply) = self.post("/api/v4/gatekeeper/evaluate", body).await;
+                assert_eq!(status, StatusCode::OK, "{reply}");
+                decode(&reply["output_base64"])
             }
             Entry::IcapDownload => self.send_icap_download(sample).await,
             Entry::IcapUpload => self.send_icap_upload(sample).await,
@@ -1200,11 +1233,29 @@ impl Entry {
             Entry::IcapUpload => "ICAP upload",
             Entry::IcapDownload => "ICAP download",
             Entry::IngestApi => "Ingest API",
+            Entry::IngestCleaning => "Ingest API, only cleaning",
+            Entry::EvaluateApi => "Evaluate API",
         }
     }
 
     fn applies_transfer_policy(self) -> bool {
-        !matches!(self, Entry::IcapDownload | Entry::IngestApi)
+        !matches!(
+            self,
+            Entry::IcapDownload | Entry::IngestApi | Entry::IngestCleaning | Entry::EvaluateApi
+        )
+    }
+
+    /// Whether a rule of this kind decides about what goes this way.
+    fn goes_by(self, rule: Rule) -> bool {
+        match rule {
+            Rule::Transfer => self.applies_transfer_policy(),
+            Rule::Profile => !matches!(
+                self,
+                Entry::IcapDownload | Entry::IcapUpload | Entry::IngestCleaning
+            ),
+            Rule::SensitiveData => !matches!(self, Entry::IcapDownload | Entry::IngestCleaning),
+            Rule::Cleaning => true,
+        }
     }
 }
 
@@ -1413,4 +1464,278 @@ async fn nothing_prohibited_gets_out_of_any_path() {
             "docs/ASSURANCE_MATRIX.md is out of date"
         );
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Every way in which a check can end
+// ---------------------------------------------------------------------------------------------
+
+/// How the antivirus behaves, or what happens while it looks at a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    /// It finds nothing. This has to get out, or the others would prove nothing.
+    Clean,
+    Found,
+    /// It finds something in the copy that Gantry wrote, and nothing in the file as it came.
+    FoundInCopy,
+    Error,
+    /// It scans the file, and cannot scan the copy.
+    ErrorInCopy,
+    /// It takes the file, and says nothing.
+    Silent,
+    /// It hangs up in the middle.
+    HangsUp,
+    /// There is none, and nobody has said that files may go without one.
+    Missing,
+    /// The file gets on the badlist while it is scanned.
+    ListedMeanwhile,
+    /// The file gets on the badlist after its own scan, while the copy is scanned.
+    ListedLater,
+    /// Somebody tightens a rule while it is scanned.
+    TightenedMeanwhile(Rule),
+}
+
+/// The rules that a file is checked with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rule {
+    Transfer,
+    Profile,
+    SensitiveData,
+    Cleaning,
+}
+
+const ENDINGS: [Ending; 14] = [
+    Ending::Clean,
+    Ending::Found,
+    Ending::FoundInCopy,
+    Ending::Error,
+    Ending::ErrorInCopy,
+    Ending::Silent,
+    Ending::HangsUp,
+    Ending::Missing,
+    Ending::ListedMeanwhile,
+    Ending::ListedLater,
+    Ending::TightenedMeanwhile(Rule::Transfer),
+    Ending::TightenedMeanwhile(Rule::Profile),
+    Ending::TightenedMeanwhile(Rule::SensitiveData),
+    Ending::TightenedMeanwhile(Rule::Cleaning),
+];
+
+/// A page, because cleaning changes it. So what leaves is another file than what came.
+fn page() -> Sample {
+    Sample {
+        wrapping: "page",
+        name: "page.html".to_string(),
+        bytes: b"<html><body><p>Quarterly figures</p><script>track()</script></body></html>"
+            .to_vec(),
+    }
+}
+
+/// An antivirus that speaks as `clamd` does.
+async fn stand_in(ending: Ending, state: AppState) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let state = state.clone();
+            tokio::spawn(async move {
+                let mut command = Vec::new();
+                while !command.ends_with(b"\0") {
+                    let Ok(byte) = stream.read_u8().await else {
+                        return;
+                    };
+                    command.push(byte);
+                }
+                if command != b"zINSTREAM\0" {
+                    let answer: &[u8] = match command.as_slice() {
+                        b"zPING\0" => b"PONG\0",
+                        _ => b"ClamAV 1.4.3/27800/Thu Dec 31 08:00:00 2026\0",
+                    };
+                    let _ = stream.write_all(answer).await;
+                    return;
+                }
+                if ending == Ending::HangsUp {
+                    return;
+                }
+                let mut file = Vec::new();
+                loop {
+                    let Ok(length) = stream.read_u32().await else {
+                        return;
+                    };
+                    if length == 0 {
+                        break;
+                    }
+                    let mut piece = vec![0; length as usize];
+                    stream.read_exact(&mut piece).await.unwrap();
+                    file.extend(piece);
+                }
+                let is_copy = !String::from_utf8_lossy(&file).contains("track()");
+                let answer: &[u8] = match ending {
+                    Ending::Found => b"stream: Test.Malware FOUND\0",
+                    Ending::FoundInCopy
+                        if is_copy && String::from_utf8_lossy(&file).contains("figures") =>
+                    {
+                        b"stream: Test.Malware FOUND\0"
+                    }
+                    Ending::Error => b"stream: Can't allocate memory ERROR\0",
+                    Ending::ErrorInCopy if is_copy => b"stream: Can't allocate memory ERROR\0",
+                    Ending::Silent => {
+                        tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+                        return;
+                    }
+                    Ending::ListedLater if is_copy => {
+                        list(&state, &page().bytes);
+                        b"stream: OK\0"
+                    }
+                    Ending::ListedMeanwhile => {
+                        list(&state, &page().bytes);
+                        b"stream: OK\0"
+                    }
+                    Ending::TightenedMeanwhile(rule) => {
+                        tighten(&state, rule);
+                        b"stream: OK\0"
+                    }
+                    _ => b"stream: OK\0",
+                };
+                let _ = stream.write_all(answer).await;
+            });
+        }
+    });
+    address
+}
+
+fn list(state: &AppState, file: &[u8]) {
+    let sha256 = hex::encode(Sha256::digest(file));
+    let entry = json!({
+        "id": sha256, "type": "file", "hashes": { "sha256": sha256 }, "enabled": true,
+        "classification": "OFFICIAL", "added": Utc::now(), "updated": Utc::now(),
+        "sources": [{ "name": "test", "type": "user", "reason": ["seen elsewhere"], "classification": "OFFICIAL" }],
+    });
+    let entry = serde_json::from_value(entry).unwrap();
+    state.db().put_badlist(&entry).unwrap();
+}
+
+/// Tighten every rule of this kind, whichever the way out goes by.
+fn tighten(state: &AppState, rule: Rule) {
+    let db = state.db();
+    match rule {
+        Rule::Transfer => {
+            let mut policy = db.get_directional_policy(POLICY).unwrap().unwrap();
+            policy.allow_lateral = false;
+            db.put_directional_policy(&policy).unwrap();
+        }
+        Rule::Profile => {
+            for mut profile in db.list_gatekeeper_profiles().unwrap() {
+                profile.max_threat_score = -1;
+                db.put_gatekeeper_profile(&profile).unwrap();
+            }
+        }
+        Rule::SensitiveData => {
+            // The built-in ones are only stored once somebody has changed them.
+            let used = db.list_gatekeeper_profiles().unwrap().into_iter();
+            for name in used.map(|it| it.dlp_policy_name).chain(["default".into()]) {
+                let mut policy = json!(DlpPolicy::from_mode(&name));
+                for (rule, action) in policy.as_object_mut().unwrap() {
+                    if rule.ends_with("_action") {
+                        *action = json!("block");
+                    }
+                }
+                db.put_dlp_policy_json(&name, true, &policy).unwrap();
+            }
+        }
+        Rule::Cleaning => {
+            for mut policy in db.list_cdr_policies().unwrap() {
+                policy.sys.max_input_bytes = 1;
+                db.put_cdr_policy(&policy).unwrap();
+            }
+        }
+    }
+}
+
+/// A one-way link has no way to ask for another copy, and its policy lets nobody override anything.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bundle_is_not_used_up_while_its_copy_cannot_be_scanned() {
+    let mut gantry = Gantry::start(Entry::Diode).await;
+    let registry = gantry.state.engine.registry().clone();
+    let db = gantry.state.db().clone();
+    db.set_without_antivirus(None).unwrap();
+    gantry.diode_sequence = 1;
+    let body = json!({
+        "channel_id": "rx", "trusted_public_key_pem": gantry.diode_key.public_key_pem(),
+        "bundle_base64": STANDARD.encode(gantry.diode_bundle(&page())), "policy": POLICY,
+    });
+    // First there is no antivirus, then one that cannot scan the copy.
+    let (status, reply) = gantry.post("/api/v4/diode/ingest", body.clone()).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{reply}");
+    let address = stand_in(Ending::ErrorInCopy, gantry.state.clone()).await;
+    registry.register_native(Arc::new(ClamAvService::with_addr(&address)));
+    let (status, reply) = gantry.post("/api/v4/diode/ingest", body.clone()).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{reply}");
+    assert!(db.list_quarantine_items(None, 10).unwrap().is_empty());
+
+    let address = stand_in(Ending::Clean, gantry.state.clone()).await;
+    registry.register_native(Arc::new(ClamAvService::with_addr(&address)));
+    let (status, reply) = gantry.post("/api/v4/diode/ingest", body.clone()).await;
+    assert_eq!(
+        (status, &reply["accepted"]),
+        (StatusCode::OK, &json!(true)),
+        "{reply}"
+    );
+    let (status, _) = gantry.post("/api/v4/diode/ingest", body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "only once");
+}
+
+async fn what_leaves(entry: Entry, ending: Ending) -> Option<Vec<u8>> {
+    let mut gantry = Gantry::start(entry).await;
+    gantry.state.db().set_without_antivirus(None).unwrap();
+    let registry = gantry.state.engine.registry().clone();
+    if ending != Ending::Missing {
+        let address = stand_in(ending, gantry.state.clone()).await;
+        registry.register_native(Arc::new(ClamAvService::with_addr(&address)));
+    }
+    gantry.send(&page()).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_leaves_unless_every_check_has_finished() {
+    // Each is a server of its own, and Linux lets a program open 1,024 files.
+    let room = Arc::new(tokio::sync::Semaphore::new(40));
+    let mut runs = Vec::new();
+    // Those that wait for an answer take longest, so they begin first.
+    let mut endings = ENDINGS;
+    endings.sort_by_key(|ending| *ending != Ending::Silent);
+    for ending in endings {
+        for entry in ENTRIES.into_iter().chain([Entry::IngestCleaning]) {
+            let room = room.clone();
+            let run = tokio::spawn(async move {
+                let _turn = room.acquire_owned().await.unwrap();
+                // With a runtime of its own, because what a server does in the background keeps its files open.
+                let one = move || {
+                    let mut runtime = tokio::runtime::Builder::new_multi_thread();
+                    let runtime = runtime.worker_threads(2).enable_all().build().unwrap();
+                    let left = runtime.block_on(what_leaves(entry, ending));
+                    runtime.shutdown_background();
+                    left
+                };
+                tokio::task::spawn_blocking(one).await.unwrap()
+            });
+            runs.push((entry, ending, run));
+        }
+    }
+    let mut problems = Vec::new();
+    for (entry, ending, run) in runs {
+        let left = run
+            .await
+            .unwrap_or_else(|err| panic!("{entry:?} {ending:?}: {err}"));
+        match (ending, left) {
+            (Ending::Clean, Some(copy)) if !contains_script(&copy) => {}
+            (Ending::Clean, left) => {
+                problems.push(format!("{entry:?}: a clean page arrives as {left:?}"))
+            }
+            (Ending::TightenedMeanwhile(rule), _) if !entry.goes_by(rule) => {}
+            (_, None) => {}
+            (_, Some(_)) => problems.push(format!("{entry:?} let a file out: {ending:?}")),
+        }
+    }
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
 }

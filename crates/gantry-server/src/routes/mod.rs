@@ -555,6 +555,10 @@ pub fn api_router() -> Router<AppState> {
             "/api/v4/system/sinks",
             get(system::list_sinks).post(system::add_sink),
         )
+        .route(
+            "/api/v4/system/without-antivirus",
+            put(system::put_without_antivirus),
+        )
         .route("/api/v4/system/sinks/{id}", delete(system::delete_sink))
         .route("/api/v4/system/sinks/{id}/test", post(system::test_sink))
         .route("/api/v4/system/sinks/{id}/dlq", get(system::list_sink_dlq))

@@ -40,9 +40,9 @@ pub use datastore::{
     DiodeChannelState, DiodeSequenceCheck, ExpiryReport, HashSearchResult, IdempotencyRecord,
     LabelCount, OidcStateFull, OidcStateRecord, QuarantinePosition, Session, ShareArrival,
     SiemDlqEntry, SiemSinkRow, SsoAccount, StateOfTransfer, SubmissionFileEdge, SystemCounts,
-    TipConnectorRow, UserMfaRecord, ALERTS_SCHEMA, AUDIT_GENESIS_HASH, BADLIST_SCHEMA,
-    DEFAULT_REJECTED_DAYS, ERRORS_SCHEMA, FILES_SCHEMA, HEURISTICS_SCHEMA, RESULTS_SCHEMA,
-    SAFELIST_SCHEMA, SIGNATURES_SCHEMA, SUBMISSIONS_SCHEMA, WORKFLOWS_SCHEMA,
+    TipConnectorRow, UserMfaRecord, WithoutAntivirus, ALERTS_SCHEMA, AUDIT_GENESIS_HASH,
+    BADLIST_SCHEMA, DEFAULT_REJECTED_DAYS, ERRORS_SCHEMA, FILES_SCHEMA, HEURISTICS_SCHEMA,
+    RESULTS_SCHEMA, SAFELIST_SCHEMA, SIGNATURES_SCHEMA, SUBMISSIONS_SCHEMA, WORKFLOWS_SCHEMA,
 };
 pub use error::{StoreError, StoreResult};
 pub use events::EventHub;

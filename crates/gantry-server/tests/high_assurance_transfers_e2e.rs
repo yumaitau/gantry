@@ -148,6 +148,9 @@ async fn setup_transfer_env() -> TransferTestEnv {
         },
     );
     engine.bootstrap().expect("bootstrap");
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
 
     let read_raw = "gantry-read-only-key-0001";
     let write_raw = "gantry-write-only-key-0002";

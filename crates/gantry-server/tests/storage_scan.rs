@@ -1,6 +1,8 @@
 //! Files are scanned where they are stored, get their verdict as a tag, and are put away if they
 //! should not be there.
 
+#[path = "support/clamd.rs"]
+mod clamd;
 #[path = "support/cloud.rs"]
 mod cloud;
 #[path = "support/server.rs"]
@@ -12,12 +14,14 @@ use axum::extract::Path;
 use axum::http::HeaderMap;
 use axum::routing::{get, put};
 use axum::{Json, Router};
+use clamd::antivirus;
 use cloud::Cloud;
 use gantry_core::{azure_put_to, ObjectStore};
 use gantry_models::{ConnectorKind, MftEndpointConfig};
 use gantry_server::storage_scan::start_due;
 use serde_json::{json, Value};
 use server::Server;
+use sha2::{Digest, Sha256};
 
 const EICAR: &[u8] = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
 const SECRET_PLAN: &[u8] = b"TLP:RED\n\nThe plan for the exercise, for named recipients only.\n";
@@ -275,6 +279,67 @@ async fn files_stay_if_an_engine_cannot_look_at_them() {
         place.run(&id, "?full=true").await;
         let note = place.object(&id, "note").await;
         assert_eq!(note["verdict"], "info", "{note}");
+    }
+}
+
+/// The policy of a store lets people read what is called clean, so the same counts as for a file that leaves.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_scan_that_ended_well_calls_a_file_clean() {
+    const NOTE: &[u8] = b"Lunch is at noon.";
+    for (ending, verdict) in [
+        ("finds nothing", "clean"),
+        ("finds malware", "malicious"),
+        ("reports an error", "not-scanned"),
+        ("hangs up", "not-scanned"),
+        ("is missing", "not-scanned"),
+        ("looks while somebody lists the file", "not-scanned"),
+    ] {
+        let place = Place::new("s3").await;
+        let engine = place.server.engine.clone();
+        engine.db().set_without_antivirus(None).unwrap();
+        if ending != "is missing" {
+            let db = engine.db().clone();
+            let address = antivirus(move |_| match ending {
+                "finds malware" => b"stream: Test.Malware FOUND\0",
+                "reports an error" => b"stream: Can't allocate memory ERROR\0",
+                "hangs up" => b"",
+                "looks while somebody lists the file" => {
+                    let sha256 = hex::encode(Sha256::digest(NOTE));
+                    let now = chrono::Utc::now();
+                    let entry = json!({
+                        "id": sha256, "type": "file", "hashes": { "sha256": sha256 }, "enabled": true,
+                        "classification": "TLP:CLEAR", "added": now, "updated": now,
+                        "sources": [{ "name": "test", "type": "user", "reason": ["seen elsewhere"], "classification": "TLP:CLEAR" }],
+                    });
+                    db.put_badlist(&serde_json::from_value(entry).unwrap()).unwrap();
+                    b"stream: OK\0"
+                }
+                _ => b"stream: OK\0",
+            })
+            .await;
+            let service = gantry_services::ClamAvService::with_addr(&address);
+            engine
+                .registry()
+                .register_native(std::sync::Arc::new(service));
+        }
+        place.cloud.put("in/note.txt", NOTE);
+        let id = place
+            .add(json!({ "path": "in/", "write_tags": true }))
+            .await;
+        place.run(&id, "").await;
+        let tag = place.cloud.tag("in/note.txt", "gantry-verdict");
+        assert_eq!(tag.as_deref(), Some(verdict), "{ending}");
+        if ending == "is missing" {
+            // It is not forgotten once there is one.
+            let address = antivirus(|_| clamd::NOTHING).await;
+            let service = gantry_services::ClamAvService::with_addr(&address);
+            engine
+                .registry()
+                .register_native(std::sync::Arc::new(service));
+            place.run(&id, "").await;
+            let tag = place.cloud.tag("in/note.txt", "gantry-verdict");
+            assert_eq!(tag.as_deref(), Some("clean"));
+        }
     }
 }
 

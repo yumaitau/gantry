@@ -53,6 +53,9 @@ async fn cdr_tiff_xml_json_rebuild_and_strict_idempotency_e2e() {
     let storage = Storage::open(dir.path(), classification).expect("storage");
     let engine = GantryEngine::new(storage, EngineConfig::default());
     engine.bootstrap().expect("bootstrap");
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
 
     engine.db().put_user(&make_admin()).unwrap();
     let cookie = format!(
@@ -393,6 +396,9 @@ async fn live_cdr_rebuild_and_transfer_to_splunk_sentinel_retry_cef_ecs_and_tls_
     let storage = Storage::open(dir.path(), ClassificationEngine::default()).expect("storage");
     let engine = GantryEngine::new(storage, EngineConfig::default());
     engine.bootstrap().expect("bootstrap");
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
 
     let mut admin = make_admin();
     admin.classification = "TLP:CLEAR".to_string();

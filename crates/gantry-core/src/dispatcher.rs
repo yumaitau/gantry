@@ -2244,21 +2244,7 @@ impl Dispatcher {
             }
 
             // `accepts` and `rejects` regex matching against `file_type`.
-            let accepted = if spec.accepts.is_empty() || spec.accepts == ".*" {
-                true
-            } else {
-                file_type_matches(&spec.accepts, file_type)
-            };
-            if !accepted {
-                continue;
-            }
-
-            let rejected = spec
-                .rejects
-                .as_deref()
-                .filter(|r| !r.is_empty())
-                .is_some_and(|pat| file_type_matches(pat, file_type));
-            if rejected {
+            if !takes(&spec, file_type) {
                 continue;
             }
 
@@ -3261,6 +3247,14 @@ fn is_sync_cpu_bound_native_service(service_name: &str) -> bool {
 
 /// Deterministic fingerprint of a pinned YARA signature snapshot used for BOTH cache keys
 /// and execution (eliminating TOCTOU between `compute_tool_version` and `YaraScannerService`).
+/// Whether a service looks at files of this type.
+pub(crate) fn takes(spec: &ServiceSpec, file_type: &str) -> bool {
+    let accepts_all = spec.accepts.is_empty() || spec.accepts == ".*";
+    let rejects = spec.rejects.as_deref().filter(|it| !it.is_empty());
+    (accepts_all || file_type_matches(&spec.accepts, file_type))
+        && !rejects.is_some_and(|it| file_type_matches(it, file_type))
+}
+
 /// Match a service's `accepts` or `rejects` pattern. An invalid pattern matches nothing.
 ///
 /// Compiled patterns are kept, because every file of an archive is checked against every service

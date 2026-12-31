@@ -5,6 +5,7 @@
 //! scan that did not finish comes back as a [`ReleaseScan`] with a `hold_reason`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use gantry_models::{
@@ -36,7 +37,9 @@ const NON_GATING_SERVICES: &[&str] = &[
 ];
 
 /// Heuristics raised only by an exact match against known malware.
-const KNOWN_MALWARE_HEURISTICS: &[&str] = &["SB-1", "CLAMAV-1", "MDE-1"];
+const ON_THE_BADLIST: &str = "SB-1";
+const KNOWN_MALWARE_HEURISTICS: &[&str] =
+    &[ON_THE_BADLIST, "CLAMAV-1", "MDE-1", "MDCORE-1", "ICAPAV-1"];
 
 /// Heuristics an engine raises to say it could not scan. Fail-closed modes report an outage this
 /// way instead of returning an error.
@@ -126,7 +129,8 @@ pub fn as_found_in_each_file(
 /// So that the evidence of a transfer stays small. What is left out counts as not known.
 const MOST_MALWARE_NAMED: usize = 200;
 
-pub(crate) fn names_known_malware(sections: &[ResultSection]) -> bool {
+/// Whether an antivirus or the badlist has named something in this result.
+pub fn names_known_malware(sections: &[ResultSection]) -> bool {
     sections.iter().any(|section| {
         let heuristic = section.heuristic.as_ref();
         heuristic.is_some_and(|it| KNOWN_MALWARE_HEURISTICS.contains(&it.heur_id.as_str()))
@@ -135,7 +139,29 @@ pub(crate) fn names_known_malware(sections: &[ResultSection]) -> bool {
 }
 
 const ANTIVIRUS_CATEGORY: &str = "Antivirus";
+
+/// Engines that know malware by themselves. The rules and lists that come with Gantry find only what somebody wrote into
+/// them, so they are not among these, whatever their category says. A new one has to be added here to count.
+const REAL_ENGINES: &[&str] = &[
+    "ClamAV",
+    "IcapMultiAv",
+    "MetaDefenderCore",
+    "MicrosoftDefender",
+];
+const RULES: &str = "YaraScanner";
+const UNPACKER: &str = "Extract";
+
+/// Why a file is held that no antivirus has looked at.
+pub const NO_ANTIVIRUS: &str = "no antivirus has scanned the file";
 const MAX_REPORTED_REASONS: usize = 8;
+
+/// Whether a real antivirus has scanned a file to the end, or did not have to, by the evidence that is stored with it.
+pub fn antivirus_has_looked(evidence: &Value) -> bool {
+    let engines = evidence["engines"].as_array().into_iter().flatten();
+    let mut real = engines.filter(|it| REAL_ENGINES.iter().any(|name| it["name"] == *name));
+    evidence["complete"] == true
+        && real.any(|it| it["status"] == "completed" || it["status"] == "skipped")
+}
 
 /// What happened to one malware engine during a scan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,6 +203,8 @@ pub(crate) struct ScanCoverage {
     /// Something was missing for a reason that has nothing to do with the file.
     pub outage: bool,
     pub slow: bool,
+    /// The file is on the safelist, and the scan went by that.
+    pub safelisted: bool,
 }
 
 /// Which services take part in a release scan.
@@ -209,8 +237,13 @@ pub struct ReleaseScanRequest {
 pub struct ReleaseScan {
     pub complete: bool,
     pub score: i32,
+    /// That of the copy that leaves instead, if there is another one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copy_score: Option<i32>,
     /// A known-malware hash or antivirus signature matched, rather than a behavioural heuristic.
     pub known_malware: bool,
+    /// Whether this version has judged that. A record without this is from an older one.
+    pub asked_each_antivirus: bool,
     /// The SHA-256 of the files that are, which can be inside of the scanned one.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub malware: Vec<String>,
@@ -230,6 +263,18 @@ pub struct ReleaseScan {
     /// The scan is incomplete because a service took too long.
     #[serde(skip)]
     pub slow: bool,
+    /// The file is on the safelist, and the scan went by that.
+    #[serde(skip)]
+    pub cleared: bool,
+    /// It is the badlist that knows it, or something in it.
+    #[serde(skip)]
+    pub listed: bool,
+    /// No antivirus is set up, and nobody has accepted that.
+    #[serde(skip)]
+    pub lacks_antivirus: bool,
+    /// The file itself was scanned, and an engine did not scan the copy, also when it was asked again.
+    #[serde(skip)]
+    pub copy_unscanned: bool,
     /// The hashes of the file and of all that was unpacked from it.
     #[serde(skip)]
     pub contents: Vec<ContainedFile>,
@@ -241,7 +286,9 @@ impl ReleaseScan {
         Self {
             complete: false,
             score: 0,
+            copy_score: None,
             known_malware: false,
+            asked_each_antivirus: true,
             malware: Vec::new(),
             points: BTreeMap::new(),
             started: None,
@@ -249,6 +296,10 @@ impl ReleaseScan {
             hold_reason: Some(reason.into()),
             retryable: false,
             slow: false,
+            cleared: false,
+            listed: false,
+            lacks_antivirus: false,
+            copy_unscanned: false,
             contents: Vec::new(),
         }
     }
@@ -269,10 +320,12 @@ impl ReleaseScan {
         Self {
             complete: scan.complete,
             score: scan.score,
+            copy_score: None,
             known_malware: scan
                 .heuristics
                 .iter()
                 .any(|h| KNOWN_MALWARE_HEURISTICS.contains(&h.as_str())),
+            asked_each_antivirus: true,
             malware: event
                 .malware
                 .iter()
@@ -290,6 +343,10 @@ impl ReleaseScan {
             engines: scan.engines.clone(),
             retryable: !scan.complete && scan.outage,
             slow: !scan.complete && scan.slow,
+            cleared: scan.safelisted,
+            listed: scan.heuristics.iter().any(|it| it == ON_THE_BADLIST),
+            lacks_antivirus: scan.incomplete_reasons.iter().any(|it| it == NO_ANTIVIRUS),
+            copy_unscanned: false,
             hold_reason,
             contents: event.contents.clone(),
         }
@@ -335,9 +392,17 @@ impl ReleaseScan {
         }
     }
 
-    /// Annotate `decision` and, when the scan holds the file, withdraw its approval.
+    /// Annotate `decision` and, when the scan holds the file or knows it as malware, withdraw its approval.
     pub fn enforce(&self, decision: &mut GatekeeperDecision) {
         self.annotate(decision);
+        if self.known_malware {
+            decision.allowed = false;
+            decision.final_action = GatekeeperAction::Block;
+            let why = "This is known malware".to_string();
+            if !decision.blocked_reasons.contains(&why) {
+                decision.blocked_reasons.push(why);
+            }
+        }
         if let Some(ref reason) = self.hold_reason {
             decision.allowed = false;
             decision.blocked_reasons.push(reason.clone());
@@ -388,6 +453,81 @@ impl GantryEngine {
         }
     }
 
+    /// Scan the copy that leaves instead of the file, if it is another one. Cleaning takes files apart and writes them
+    /// again, and what comes out of that is what somebody opens. `threshold` is the score from which the profile stops
+    /// files. `like` says how the file itself was scanned.
+    pub async fn scan_copy(
+        &self,
+        scan: &mut ReleaseScan,
+        copy: Option<&[u8]>,
+        threshold: i32,
+        like: &ReleaseScanRequest,
+    ) {
+        let Some(copy) = copy.filter(|copy| **copy != like.bytes[..]) else {
+            return;
+        };
+        let started = Instant::now();
+        let mut tries = 0;
+        let mut of_copy = loop {
+            let of_copy = self
+                .scan_for_release(ReleaseScanRequest {
+                    bytes: copy.to_vec(),
+                    source: format!("{}:copy", like.source),
+                    ..like.clone()
+                })
+                .await;
+            tries += 1;
+            // The engines have just scanned the file itself, so an outage is mostly over soon.
+            let is_worth_it = of_copy.retryable && !of_copy.known_malware && scan.complete;
+            if !is_worth_it || tries == 3 || started.elapsed() > Duration::from_secs(10) {
+                break of_copy;
+            }
+            tokio::time::sleep(Duration::from_secs(tries * tries)).await;
+        };
+        // Such as an entry of the badlist that whoever sends the file may not see.
+        let is_withheld = of_copy.complete && of_copy.hold_reason.is_some();
+        if scan.cleared && !of_copy.listed && !is_withheld && !of_copy.contents.is_empty() {
+            // An administrator has said that the file is harmless although an antivirus names it, and that antivirus
+            // names its copy too. Nobody could put the copy on the safelist, because it can be another one each time.
+            // The badlist still counts: nobody has looked at what is in the file, only at its hash.
+            return;
+        }
+        if scan.cleared {
+            of_copy.known_malware = of_copy.listed;
+        }
+        let found = if of_copy.known_malware {
+            Some("The cleaned copy is known as malware".to_string())
+        } else if of_copy.score >= threshold && scan.score < threshold {
+            Some(format!(
+                "The cleaned copy has a threat score of {}, and the profile stops files from {threshold}",
+                of_copy.score
+            ))
+        } else {
+            None
+        };
+        let not_done = || {
+            let why = of_copy.hold_reason.as_ref();
+            why.map(|why| format!("The cleaned copy: {why}"))
+        };
+        scan.complete &= of_copy.complete;
+        scan.slow |= of_copy.slow;
+        // It can be the copy that an engine cannot take. Whoever tries again for ever would never hear of that, so it
+        // does not count as an outage.
+        scan.copy_unscanned = of_copy.retryable;
+        if of_copy.known_malware {
+            scan.known_malware = true;
+            scan.listed |= of_copy.listed;
+            scan.malware.extend(of_copy.malware);
+        }
+        scan.copy_score = Some(of_copy.score);
+        // What was found is news, also to somebody who has accepted the first reason.
+        scan.hold_reason = match (scan.hold_reason.take(), found) {
+            (Some(first), Some(found)) => Some(format!("{first}. {found}")),
+            (None, found) => found.or_else(not_done),
+            (first, None) => first,
+        };
+    }
+
     /// Holds the file if it, something in it, or its cleaned copy got on the badlist after the scan began. A long
     /// scan has looked at the badlist long before it ends, and cleaning takes time too. Look back does not know yet
     /// that the file goes out, so call this right before it does.
@@ -406,10 +546,11 @@ impl GantryEngine {
             Ok(None) => return,
             Ok(Some(sha256)) => {
                 scan.known_malware = true;
+                scan.listed = true;
                 if !scan.malware.contains(&sha256) {
                     scan.malware.push(sha256);
                 }
-                "The file got on the badlist before it went out".to_string()
+                "The file got on the badlist while it was checked".to_string()
             }
             Err(err) => format!("The badlist could not be read ({err}); held for manual review"),
         };
@@ -476,11 +617,26 @@ impl GantryEngine {
             .await
     }
 
+    /// Whether an antivirus is set up and turned on. It may not answer all the same.
+    pub fn has_antivirus(&self) -> bool {
+        let specs = self.registry().list_specs().unwrap_or_default();
+        let mut real = specs
+            .iter()
+            .filter(|it| it.enabled && !it.is_external && REAL_ENGINES.contains(&it.name.as_str()));
+        real.any(|spec| {
+            let settings = build_effective_service_params(spec, &Default::default());
+            let engine = self.registry().get_native(&spec.name);
+            let ready = engine.and_then(|it| it.scan_engine("", &settings));
+            matches!(ready, Some(it) if it != ScanEngineAvailability::NotConfigured)
+        })
+    }
+
     /// Work out which malware engines scanned the submission's root file, and why the scan does
     /// not cover everything if it does not.
     pub(crate) fn assess_scan_coverage(
         &self,
         submission: &Submission,
+        file_type: &str,
         results: &BTreeMap<String, AnalysisResult>,
         errors: &[AnalysisError],
     ) -> CoreResult<ScanCoverage> {
@@ -497,8 +653,19 @@ impl GantryEngine {
         let mut engines = Vec::new();
         let mut reasons = BTreeSet::new();
         let mut antivirus_completed = false;
+        // If they cannot be read, there are none for this scan.
+        let has_rules = self.db().has_deployed_signatures().unwrap_or(false);
 
         for spec in self.registry().list_specs()? {
+            let is_off = !spec.enabled;
+            if spec.name == UNPACKER && is_off && crate::dispatcher::takes(&spec, file_type) {
+                reasons.insert(format!(
+                    "the service {UNPACKER} is turned off, so nobody looked at what is inside"
+                ));
+            }
+            if spec.name == RULES && (is_off || !has_rules) && !empty_file {
+                reasons.insert("there are no signatures to compare the file with".to_string());
+            }
             let availability = if spec.is_external {
                 if spec.category != ANTIVIRUS_CATEGORY {
                     continue;
@@ -571,7 +738,7 @@ impl GantryEngine {
                 }
             };
             antivirus_completed |=
-                status == EngineRunStatus::Completed && spec.category == ANTIVIRUS_CATEGORY;
+                status == EngineRunStatus::Completed && REAL_ENGINES.contains(&spec.name.as_str());
             engines.push(EngineRun {
                 name: spec.name,
                 version: result.map_or(spec.version, |r| r.service_version.clone()),
@@ -580,9 +747,8 @@ impl GantryEngine {
             });
         }
 
-        if !antivirus_completed && !safelisted && !empty_file && reasons.is_empty() {
-            reasons.insert("no malware engine is enabled".to_string());
-        }
+        let needs_antivirus = !antivirus_completed && !safelisted && !empty_file;
+        let lacks_antivirus = needs_antivirus && self.db().without_antivirus()?.is_none();
         let mut slow = false;
         let mut outage = engines.iter().any(|e| e.status == EngineRunStatus::Failed);
         for err in errors {
@@ -601,9 +767,16 @@ impl GantryEngine {
         }
         Ok(ScanCoverage {
             engines,
-            incomplete_reasons: reasons.into_iter().take(MAX_REPORTED_REASONS).collect(),
+            // This one first, because not all are reported.
+            incomplete_reasons: lacks_antivirus
+                .then(|| NO_ANTIVIRUS.to_string())
+                .into_iter()
+                .chain(reasons)
+                .take(MAX_REPORTED_REASONS)
+                .collect(),
             outage,
             slow,
+            safelisted,
         })
     }
 }

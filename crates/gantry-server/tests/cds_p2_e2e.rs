@@ -32,6 +32,9 @@ async fn priority2_diode_mft_validation_and_structured_data_guard_e2e() {
         },
     );
     engine.bootstrap().expect("bootstrap");
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
 
     let admin = User {
         username: "admin".to_string(),

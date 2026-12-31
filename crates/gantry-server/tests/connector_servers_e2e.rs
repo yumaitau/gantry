@@ -580,6 +580,9 @@ async fn pull_everything(dir: &Path, kind: &str, remote: &Path, mft: Value) {
         .unwrap();
     let engine = GantryEngine::with_defaults(storage);
     engine.bootstrap().unwrap();
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
     let session = engine.db().create_session("admin", 3600).unwrap();
     let state = AppState::new(engine, false, None, 500).with_runtime_flags(false, false);
     let app = build_router(state.clone());

@@ -76,7 +76,7 @@ curl -k -X POST https://gantry-high.internal:8495/api/v4/diode/ingest \
   }'
 ```
 
-The payload is malware-scanned before its sequence number is recorded. If a configured engine is down, ingest returns `503` and the same bundle can be ingested again later, because a one-way link cannot request another copy.
+The payload is malware-scanned before its sequence number is recorded. If a configured engine is down, if it cannot scan the cleaned copy, or if no antivirus is set up and nobody has [accepted that](reference/CONFIGURATION.md#working-without-an-antivirus), ingest returns `503` and the same bundle can be ingested again later, because a one-way link cannot request another copy.
 
 High-side Gantry executes four fail-closed checks:
 1. **Cryptographic integrity:** Verifies Ed25519 manifest signature, `key_id`, detached file signature, and payload SHA-256 against `trusted_public_key_pem`.

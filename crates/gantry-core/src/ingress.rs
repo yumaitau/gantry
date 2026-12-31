@@ -118,6 +118,9 @@ pub struct StrelkaScanSummary {
     /// A service took too long. The same can happen again, so nothing waits for it to get better.
     #[serde(skip)]
     pub slow: bool,
+    /// The file is on the safelist, and the scan went by that.
+    #[serde(skip)]
+    pub safelisted: bool,
     /// The file scored as malicious on findings the caller is not cleared to see.
     #[serde(skip)]
     pub withheld_detection: bool,
@@ -499,7 +502,8 @@ impl GantryEngine {
         let verdict = Verdict::from_score(score);
         let malicious = score >= alert_threshold;
         let withheld_detection = !malicious && completed.max_score >= alert_threshold;
-        let coverage = self.assess_scan_coverage(&completed, &results_map, &errors)?;
+        let coverage =
+            self.assess_scan_coverage(&completed, &file_snapshot.file_type, &results_map, &errors)?;
 
         let tags: BTreeMap<String, Vec<String>> = tags_sets
             .into_iter()
@@ -530,6 +534,7 @@ impl GantryEngine {
                 outage: coverage.outage,
                 found_score,
                 slow: coverage.slow,
+                safelisted: coverage.safelisted,
                 withheld_detection,
                 failed_services: failed_set.into_iter().collect(),
             },

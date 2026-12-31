@@ -60,6 +60,9 @@ async fn serve(app: Router) -> String {
 fn engine(dir: &Path) -> GantryEngine {
     let engine = GantryEngine::with_defaults(Storage::open(dir, Default::default()).unwrap());
     engine.bootstrap().unwrap();
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
     engine
 }
 

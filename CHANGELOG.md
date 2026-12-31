@@ -15,9 +15,13 @@ What a fifth round found: a partner on a phone, a deputy with four problems on o
 
 - **The report about a partner left out files that went to them under another spelling of the name,** and did not say so.
 
+### Before you update
+
+**Is an antivirus set up?** From this version on, a file or a mail leaves only if a real antivirus has scanned it to the end. Without one, **everything is held** until an administrator accepts under **System → Status** to work without. [Read this page first](docs/admin/upgrade-to-0.1.4.md). It also says what is different for mail.
+
 ### Upgrade notes
 
-- Nothing has to be changed. The first start adds a table and some indexes to the database, which takes seconds.
+- The first start adds a table and some indexes to the database, which takes seconds.
 - **Set `GANTRY_TRANSFER_DAYS`** if files of transfers need not stay for good. Without it, the disk fills up. It counts for new transfers only.
 - **More mails:** whoever made a link gets the name of the file, and hears when a reviewer rejects one. People who downloaded a file hear when it is taken back. All administrators and auditors hear of an urgent override.
 - **If only some paths are open to partners** in your proxy, `/api/v4/public/share/` needs `POST` for `…/sent/<number>/withdraw` as well.
@@ -37,6 +41,13 @@ What a fifth round found: a partner on a phone, a deputy with four problems on o
 
 ### Changed
 
+- **One gate for all ways out.** Transfers, partners, connectors, diodes, mail, the web, and the API let a file go only if every check has finished, and none of them can leave one out: a test sends a file through each of them, with each way in which a check can end.
+- **The copy that cleaning makes is scanned too,** for malware and for sensitive data.
+- **Nobody can release known malware,** also not with an urgent override, and also not if it became known while the file waited.
+- **Each download of a sample is in the audit log,** as `file.download` or, for a restricted marking, `file.download.restricted`.
+- **The transfer policy counts for mail** as it does for files.
+- **A check that did not finish counts as not checked,** and needs an administrator.
+- **The rules are read again before a file goes.** If somebody has changed one meanwhile, the file waits.
 - **Status says why a new certificate cannot be used,** and the administrators get a mail.
 - **Status and Overview check the settings of the antivirus engines,** and say if an address is missing.
 - The warning about old malware definitions goes within a minute after an update, and not within an hour.

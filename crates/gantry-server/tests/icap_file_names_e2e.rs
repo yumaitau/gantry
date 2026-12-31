@@ -15,6 +15,9 @@ async fn start() -> (String, TempDir) {
     let storage = Storage::open(dir.path(), ClassificationEngine::default()).unwrap();
     let engine = GantryEngine::with_defaults(storage);
     engine.bootstrap().unwrap();
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap().to_string();
     tokio::spawn(serve_icap(

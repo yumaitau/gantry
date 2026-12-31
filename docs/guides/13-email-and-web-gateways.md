@@ -91,8 +91,8 @@ The sender has already heard that the mail was refused. Tell them that it arrive
 ### Reduce wrong holds
 
 17. **Look at what is held most often.** If the reason is **Has sensitive data**, check what the profile does. It refuses mails with card numbers, tax file and Medicare numbers, and keys.
-18. **Change the profile, if your people are supposed to get such data.** Open **Clean & transfer → Gatekeeper**. In the row `email-gateway`, click **Edit**. Set **Sensitive data** to **Report only, even what the policy blocks**, and click **Save profile**.
-19. **Think about the transfer policy too.** A mail with a higher marking than your mail system may have is held. The limit is the server setting `GANTRY_SMTP_CLASSIFICATION`. Without it, even `OFFICIAL: Sensitive` is held.
+18. **Change the profile, if your people are supposed to get such data.** Open **Clean & transfer → Gatekeeper**. In the row `email-gateway`, click **Edit**. Set **Sensitive data** to **Report only, even what the policy blocks**, and click **Save profile**. The transfer policy has to allow it too: open **Transfers → Policies**, edit the policy of the mail gateway (`external-exchange`, or what `GANTRY_SMTP_POLICY` says), and take the tick away at **It has no sensitive data**. Better make a policy of its own for mail, because this one also counts for files.
+19. **Think about the transfer policy too.** It counts for mail as it does for files: in which direction it may go, whether somebody has to approve it, and whether attachments have to be clean. A mail with a higher marking than your mail system may have is held. The limit is the server setting `GANTRY_SMTP_CLASSIFICATION`. Without it, even `OFFICIAL: Sensitive` is held.
 
 ## What good looks like
 

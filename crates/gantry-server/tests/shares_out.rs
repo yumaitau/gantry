@@ -599,6 +599,13 @@ async fn an_old_link_does_not_end_because_a_service_is_slow() {
     let registry = server.engine.registry();
     registry.register_native(std::sync::Arc::new(slow));
     server.engine.bootstrap().unwrap();
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    server
+        .engine
+        .db()
+        .set_without_antivirus(Some(&nobody))
+        .unwrap();
     let (status, said) = download(&server, &link).await;
     assert_eq!(status, 503, "{said}");
     let id = link["share"]["id"].as_str().unwrap();

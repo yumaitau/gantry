@@ -55,6 +55,11 @@ impl Gantry {
         };
         for _ in 0..240 {
             if gantry.is_well().await {
+                // These tests are about something else than the antivirus.
+                let path = format!("{}/api/v4/system/without-antivirus", gantry.base);
+                let body = json!({ "accept": true, "why": "a test without one" });
+                let answer = gantry.http.put(path).json(&body).send().await.unwrap();
+                assert!(answer.status().is_success(), "{answer:?}");
                 return gantry;
             }
             tokio::time::sleep(Duration::from_millis(250)).await;

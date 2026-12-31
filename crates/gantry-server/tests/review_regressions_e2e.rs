@@ -28,6 +28,9 @@ fn env() -> Env {
     let storage = Storage::open(dir.path(), ClassificationEngine::default()).unwrap();
     let engine = GantryEngine::new(storage, EngineConfig::default());
     engine.bootstrap().unwrap();
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
     let pw = hash_password("Review-Pass-2026!").unwrap();
     for (name, is_admin) in [("admin", true), ("alice", false), ("carol", false)] {
         let user: User = serde_json::from_value(json!({
@@ -526,6 +529,9 @@ async fn imported_intel_is_stored_at_the_senders_level_or_higher() {
     let storage = Storage::open(dir.path(), markings).unwrap();
     let engine = GantryEngine::new(storage, EngineConfig::default());
     engine.bootstrap().unwrap();
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
     engine
         .db()
         .seed_default_admin("Review-Pass-2026!", "TOP SECRET")
@@ -589,6 +595,9 @@ async fn password_guessing_through_a_proxy_only_locks_out_the_one_guessing() {
             .unwrap();
     let engine = gantry_core::GantryEngine::with_defaults(storage);
     engine.bootstrap().unwrap();
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
     engine
         .db()
         .seed_default_admin("right-password", "TLP:RED")

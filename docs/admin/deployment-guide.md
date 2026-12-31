@@ -41,7 +41,7 @@ Gantry is always one server. Two of them cannot share their data.
 | 2 cores, 4 GiB of memory, 50 GB of disk to try it | For a gateway, see [how big the server has to be](#how-big-the-server-has-to-be) |
 | A local disk | Not NFS or SMB: the database can be damaged there |
 | A name and a certificate | For the console, and for mail if you use it |
-| An antivirus engine | ClamAV or one that speaks ICAP. Better two |
+| An antivirus engine | ClamAV, or one that speaks ICAP. Better two. **Without one, every file is held** until an administrator [accepts to work without](../guides/02-administrator-setup.md#connect-the-antivirus) |
 | An identity provider with OpenID Connect | Or local accounts with passkeys |
 | A place for keys | A safe or a vault that does not depend on this machine |
 | A place for logs and for backups | Not on this machine |
@@ -202,6 +202,8 @@ Then write down the version, the settings, and the results, and who accepted the
 
 ## Update, and go back
 
+**To 0.1.4,** read [this page](upgrade-to-0.1.4.md) **before** the update: without an antivirus, everything is held.
+
 **From 0.1.2 or older to 0.1.3,** read [this page](upgrade-to-0.1.3.md) too: there is something to look at afterwards.
 
 1. Read the [changelog](../../CHANGELOG.md), above all **Upgrade notes** and **Security**.
@@ -237,7 +239,7 @@ To go back, start the older version with that copy. Then read the **Upgrade note
 | :--- | :--- | :--- |
 | It does not start, and names a setting | A setting is wrong or missing. Gantry does not guess | Read the last lines of the log (`journalctl -u gantry`), and correct it |
 | It refuses to start without a password | It listens on the network, and has no accounts yet | Set `GANTRY_ADMIN_PASSWORD` for the first start |
-| Every file is held | An antivirus engine does not answer | **Status**, then the engine and the firewall |
+| Every file is held | No antivirus is set up, or it does not answer | **Status** says which. Then the setting, the engine, and the firewall |
 | Sign-in works, but ends at once | No HTTPS, or the proxy does not pass on the host name | Check `X-Forwarded-Proto` and `Host` in the proxy |
 | Files are refused with "no room" | The disk is full | [Make room](operating-procedures.md#6-the-disk-is-full) |
 | Large files fail with 413 | The proxy in front limits their size | Raise its limit to more than `GANTRY_MAX_FILE_MIB` |

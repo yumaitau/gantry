@@ -232,7 +232,8 @@ async fn login_cookie(client: &reqwest::Client, base: &str, user: &str, pass: &s
         .await
         .expect("login");
     assert_eq!(resp.status(), 200, "login failed for {user}");
-    resp.headers()
+    let cookie = resp
+        .headers()
         .get_all(header::SET_COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
@@ -241,7 +242,19 @@ async fn login_cookie(client: &reqwest::Client, base: &str, user: &str, pass: &s
             part.starts_with("gantry_session=")
                 .then(|| part.to_string())
         })
-        .expect("session cookie")
+        .expect("session cookie");
+    // These tests are about something else than the antivirus.
+    if user == "admin" {
+        let answer = client
+            .put(format!("{base}/api/v4/system/without-antivirus"))
+            .header(header::COOKIE, &cookie)
+            .json(&json!({ "accept": true, "why": "a test without one" }))
+            .send()
+            .await
+            .unwrap();
+        assert!(answer.status().is_success(), "{answer:?}");
+    }
+    cookie
 }
 
 #[tokio::test]
@@ -332,6 +345,7 @@ async fn mtls_https_and_icaps_tls13_positive_and_negative_certs_e2e() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(ready, "mTLS HTTPS server never became ready");
+    login_cookie(&valid_client, &https_base, "admin", "Mtls-Assurance-2026!").await;
 
     // 1. Valid client cert succeeds
     let r_ok = valid_client

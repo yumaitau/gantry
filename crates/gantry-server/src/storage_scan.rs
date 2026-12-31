@@ -10,7 +10,7 @@ use futures::{stream, StreamExt};
 use gantry_core::checks::{self, About};
 use gantry_core::{
     ContentInspectionReport, ObjectStore, ReleaseScan, ReleaseScanRequest, RemoteMftObject,
-    ScanScope, SinkEvent, StoredObject, MAX_TAGS,
+    ScanScope, SinkEvent, StoredObject, MAX_TAGS, NO_ANTIVIRUS,
 };
 use gantry_models::{
     DirectionalPolicy, StorageObject, StorageRun, StorageScan, StoreAction, SubmissionParams,
@@ -148,9 +148,10 @@ async fn go_through(
         listed.retain(|file| !scan.is_put_away(&file.remote_key));
         let names: Vec<&str> = listed.iter().map(|f| f.remote_key.as_str()).collect();
         let known = state.db().storage_objects_named(&scan.id, &names)?;
+        let can_vouch = state.engine.has_antivirus() || state.db().without_antivirus()?.is_some();
         let (same, other): (Vec<_>, Vec<_>) = listed
             .iter()
-            .partition(|file| is_known(scan, run, file, known.get(&file.remote_key)));
+            .partition(|file| is_known(can_vouch, scan, run, file, known.get(&file.remote_key)));
         run.seen += listed.len() as u64;
         run.unchanged += same.len() as u64;
         let names: Vec<&str> = same.iter().map(|f| f.remote_key.as_str()).collect();
@@ -225,6 +226,7 @@ fn ensure_same_run(state: &AppState, scan: &StorageScan, run: &StorageRun) -> Re
 
 /// Whether a file was scanned already, and that still counts.
 fn is_known(
+    can_vouch: bool,
     scan: &StorageScan,
     run: &StorageRun,
     file: &RemoteMftObject,
@@ -236,7 +238,10 @@ fn is_known(
     let is_old = scan.rescan_days > 0
         && known.scanned_at + chrono::Duration::days(i64::from(scan.rescan_days)) < Utc::now();
     let is_asked_for = run.is_full && known.scanned_at < run.started_at;
-    !(is_old || is_asked_for || file.version.is_empty())
+    // It was not scanned because there was no antivirus, and now there is one, or somebody has accepted that.
+    let detail = known.detail.as_deref().unwrap_or_default();
+    let can_be_scanned = can_vouch && known.verdict.is_none() && detail.contains(NO_ANTIVIRUS);
+    !(is_old || is_asked_for || can_be_scanned || file.version.is_empty())
 }
 
 /// Purview labels mean what any transfer policy says.
@@ -367,6 +372,7 @@ async fn judge(
         scope: ScanScope::LocalOnly,
         timeout_secs: SCAN_SECS,
     };
+    let started = Utc::now();
     let scanned = state.engine.scan_without_a_trace(request).await;
     let inspection = inspection.await?;
 
@@ -394,6 +400,23 @@ async fn judge(
                 if ReleaseScan::from_event(&event).retryable {
                     object.version.clear();
                 }
+            }
+            // People can read what is called clean, so this is the same as letting it go.
+            let mut release = ReleaseScan::from_event(&event);
+            let (was_known, was_held) = (release.known_malware, release.hold_reason.is_some());
+            release.started = Some(started);
+            let received = event.file.sha256.as_str();
+            state
+                .engine
+                .hold_if_listed_since(&mut release, received, None);
+            // It can also be that the badlist could not be read.
+            let is_new = (release.known_malware && !was_known)
+                || (release.hold_reason.is_some() && !was_held);
+            if is_new && object.verdict < Some(Verdict::Malicious) {
+                is_complete = false;
+                object.verdict = None;
+                object.version.clear();
+                notes.extend(release.hold_reason);
             }
         }
         Err(err) => {

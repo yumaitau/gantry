@@ -202,6 +202,9 @@ async fn the_mail_gateway_shows_what_it_does() {
     let storage = gantry_store::Storage::open(dir.path(), Default::default()).unwrap();
     let engine = gantry_core::GantryEngine::new(storage, Default::default());
     engine.bootstrap().unwrap();
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
     let metrics = Arc::new(gantry_server::SmtpGatewayMetrics::new());
     metrics.messages_forwarded.store(5, Ordering::Relaxed);
     metrics.messages_sanitised.store(2, Ordering::Relaxed);

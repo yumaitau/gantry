@@ -115,6 +115,9 @@ async fn feature_1_and_2_dual_control_quorum_and_diode_udp_fec_recovery_e2e() {
         },
     );
     engine.bootstrap().expect("bootstrap");
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
 
     let admin = make_user("admin", vec!["administration", "user"], true, "TOP SECRET");
     let alice = make_user(
@@ -535,6 +538,9 @@ async fn feature_3_and_4_canonical_structured_cdr_tar_gz_cdr_and_au_gov_dlp_e2e(
     let storage = Storage::open(dir.path(), classification).expect("storage");
     let engine = GantryEngine::new(storage, EngineConfig::default());
     engine.bootstrap().expect("bootstrap");
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
 
     let admin = make_user("admin", vec!["administration", "user"], true, "TOP SECRET");
     engine.db().put_user(&admin).unwrap();
@@ -1034,6 +1040,9 @@ async fn feature_5_metadefender_core_multi_av_and_fail_closed_clamav_e2e() {
     let storage = Storage::open(dir.path(), classification).expect("storage");
     let engine = GantryEngine::new(storage, EngineConfig::default());
     engine.bootstrap().expect("bootstrap");
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
     let admin = make_user("admin", vec!["administration", "user"], true, "TOP SECRET");
     engine.db().put_user(&admin).unwrap();
     let cookie = format!(

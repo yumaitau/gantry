@@ -66,6 +66,9 @@ async fn setup_app() -> (tempfile::TempDir, axum::Router, String, String) {
         },
     );
     engine.bootstrap().expect("bootstrap");
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
 
     let admin = make_user("admin", vec!["administration", "user"], true, "TOP SECRET");
     let analyst = make_user("analyst", vec!["submitter", "user"], false, "PROTECTED");

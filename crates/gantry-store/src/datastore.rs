@@ -34,6 +34,26 @@ use crate::query::{
     compile_ast, compile_sort, parse_query, FieldDef, FieldType, QueryAst, SqlValue, TableSchema,
 };
 
+const WITHOUT_ANTIVIRUS: &str = "without_antivirus";
+
+/// An administrator takes it upon themselves that files go without a scan by an antivirus.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WithoutAntivirus {
+    pub by: String,
+    pub at: DateTime<Utc>,
+    pub why: String,
+}
+
+impl WithoutAntivirus {
+    pub fn new(by: &str, why: &str) -> Self {
+        Self {
+            by: by.to_string(),
+            at: Utc::now(),
+            why: why.to_string(),
+        }
+    }
+}
+
 /// A file that somebody sent through a link, as their browser knows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShareArrival {
@@ -1458,6 +1478,22 @@ impl Datastore {
             None => conn.execute("DELETE FROM system_meta WHERE key = ?1", [key])?,
         };
         Ok(())
+    }
+
+    /// Who has accepted that files go without an antivirus, if somebody has.
+    pub fn without_antivirus(&self) -> StoreResult<Option<WithoutAntivirus>> {
+        let known = self.meta(WITHOUT_ANTIVIRUS)?;
+        Ok(known.map(|it| serde_json::from_str(&it)).transpose()?)
+    }
+
+    pub fn set_without_antivirus(&self, accepted: Option<&WithoutAntivirus>) -> StoreResult<()> {
+        let value = accepted.map(serde_json::to_string).transpose()?;
+        self.set_meta(WITHOUT_ANTIVIRUS, value.as_deref())
+    }
+
+    /// Whether there is a rule that files are compared with.
+    pub fn has_deployed_signatures(&self) -> StoreResult<bool> {
+        Ok(!self.get_deployed_signatures(None)?.is_empty())
     }
 
     /// Make all changes of `work`, or none.

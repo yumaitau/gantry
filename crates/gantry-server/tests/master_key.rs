@@ -34,6 +34,9 @@ fn key_id(dir: &Path) -> String {
 async fn scan(dir: &Path, text: &str) {
     let engine = GantryEngine::with_defaults(open(dir));
     engine.bootstrap().unwrap();
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
     engine
         .submit_and_wait(text.into(), "a.txt", SubmissionParams::default(), "jo")
         .await
@@ -201,6 +204,9 @@ fn secrets_that_were_stored_in_the_clear_are_encrypted_at_the_next_start() {
     let storage = open(data.path());
     let engine = GantryEngine::with_defaults(storage.clone());
     engine.bootstrap().unwrap();
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
     let mut service = storage.db.get_service("CapeSandbox").unwrap().unwrap();
     service.config.insert("token".to_string(), json!("CANARY"));
     // Wherever the page hides one.

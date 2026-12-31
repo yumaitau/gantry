@@ -521,7 +521,7 @@ export const PAGES: DocPage[] = [
         callout: {
           tone: 'info',
           title: 'Malware scan of the web gateway',
-          body: '**Scan ICAP traffic for malware** (`sys.icap_malware_scan`) is on. Turn it off only if another product scans this traffic. Files are still cleaned, and transfers, email, and connectors are always scanned.',
+          body: '**Scan ICAP traffic for malware** (`sys.icap_malware_scan`) is on. Turn it off only if another product scans this traffic. It only counts if an administrator has accepted to work without an antivirus, under **System → Status**; otherwise web traffic is scanned all the same. Files are still cleaned, and transfers, email, and connectors are always scanned.',
         },
         table: {
           headers: ['Setting', 'Field', 'What it does', 'At first'],
@@ -1078,6 +1078,13 @@ export const PAGES: DocPage[] = [
                 'Hash of a file',
                 'The score goes up by 1,000, so the file is **Critical**',
                 'The score goes down by 1,000, and the file is not looked at further, unless somebody ticks **Scan files on the safelist too**',
+              ],
+            },
+            {
+              cells: [
+                'The cleaned copy of such a file',
+                'Nobody can release it',
+                'What an antivirus says about the copy does not count either. The badlist does, also for what is in the copy',
               ],
             },
             {

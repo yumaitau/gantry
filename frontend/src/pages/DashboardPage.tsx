@@ -50,13 +50,14 @@ export function DashboardPage() {
   useLiveReload('any', loadAll);
 
   // A full disk or an old certificate is no alert about a file, and nobody opens Status every morning.
-  useEffect(() => {
-    if (!isAdmin) return;
-    const look = () => void systemApi.status().then(setStatus, () => undefined);
-    look();
-    const timer = window.setInterval(look, 60_000);
-    return () => window.clearInterval(timer);
+  const lookAtStatus = useCallback(() => {
+    if (isAdmin) systemApi.status().then(setStatus, () => undefined);
   }, [isAdmin]);
+  useEffect(() => {
+    lookAtStatus();
+    const timer = window.setInterval(lookAtStatus, 60_000);
+    return () => window.clearInterval(timer);
+  }, [lookAtStatus]);
 
   const recentSubmissions = submissions.slice(0, 12);
 
@@ -108,7 +109,7 @@ export function DashboardPage() {
         </div>
       </div>
 
-      <SystemProblems status={status} />
+      <SystemProblems status={status} onChanged={lookAtStatus} />
 
       <WhatWaits waiting={waiting} />
 

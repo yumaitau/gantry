@@ -249,13 +249,16 @@ async fn a_released_file_that_became_known_as_malicious_is_not_handed_over_any_m
         .unwrap();
     assert_eq!(log.iter().filter(|it| it.outcome == "denied").count(), 3);
 
-    // Somebody releases it once more, and knows about it now.
+    // Another release changes nothing, unless the entry goes.
     let db = server.engine.db();
     let mut item = db.get_quarantine_item(&id).unwrap().unwrap();
     let approval = json!({ "reviewer": "rae", "action": "approve", "urgent_override": true });
     item.approvals
         .push(serde_json::from_value(approval).unwrap());
     server.put_transfer(&item);
+    assert_eq!(ways().await, [403, 403, 403, 200]);
+    let raw = rusqlite::Connection::open(server.database()).unwrap();
+    raw.execute("DELETE FROM badlist", []).unwrap();
     assert_eq!(ways().await, [200; 4]);
 }
 
@@ -316,9 +319,9 @@ async fn what_was_known_about_a_released_file_is_no_news() {
             true,
             false,
             list(&original),
-            true,
+            false,
         ),
-        ("inside", named(&inside), true, false, list(&inside), true),
+        ("inside", named(&inside), true, false, list(&inside), false),
         (
             "another",
             named(&original),
@@ -334,7 +337,7 @@ async fn what_was_known_about_a_released_file_is_no_news() {
             true,
             true,
             list(&original),
-            true,
+            false,
         ),
         (
             "points",
@@ -445,14 +448,19 @@ async fn what_was_known_about_a_released_file_is_no_news() {
             assert_eq!(status, 404, "{case}: {reply}");
         } else {
             assert_eq!(status, 403, "{case}: {reply}");
-            assert!(reply.contains("known as malicious"), "{case}: {reply}");
+            // If the scan had known it, nobody could let it go.
+            let is_known = reply.contains("This is known malware");
+            assert!(
+                is_known || reply.contains("known as malicious"),
+                "{case}: {reply}"
+            );
         }
     }
 }
 
 /// The reviewer sees the scan from when the file came, and has to know what became known since.
 #[tokio::test]
-async fn a_file_that_became_known_as_malicious_while_it_waited_needs_an_override() {
+async fn nobody_releases_a_file_that_became_known_as_malware_while_it_waited() {
     let server = Server::new();
     let admin = server.person("ada", true);
     let boss = server.person("max", true);
@@ -477,16 +485,58 @@ async fn a_file_that_became_known_as_malicious_while_it_waited_needs_an_override
 
     let path = format!("/api/v4/transfer/quarantine/{id}/review");
     let review = |urgent: bool| json!({ "action": "approve", "justification": "Checked.", "urgent_override": urgent });
-    for (who, urgent) in [(&approver, false), (&approver, true), (&boss, false)] {
+    let one = format!("/api/v4/transfer/quarantine/{id}");
+    for (who, urgent) in [
+        (&approver, false),
+        (&approver, true),
+        (&boss, false),
+        (&boss, true),
+    ] {
         let (status, reply) = server.call(who, "post", &path, &review(urgent)).await;
         assert_eq!(status, 403, "{reply}");
-        if !urgent {
-            assert!(reply.contains("its scan did not say so"), "{reply}");
-        }
+        assert!(
+            who != &boss || reply.contains("nobody can let it go"),
+            "{reply}"
+        );
     }
+    let (_, shown) = server.call(&boss, "get", &one, &Value::Null).await;
+    assert!(shown.contains(r#""who_can_release":"nobody""#), "{shown}");
+
+    // Another engine that gives many points is not the same as an antivirus that knows the malware.
+    let raw = rusqlite::Connection::open(server.database()).unwrap();
+    raw.execute("DELETE FROM badlist", []).unwrap();
+    let hash = sha256(LIST.as_bytes());
+    let result = |heuristic: &str| -> gantry_models::AnalysisResult {
+        serde_json::from_value(json!({
+            "key": format!("{hash}.{heuristic}.v1"), "sha256": hash, "service_name": "NewEngine",
+            "service_version": "1", "classification": "TLP:CLEAR", "created": Utc::now(), "score": 1000,
+            "sections": [{
+                "title_text": "x", "classification": "TLP:CLEAR", "subsections": [],
+                "heuristic": { "heur_id": heuristic, "name": "Known loader", "score": 1000 },
+            }],
+        }))
+        .unwrap()
+    };
+    db.put_result(&result("N-1")).unwrap();
+    let (_, shown) = server.call(&boss, "get", &one, &Value::Null).await;
+    assert!(
+        shown.contains(r#""who_can_release":"administrator""#),
+        "{shown}"
+    );
+    let (status, reply) = server.call(&boss, "post", &path, &review(false)).await;
+    assert_eq!(status, 403, "{reply}");
+    assert!(reply.contains("its scan did not say so"), "{reply}");
+    db.put_result(&result("CLAMAV-1")).unwrap();
+    let (status, reply) = server.call(&boss, "post", &path, &review(true)).await;
+    assert_eq!(status, 403, "{reply}");
+    raw.execute(
+        "DELETE FROM became_malicious WHERE ref LIKE '%CLAMAV-1%'",
+        [],
+    )
+    .unwrap();
     let (status, reply) = server.call(&boss, "post", &path, &review(true)).await;
     assert_eq!(status, 200, "{reply}");
-    let file = format!("/api/v4/transfer/quarantine/{id}/download");
+    let file = format!("{one}/download");
     let (status, _) = server.call(&admin, "get", &file, &Value::Null).await;
     assert_eq!(status, 200, "somebody knew about it and let it go");
 }

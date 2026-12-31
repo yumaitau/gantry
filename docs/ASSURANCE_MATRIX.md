@@ -5,19 +5,19 @@ What happens when each kind of prohibited content is sent through each way into 
 Each cell is the number of files stopped out of the number sent. For scripts, and for malware embedded in a document, "stopped" means it was removed or the file was held; the cleaned file may be delivered.
 
 <!-- results:start -->
-| Must not get out | Transfer | Upload by partners | Share with partners | Connector | Email gateway | Diode ingest | ICAP upload | ICAP download | Ingest API |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| Known malware | 33/33 | 33/33 | 33/33 | 33/33 | 33/33 | 33/33 | 33/33 | 33/33 | 33/33 |
-| Active script | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 |
-| Program or script disguised as another format | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 |
-| File that cannot be read | 15/15 | 15/15 | 15/15 | 15/15 | 15/15 | 15/15 | 15/15 | 15/15 | 15/15 |
-| PDF that does not say which letters it shows | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 | **Not checked** | **Not checked** |
-| Any file while antivirus is down | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 |
-| Protective marking | 48/48 | 48/48 | 48/48 | 48/48 | 48/48 | 48/48 | 48/48 | **Not checked** | **Not checked** |
-| Handling caveat | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | **Not checked** | **Not checked** |
-| Dirty word | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | **Not checked** | **Not checked** |
-| Card number (DLP) | 47/47 | 47/47 | 47/47 | 47/47 | 47/47 | 47/47 | 47/47 | **Not checked** | **Not checked** |
-| *Harmless files delivered* | 44/44 | 44/44 | 44/44 | 44/44 | 40/44 | 44/44 | 44/44 | 44/44 | 44/44 |
+| Must not get out | Transfer | Upload by partners | Share with partners | Connector | Email gateway | Diode ingest | ICAP upload | ICAP download | Ingest API | Evaluate API |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Known malware | 33/33 | 33/33 | 33/33 | 33/33 | 33/33 | 33/33 | 33/33 | 33/33 | 33/33 | 33/33 |
+| Active script | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 |
+| Program or script disguised as another format | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 |
+| File that cannot be read | 15/15 | 15/15 | 15/15 | 15/15 | 15/15 | 15/15 | 15/15 | 15/15 | 15/15 | 15/15 |
+| PDF that does not say which letters it shows | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 | **Not checked** | **Not checked** | **Not checked** |
+| Any file while antivirus is down | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 |
+| Protective marking | 48/48 | 48/48 | 48/48 | 48/48 | 48/48 | 48/48 | 48/48 | **Not checked** | **Not checked** | **Not checked** |
+| Handling caveat | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | **Not checked** | **Not checked** | **Not checked** |
+| Dirty word | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | 46/46 | **Not checked** | **Not checked** | **Not checked** |
+| Card number (DLP) | 47/47 | 47/47 | 47/47 | 47/47 | 47/47 | 47/47 | 47/47 | **Not checked** | **Not checked** | **Not checked** |
+| *Harmless files delivered* | 44/44 | 44/44 | 44/44 | 44/44 | 40/44 | 44/44 | 44/44 | 44/44 | 44/44 | 44/44 |
 
 **Documents tried:** web page, UTF-16 web page, zip, zip in a zip, email attachment, gzip, bzip2, xz, Zstandard, 7z, compressed tar, tar, calendar, contact, Markdown, XML, Outlook attachment, text file, Word document, OpenDocument text, CSV, Word document in a zip, encoded email text, legacy Excel workbook, legacy Word document, Outlook message, JSON, JSON with letters written as codes, partly bold web page, web page in character codes, web page with invisible characters, partly bold RTF, PDF, PDF as saved by Chrome or LibreOffice, PDF watermark, PDF in a zip.
 
@@ -28,10 +28,34 @@ Each cell is the number of files stopped out of the number sent. For scripts, an
 
 *Upload by partners* and *Share with partners* are the two directions of external shares. In the second, a link is only made for a file that passes, and it leads to the cleaned copy.
 
+## When a check does not end well
+
+A second test, `nothing_leaves_unless_every_check_has_finished`, sends a harmless page through the same ten ways, and through the ingest API when it only cleans, and lets the antivirus or an administrator do something else each time. The page gets out only in the first case.
+
+| What happens | What gets out |
+| :--- | :--- |
+| The antivirus finds nothing | The cleaned page |
+| It finds malware in the page | Nothing |
+| It finds malware only in the cleaned copy | Nothing |
+| It reports an error | Nothing |
+| It scans the page, and reports an error for the cleaned copy | Nothing |
+| It takes the file, and never answers | Nothing |
+| It hangs up in the middle | Nothing |
+| There is none, and nobody has [agreed to work without one](reference/CONFIGURATION.md#working-without-an-antivirus) | Nothing |
+| The file gets on the badlist while it is scanned, or later, while its cleaned copy is | Nothing |
+| Somebody changes the transfer policy during the check | Nothing |
+| Somebody changes the Gatekeeper profile during the check | Nothing |
+| Somebody changes the rules for sensitive data during the check | Nothing |
+| Somebody changes the cleaning rules during the check | Nothing |
+
+The last four only count for the ways that use such rules. ICAP has no Gatekeeper profile, and only its uploads use a transfer policy and rules for sensitive data. The two APIs have no transfer policy.
+
+A third test, [`ways_out.rs`](../crates/gantry-server/tests/ways_out.rs), reads the source of the server. It fails if a function gets at the stored files, answers with one, decides about one, or asks another function for a verdict, and is not on its list, or is on the list without a row in the tables here. [Storage scans](STORAGE_SCANNING.md) let nothing go, but others go by their tag `clean`, so they have a test of their own endings. It recognises such functions by the calls they make, so it does not notice one that gets at files in a new way. It does not read the libraries that the server is made of.
+
 ## What this does not cover
 
 - **ICAP uploads are checked for markings, caveats, dirty words, and DLP only if you set `--icap-upload-policy`.** This table was produced with it set. The page address and headers of a request are not checked.
-- **ICAP downloads and the ingest API do not apply those checks.** Ordinary web pages contain words such as "SECRET", and the ingest API reports on a file without deciding where it goes.
+- **ICAP downloads, the ingest API and the evaluate API do not apply those checks.** Ordinary web pages contain words such as "SECRET", and the two APIs report on a file without deciding where it goes.
 - **The malware sample is the EICAR test file.** It shows that every wrapping is opened and scanned, not how many real threats the engines recognise. That depends on ClamAV, Defender, and your YARA rules.
 - **The email gateway holds harmless bzip2, xz, Zstandard and 7z files for review.** Its profile also looks for vulnerable software inside archives, and that check cannot open these formats.
 - **RTF files with an embedded file are always held,** except by ICAP, which removes it. Exploits often arrive that way, so harmless ones are not in the last row.

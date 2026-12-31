@@ -147,7 +147,7 @@ The values are the same in all three policies, unless the table says otherwise.
 | **Largest growth when unpacked** | `sys.max_expansion_ratio` | How many times larger something may get. This stops zip bombs (1 to 10,000). | 100 |
 | **Most seconds for a file** | `sys.timeout_secs` | Cleaning that takes longer is stopped, and the file is blocked (1 to 600). While this is 30, a file gets one more second for each MB, and a PDF or TIFF five, up to 240 in all | 30 |
 
-**Scan ICAP traffic for malware** (`sys.icap_malware_scan`) is on. Turn it off only if another product scans this traffic. Files are still cleaned, and transfers, email, and connectors are always scanned.
+**Scan ICAP traffic for malware** (`sys.icap_malware_scan`) is on. Turn it off only if another product scans this traffic. It only counts if an administrator has [accepted to work without an antivirus](../CONFIGURATION.md#working-without-an-antivirus); otherwise web traffic is scanned all the same. Files are still cleaned, and transfers, email, and connectors are always scanned.
 
 A number that is out of range is corrected when you leave the field.
 

@@ -254,6 +254,21 @@ async function main() {
   });
   await new Promise((done) => mailServer.listen(0, '127.0.0.1', done));
 
+  // Speaks as clamd does, and knows only the test file for antivirus programs.
+  const antivirus = net.createServer((socket) => {
+    let got = Buffer.alloc(0);
+    socket.on('error', () => undefined);
+    socket.on('data', (chunk) => {
+      got = Buffer.concat([got, chunk]);
+      if (got.includes('zPING\0')) socket.end('PONG\0');
+      else if (got.includes('zVERSION\0')) socket.end(`ClamAV 1.4.3/27800/${new Date().toUTCString()}\0`);
+      else if (got.subarray(-4).equals(Buffer.alloc(4))) {
+        socket.end(got.includes('EICAR-STANDARD-ANTIVIRUS') ? 'stream: Eicar-Test-Signature FOUND\0' : 'stream: OK\0');
+      }
+    });
+  });
+  await new Promise((done) => antivirus.listen(0, '127.0.0.1', done));
+
   const srv = spawn(
     bin,
     [
@@ -274,7 +289,7 @@ async function main() {
       '--smtp-allowed-domains',
       'agency.example',
     ],
-    { stdio: 'ignore' }
+    { stdio: 'ignore', env: { ...process.env, GANTRY_CLAMD_ADDR: `127.0.0.1:${antivirus.address().port}` } }
   );
 
   try {
@@ -286,7 +301,6 @@ async function main() {
     }
 
     const adminCookie = await apiLogin('admin', ADMIN_PASS);
-
     // Seed secondary analyst account for realistic two-person SoD quarantine items
     await post(adminCookie, '/api/v4/user/analyst', {
         name: 'Maya Chen',
@@ -646,9 +660,40 @@ async function main() {
     await phone.screenshot({ path: path.join(OUT_DIR, '18-partner-sent-files.png'), fullPage: true });
     console.log('Captured 18-partner-sent-files.png');
 
+    // 19 - What Status says without an antivirus, on a server of its own
+    const bareDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gantry-shot-bare-'));
+    const bareUrl = `http://127.0.0.1:${PORT + 1}`;
+    const bare = spawn(bin, ['--bind', `127.0.0.1:${PORT + 1}`, '--data-dir', bareDir, '--admin-password', ADMIN_PASS], {
+      stdio: 'ignore',
+    });
+    try {
+      for (let i = 0; i < 60; i++) {
+        const answer = await fetch(`${bareUrl}/healthz`).catch(() => null);
+        if (answer?.ok) break;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      const fresh = await (
+        await browser.newContext({ viewport: { width: 1280, height: 620 }, deviceScaleFactor: 2, baseURL: bareUrl })
+      ).newPage();
+      await fresh.goto('/login');
+      await fresh.locator('#login-username').fill('admin');
+      await fresh.locator('#login-password').fill(ADMIN_PASS);
+      await fresh.getByRole('button', { name: 'Sign in' }).click();
+      await fresh.waitForSelector('h1:has-text("Overview")');
+      await fresh.goto('/status', { waitUntil: 'networkidle' });
+      await fresh.getByRole('button', { name: /^Let files go without/ }).click();
+      await fresh.waitForTimeout(300);
+      await fresh.screenshot({ path: path.join(OUT_DIR, '19-no-antivirus.png') });
+      console.log('Captured 19-no-antivirus.png');
+    } finally {
+      bare.kill('SIGTERM');
+      fs.rmSync(bareDir, { recursive: true, force: true });
+    }
+
     await browser.close();
   } finally {
     srv.kill('SIGTERM');
+    antivirus.close();
     logs.close();
     mailServer.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });

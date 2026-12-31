@@ -89,7 +89,8 @@ pub use registry::{
     ExternalTask, ExternalTaskError, ExternalTaskQueue, ExternalTaskResult, ServiceRegistry,
 };
 pub use release_scan::{
-    as_found_in_each_file, EngineRun, EngineRunStatus, ReleaseScan, ReleaseScanRequest, ScanScope,
+    antivirus_has_looked, as_found_in_each_file, names_known_malware, EngineRun, EngineRunStatus,
+    ReleaseScan, ReleaseScanRequest, ScanScope, NO_ANTIVIRUS,
 };
 pub use signing::{
     compute_key_id, sign_release_receipt, verify_bytes, verify_signed_release_receipt,

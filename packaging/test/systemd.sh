@@ -44,7 +44,9 @@ in_it sh -c 'ps -o user= -p "$(systemctl show -p MainPID --value gantry)"' | gre
 [ "$(in_it stat -c '%a %U' /var/lib/gantry)" = "700 gantry" ]
 [ "$(in_it stat -c '%a %U' /etc/gantry/gantry.env)" = "600 root" ]
 # It says that it made a password, and nothing else.
-if in_it journalctl -u gantry --no-pager | grep -E '"level":"(ERROR|WARN)"' | grep -v 'bootstrap password'; then echo "Gantry complained" >&2; exit 1; fi
+# There is no antivirus here, and Gantry says so.
+in_it journalctl -u gantry --no-pager | grep -q "no antivirus is set up"
+if in_it journalctl -u gantry --no-pager | grep -E '"level":"(ERROR|WARN)"' | grep -vE 'bootstrap password|no antivirus is set up'; then echo "Gantry complained" >&2; exit 1; fi
 
 # A scanner outside of the service has to find the copies that it is asked to look at.
 in_it sh -c 'tr "\0" "\n" < "/proc/$(systemctl show -p MainPID --value gantry)/environ"' | grep -x TMPDIR=/var/cache/gantry

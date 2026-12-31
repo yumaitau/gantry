@@ -453,12 +453,16 @@ async fn send(
 }
 
 #[cfg(test)]
+#[path = "../tests/support/clamd.rs"]
+mod clamd;
+
+#[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     use gantry_core::smtp_client::MailServer;
-    use gantry_models::{ApprovalDecision, DlpGateMode};
+    use gantry_models::{ApprovalDecision, DlpGateMode, QuarantineReason};
 
     use super::*;
     use crate::smtp_gateway::tests::{start_mock_upstream_exchange, test_engine};
@@ -519,6 +523,94 @@ mod tests {
 
     fn outcome(state: &AppState, id: &str) -> Option<MailDelivery> {
         get(state, id).mail.unwrap().delivery
+    }
+
+    async fn with_antivirus(state: &AppState, answer: fn(&[u8]) -> &'static [u8]) {
+        state.db().set_without_antivirus(None).unwrap();
+        let address = clamd::antivirus(answer).await;
+        let service = gantry_services::ClamAvService::with_addr(&address);
+        state.engine.registry().register_native(Arc::new(service));
+    }
+
+    fn page(text: &str) -> String {
+        let page = STANDARD.encode(format!("<p>{text}</p><script>track()</script>"));
+        format!(
+            "{HEAD}Content-Type: text/html; name=forms.html\r\nContent-Disposition: attachment; filename=forms.html\r\n\
+             Content-Transfer-Encoding: base64\r\n\r\n{page}\r\n"
+        )
+    }
+
+    fn is_copy(file: &[u8]) -> bool {
+        let text = String::from_utf8_lossy(file);
+        text.contains("<p>") && !text.contains("track()")
+    }
+
+    /// The copy is only made once somebody has accepted the sensitive data, so nobody has seen what is wrong with it.
+    #[tokio::test]
+    async fn malware_in_a_copy_that_is_made_after_the_approval_is_never_delivered() {
+        let (upstream, delivered) = start_mock_upstream_exchange().await;
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path(), &upstream);
+        with_antivirus(&state, |file| match is_copy(file) {
+            true => clamd::MALWARE,
+            false => clamd::NOTHING,
+        })
+        .await;
+        let first = hold(&state, &page("Card 4111 1111 1111 1111")).await;
+        assert_eq!(
+            first.gatekeeper_summary["malware_evidence"]["known_malware"],
+            false
+        );
+        decide(&state, &first.id, QuarantineStatus::ApprovedReleased);
+        deliver(&state, &first.id).await;
+        let next = outcome(&state, &first.id).unwrap();
+        assert_eq!(next.state, MailDeliveryState::HeldAgain);
+
+        let second = get(&state, &next.detail.unwrap());
+        assert_eq!(
+            second.gatekeeper_summary["malware_evidence"]["known_malware"],
+            true
+        );
+        assert!(second
+            .reasons
+            .contains(&QuarantineReason::ThreatScoreExceeded));
+        // The page for approvals refuses this one. Even if it did not, the mail does not go.
+        decide(&state, &second.id, QuarantineStatus::ApprovedReleased);
+        deliver(&state, &second.id).await;
+        assert!(delivered.lock().await.is_empty());
+    }
+
+    /// Whoever approves has to be able to do so for a file that nobody has checked.
+    #[tokio::test]
+    async fn a_mail_that_no_antivirus_has_scanned_is_not_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path(), "127.0.0.1:1");
+        state.db().set_without_antivirus(None).unwrap();
+        let message = format!("{HEAD}Content-Type: text/plain\r\n\r\nLunch is at noon.\r\n");
+        let held = hold(&state, &message).await;
+        assert!(
+            held.reasons.contains(&QuarantineReason::NotChecked),
+            "{:?}",
+            held.reasons
+        );
+        assert!(
+            !held.reasons.contains(&QuarantineReason::ManualHold),
+            "{:?}",
+            held.reasons
+        );
+
+        // The antivirus takes the page, and never its copy. The sender would try again for days.
+        with_antivirus(&state, |file| match is_copy(file) {
+            true => clamd::FAILS,
+            false => clamd::NOTHING,
+        })
+        .await;
+        let held = hold(&state, &page("Lunch")).await;
+        assert!(
+            held.reasons.contains(&QuarantineReason::NotChecked),
+            "{:?}",
+            held.reasons
+        );
     }
 
     const HEAD: &str =
@@ -1005,11 +1097,12 @@ mod tests {
         let again = approve(&state, &card.id).await;
         assert_eq!(again.filename, "a.zip");
         assert!(delivered.lock().await.is_empty());
-        // Whoever approves it now knows that, and is not asked for ever.
+        // Nobody can let known malware go, whatever they write.
         decide(&state, &again.id, QuarantineStatus::ApprovedReleased);
         deliver(&state, &again.id).await;
         let sent = outcome(&state, &again.id).unwrap();
-        assert_eq!(sent.state, MailDeliveryState::Delivered, "{sent:?}");
+        assert_eq!(sent.state, MailDeliveryState::Failed, "{sent:?}");
+        assert!(delivered.lock().await.is_empty());
     }
 
     #[tokio::test]

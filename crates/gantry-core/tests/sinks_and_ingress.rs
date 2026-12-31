@@ -26,6 +26,9 @@ fn setup_engine() -> (tempfile::TempDir, GantryEngine) {
     .expect("storage");
     let engine = GantryEngine::with_defaults(storage);
     engine.bootstrap().expect("bootstrap");
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
     (dir, engine)
 }
 

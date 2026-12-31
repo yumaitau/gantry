@@ -47,6 +47,9 @@ impl TestHarness {
             },
         );
         engine.bootstrap().expect("bootstrap engine");
+        // These tests are about something else than the antivirus.
+        let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+        engine.db().set_without_antivirus(Some(&nobody)).unwrap();
 
         // Disable out-of-process CDR worker spawning in the integration test harness because
         // `std::env::current_exe()` is the Cargo test binary rather than `gantry` (`--cdr-worker`).

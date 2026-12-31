@@ -4,6 +4,7 @@
 //! here as in the scanners themselves, so that nothing is shown as missing that is used.
 
 use gantry_services::settings::{switch, text};
+use gantry_store::StoreResult;
 use serde_json::Value;
 
 use crate::state::AppState;
@@ -23,6 +24,32 @@ pub(crate) struct ScannerSettings {
     pub cloud_url: String,
     pub virustotal_key: Option<String>,
     pub virustotal_url: String,
+}
+
+/// Whether an antivirus is set up, and who has accepted that files go without one.
+pub(crate) fn antivirus(state: &AppState) -> StoreResult<Value> {
+    let accepted = state.db().without_antivirus()?;
+    let is_set_up = state.engine.has_antivirus();
+    Ok(serde_json::json!({ "is_set_up": is_set_up, "works_without": accepted }))
+}
+
+/// Warn administrators at startup when files will be held for lack of an antivirus.
+pub fn say_if_files_are_held(state: &AppState) -> StoreResult<()> {
+    if state.engine.has_antivirus() || state.db().without_antivirus()?.is_some() {
+        return Ok(());
+    }
+    tracing::error!("no antivirus is set up, so all files are held. Set one up, or accept under Status that files go without one");
+    let text = "No antivirus is set up in Gantry, or none is turned on, so every file and mail is held until a reviewer has \
+                decided.\n\nSet up an antivirus, such as ClamAV with \
+                GANTRY_CLAMD_ADDR. If files have to go without one, an administrator can accept that under System, Status, with \
+                a reason."
+        .to_string();
+    crate::notices::tell_administrators(
+        state,
+        "antivirus.missing",
+        "Files are held: no antivirus",
+        text,
+    )
 }
 
 impl ScannerSettings {

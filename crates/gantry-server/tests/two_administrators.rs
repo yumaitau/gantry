@@ -232,6 +232,11 @@ async fn changes(two: &Two) -> Vec<(&'static str, String, Value)> {
         ("delete", "/api/v4/system/sinks/logs".into(), json!({})),
         (
             "put",
+            "/api/v4/system/without-antivirus".into(),
+            json!({ "accept": true, "why": "another reason" }),
+        ),
+        (
+            "put",
             "/api/v4/service/ClamAV".into(),
             json!({ "enabled": false }),
         ),

@@ -25,6 +25,7 @@ use gantry_services::threat_feeds::{
 use gantry_store::redact_list_sources;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::audit_detail::with_changes;
 use crate::auth::{AdminUser, AuthUser, CallerAuth};
@@ -34,6 +35,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::policies::{
     self, is_builtin, BUILTIN_DLP_POLICY_NAMES, BUILTIN_GATEKEEPER_PROFILE_NAMES,
 };
+use crate::release_gate::Rules;
 use crate::request::{check_size, Json, OtherBody, Upload};
 use crate::response::{ok, ApiJson};
 use crate::routes::transfers::refuse_if_connectors_use;
@@ -382,18 +384,18 @@ pub async fn evaluate(
     let classification =
         state.declared_classification(&user, settings.classification.as_deref())?;
 
-    let scan = if settings.run_scan.unwrap_or(true) {
-        let request = ReleaseScanRequest {
-            bytes: bytes.clone(),
-            filename: final_filename.clone(),
-            source: format!("gatekeeper:{}", profile.name),
-            classification: classification.clone(),
-            actor: user.username.clone(),
-            clearance: Some(user.classification.clone()),
-            scope: ScanScope::Full,
-            timeout_secs: crate::seconds_to_scan(bytes.len()),
-        };
-        Some(state.engine.scan_for_release(request).await)
+    let request = ReleaseScanRequest {
+        bytes: bytes.clone(),
+        filename: final_filename.clone(),
+        source: format!("gatekeeper:{}", profile.name),
+        classification: classification.clone(),
+        actor: user.username.clone(),
+        clearance: Some(user.classification.clone()),
+        scope: ScanScope::Full,
+        timeout_secs: crate::seconds_to_scan(bytes.len()),
+    };
+    let mut scan = if settings.run_scan.unwrap_or(true) {
+        Some(state.engine.scan_for_release(request.clone()).await)
     } else {
         None
     };
@@ -418,12 +420,27 @@ pub async fn evaluate(
     if eval.was_busy() {
         return Err(checks::Busy.into());
     }
-    if let Some(ref scan) = scan {
+    if let Some(scan) = &mut scan {
+        let (copy, threshold) = (eval.cleaned_bytes(), profile.max_threat_score);
+        let engine = &state.engine;
+        engine.scan_copy(scan, copy, threshold, &request).await;
+        let sha = |bytes: &[u8]| hex::encode(Sha256::digest(bytes));
+        let copy = copy.map(sha);
+        engine.hold_if_listed_since(scan, &sha(&bytes), copy.as_deref());
+        // `default` has rules even if nobody has stored it.
+        let is_stored = state.db().get_gatekeeper_profile(&profile.name)?.is_some();
+        let rules = (&profile, &cdr_policy, &dlp_policy);
+        if is_stored && !Rules::profile_still_counts(state.db(), rules) {
+            let why = "Somebody changed the rules while the file was checked. Send it again";
+            scan.hold_reason.get_or_insert_with(|| why.to_string());
+        }
         scan.enforce(&mut eval.decision);
-        if scan.hold_reason.is_some() {
+        if !eval.decision.allowed {
             eval.output_bytes = None;
         }
     } else {
+        // Whoever only wants to try the rules gets the answer, and no file that nobody has scanned.
+        eval.output_bytes = None;
         for stage in &mut eval.decision.stages {
             if stage.stage == "malware_scan" {
                 stage.status = "skipped".to_string();

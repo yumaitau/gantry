@@ -35,6 +35,9 @@ impl Server {
         let storage = Storage::open(dir.path(), markings).unwrap();
         let engine = GantryEngine::new(storage, EngineConfig::default());
         engine.bootstrap().unwrap();
+        // These tests are about something else than the antivirus.
+        let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+        engine.db().set_without_antivirus(Some(&nobody)).unwrap();
         let state =
             AppState::new(engine.clone(), false, None, 500).with_runtime_flags(false, false);
         let state = state.with_defence_auth_policy(require_mfa, false);

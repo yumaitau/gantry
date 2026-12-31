@@ -531,7 +531,7 @@ export function StatusPage() {
         )}
       </div>
 
-      <SystemProblems status={status} />
+      <SystemProblems status={status} onChanged={() => void refreshAll()} />
 
       <Tabs label="System status" tabs={tabs} selected={shown} onSelect={setTab} />
 

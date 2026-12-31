@@ -985,6 +985,9 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     gantry_server::disk_watch::spawn_disk_watch(state.clone(), shutdown_tx.subscribe());
     gantry_server::dates_watch::spawn_dates_watch(state.clone(), shutdown_tx.subscribe());
     gantry_server::held_mail::spawn_deliveries(state.clone(), shutdown_tx.subscribe());
+    if let Err(err) = gantry_server::scanners::say_if_files_are_held(&state) {
+        warn!(error = %err, "could not look whether an antivirus is set up");
+    }
     match state.db().forget_unfinished_arrivals() {
         Ok(0) => {}
         Ok(files) => info!(files, "files from partners were still being checked when Gantry stopped, so they have to send them again"),

@@ -297,6 +297,9 @@ async fn tip_opencti_misp_taxii_bidirectional_encrypted_e2e() {
             .unwrap();
     let engine = GantryEngine::new(storage, EngineConfig::default());
     engine.bootstrap().unwrap();
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
     engine.db().put_user(&make_admin()).unwrap();
     let cookie = format!(
         "gantry_session={}",

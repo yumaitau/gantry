@@ -31,6 +31,9 @@ fn setup_engine() -> (tempfile::TempDir, GantryEngine) {
         .expect("seed admin");
     let engine = GantryEngine::with_defaults(storage);
     engine.bootstrap().expect("bootstrap");
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
     (dir, engine)
 }
 
@@ -709,6 +712,9 @@ async fn e2e_bootstrap_preserves_overrides_external_worker_and_housekeeping() {
     };
     let engine = GantryEngine::new(storage, config);
     engine.bootstrap().unwrap();
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
 
     // 1. User overrides on a built-in service survive re-bootstrap()
     let mut char_spec = engine.registry().get_spec("Characterize").unwrap().unwrap();
@@ -730,6 +736,12 @@ async fn e2e_bootstrap_preserves_overrides_external_worker_and_housekeeping() {
     engine.db().put_service(&char_spec).unwrap();
 
     engine.bootstrap().unwrap();
+
+    // These tests are about something else than the antivirus.
+
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
     let reloaded = engine.registry().get_spec("Characterize").unwrap().unwrap();
     assert_eq!(reloaded.rejects.as_deref(), Some("image/.*"));
     assert_eq!(reloaded.stage, ServiceStage::Post);
@@ -917,6 +929,9 @@ async fn e2e_service_timeout_cycle_safe_tree_and_tag_safelisting() {
         .registry()
         .register_native(Arc::new(SlowTimeoutService));
     engine.bootstrap().unwrap();
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
 
     // 1. Service timeout captures AnalysisError and emits SubmissionEvent::Error
     let (sub, mut rx) = engine
