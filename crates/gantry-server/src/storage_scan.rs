@@ -140,7 +140,10 @@ async fn go_through(
     turn: &Turn,
 ) -> Result<()> {
     let settings = scan.store();
-    let policy = label_policy(state)?;
+    let mut policy = label_policy(state)?;
+    // The detector already holds undeclared caveats. A store need not impose
+    // the transfer preset's additional ban on declared ones.
+    policy.blocked_caveats.clear();
     loop {
         // Keys of a role run out, so they are asked for anew.
         let store = ObjectStore::connect(&state.oidc_http, scan.kind, &settings).await?;
@@ -187,15 +190,16 @@ async fn go_through(
         });
         let mut results = stream::iter(work).buffer_unordered(AT_ONCE);
         while let Some(object) = results.next().await {
-            let Some(object) = object? else {
+            let Some((object, scanned)) = object? else {
                 continue;
             };
-            match object.verdict {
-                Some(_) => run.scanned += 1,
-                None => run.not_scanned += 1,
+            if scanned {
+                run.scanned += 1;
+                run.bytes += object.size.unwrap_or(0);
+            } else {
+                run.not_scanned += 1;
             }
             run.found += u64::from(object.is_malware() || object.is_spill);
-            run.bytes += object.verdict.and(object.size).unwrap_or(0);
             state
                 .db()
                 .put_storage_object(&scan.id, run.number, &object)?;
@@ -241,7 +245,11 @@ fn is_known(
     // It was not scanned because there was no antivirus, and now there is one, or somebody has accepted that.
     let detail = known.detail.as_deref().unwrap_or_default();
     let can_be_scanned = can_vouch && known.verdict.is_none() && detail.contains(NO_ANTIVIRUS);
-    !(is_old || is_asked_for || can_be_scanned || file.version.is_empty())
+    // Earlier scans could save a low score alongside an inspection note.
+    // A tag failure alone still needs only a tag retry.
+    let needs_review =
+        known.word() == "clean" && !detail.is_empty() && !detail.starts_with("No tag:");
+    !(is_old || is_asked_for || can_be_scanned || needs_review || file.version.is_empty())
 }
 
 /// Purview labels mean what any transfer policy says.
@@ -255,7 +263,8 @@ pub(crate) fn label_policy(state: &AppState) -> Result<DirectionalPolicy> {
     Ok(policy)
 }
 
-/// Scan one file, and do with it what the settings say. Fails only if nothing can be recorded.
+/// Return the record and whether this run got a verdict. A retained finding
+/// alone does not count as a successful scan or any bytes processed.
 async fn check(
     state: &AppState,
     scan: &StorageScan,
@@ -263,10 +272,11 @@ async fn check(
     policy: &DirectionalPolicy,
     file: &RemoteMftObject,
     known: Option<&StorageObject>,
-) -> Result<StorageObject> {
+) -> Result<(StorageObject, bool)> {
     let mut object = StorageObject {
         key: file.remote_key.clone(),
         version: file.version.clone(),
+        retry_version: None,
         size: file.size,
         sha256: None,
         verdict: None,
@@ -281,13 +291,24 @@ async fn check(
         is_tagged: false,
         scanned_at: Utc::now(),
     };
+    // Before we have bytes to hash, only a matching store identity can
+    // establish continuity. Never carry a clean verdict across a failed read.
+    let previous = known.filter(|old| {
+        file.etag.is_some()
+            && !file.version.is_empty()
+            && old.retry_version.as_ref().unwrap_or(&old.version) == &file.version
+            && (old.is_spill || old.is_malware())
+    });
     let most = state.engine.config().max_file_size;
     if file.size.is_some_and(|size| size > most) {
         let most = most / (1024 * 1024);
+        if let Some(old) = previous {
+            keep_findings(&mut object, old);
+        }
         object.detail = Some(format!("Not scanned: larger than {most} MiB"));
         let tagged = tag_if_wanted(scan, store, &object, None, file.etag.as_deref()).await;
         note_tagging(&mut object, tagged);
-        return Ok(object);
+        return Ok((object, false));
     }
     // Every file is in memory several times while it is looked at.
     let size = file.size.unwrap_or(most).div_ceil(1024 * 1024) as usize;
@@ -296,11 +317,19 @@ async fn check(
     let read = match store.get(&file.remote_key, most as usize).await {
         Ok(read) => read,
         Err(err) => {
+            if let Some(old) = previous {
+                keep_findings(&mut object, old);
+                object.retry_version = Some(file.version.clone());
+            }
             object.detail = Some(shortened(&format!("Not scanned: {err:#}")));
             object.version.clear();
-            return Ok(object);
+            return Ok((object, false));
         }
     };
+    // The listing and the download can refer to different versions.
+    if !same_content(file.etag.as_deref(), read.etag.as_deref()) {
+        object.version.clear();
+    }
     object.size = Some(read.bytes.len() as u64);
     let sha256 = hex::encode(Sha256::digest(&read.bytes));
     let is_cleared = state
@@ -308,22 +337,27 @@ async fn check(
         .find_safelist_by_hash(Some(&sha256), None, None)?
         .is_some();
     object.sha256 = Some(sha256);
-    let is_complete = judge(state, scan, policy, &file.filename, &read, &mut object).await?;
+    let coverage = judge(state, scan, policy, &file.filename, &read, &mut object).await?;
 
-    // A scan that could not be completed does not take back what an earlier one found in the same content, unless
-    // somebody has said that the file is harmless.
-    let same = known.filter(|known| known.sha256 == object.sha256 && known.is_malware());
-    let same = same.filter(|_| !is_complete && !is_cleared && object.score >= 0);
-    if let Some(known) = same.filter(|known| object.verdict < known.verdict) {
-        (object.verdict, object.score) = (known.verdict, known.score);
-        object.heuristics.clone_from(&known.heuristics);
-        object.version.clear();
+    let scanned = object.verdict.is_some();
+    let same = known.filter(|old| old.sha256 == object.sha256);
+    if let Some(old) = same {
+        if !coverage.markings && old.is_spill && !object.is_spill {
+            keep_spill(&mut object, old);
+        }
+        if !coverage.malware
+            && !is_cleared
+            && object.score >= 0
+            && old.is_malware()
+            && object.verdict < old.verdict
+        {
+            keep_malware(&mut object, old);
+        }
     }
     let is_bad = object.is_malware() || object.is_spill;
     // A copy of a spilled file would be another spill.
     if object.is_malware() && !object.is_spill {
-        let before = known.filter(|known| known.sha256 == object.sha256);
-        object.sid = before.and_then(|known| known.sid.clone());
+        object.sid = same.and_then(|known| known.sid.clone());
         if object.sid.is_none() {
             match submit(state, scan, &object, &file.filename, read.bytes.clone()).await {
                 Ok(sid) => object.sid = Some(sid),
@@ -344,11 +378,43 @@ async fn check(
             announce(state, scan, &object);
         }
     }
-    Ok(object)
+    if is_bad
+        && object.version.is_empty()
+        && same_content(file.etag.as_deref(), read.etag.as_deref())
+    {
+        object.retry_version = Some(file.version.clone());
+    }
+    Ok((object, scanned))
 }
 
-/// Look for malware and markings in a file, and write into `object` what comes out. Returns whether everything was
-/// looked at.
+fn keep_spill(object: &mut StorageObject, old: &StorageObject) {
+    object.is_spill = true;
+    object.marking.clone_from(&old.marking);
+    object.classification.clone_from(&old.classification);
+}
+
+fn keep_malware(object: &mut StorageObject, old: &StorageObject) {
+    (object.verdict, object.score) = (old.verdict, old.score);
+    object.heuristics.clone_from(&old.heuristics);
+}
+
+fn keep_findings(object: &mut StorageObject, old: &StorageObject) {
+    object.sha256.clone_from(&old.sha256);
+    if old.is_spill {
+        keep_spill(object, old);
+    }
+    if old.is_malware() {
+        keep_malware(object, old);
+        object.sid.clone_from(&old.sid);
+    }
+}
+
+struct Coverage {
+    malware: bool,
+    markings: bool,
+}
+
+/// The two checks can finish independently.
 async fn judge(
     state: &AppState,
     scan: &StorageScan,
@@ -356,7 +422,7 @@ async fn judge(
     name: &str,
     read: &StoredObject,
     object: &mut StorageObject,
-) -> Result<bool> {
+) -> Result<Coverage> {
     let marking = &scan.classification;
     let about = About::new(name, marking, marking, policy, state.engine.markings());
     // As a task, so that both go on at the same time.
@@ -374,13 +440,27 @@ async fn judge(
     };
     let started = Utc::now();
     let scanned = state.engine.scan_without_a_trace(request).await;
-    let inspection = inspection.await?;
+    let inspection = inspection
+        .await?
+        .unwrap_or_else(|busy| ContentInspectionReport {
+            is_unread: true,
+            hold_reasons: vec![busy.to_string()],
+            ..Default::default()
+        });
+    // A permanent hold still prevents a clean result. Reading the same
+    // bytes again only helps if the worker or the label mapping can change.
+    let markings = !inspection.is_unread
+        && !inspection.block_recommended
+        && inspection.hold_reasons.is_empty();
+    if inspection.is_unread || inspection.has_unmapped_label {
+        object.version.clear();
+    }
 
     let mut notes = Vec::new();
-    let mut is_complete = false;
+    let mut malware = false;
     match scanned {
         Ok(event) => {
-            is_complete = event.scan.complete;
+            malware = event.scan.complete;
             object.sha256 = Some(event.file.sha256.clone());
             // An engine that is down, or may not get the file, can say that every file is malicious. That holds what
             // is on its way out, but nobody has found anything, and what is stored here would be deleted.
@@ -393,7 +473,8 @@ async fn judge(
                 object.heuristics.insert(id.clone(), name);
             }
             // A low score says nothing if a part of the file was not looked at.
-            let is_conclusive = event.scan.complete || verdict >= Verdict::Suspicious;
+            let is_conclusive = (malware && (markings || inspection.exceeds_target_classification))
+                || verdict >= Verdict::Suspicious;
             object.verdict = is_conclusive.then_some(verdict);
             if !event.scan.complete {
                 notes.extend(event.scan.incomplete_reasons.iter().cloned());
@@ -413,7 +494,7 @@ async fn judge(
             let is_new = (release.known_malware && !was_known)
                 || (release.hold_reason.is_some() && !was_held);
             if is_new && object.verdict < Some(Verdict::Malicious) {
-                is_complete = false;
+                malware = false;
                 object.verdict = None;
                 object.version.clear();
                 notes.extend(release.hold_reason);
@@ -423,19 +504,6 @@ async fn judge(
             notes.push(format!("Not scanned: {err}"));
             object.version.clear();
         }
-    }
-    let inspection = match inspection {
-        Ok(inspection) => inspection,
-        Err(busy) => ContentInspectionReport {
-            is_unread: true,
-            hold_reasons: vec![busy.to_string()],
-            ..Default::default()
-        },
-    };
-    // What the scan found still counts. The next run looks for markings again.
-    if inspection.is_unread {
-        is_complete = false;
-        object.version.clear();
     }
     object.is_spill = inspection.exceeds_target_classification;
     object.marking = inspection.highest_detected_marking;
@@ -448,7 +516,7 @@ async fn judge(
     }
     notes.truncate(3);
     object.detail = (!notes.is_empty()).then(|| shortened(&notes.join("; ")));
-    Ok(is_complete)
+    Ok(Coverage { malware, markings })
 }
 
 /// Keep the file with everything that is found in it, for whoever looks into it.
@@ -511,7 +579,6 @@ async fn tag(
     }
     let mut tags = store.tags(key, version).await?;
     tags.retain(|tag| !is_ours(tag));
-    let others = tags.clone();
     ensure!(
         tags.len() + 2 <= MAX_TAGS,
         "the file has {} tags already, and there can be {MAX_TAGS}",
@@ -519,13 +586,42 @@ async fn tag(
     );
     let time = object.scanned_at.format("%Y-%m-%dT%H:%M:%SZ").to_string();
     tags.push((VERDICT_TAG.to_string(), object.word().to_string()));
-    tags.push((TIME_TAG.to_string(), time));
-    store.set_tags(key, version, &tags).await?;
-    if version.is_none() && !same_content(store.etag(key).await?.as_deref(), etag) {
-        store.set_tags(key, None, &others).await?;
-        return Ok(false);
+    tags.push((TIME_TAG.to_string(), time.clone()));
+    let written = store.set_tags(key, version, &tags).await;
+    if version.is_some() {
+        return written.map(|()| true);
     }
-    Ok(true)
+    // An error after a write does not tell us whether it took effect.
+    let after = store.etag(key).await;
+    if written.is_ok()
+        && after
+            .as_ref()
+            .is_ok_and(|now| same_content(now.as_deref(), etag))
+    {
+        return Ok(true);
+    }
+    // Read the replacement's tags afresh on each attempt. Do not restore
+    // unrelated tags from the previous file or remove a newer scan's tags.
+    let remove = || async {
+        let mut current = store.tags(key, None).await?;
+        if current
+            .iter()
+            .any(|(name, value)| name == TIME_TAG && value == &time)
+            && current
+                .iter()
+                .any(|(name, value)| name == VERDICT_TAG && value == object.word())
+        {
+            current.retain(|tag| !is_ours(tag));
+            store.set_tags(key, None, &current).await?;
+        }
+        Ok::<(), anyhow::Error>(())
+    };
+    if remove().await.is_err() {
+        remove().await.context("could not remove unverified tags")?;
+    }
+    written?;
+    after?;
+    Ok(false)
 }
 
 fn note_tagging(object: &mut StorageObject, tagged: Result<bool>) {

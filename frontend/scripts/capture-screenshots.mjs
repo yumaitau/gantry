@@ -696,6 +696,32 @@ async function main() {
       fs.rmSync(bareDir, { recursive: true, force: true });
     }
 
+    // 20 - Show the three outcomes together without connecting to a real bucket.
+    const storage = await context.newPage();
+    await storage.setViewportSize({ width: 1440, height: 780 });
+    const scanned = new Date(Date.now() - 120_000).toISOString();
+    const records = {
+      id: 'records', kind: 's3', name: 'Harbour records', bucket: 'harbour-records',
+      path: '', classification: 'TLP:GREEN', interval_minutes: 60, files: 3, withheld: 0,
+      is_running: false, run: { finished_at: scanned, seen: 3, scanned: 2 },
+      counts: { 'not-scanned': 1, 'put-away': 0, malicious: 0, spill: 1, suspicious: 0, clean: 1 },
+    };
+    const common = { scanned_at: scanned, heuristics: {}, is_tagged: true };
+    const items = [
+      { ...common, key: 'operations/roster.pdf', size: 38240, marking: 'TLP:RED', is_spill: true, verdict: 'info' },
+      { ...common, key: 'suppliers/quote.docx', size: 26427, verdict: null,
+        detail: 'Too many files are being looked at. Try again in a minute' },
+      { ...common, key: 'public/timetable.csv', size: 4038, marking: 'TLP:CLEAR', verdict: 'info' },
+    ];
+    const reply = (rows) => (route) =>
+      route.fulfill({ json: { api_status_code: 200, api_response: { items: rows, total: rows.length } } });
+    await storage.route('**/api/v4/storage', reply([records]));
+    await storage.route('**/api/v4/storage/records/objects?*', reply(items));
+    await storage.goto(`${BASE_URL}/storage`, { waitUntil: 'networkidle' });
+    await storage.getByText('suppliers/quote.docx').waitFor();
+    await storage.screenshot({ path: path.join(OUT_DIR, '20-storage.png'), fullPage: true });
+    console.log('Captured 20-storage.png');
+
     await browser.close();
   } finally {
     srv.kill('SIGTERM');

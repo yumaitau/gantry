@@ -42,6 +42,10 @@ The second line says how often the store is scanned, and how the last run went. 
 | Verdict | One of seven | `All` | `Malicious`, `Data spill`, `Suspicious`, `Not scanned`, `Clean`, and `Dealt with`: files that were moved, deleted, or removed by somebody else. A file with malware that is also a spill is in both lists, and has both badges. |
 | **Open** | Link | — | The submission with the full report. Gantry keeps one for malware. For a spill it says **No copy kept**, because that would be another spill. |
 
+If Gantry cannot finish checking the marking, look under **Not scanned** for the reason. A confirmed spill or malware finding still appears in its own list. For an unmapped label, check the [label settings](../../SECURITY_LABELS.md) and click **Scan now**. Gantry retries unmapped labels and unavailable workers on the next run. For a file that cannot be opened or exceeds a limit, fix the cause and click **Rescan everything**. A spill keeps its access restrictions if a later check of the same content cannot finish.
+
+After upgrading, click **Scan now** to recheck earlier clean results with inspection notes. A tag error alone needs only a tag retry. [Enable versioning](../../STORAGE_SCANNING.md#the-tags-and-what-to-do-with-them) so tags apply to the version that was scanned.
+
 Below the name is what the file scored on, what happened to it, and what went wrong. If files are marked higher than your clearance, a line above the table says how many.
 
 ### `Add a store` / `Edit …`
@@ -57,7 +61,7 @@ Below the name is what the file scored on, what happened to it, and what went wr
 | `Sign in with` | the role or managed identity of the server | Or an access key, an account key, or a SAS token, in an environment variable of Gantry |
 | `Environment variable with the secret` | — | Starts with `GANTRY_MFT_` |
 | `Access key ID`, `Storage account`, or `Client ID` | — | Depends on the kind and on how Gantry signs in |
-| `Highest marking allowed` | the lowest marking | A file that is marked higher counts as a data spill |
+| `Highest marking allowed` | the lowest marking | A higher marking counts as a spill. Use the API for combined markings. An undeclared caveat holds the file. |
 | `Scan new and changed files` | `Every hour` | Or `Only by hand` |
 | `Scan unchanged files again` | `After 30 days` | |
 | `Write the verdict on each file` | on | The tag `gantry-verdict` |

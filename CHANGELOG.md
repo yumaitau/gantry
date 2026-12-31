@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Storage scans now require a completed marking check before reporting a file as clean. Stores honour declared caveats and retry unavailable checks and unmapped labels. Malware and marking results update independently. After upgrading, use [Scan now](docs/STORAGE_SCANNING.md#what-is-scanned-and-when) to recheck earlier clean results with inspection notes. Enable versioning to keep tags on the scanned version.
 - Images built from a checkout under `umask 077` now give the service account read access to the bundled text recognition models and licences. [Rebuild and recreate the container](docs/reference/CONFIGURATION.md#--ocr-models--gantry_ocr_models) to pick up the change.
 
 ## [0.1.4] - 2027-01-01

@@ -282,6 +282,53 @@ async fn files_stay_if_an_engine_cannot_look_at_them() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_is_checked_again_when_its_label_could_not_be_matched() {
+    let label = "01234567-89ab-cdef-0123-456789abcdef";
+    let note = format!("MSIP_Label_{label}_Enabled=true; MSIP_Label_{label}_Name=Board only");
+    for kind in ["s3", "azure_blob"] {
+        let place = Place::new(kind).await;
+        let cloud = &place.cloud;
+        cloud.put("note.txt", note.as_bytes());
+        let id = place.add(json!({ "write_tags": true })).await;
+        let tag = || cloud.tag("note.txt", "gantry-verdict");
+
+        let scan = place.run(&id, "").await;
+        let file = place.object(&id, "note").await;
+        assert!(
+            file["detail"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("no classification mapping"),
+            "{file}"
+        );
+        assert_eq!(tag().as_deref(), Some("not-scanned"), "{kind}: {file}");
+        assert_eq!(file["verdict"], Value::Null);
+        assert_eq!(file["action"], Value::Null);
+        assert_eq!(scan["counts"]["not-scanned"], 1);
+        assert_eq!(scan["counts"]["clean"], 0);
+        assert_eq!(scan["run"]["not_scanned"], 1);
+        cloud.take_reads();
+
+        // A transfer policy now tells Gantry what the same label means.
+        let mut policy = gantry_models::DirectionalPolicy::preset_bidirectional_controlled();
+        policy
+            .mip_label_map
+            .insert(label.into(), "TLP:GREEN".into());
+        place
+            .server
+            .engine
+            .db()
+            .put_directional_policy(&policy)
+            .unwrap();
+        let scan = place.run(&id, "").await;
+        assert_eq!(cloud.take_reads(), ["note.txt"]);
+        assert_eq!(tag().as_deref(), Some("clean"), "{kind}: {scan}");
+        assert_eq!(scan["counts"]["clean"], 1);
+        assert_eq!(scan["run"]["scanned"], 1);
+    }
+}
+
 /// The policy of a store lets people read what is called clean, so the same counts as for a file that leaves.
 #[tokio::test(flavor = "multi_thread")]
 async fn only_a_scan_that_ended_well_calls_a_file_clean() {
@@ -454,6 +501,217 @@ async fn a_file_that_is_replaced_in_between_gets_no_verdict() {
         cloud.tag("b.txt", "gantry-verdict").as_deref(),
         Some("clean")
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rights_protected_file_stays_held_without_repeated_downloads() {
+    let place = Place::new("s3").await;
+    place.cloud.put("rights.pfile", b"A protected document.");
+    let id = place.add(json!({})).await;
+    place.run(&id, "").await;
+    let file = place.object(&id, "rights").await;
+    assert_eq!(file["verdict"], Value::Null, "{file}");
+    assert!(
+        file["detail"]
+            .as_str()
+            .unwrap()
+            .contains("rights-protected"),
+        "{file}"
+    );
+    place.cloud.take_reads();
+    place.run(&id, "").await;
+    assert!(place.cloud.take_reads().is_empty());
+    place.run(&id, "?full=true").await;
+    assert_eq!(place.cloud.take_reads(), ["rights.pfile"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_busy_or_stopped_marking_worker_neither_clears_a_spill_nor_vouches_for_a_file() {
+    use gantry_core::checks::{self, NotAnswered, Question};
+    // Only intercept the two named marking requests. All other checks still run.
+    checks::set_worker(std::sync::Arc::new(|question, bytes| {
+        Box::pin(async move {
+            if let Question::Content(about) = &question {
+                match about.name.as_str() {
+                    "busy-check.txt" => return Err(NotAnswered::Busy),
+                    "stopped-check.txt" => {
+                        return Err(NotAnswered::Stopped("not available".into()))
+                    }
+                    _ => {}
+                }
+            }
+            tokio::task::spawn_blocking(move || question.answer(&bytes))
+                .await
+                .unwrap()
+                .map_err(NotAnswered::Stopped)
+        })
+    }));
+    for kind in ["s3", "azure_blob"] {
+        let place = Place::new(kind).await;
+        let names = ["busy-check.txt", "stopped-check.txt"];
+        for name in names {
+            place.cloud.put(name, b"Note");
+        }
+        let id = place.add(json!({})).await;
+        let scan = place.run(&id, "").await;
+        assert_eq!(scan["counts"]["not-scanned"], 2, "{scan}");
+        let db = place.server.engine.db();
+        for (_, mut old) in db.storage_objects_named(&id, &names).unwrap() {
+            assert_eq!(
+                place.cloud.tag(&old.key, "gantry-verdict").as_deref(),
+                Some("not-scanned")
+            );
+            assert!(old.version.is_empty());
+            old.is_spill = true;
+            old.classification = "TLP:RED".into();
+            old.marking = Some(old.classification.clone());
+            db.put_storage_object(&id, 1, &old).unwrap();
+        }
+        place.cloud.take_reads();
+        let scan = place.run(&id, "").await;
+        assert_eq!(place.cloud.take_reads(), names);
+        assert_eq!(scan["counts"]["spill"], 2, "{scan}");
+        for name in names {
+            let entry = place.object(&id, name).await;
+            assert_eq!(entry["classification"], "TLP:RED", "{entry}");
+            assert_eq!(entry["marking"], "TLP:RED");
+            assert_eq!(
+                place.cloud.tag(name, "gantry-verdict").as_deref(),
+                Some("spill")
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replacement_loses_our_tags_even_if_the_first_removal_fails() {
+    for kind in ["s3", "azure_blob"] {
+        let place = Place::new(kind).await;
+        place.cloud.put("note.txt", b"First version");
+        place.cloud.replace_on_tag(b"Second version");
+        let id = place.add(json!({})).await;
+        place.run(&id, "").await;
+        let now = place.cloud.get("note.txt").unwrap();
+        assert_eq!(now.bytes, b"Second version");
+        assert!(now.tags.is_empty(), "{kind}: {:?}", now.tags);
+        place.run(&id, "").await;
+        assert_eq!(
+            place.cloud.tag("note.txt", "gantry-verdict").as_deref(),
+            Some("clean")
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_store_with_the_caveat_accepts_the_file() {
+    let mut place = Place::new("s3").await;
+    let markings =
+        gantry_markings::ClassificationEngine::new(gantry_markings::au_pspf_ism_config()).unwrap();
+    place.server = Server::with_markings(markings, false);
+    place.admin = place.server.person("ada", true);
+    let db = place.server.engine.db();
+    let mut admin = db.get_user("ada").unwrap().unwrap();
+    admin.classification = "PROTECTED//AUSTEO".into();
+    db.put_user(&admin).unwrap();
+    place.cloud.put("note.txt", b"PROTECTED//AUSTEO");
+    for (classification, word) in [("PROTECTED//AUSTEO", "clean"), ("PROTECTED", "not-scanned")] {
+        let id = place
+            .add(json!({"name": word, "classification": classification}))
+            .await;
+        let scan = place.run(&id, "").await;
+        let tag = place.cloud.tag("note.txt", "gantry-verdict");
+        assert_eq!(tag.as_deref(), Some(word), "{scan}");
+        place.cloud.take_reads();
+        place.run(&id, "").await;
+        assert!(place.cloud.take_reads().is_empty(), "{classification}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn old_results_with_unresolved_details_are_rechecked_even_when_rescans_are_off() {
+    let place = Place::new("s3").await;
+    for name in ["held", "tag", "plain"] {
+        place.cloud.put(name, b"Note");
+    }
+    let id = place.add(json!({"rescan_days": 0})).await;
+    place.run(&id, "").await;
+    let db = place.server.engine.db();
+    for (_, mut old) in db.storage_objects_named(&id, &["held", "tag"]).unwrap() {
+        old.detail = Some(
+            if old.key == "tag" {
+                "No tag: AccessDenied"
+            } else {
+                "Unknown label; No tag: AccessDenied"
+            }
+            .into(),
+        );
+        db.put_storage_object(&id, 1, &old).unwrap();
+    }
+    place.cloud.take_reads();
+    place.run(&id, "").await;
+    assert_eq!(place.cloud.take_reads(), ["held"]);
+    place.run(&id, "").await;
+    assert!(place.cloud.take_reads().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_complete_malware_check_can_clear_an_earlier_finding_despite_a_label_hold() {
+    let place = Place::new("azure_blob").await;
+    place.cloud.put(
+        "note.txt",
+        b"MSIP_Label_01234567-89ab-cdef-0123-456789abcdef_Enabled=true",
+    );
+    let id = place.add(json!({"on_malware": "delete"})).await;
+    place.run(&id, "").await;
+    let db = place.server.engine.db();
+    let mut old = db
+        .storage_objects_named(&id, &["note.txt"])
+        .unwrap()
+        .remove("note.txt")
+        .unwrap();
+    assert_eq!(old.verdict, None);
+    old.verdict = Some(gantry_models::Verdict::Malicious);
+    old.sid = Some("previous".into());
+    old.score = 600;
+    db.put_storage_object(&id, 1, &old).unwrap();
+    place.run(&id, "").await;
+    assert_eq!(place.cloud.names(), ["note.txt"]);
+    assert_eq!(
+        place.cloud.tag("note.txt", "gantry-verdict").as_deref(),
+        Some("not-scanned")
+    );
+    assert_eq!(place.object(&id, "note").await["sid"], Value::Null);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn findings_survive_an_unavailable_download_only_for_the_same_version() {
+    for kind in ["s3", "azure_blob"] {
+        let place = Place::new(kind).await;
+        let cloud = &place.cloud;
+        cloud.put("plan.txt", SECRET_PLAN);
+        cloud.put("sample.com", EICAR);
+        let id = place.add(json!({})).await;
+        place.run(&id, "").await;
+        cloud.refuse_reads(true);
+        for how in ["?full=true", ""] {
+            let scan = place.run(&id, how).await;
+            assert_eq!(scan["run"]["scanned"], 0);
+            assert_eq!(scan["run"]["not_scanned"], 2);
+            let plan = place.object(&id, "plan").await;
+            assert_eq!(plan["is_spill"], true, "{plan}");
+            assert_eq!(plan["classification"], "TLP:RED");
+            assert_eq!(plan["marking"], "TLP:RED");
+            assert!(plan["detail"].as_str().unwrap().contains("AccessDenied"));
+            assert!(place.object(&id, "sample").await["sid"].is_string());
+        }
+        cloud.put("plan.txt", b"Other contents");
+        place.run(&id, "").await;
+        assert_eq!(place.object(&id, "plan").await["is_spill"], false);
+        cloud.refuse_reads(false);
+        cloud.take_reads();
+        place.run(&id, "").await;
+        assert_eq!(cloud.take_reads(), ["plan.txt", "sample.com"]);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

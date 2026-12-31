@@ -7104,7 +7104,7 @@ People who are not administrators do not get `access_id` and `secret_env`.
 | `secret_env` | string | none | The `GANTRY_MFT_*` variable with the secret. Without `access_id` and `secret_env`, the role or managed identity of the server is used. |
 | `classification` | string | the default marking | The highest marking that files may have. Within the caller's clearance. |
 | `interval_minutes` | u32 | 0 | 0: only by hand. At most 90 days. |
-| `rescan_days` | u32 | 30 | Scan unchanged files again after this many days. 0: never. |
+| `rescan_days` | u32 | 30 | Scan unchanged files again after this many days. Zero disables periodic rescans. Unavailable checks, unmapped labels and [results needing review after upgrade](../STORAGE_SCANNING.md#what-is-scanned-and-when) still get another attempt. |
 | `write_tags` | bool | `true` | |
 | `on_malware` | string | `report` | `report`, `quarantine`, or `delete` |
 | `on_spill` | string | `report` | `report` or `quarantine` |
@@ -7162,7 +7162,7 @@ curl -sS -X POST "https://gantry.example/api/v4/storage" \
 | `offset`, `rows` | u64 | 0, 50 | At most 500 rows |
 
 **Response:** `{ items: StorageObject[], total, offset, rows, withheld }`. A `StorageObject` has
-- `key`, `size`, `sha256`, `version`, `scanned_at`
+- `key`, `size`, `sha256`, `version`, `scanned_at`. An empty `version` requests a retry. Optional `retry_version` identifies the store listing behind a retained finding while a retry is pending.
 - `verdict`: `info`, `safe`, `suspicious`, `malicious`, `highly_malicious`, or `null` if the file was not scanned; `score`; and `heuristics`, an object with the name of each
 - `marking`: the highest marking in the file; `is_spill`; and `classification`, who may see the entry
 - `action`: `quarantined`, `deleted`, or `gone` if somebody else removed the file; `detail`: what went wrong, or where the file is now

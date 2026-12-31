@@ -167,6 +167,9 @@ pub struct StorageObject {
     /// Changes with the content. Empty if the file has to be scanned again in any case.
     #[serde(default)]
     pub version: String,
+    /// The listed version behind a retained finding when a retry is required.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_version: Option<String>,
     #[serde(default)]
     pub size: Option<u64>,
     #[serde(default)]

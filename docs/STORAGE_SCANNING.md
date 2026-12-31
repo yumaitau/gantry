@@ -77,7 +77,7 @@ Open **Storage** and click **Add store** (administrators only).
 
 1. Choose the kind, and enter the bucket and region, or the container and the address of the account.
 2. Under **Signing in**, keep the role or managed identity of the server, or name the variable with the secret.
-3. Choose the **Highest marking allowed**. A file that is marked higher counts as a data spill.
+3. Choose the **Highest marking allowed**. It defaults to the lowest marking. A higher marking in a file counts as a data spill. The console lists levels. For a combined marking, an administrator sets the full `classification` using the [storage API](reference/API_REFERENCE.md#storage-scans). The console retains that value when you edit the store. For example, with the Australian marking scheme, a file marked `PROTECTED//AUSTEO` can pass that check in a store marked `PROTECTED//AUSTEO`. In a store marked only `PROTECTED`, the missing caveat holds the file even though its level is the same. This does not change the rules for transfers.
 4. Click **Test connection**. Gantry lists the files, and looks at the first one and its tags. If the cloud refuses something, the message has its reason, such as `AccessDenied`.
 5. Decide what happens to bad files. Start with **Leave it, and report it**, and look at what is found before you let Gantry move or delete files.
 6. Save, and click **Scan now**. If you chose an interval, the first scan starts by itself within a minute.
@@ -95,7 +95,9 @@ Other tags stay as they are. Both clouds allow ten on a file; if there is no roo
 
 It does not work the other way round: in both clouds, somebody who writes tags on a file replaces all that it has, and the verdict is gone. The file can then not be read by others until it is scanned again (**Rescan everything**). So set other tags when a file is uploaded, not later.
 
-A new file, or a new version of one, has no tag until it is scanned. So let people read only what is tagged `clean`, and nothing is read before Gantry has seen it.
+Allow readers access only to files tagged `clean`. **Turn on versioning** and verify that the store returns a version ID on reads. Gantry uses that ID to write the tags on the version it scanned. This closes the gap between reading a file and tagging a replacement.
+
+Without a version ID, Gantry compares the ETag before and after writing. If the file changes or the write cannot be confirmed, Gantry tries to remove its tags and retries removal once on error. These requests are separate. A reader can see a tag on the replacement in between, and a failed removal can leave it there. Restrict access if a tag cannot be verified. Resolve the error, click **Rescan everything** and check the tags before restoring access.
 
 **Nobody else may write these tags,** or whoever uploads malware can also call it clean.
 
@@ -164,7 +166,7 @@ Add this condition to the role assignments of the people and applications that r
 
 - **Quarantine** is a folder in the same store, `gantry-quarantine` unless you choose another. The file goes to `gantry-quarantine/<time>/<its name>`. Nothing in there is scanned. Keep everybody else out of that folder; the bucket policy above already keeps them from reading what is in it.
 - **Deleting** needs a copy in Gantry. If there is none, because the copy could not be stored or the file is also a spill, it is moved to quarantine.
-- Gantry moves and deletes exactly the content that it scanned. A file that was replaced in the meantime stays, gets no tag, and is scanned by the next run.
+- Gantry moves and deletes exactly the content that it scanned. A replacement with a different ETag stays in place for the next run. See [the limits of tagging without version IDs](#the-tags-and-what-to-do-with-them).
 - In a bucket with versions, S3 keeps the deleted version. Remove it yourself, or with a lifecycle rule.
 - Each finding is in the audit log as `storage.finding`, and goes to the SIEM. The SIEM gets the SHA-256 and the name of the store, but not the name of the file.
 - For a spill, the console shows where the file is and what marking it has, but only to people with clearance for that marking. Others see how many files are hidden from them. Follow your agency's incident process, and see [Removing a file that should not be here](ADMIN_GUIDE.md#3-removing-a-file-that-should-not-be-here-data-spill) if copies got into Gantry another way.
@@ -179,6 +181,19 @@ Add this condition to the role assignments of the people and applications that r
 - Cloud lookups such as VirusTotal are not used, because they would send something about every file outside.
 
 **Not scanned** means that Gantry cannot vouch for a file: it is larger than the limit (100 MiB, unless [`--max-file-mib`](reference/CONFIGURATION.md) says otherwise), locked with a password, could not be read, an engine did not answer, it got on the badlist during the scan, or no antivirus is set up and nobody has [agreed to work without one](reference/CONFIGURATION.md#working-without-an-antivirus). The entry says why. If the cause was not the file, the next run tries again.
+
+**When the marking check cannot finish**, a low malware score is insufficient for `clean`. Gantry shows **Not scanned** and writes `not-scanned` if **Write the verdict on each file** is on (the default) and the store accepts the write. A suspicious or malicious result or a confirmed spill still counts. A marking hold alone does not move or delete a file.
+
+- If a worker was busy or stopped, the next run tries again. For an unknown label, an administrator can [map it in a transfer policy](SECURITY_LABELS.md) and click **Scan now**. Unmapped labels are checked again on every run.
+- A file that is rights-protected, unreadable by the parser, nested too deeply, over a limit or missing a required caveat stays held. Gantry waits for a change, a scheduled rescan or **Rescan everything**. The default for **Scan unchanged files again** is 30 days. A value of zero disables periodic rescans of unchanged files.
+- Gantry keeps a confirmed spill and its access restrictions if marking inspection fails on the same content. An incomplete malware check also preserves an earlier malware finding unless the file has been cleared. When a download fails, a matching listed version with an ETag lets Gantry retain previous findings and retry. It does not copy a clean verdict or act on bytes it could not fetch.
+- A completed malware check replaces the earlier malware decision independently of the marking check. For example, if the engines now clear a file but a label is unknown, it stays **Not scanned** and the previous malware result does not trigger deletion.
+
+**After upgrading**, the next run rechecks earlier clean results with an inspection note, even if periodic rescans are off. A `No tag:` note alone needs only another attempt to write the tags. Installing the update does not start a scan. The console defaults to hourly scans. Omitting `interval_minutes` in the API defaults to manual scans. For manual scans, an administrator must click **Scan now**. Use **Rescan everything** to refresh all earlier results and tags. Check for errors before relying on access rules.
+
+![Storage with a confirmed spill, a file awaiting inspection and a clean file](assets/screenshots/20-storage.png)
+
+*Example with fictional files. The line under the file name explains why a file has not been scanned.*
 
 **Did you scan a store while Gantry had no antivirus?** Click **Rescan everything** once an antivirus is set up, so that all tags are from a scan with it.
 

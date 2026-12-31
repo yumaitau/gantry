@@ -27,6 +27,9 @@ struct Contents {
     /// Files that somebody replaces right after they were read.
     replaced_after_read: HashMap<String, Vec<u8>>,
     refuses_tags: bool,
+    refuses_reads: bool,
+    replace_on_tag: Option<Vec<u8>>,
+    fail_cleanup: bool,
 }
 
 #[derive(Clone, Default)]
@@ -69,6 +72,14 @@ impl Cloud {
         contents
             .replaced_after_read
             .insert(key.to_string(), bytes.to_vec());
+    }
+
+    pub fn refuse_reads(&self, refuses: bool) {
+        self.contents.lock().unwrap().refuses_reads = refuses;
+    }
+
+    pub fn replace_on_tag(&self, bytes: &[u8]) {
+        self.contents.lock().unwrap().replace_on_tag = Some(bytes.to_vec());
     }
 
     pub fn refuse_tags(&self, refuses: bool) {
@@ -159,6 +170,18 @@ async fn answer(
     if method == Method::PUT && !is_about_tags {
         contents.put(key, &body);
         return StatusCode::CREATED.into_response();
+    }
+    if !is_about_tags && method == Method::GET && contents.refuses_reads {
+        return refusal(StatusCode::FORBIDDEN, "AccessDenied");
+    }
+    if is_about_tags && method == Method::PUT {
+        if std::mem::take(&mut contents.fail_cleanup) {
+            return refusal(StatusCode::FORBIDDEN, "AccessDenied");
+        }
+        if let Some(bytes) = contents.replace_on_tag.take() {
+            contents.put(key, &bytes);
+            contents.fail_cleanup = true;
+        }
     }
     let Some(file) = contents.files.get_mut(key) else {
         return refusal(StatusCode::NOT_FOUND, "NoSuchKey");

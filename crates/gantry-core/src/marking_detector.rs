@@ -133,6 +133,9 @@ pub struct ContentInspectionReport {
     pub exceeds_declared_classification: bool,
     pub exceeds_target_classification: bool,
     pub mip_exceeds_target_classification: bool,
+    /// A new mapping could resolve this hold even if the file does not change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_unmapped_label: bool,
     pub hold_reasons: Vec<String>,
     pub block_recommended: bool,
     /// Whether nobody could look into the file, or into its copy.
@@ -178,6 +181,7 @@ impl ContentInspectionReport {
         self.exceeds_target_classification |= other.exceeds_target_classification;
         self.mip_exceeds_target_classification |= other.mip_exceeds_target_classification;
         self.block_recommended |= other.block_recommended;
+        self.has_unmapped_label |= other.has_unmapped_label;
         self.is_unread |= other.is_unread;
     }
 }
@@ -451,6 +455,7 @@ fn inspect(
                 });
             }
         } else if policy.enforce_content_marking_match {
+            report.has_unmapped_label = true;
             report.mip_exceeds_target_classification = true;
             report.hold_reasons.push(format!(
                 "Active Microsoft Purview label '{}' ({}) has no classification mapping configured",
@@ -481,6 +486,7 @@ fn inspect(
                     source: seg.source.clone(),
                 });
             } else if policy.enforce_content_marking_match {
+                report.has_unmapped_label = true;
                 report.exceeds_declared_classification = true;
                 report.hold_reasons.push(format!(
                     "The security label '{}' follows the rules of '{}', and the policy does not say which marking it stands for",
