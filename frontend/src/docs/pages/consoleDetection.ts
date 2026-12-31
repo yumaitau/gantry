@@ -26,7 +26,7 @@ export const PAGES: DocPage[] = [
             {
               cells: [
                 '`default`',
-                'Takes out active content and hidden details, and keeps the pictures and the text',
+                'Takes out active content and selected metadata, and keeps the pictures and the text',
               ],
             },
             {
@@ -137,7 +137,7 @@ export const PAGES: DocPage[] = [
                 's / d / s',
               ],
             },
-            { cells: ['**Document details**', '`pdf.metadata`', 'Author, program, dates, and paths', 's / s / a'] },
+            { cells: ['**Document details**', '`pdf.metadata`', 'Author, program, dates, paths and application data in /PieceInfo', 's / s / a'] },
           ],
         },
       },
@@ -209,7 +209,7 @@ export const PAGES: DocPage[] = [
               cells: [
                 '**Comments**',
                 '`ooxml.review_comments`',
-                'What reviewers wrote, and who they are',
+                'Review comments and their author lists in Word, Excel and PowerPoint',
                 's / s / a',
               ],
             },
@@ -225,7 +225,7 @@ export const PAGES: DocPage[] = [
               cells: [
                 '**Hidden sheets and data**',
                 '`ooxml.hidden_data`',
-                'Hidden sheets, slides, and data that nobody sees in the document',
+                'Sanitise makes hidden sheets, slides and Word text visible. Hidden Excel rows and columns stay hidden and keep their data',
                 's / s / a',
               ],
             },

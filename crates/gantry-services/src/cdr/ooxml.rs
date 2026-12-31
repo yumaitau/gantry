@@ -450,7 +450,10 @@ fn classify_ooxml_part(
         ));
     }
 
-    if path_lower.starts_with("word/comments")
+    if path_lower == "word/people.xml"
+        || (path_lower.starts_with("xl/persons/") && path_lower.ends_with(".xml"))
+        || matches!(path_lower, "ppt/commentauthors.xml" | "ppt/authors.xml")
+        || path_lower.starts_with("word/comments")
         || path_lower.starts_with("xl/comments")
         || path_lower.starts_with("xl/threadedcomments/")
         || path_lower.starts_with("ppt/comments/")
@@ -460,7 +463,7 @@ fn classify_ooxml_part(
             OoxmlRuleKind::ReviewComments,
             "OOXML-COMMENTS",
             "medium",
-            "Document review comments part",
+            "Document review comments or authors part",
         ));
     }
 
@@ -2462,7 +2465,13 @@ fn classify_bad_content_type(
         Some((OoxmlRuleKind::ExternalLinks, "OOXML-EXTLINK", "medium"))
     } else if ct_lower.contains("connections+xml") {
         Some((OoxmlRuleKind::DdeConnections, "OOXML-DDE", "high"))
-    } else if ct_lower.contains("comments+xml") || ct_lower.contains("threadedcomments+xml") {
+    } else if ct_lower.contains("comments+xml")
+        || ct_lower.contains("threadedcomments+xml")
+        || ct_lower.contains("wordprocessingml.people+xml")
+        || ct_lower.contains("ms-excel.person+xml")
+        || ct_lower.contains("presentationml.commentauthors+xml")
+        || ct_lower.contains("ms-powerpoint.authors+xml")
+    {
         Some((OoxmlRuleKind::ReviewComments, "OOXML-COMMENTS", "medium"))
     } else if ct_lower.contains("digital-signature") {
         Some((OoxmlRuleKind::DigitalSignatures, "OOXML-SIG", "low"))

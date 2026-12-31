@@ -2,13 +2,13 @@
 
 For everybody who sends or approves files and wants to know what arrives, and for administrators who choose the policies. Everything here is about the policies that come with Gantry, `default` for cleaning and `external-exchange` for transfers. Yours can be different: [each rule](reference/console/policies.md#rules) says what it changes.
 
-Cleaning does not repair or convert a file. It writes a new one of the same kind from the parts that Gantry knows, and leaves out what can run, what loads something from the internet, and what nobody sees. If that is not possible, the file is **held** or refused, and never passed on as it was without a decision by a person.
+Gantry rebuilds a copy according to the cleaning policy. Check the report and the copy before sharing sensitive material. For PDFs, Gantry removes recognised keys for the features listed below. Other keys can remain. For Office documents, cleaning can make previously hidden content visible, so remove confidential material in the source document first.
 
 | Kind | What stays | What goes | What is held |
 | :--- | :--- | :--- | :--- |
-| **PDF**, also with thousands of pages | Pages, text, and pictures | Scripts, actions, forms, attached files, links, signatures, author and program | Locked files. Files whose fonts do not say which letters they show |
+| **PDF**, also with thousands of pages | Pages, text, and pictures | Scripts, actions, forms, attached files, links, signatures, document details and application data in `/PieceInfo` | Locked files. Files whose fonts do not say which letters they show |
 | **Scans** (PDF of an office scanner, TIFF) | Every page. Black and white pages dot for dot, colour ones as JPEG | Damaged parts, which the report lists | |
-| **Word, Excel, PowerPoint** (`.docx`, `.xlsx`, `.pptx`) | Text, tables, formulas, pictures, video and sound | Macros, ActiveX, embedded files, links to the outside, comments, tracked changes, hidden sheets, author, and what no program shows: data of forms (`customXml`), variables of a Word document, remarks in the XML, and parts that nothing in the document refers to. Fields that showed such data keep the text that is in them. `.docm` becomes `.docx` | Files with macros that count as a threat: a reviewer gets the cleaned copy if the profile says `Quarantine` |
+| **Word, Excel, PowerPoint** (`.docx`, `.xlsx`, `.pptx`) | Text, tables, formulas, pictures, video and sound. Hidden sheets, slides and hidden Word text become visible. Hidden rows and columns in Excel stay hidden and keep their data. Fields can keep their displayed text. | Macros, ActiveX, embedded files, external links, review comments and their author lists, tracked changes, author details, form data (`customXml`), Word variables and XML remarks. The check for unreferenced parts removes only plain XML parts without a more specific content type. `.docm` becomes `.docx` | Files with macros that count as a threat: a reviewer gets the cleaned copy if the profile says `Quarantine` |
 | **Old Office** (`.doc`, `.xls`, `.ppt`), **RTF** | Text and layout | Macros and embedded files | RTF with an embedded file |
 | **OpenDocument, EPUB** | As for Office | As for Office | |
 | **Pictures** | The picture | Place, time, camera, notes, and what is hidden behind the end | |

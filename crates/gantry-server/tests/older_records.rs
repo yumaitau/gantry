@@ -188,6 +188,116 @@ async fn nobody_releases_a_file_whose_older_record_does_not_say_enough() {
     }
 }
 
+#[tokio::test]
+async fn the_record_and_the_copy_must_agree_at_review_and_download() {
+    for (name, raw, released) in [
+        ("first.txt", false, false),
+        ("second.txt", true, false),
+        ("third.txt", false, true),
+    ] {
+        let place = Place::new().await;
+        let mut file = place
+            .send(
+                name,
+                name.as_bytes(),
+                if released { "goes" } else { "asks" },
+            )
+            .await;
+        // Give the imported record its own matching arrival entry.
+        file.id = format!("tx-imported-{name}");
+        file.clean_sha256 = None;
+        file.gatekeeper_summary["malware_evidence"]
+            .as_object_mut()
+            .unwrap()
+            .remove("asked_each_antivirus");
+        file.gatekeeper_summary["redacted"] = json!(true);
+        if raw {
+            file.clean_sha256 = Some(hex::encode(Sha256::digest(b"Plaintext")));
+            file.gatekeeper_summary["clean_sha256_is_raw_plaintext"] = json!(true);
+        }
+        place.server.put_transfer(&file);
+        if released {
+            assert_eq!(file.status, QuarantineStatus::ApprovedReleased);
+            let path = format!("/api/v4/transfer/quarantine/{}/download", file.id);
+            let (status, reply) = place
+                .server
+                .call(&place.boss, "get", &path, &Value::Null)
+                .await;
+            assert_eq!(status, 403, "{reply}");
+            assert!(reply.contains("An older version scanned"), "{reply}");
+        } else {
+            for (who, urgent) in [(&place.boss, true), (&place.approver, false)] {
+                let (status, reply) = place.approve(who, &file.id, urgent).await;
+                assert_eq!(status, 403, "{reply}");
+                assert!(reply.contains("An older version scanned"), "{reply}");
+            }
+            assert_eq!(place.who_can(&file.id).await, "nobody");
+            assert_eq!(place.get(&file.id).status, QuarantineStatus::PendingReview);
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_copy_counts_when_the_record_confirms_how_it_was_made() {
+    for (older, score_hold, allowed) in [
+        (true, true, false),
+        (true, false, true),
+        (false, true, true),
+    ] {
+        let place = Place::new().await;
+        let mut file = place.send("page.html", PAGE, "asks").await;
+        assert_ne!(file.clean_sha256.as_deref().unwrap(), file.sha256);
+        file.gatekeeper_summary["redacted"] = json!(true);
+        if older {
+            file.gatekeeper_summary["malware_evidence"]
+                .as_object_mut()
+                .unwrap()
+                .remove("asked_each_antivirus");
+        }
+        if score_hold {
+            file.reasons.push(QuarantineReason::ThreatScoreExceeded);
+        }
+        place.server.engine.db().put_quarantine_item(&file).unwrap();
+        let (status, reply) = place.approve(&place.boss, &file.id, true).await;
+        assert_eq!(status, if allowed { 200 } else { 403 }, "{reply}");
+        if !allowed {
+            assert!(reply.contains("An older version scanned"), "{reply}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_record_of_each_check_counts_alongside_the_reasons() {
+    for outcome in ["complete", "unfinished", "error", "busy", "incomplete"] {
+        let place = Place::new().await;
+        let mut file = place.send("plan.txt", b"Schedules", "asks").await;
+        file.reasons = vec![QuarantineReason::ManualHold];
+        match outcome {
+            "complete" => (),
+            "unfinished" => file.gatekeeper_summary["malware_evidence"]["complete"] = json!(false),
+            status => {
+                file.gatekeeper_summary["stages"] =
+                    json!([{"stage":"proactive_dlp","status":status}]);
+            }
+        }
+        place.server.engine.db().put_quarantine_item(&file).unwrap();
+        let role = if outcome == "complete" {
+            "approver"
+        } else {
+            "administrator"
+        };
+        assert_eq!(place.who_can(&file.id).await, role, "{outcome}");
+        let (status, reply) = place.approve(&place.approver, &file.id, false).await;
+        if outcome == "complete" {
+            assert_eq!(status, 200, "{reply}");
+        } else {
+            assert_eq!(status, 403, "{reply}");
+            let (status, reply) = place.approve(&place.boss, &file.id, true).await;
+            assert_eq!(status, 200, "{reply}");
+        }
+    }
+}
+
 /// Whatever was decided about it before.
 #[tokio::test]
 async fn known_malware_is_not_handed_over_whoever_released_it() {

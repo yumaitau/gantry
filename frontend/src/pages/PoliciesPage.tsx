@@ -89,7 +89,7 @@ const PDF_RULES: Array<RuleDefinition<keyof PdfPolicy>> = [
   {
     key: 'metadata',
     label: 'Document details',
-    description: 'Author, program, dates, and paths.',
+    description: 'Author, program, dates, paths and application data in /PieceInfo.',
   },
 ];
 
@@ -142,7 +142,7 @@ const OOXML_RULES: Array<RuleDefinition<Exclude<keyof OoxmlPolicy, 'dde_connecti
   {
     key: 'review_comments',
     label: 'Comments',
-    description: 'What reviewers wrote, and who they are.',
+    description: 'Review comments and their author lists in Word, Excel and PowerPoint.',
   },
   {
     key: 'tracked_changes',
@@ -152,7 +152,7 @@ const OOXML_RULES: Array<RuleDefinition<Exclude<keyof OoxmlPolicy, 'dde_connecti
   {
     key: 'hidden_data',
     label: 'Hidden sheets and data',
-    description: 'Hidden sheets, slides, and data that nobody sees in the document.',
+    description: 'Sanitise makes hidden sheets, slides and Word text visible. Hidden Excel rows and columns stay hidden and keep their data.',
   },
   {
     key: 'digital_signatures',

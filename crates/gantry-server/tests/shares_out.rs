@@ -465,6 +465,31 @@ fn approval(sha: &str, clean: &str) -> TransferQuarantineItem {
     .unwrap()
 }
 
+#[tokio::test]
+async fn a_share_uses_the_copy_described_in_the_release() {
+    for has_copy in [false, true] {
+        let server = Server::new();
+        let admin = server.person("alice", true);
+        let sha = store(&server, "Original").await;
+        let clean = store(&server, "Reviewed").await;
+        let mut item = approval(&sha, &clean);
+        item.gatekeeper_summary = json!({"redacted":true});
+        if !has_copy {
+            item.clean_sha256 = None;
+        }
+        server.put_transfer(&item);
+        let result = share(&server, &admin, &sha, "notes.txt").await;
+        if has_copy {
+            assert_eq!(
+                download(&server, &result.unwrap()).await,
+                (200, "Reviewed".to_string())
+            );
+        } else {
+            assert!(result.unwrap_err().contains("An older version scanned"));
+        }
+    }
+}
+
 /// The original is not what partners get, but look back reports it, so the copy must not go out either.
 #[tokio::test]
 async fn a_released_copy_ends_with_its_original() {

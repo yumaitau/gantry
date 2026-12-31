@@ -2510,7 +2510,7 @@ fn for_reviewers(
     };
     let until = reopen_until(state, item);
     let who_can_release = is_waiting.then(|| {
-        match is_malware || is_known_malware(item) || may_be_known_malware(item) {
+        match is_malware || is_known_malware(item) || needs_resubmission(item) {
             true => "nobody",
             false => who_can_release(state, item, needs_administrator),
         }
@@ -2519,8 +2519,9 @@ fn for_reviewers(
         .classification
         .eq_ignore_ascii_case(state.markings().unrestricted());
     let is_out = item.status == QuarantineStatus::ApprovedReleased && item.mail.is_none();
-    let can_be_shared =
-        is_out && (is_public || is_released_to_outsiders(state, item, "", Utc::now()));
+    let can_be_shared = is_out
+        && !needs_resubmission(item)
+        && (is_public || is_released_to_outsiders(state, item, "", Utc::now()));
     let mut item = json!(item);
     item["who_can_release"] = json!(who_can_release);
     item["can_be_shared"] = json!(can_be_shared);
@@ -3145,9 +3146,26 @@ const FROM_BEFORE: &str =
     "An older version scanned this file, and its record does not say all that this version asks for. So nobody can let it go or get \
      it. Have it sent again";
 
-/// Whether a record comes from an older version, and lacks what this one needs to judge a file with a high score.
-fn may_be_known_malware(item: &TransferQuarantineItem) -> bool {
+/// A release needs evidence for the actual copy, even with an urgent override.
+fn needs_resubmission(item: &TransferQuarantineItem) -> bool {
     let scan = &item.gatekeeper_summary["malware_evidence"];
+    if item.gatekeeper_summary["redacted"] == true {
+        // A decrypted original is not a redacted copy. For a hold on score, require
+        // evidence from a version that carries redaction through the hold.
+        let held_on_score = item
+            .reasons
+            .contains(&QuarantineReason::ThreatScoreExceeded)
+            || matches!(
+                gatekeeper_stage(item, "malware_scan"),
+                Some("blocked" | "quarantined")
+            );
+        if sha_of_copy(item)
+            .is_none_or(|sha| sha.is_empty() || sha.eq_ignore_ascii_case(&item.sha256))
+            || (held_on_score && scan["asked_each_antivirus"] != true)
+        {
+            return true;
+        }
+    }
     let mut engines = scan["engines"].as_array().into_iter().flatten();
     let was_asked = |it: &Value| it["name"] == "MetaDefenderCore" || it["name"] == "IcapMultiAv";
     // Both give 1,000 points if they name malware. A profile that only reports threats noted no reason.
@@ -3183,6 +3201,20 @@ fn refused_to_approvers(
         return Some(
             "The policy does not allow this to go. Only an administrator can release it, with Urgent override, if the policy allows that",
         );
+    }
+    // Read the stored results too. Older records can use a general hold reason.
+    let summary = &item.gatekeeper_summary;
+    if summary["malware_evidence"]["complete"] == false
+        || summary["stages"].as_array().is_some_and(|stages| {
+            stages.iter().any(|stage| {
+                matches!(
+                    stage["status"].as_str(),
+                    Some("error" | "busy" | "incomplete")
+                )
+            })
+        })
+    {
+        return Some("A check did not finish. Only an administrator can release this file, with Urgent override, if the policy allows that");
     }
     // Council H1 + C2: Refuse approving raw unsanitized artifacts OR content-policy hazards (marking mismatch, MIP
     // mismatch, dirty words, blocked caveats, invalid structured data) that CDR does not remove.
@@ -3373,7 +3405,7 @@ pub async fn review_quarantine(
             if is_known_malware(&item) {
                 return Err(ApiError::Forbidden(KNOWN_MALWARE.to_string()));
             }
-            if may_be_known_malware(&item) {
+            if needs_resubmission(&item) {
                 return Err(ApiError::Forbidden(FROM_BEFORE.to_string()));
             }
             // X-de4cc246b4 & X-67cd454859: Fail closed if the governing directional policy was
@@ -3879,7 +3911,7 @@ pub(crate) fn authorise_release_blob(
     if is_known_malware(item) {
         return Err(ApiError::Forbidden(KNOWN_MALWARE.to_string()));
     }
-    if may_be_known_malware(item) {
+    if needs_resubmission(item) {
         return Err(ApiError::Forbidden(FROM_BEFORE.to_string()));
     }
     // X-de4cc246b4 & X-67cd454859: Fail closed if the directional policy was deleted and
@@ -4616,6 +4648,9 @@ async fn clear_for_outsiders(
         .filter(|it| !is_unrestricted || is_public(state, it));
     let mut became_malicious = None;
     for rel in released {
+        if needs_resubmission(rel) {
+            return refused(FROM_BEFORE.to_string());
+        }
         let sha256 = rel.clean_sha256.clone();
         let sha256 = sha256.unwrap_or_else(|| asked.sha256.to_string());
         if let Some(reason) = malicious_since_release(state, rel, &sha256)? {
@@ -4668,6 +4703,9 @@ async fn clear_for_outsiders(
             && it.expires_at.is_none_or(|end| end > now)
     });
     if let Some(rel) = released {
+        if needs_resubmission(rel) {
+            return refused(FROM_BEFORE.to_string());
+        }
         let copy = rel.clean_sha256.as_deref().unwrap_or(&rel.sha256);
         let name = match asked.filename {
             Some(name) => name_of_copy(name, rel),

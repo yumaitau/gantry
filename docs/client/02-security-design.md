@@ -61,7 +61,7 @@ Some simple reading is still done by the server: the kind of a file, its hashes,
 
 ## Cleaning
 
-For most formats, cleaning does not look for something bad. It writes a new file from the parts that it knows, and leaves everything else out. In web pages, SVG pictures, and the text of mails, it takes out what can run or load something, and keeps the rest. Either way, this goes: scripts, macros, embedded programs, links in documents, forms that send data away, hidden data, and whatever does not belong to the format. [What happens to each kind of file](../FILE_KINDS.md) has the list. A file that cannot be written again is held. What exactly is taken out is set in a cleaning policy, and listed in the receipt.
+The cleaning policy determines which features Gantry removes, permits or blocks. For example, the default PDF rules remove known keys for scripts, actions and embedded files. Other keys can remain. In Office files, the default policy makes hidden sheets, slides and Word text visible. Hidden Excel rows and columns retain their data and stay hidden. Review the copy before sharing it. [What happens to each kind of file](../FILE_KINDS.md) describes the limits. The cleaning report lists what changed.
 
 ## Malware engines
 

@@ -211,7 +211,15 @@ Compose puts the name of the project in front of the names of its volumes. `dock
 
 **What was decided after the backup is open again:** held files and mails that somebody approved or rejected since wait once more. Mails among them have a note that they may have arrived. Compare with your SIEM or the mailboxes before you approve one a second time.
 
-**What was ended after the backup works again:** links that somebody revoked, accounts that were turned off, keys that were deleted, and partners who were [stopped](reference/console/transfers.md#stopped-partners). Gantry cannot know about them. Look in your SIEM for `share.revoke`, `transfer.links_ended`, `partner.stop`, `user.update`, and `auth.apikey` since the time of the backup, and do them again **before** you let people and partners in.
+**What was ended after the backup can work again.** Before letting people and partners in, compare the restored records with the events your SIEM received after the backup. Reapply revocations and account changes. If audit forwarding was off, use a separate audit export or your change records.
+
+- Check revoked links and [stopped partners](reference/console/transfers.md#stopped-partners) against `share.revoke`, `transfer.links_ended` and `partner.stop`.
+- Check disabled, deleted and inactive accounts against `user.update`, `user.delete` and `user.unused`.
+- A previous password or authentication method may work again. Check `user.password_change`, `user.mfa.reset`, `auth.passkey.remove`, `auth.apikey.create` and `auth.apikey.delete`. Disable affected accounts until credentials and access have been checked.
+
+**Reimport [vulnerability data](reference/console/gatekeeper.md#vulnerability-data).** The backup excludes the `advisories/` directory. Under **Gatekeeper → Vulnerability data**, import the OSV ZIP files for each ecosystem you use and check **Data from** before resuming package checks.
+
+**Give a restored [diode sender](DIODE_INTEGRATION.md) a new channel name.** Its saved counter can reuse numbers already received since the backup. Agree on a fresh `channel_id` with the receiving administrator, verify the trusted sender key and check that the first new bundle arrives. Keep the old channel history for reconciliation.
 
 ### Post-Restore Verification Checklist
 1. `gantry --data-dir "$DATA_DIR" --verify-audit-log` exits `0` (the hash chain of the audit log is unbroken).

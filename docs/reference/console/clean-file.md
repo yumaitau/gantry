@@ -6,14 +6,14 @@
 
 ## Purpose and access
 
-Get a safe copy of one file. Gantry takes it apart, leaves out macros, scripts, hidden data, and whatever else the policy says, and builds a new file from the rest (content disarm and reconstruction, CDR). The page is in the group **Clean & transfer**.
+Get a cleaned copy of one file. Gantry takes it apart, leaves out macros, scripts, selected metadata, and whatever else the policy says, and builds a new file from the rest (content disarm and reconstruction, CDR). The page is in the group **Clean & transfer**.
 
 Neither the file nor the copy is stored as a submission. If a SIEM is connected, it gets an event about what was found.
 
 ## Clean a file
 
 1. Drop a file on the page, or click to choose one. A file of any kind can be dropped; the window to choose one shows only kinds that Gantry can clean.
-2. Choose the **Policy**. `default` takes out active content and hidden details, and keeps the pictures and the text. `strict` blocks files with macros, scripts, or other active content instead. `permissive` keeps links, pictures, and document details. **Policies** at the top leads to [all their rules](policies.md).
+2. Choose the **Policy**. `default` takes out active content and selected metadata, and keeps the pictures and the text. `strict` blocks files with macros, scripts, or other active content instead. `permissive` keeps links, pictures, and document details. **Policies** at the top leads to [all their rules](policies.md).
 3. If a PDF, ZIP, or 7z file is locked, enter its **File password (optional)**. It is only kept in memory. One of more than 256 bytes is refused with `400`.
 4. Click **Clean file**.
 

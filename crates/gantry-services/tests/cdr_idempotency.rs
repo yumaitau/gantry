@@ -422,6 +422,159 @@ fn assert_idempotent_pass2(bytes: &[u8], file_type: &str, filename: &str, policy
 }
 
 #[test]
+fn office_review_authors_follow_the_comment_policy() {
+    for (file, kind, main, target, relation, content_type) in [
+        (
+            "notes.docx",
+            "document/office/word",
+            "word/document.xml",
+            "people.xml",
+            "people",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.people+xml",
+        ),
+        (
+            "notes.xlsx",
+            "document/office/excel",
+            "xl/workbook.xml",
+            "persons/person.xml",
+            "person",
+            "application/vnd.ms-excel.person+xml",
+        ),
+        (
+            "notes.pptx",
+            "document/office/powerpoint",
+            "ppt/presentation.xml",
+            "commentAuthors.xml",
+            "commentAuthors",
+            "application/vnd.openxmlformats-officedocument.presentationml.commentAuthors+xml",
+        ),
+        (
+            "modern.pptx",
+            "document/office/powerpoint",
+            "ppt/presentation.xml",
+            "reviewers.xml",
+            "authors",
+            "application/vnd.ms-powerpoint.authors+xml",
+        ),
+    ] {
+        let (dir, name) = main.split_once('/').unwrap();
+        let part = format!("{dir}/{target}");
+        let rels = format!("{dir}/_rels/{name}.rels");
+        let types = format!(
+            r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/{part}" ContentType="{content_type}"/></Types>"#
+        );
+        let root = format!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="{main}"/></Relationships>"#
+        );
+        let link = format!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{relation}" Target="{target}"/></Relationships>"#
+        );
+        let data = make_zip(&[
+            ("[Content_Types].xml", types.as_bytes()),
+            ("_rels/.rels", root.as_bytes()),
+            (main, b"<document>Quarterly figures</document>"),
+            (&rels, link.as_bytes()),
+            (
+                &part,
+                br#"<authors><author name="Example Reviewer"/></authors>"#,
+            ),
+        ]);
+        for action in [
+            PolicyAction::Allow,
+            PolicyAction::Sanitise,
+            PolicyAction::Disallow,
+        ] {
+            let mut policy = CdrPolicy::preset_default();
+            policy.ooxml.review_comments = action;
+            let (report, output) = protect_bytes(&data, kind, file, &policy);
+            if action == PolicyAction::Disallow {
+                assert_eq!(report.outcome, CdrOutcome::Disallowed);
+                assert!(output.is_none());
+                continue;
+            }
+            let keep = action == PolicyAction::Allow;
+            let bytes = output.unwrap();
+            let mut zip = ZipArchive::new(Cursor::new(&bytes)).unwrap();
+            assert!(zip.by_name(main).is_ok());
+            assert_eq!(zip.by_name(&part).is_ok(), keep, "{file}");
+            for path in ["[Content_Types].xml", &rels] {
+                let mut xml = String::new();
+                if let Ok(mut entry) = zip.by_name(path) {
+                    entry.read_to_string(&mut xml).unwrap();
+                }
+                assert_eq!(xml.contains(target), keep, "{path}: {xml}");
+            }
+            if !keep {
+                assert!(report
+                    .sanitisation_items
+                    .iter()
+                    .any(|i| i.item_id == 2008 && i.location.contains(&part)));
+                assert_idempotent_pass2(&bytes, kind, file, &policy);
+            }
+        }
+    }
+}
+
+#[test]
+fn pdf_application_data_follows_the_metadata_policy() {
+    let mut doc = Document::load_mem(&make_lopdf_dirty_pdf()).unwrap();
+    doc.trailer.remove(b"Info");
+    doc.catalog_mut().unwrap().remove(b"Metadata");
+    let page = doc.get_pages()[&1];
+    let app =
+        doc.add_object(dictionary! { "Private" => Object::string_literal("Application note") });
+    doc.get_object_mut(page)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set("PieceInfo", dictionary! { "Example" => app });
+    let mut data = Vec::new();
+    doc.save_to(&mut data).unwrap();
+    for action in [
+        PolicyAction::Allow,
+        PolicyAction::Sanitise,
+        PolicyAction::Disallow,
+    ] {
+        let mut policy = CdrPolicy::preset_default();
+        policy.pdf.metadata = action;
+        let (report, output) = protect_bytes(&data, "document/pdf", "plan.pdf", &policy);
+        if action == PolicyAction::Disallow {
+            assert_eq!(report.outcome, CdrOutcome::Disallowed);
+            assert!(output.is_none());
+            assert!(report
+                .issue_items
+                .iter()
+                .any(|i| i.item_id == 1007 && i.location.contains("PieceInfo")));
+            continue;
+        }
+        let keep = action == PolicyAction::Allow;
+        let bytes = output.unwrap();
+        let clean = Document::load_mem(&bytes).unwrap();
+        let page = clean
+            .get_object(clean.get_pages()[&1])
+            .unwrap()
+            .as_dict()
+            .unwrap();
+        assert_eq!(page.has(b"PieceInfo"), keep);
+        assert_eq!(
+            String::from_utf8_lossy(&bytes).contains("Application note"),
+            keep
+        );
+        let entries = if keep {
+            &report.allowed_items
+        } else {
+            &report.sanitisation_items
+        };
+        assert!(entries
+            .iter()
+            .any(|i| i.item_id == 1007 && i.location.contains("PieceInfo")));
+        if !keep {
+            assert_idempotent_pass2(&bytes, "document/pdf", "plan.pdf", &policy);
+        }
+    }
+}
+
+#[test]
 fn ooxml_docm_rebuild_fidelity_and_strict_idempotency() {
     let policy = CdrPolicy::preset_default();
     let docm = make_rich_dirty_docm();

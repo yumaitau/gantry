@@ -1,6 +1,6 @@
 # Guide 03: Clean a file
 
-At the end of this guide, you have a safe copy of one file. Gantry takes the file apart, leaves out macros, scripts, and hidden data, and builds a new file from the rest. You can open the copy and read a list of what was taken out.
+At the end of this guide, you have a cleaned copy of one file. Gantry takes the file apart, leaves out macros, scripts, and selected metadata, and builds a new file from the rest. You can open the copy and read a list of what was taken out.
 
 ## Who this is for
 
@@ -21,7 +21,7 @@ Everybody with an account. You need no special role.
 
 | Policy | What it does | When to use it |
 | --- | --- | --- |
-| `default` | Takes out active content and hidden details. Keeps the text and the pictures. | For most files |
+| `default` | Takes out active content and selected metadata. Keeps the text and the pictures. | For most files |
 | `strict` | Blocks a file that has macros, scripts, or other active content | When such a file should not be used at all |
 | `permissive` | Takes out macros and scripts. Keeps links, pictures, and document details. | When you need the links or the author |
 

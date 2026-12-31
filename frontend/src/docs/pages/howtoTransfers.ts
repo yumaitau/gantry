@@ -378,7 +378,7 @@ export const PAGES: DocPage[] = [
         callout: {
           tone: 'info',
           title: 'Urgent override',
-          body: '**Urgent override** is for administrators. It releases the file even if checks failed, if the policy allows that. It never lets a file go down under a policy that forbids it, and never releases a file that rights management protects. The audit log is flagged for a security officer.',
+          body: 'If nobody can approve a transfer, the approval button is disabled and there is no override. Reject it and ask the sender for a fresh submission after checking the reasons. **Urgent override** is for administrators. It releases the file even if checks failed, if the policy allows that. It never lets a file go down under a policy that forbids it, and never releases a file that rights management protects. The audit log is flagged for a security officer.',
         },
         steps: [
           {

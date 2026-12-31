@@ -27,6 +27,7 @@ const items = [
   }),
   item('tx-no', 'approved_released', { state: 'failed', detail: 'The mail server refused it', tries: 1, at }),
   item('tx-rejected', 'rejected'),
+  { ...item('tx-held', 'pending_review'), who_can_release: 'nobody' },
 ];
 
 test('reviewers see whose mail it is, and what became of it', async ({ page }) => {
@@ -54,6 +55,9 @@ test('reviewers see whose mail it is, and what became of it', async ({ page }) =
   await page.goto('/transfers');
 
   const open = (id: string) => page.getByText(`${id}.txt`).first().click();
+  await open('tx-held');
+  await expect(page.getByText('Nobody can approve this mail.', { exact: false })).toBeVisible();
+  await expect(page.getByText('If you approve this part, Gantry checks the mail again')).toHaveCount(0);
   await open('tx-waits');
   await expect(page.getByText('Subject: Invoice for May')).toBeVisible();
   await expect(page.getByText('From sam@partner.example to pay@agency.example, lee@agency.example')).toBeVisible();

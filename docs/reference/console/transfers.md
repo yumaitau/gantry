@@ -93,6 +93,10 @@ Gantry asks before it records a decision. If it refuses one, the reason stays ab
 
 **Look at the content** shows the text of the file as it would leave, with its pictures. Markings, sensitive data, and words that the policy names are highlighted, and a click on one in the list goes to the next place. It also lists security labels, hidden text, text that tells an AI what to do, and what could not be shown. Each look is in the audit log.
 
+If nobody can approve a transfer, the approval button is disabled and there is no override. Reject it and ask the sender for a fresh submission after checking the reasons.
+
+![Example with test data showing approval disabled and Reject available](../../assets/screenshots/09-transfers-resubmit.png)
+
 **Urgent override** is for administrators. It releases the file even if checks failed, if the policy allows that. It never lets a file go down under a policy that forbids it, and never releases a file that rights management protects. The audit log is flagged for a security officer.
 
 ### When an approval is refused

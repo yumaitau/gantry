@@ -46,3 +46,21 @@ test('each click on Load older transfers adds some, until all are shown', async 
   await page.getByRole('button', { name: 'Refresh' }).click();
   await expect(page.getByRole('button', { name: 'All 310' })).toBeVisible();
 });
+
+test('reviewers can reject a transfer that nobody can approve', async ({ page }) => {
+  const item = { ...transfers[0], who_can_release: 'nobody', needs_administrator: true };
+  await page.route('**/api/v4/transfer/quarantine?*', (route) =>
+    route.fulfill({ json: { api_status_code: 200, api_response: { items: [item], has_more: false } } })
+  );
+  await page.goto('/login');
+  await page.locator('#login-username').fill(ADMIN_USER);
+  await page.locator('#login-password').fill(ADMIN_PASS);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page).not.toHaveURL(/\/login$/);
+  await page.goto('/transfers');
+  await page.getByText(item.filename).first().click();
+  await expect(page.getByText('Nobody can approve this transfer.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Approve and release' })).toBeDisabled();
+  await expect(page.getByText('Urgent override')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Reject', exact: true })).toBeEnabled();
+});

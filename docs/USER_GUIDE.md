@@ -4,7 +4,7 @@
 >
 > **Need every option?** This guide covers everyday work. For every page in detail, see the [Console Reference](reference/README.md#console-reference).
 
-This guide goes through everyday work in the Gantry console, step by step: getting a safe copy of a file, finding out whether a file is malicious, and moving files from one system to another.
+This guide goes through everyday work in the Gantry console, step by step: getting a cleaned copy of a file, finding out whether a file is malicious, and moving files from one system to another.
 
 ---
 
@@ -12,7 +12,7 @@ This guide goes through everyday work in the Gantry console, step by step: getti
 
 | What I want to do | Where | Address |
 | --- | --- | --- |
-| Get a safe copy of a file | **Clean & transfer → Clean file** | `/clean` |
+| Get a cleaned copy of a file | **Clean & transfer → Clean file** | `/clean` |
 | Find out whether a file, address, hash, or piece of text is malicious | **Triage → Submit** | `/submit` |
 | Look at earlier results | **Triage → Submissions** | `/submissions` |
 | Send a file to another system, approve one, or exchange files with somebody outside | **Clean & transfer → Transfers** | `/transfers` |
@@ -71,16 +71,16 @@ All of these are on **Account** too.
 
 ---
 
-## Step 2: Getting a safe copy of a file
+## Step 2: Getting a cleaned copy of a file
 
-Somebody sent you a file, and you want to open it without a risk. Cleaning (CDR, content disarm and reconstruction) does not guess whether a file is good or bad. It takes the file apart, leaves out macros, scripts, and hidden data, and builds a new one from the rest.
+Somebody sent you a file, and you want to check it before opening it. Cleaning (CDR, content disarm and reconstruction) does not guess whether a file is good or bad. It takes the file apart, leaves out macros, scripts, and selected metadata, and builds a new one from the rest.
 
 ![Gantry Clean file page](assets/screenshots/03-cdr-disarm.png)
 
 1. Open **Clean & transfer → Clean file**.
 2. Drop the file on the page, or click to choose one. Gantry cleans PDFs, Office and OpenDocument files, web pages, pictures, video and sound, emails, archives, AI models, and more.
 3. Choose a **Policy**:
-   - `default` takes out active content and hidden details, and keeps the pictures and the text.
+   - `default` takes out active content and selected metadata, and keeps the pictures and the text.
    - `strict` blocks files with macros, scripts, or other active content instead of cleaning them.
    - `permissive` keeps links, pictures, and document details, and takes out macros and scripts.
 4. If the file is locked, enter its **File password (optional)**.

@@ -2810,20 +2810,25 @@ fn sanitize_lopdf_dict(
         dict.remove(b"Dest");
     }
 
-    // XMP /Metadata stream (`1007`)
-    if dict.has(b"Metadata")
-        && pdf_apply(
-            collector,
-            policy.pdf.metadata,
-            1007,
-            "PDF-META",
-            "pdf.metadata",
-            join_pdf_loc(loc, b"Metadata"),
-            "PDF XMP /Metadata stream reference",
-            "medium",
-        )
-    {
-        dict.remove(b"Metadata");
+    // Document and application metadata can occur on individual pages and objects.
+    for (key, description) in [
+        (b"Metadata".as_slice(), "PDF XMP /Metadata stream reference"),
+        (b"PieceInfo".as_slice(), "PDF application data (/PieceInfo)"),
+    ] {
+        if dict.has(key)
+            && pdf_apply(
+                collector,
+                policy.pdf.metadata,
+                1007,
+                "PDF-META",
+                "pdf.metadata",
+                join_pdf_loc(loc, key),
+                description,
+                "medium",
+            )
+        {
+            dict.remove(key);
+        }
     }
 
     // Strip inline /XObject references to image streams when `embedded_images == Sanitise`

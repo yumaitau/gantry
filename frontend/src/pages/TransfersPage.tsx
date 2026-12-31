@@ -96,7 +96,7 @@ const WHO_CAN_RELEASE = {
   administrator:
     'Only an administrator can let it go like this, as an exception. It is quicker to correct what is wrong with it, and to send it again.',
   nobody:
-    'Nobody can let it go like this: the policy never allows it. Correct what is wrong with it and send it again, or choose another policy.',
+    'Nobody can approve this transfer. Check the reasons, correct any problems and send the file again.',
 };
 
 /** The sender of a mail heard that it was refused, and has no account here. */
@@ -104,7 +104,7 @@ const WHO_CAN_RELEASE_MAIL = {
   approver: 'A reviewer has to decide whether it goes. The sender was told that it is held.',
   administrator:
     'Only an administrator can let it go like this, as an exception. The sender was told that it is held, and can also correct it and send it again.',
-  nobody: 'Nobody can let it go like this: the policy never allows it. Ask the sender to correct it and send it again.',
+  nobody: 'Nobody can approve this mail. Ask the sender to check the reasons and send it again.',
 };
 
 interface ApprovalDecisionRecord {
@@ -1002,8 +1002,9 @@ function QuarantineQueueTab({
   const hasApproved = selectedItem?.status === 'pending_review' && approvedBy.has(currentUsername.toLowerCase());
   const isLastApproval = approvedBy.size + 1 >= (selectedItem?.required_approvals ?? 1);
   /** The server would refuse it from everybody else. */
+  const nobodyCanApprove = selectedItem?.who_can_release === 'nobody';
   const canApprove =
-    canDecide && !hasApproved && (Boolean(user?.is_admin) || !selectedItem?.needs_administrator);
+    canDecide && !nobodyCanApprove && !hasApproved && (Boolean(user?.is_admin) || !selectedItem?.needs_administrator);
 
   const handleReviewAction = async (action: QuarantineReviewAction) => {
     // The list may be refreshed, and the selection change, while the question is open.
@@ -1566,6 +1567,7 @@ function QuarantineQueueTab({
                     key={selectedItem.id}
                     id={selectedItem.id}
                     mail={selectedItem.mail}
+                    nobodyCanApprove={nobodyCanApprove}
                     status={selectedItem.status}
                     onOpen={onSelectId}
                     onSent={
@@ -1584,7 +1586,7 @@ function QuarantineQueueTab({
               {/* Action Section by Status */}
               {selectedItem.status === 'pending_review' ? (
                 <div className="pt-3.5 border-t border-[var(--color-rule)] space-y-3">
-                  {(isSelfSubmitter || !hasApproverRole) && (
+                  {!nobodyCanApprove && (isSelfSubmitter || !hasApproverRole) && (
                     <p role="status" className="text-xs font-medium text-[var(--color-ink)]">
                       {isSelfSubmitter
                         ? 'You sent this file, so somebody else has to approve it.'
@@ -1666,7 +1668,7 @@ function QuarantineQueueTab({
 
                   {hasApproverRole && !isSelfSubmitter && (
                     <>
-                  {selectedItem.required_approvals > 1 && (
+                  {!nobodyCanApprove && selectedItem.required_approvals > 1 && (
                     <p className="text-xs text-[var(--color-ink-2)]">
                       Needs {selectedItem.required_approvals} approvals from different people.{' '}
                       {selectedItem.approvals.length > 0
@@ -1676,7 +1678,7 @@ function QuarantineQueueTab({
                   )}
 
                   {/* Only an administrator may use it: the server refuses it from others. */}
-                  {user?.is_admin && (
+                  {user?.is_admin && !nobodyCanApprove && (
                     <CheckField
                       label="Urgent override"
                       hint="Releases the file even if checks failed, if the policy allows that. The audit log is flagged for a security officer."
@@ -1719,12 +1721,12 @@ function QuarantineQueueTab({
                       {refusal}
                     </p>
                   )}
-                  {!user?.is_admin && selectedItem.needs_administrator && (
+                  {!nobodyCanApprove && !user?.is_admin && selectedItem.needs_administrator && (
                     <p className="text-xs text-[var(--color-ink-2)]">
                       Only an administrator can release this one, and only if the policy allows it. You can reject it.
                     </p>
                   )}
-                  {hasApproved && (
+                  {!nobodyCanApprove && hasApproved && (
                     <p className="text-xs text-[var(--color-ink-2)]">You have approved it. Now it needs somebody else.</p>
                   )}
                   <div className="flex flex-wrap items-center gap-2">

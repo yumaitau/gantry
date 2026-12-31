@@ -14,7 +14,7 @@ Three policies come with Gantry:
 
 | Policy | What it is for |
 | --- | --- |
-| `default` | Takes out active content and hidden details, and keeps the pictures and the text |
+| `default` | Takes out active content and selected metadata, and keeps the pictures and the text |
 | `strict` | Blocks files with macros, scripts, or other active content instead of cleaning them |
 | `permissive` | Keeps links, pictures, and document details, and takes out macros and scripts |
 
@@ -53,7 +53,7 @@ The last column has the settings that the policies come with: `default` / `stric
 | **Pictures** | `pdf.embedded_images` | Pictures on the pages. Sanitise makes them anew. | a / s / a |
 | **Digital signatures** | `pdf.digital_signatures` | A cleaned PDF is another file, so its signatures are no longer valid | s / s / a |
 | **Extreme values** | `pdf.value_outside_reasonable_limits` | Numbers and nesting far beyond what real documents have, meant to crash a reader | s / d / s |
-| **Document details** | `pdf.metadata` | Author, program, dates, and paths | s / s / a |
+| **Document details** | `pdf.metadata` | Author, program, dates, paths and application data in /PieceInfo | s / s / a |
 
 ### Microsoft Office
 
@@ -68,9 +68,9 @@ The last column has the settings that the policies come with: `default` / `stric
 | **Fields that load content** | `ooxml.field_codes` | Fields that fetch pictures, text, or data when the document opens | s / s / a |
 | **Pictures** | `ooxml.embedded_images` | Pictures in the document. Sanitise makes them anew. | a / s / a |
 | **Embedded fonts** | `ooxml.embedded_fonts` | Damaged fonts can attack the program that shows them | s / s / a |
-| **Comments** | `ooxml.review_comments` | What reviewers wrote, and who they are | s / s / a |
+| **Comments** | `ooxml.review_comments` | Review comments and their author lists in Word, Excel and PowerPoint | s / s / a |
 | **Tracked changes** | `ooxml.tracked_changes` | Text that was deleted or changed, and by whom | s / s / a |
-| **Hidden sheets and data** | `ooxml.hidden_data` | Hidden sheets, slides, and data that nobody sees in the document | s / s / a |
+| **Hidden sheets and data** | `ooxml.hidden_data` | Sanitise makes hidden sheets, slides and Word text visible. Hidden Excel rows and columns stay hidden and keep their data | s / s / a |
 | **Digital signatures** | `ooxml.digital_signatures` | A cleaned document is another file, so its signatures are no longer valid | s / s / a |
 | **Document details** | `ooxml.metadata` | Author, company, dates, and versions | s / s / a |
 

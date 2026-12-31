@@ -9,14 +9,14 @@ export const PAGES: DocPage[] = [
     group: 'How-to guides',
     title: 'Clean an untrusted file (CDR)',
     summary:
-      'Get a safe copy of a document, picture, or archive, without macros, scripts, and hidden data.',
+      'Get a cleaned copy of a document, picture, or archive, without macros, scripts, and selected metadata.',
     primaryAction: { label: 'Open Clean file', to: '/clean' },
     sections: [
       {
         id: 'clean-a-file',
         heading: 'Clean a file',
         paragraphs: [
-          'Cleaning (content disarm and reconstruction, CDR) does not guess whether a file is good or bad. It takes the file apart, leaves out macros, scripts, and hidden data, and builds a new one from the rest. Everybody who can sign in can use it, and nothing is stored as a submission.',
+          'Cleaning (content disarm and reconstruction, CDR) does not guess whether a file is good or bad. It takes the file apart, leaves out macros, scripts, and selected metadata, and builds a new one from the rest. Everybody who can sign in can use it, and nothing is stored as a submission.',
         ],
         steps: [
           {
@@ -49,7 +49,7 @@ export const PAGES: DocPage[] = [
             {
               cells: [
                 '`default`',
-                'Takes out active content and hidden details, and keeps the pictures and the text',
+                'Takes out active content and selected metadata, and keeps the pictures and the text',
               ],
             },
             {
@@ -266,14 +266,14 @@ export const PAGES: DocPage[] = [
     group: 'Console reference',
     title: 'Clean file',
     summary:
-      'Get a safe copy of one file: the policies, the results, and what the report says.',
+      'Get a cleaned copy of one file: the policies, the results, and what the report says.',
     primaryAction: { label: 'Open Clean file', to: '/clean' },
     sections: [
       {
         id: 'purpose-and-access',
         heading: 'Purpose and access',
         paragraphs: [
-          'Get a safe copy of one file. Gantry takes it apart, leaves out macros, scripts, hidden data, and whatever else the policy says, and builds a new file from the rest (content disarm and reconstruction, CDR). The page is in the group **Clean & transfer**.',
+          'Get a cleaned copy of one file. Gantry takes it apart, leaves out macros, scripts, selected metadata, and whatever else the policy says, and builds a new file from the rest (content disarm and reconstruction, CDR). The page is in the group **Clean & transfer**.',
           'Neither the file nor the copy is stored as a submission. If a SIEM is connected, it gets an event about what was found.',
         ],
       },
@@ -292,7 +292,7 @@ export const PAGES: DocPage[] = [
           },
           {
             title: 'Choose the Policy',
-            body: '`default` takes out active content and hidden details, and keeps the pictures and the text. `strict` blocks files with macros, scripts, or other active content instead. `permissive` keeps links, pictures, and document details. **Policies** at the top leads to all their rules.',
+            body: '`default` takes out active content and selected metadata, and keeps the pictures and the text. `strict` blocks files with macros, scripts, or other active content instead. `permissive` keeps links, pictures, and document details. **Policies** at the top leads to all their rules.',
             actionLabel: 'all their rules',
             actionTo: '/docs/console-policies',
           },
@@ -429,7 +429,7 @@ export const PAGES: DocPage[] = [
         id: 'purpose-and-access',
         heading: 'Purpose and access',
         paragraphs: [
-          'Send files, an address, the hash of a file that Gantry has, or a piece of text to be analysed. The result opens on its own page (Submission detail). If you only want a safe copy of a file, use Clean file.',
+          'Send files, an address, the hash of a file that Gantry has, or a piece of text to be analysed. The result opens on its own page (Submission detail). If you only want a cleaned copy of a file, use Clean file.',
         ],
       },
       {

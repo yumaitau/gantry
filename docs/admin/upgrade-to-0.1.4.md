@@ -43,7 +43,12 @@ Open **Policies**, and look for **Scan ICAP traffic for malware** in each cleani
 
 ### 5. Tell reviewers about files that wait
 
-Some files that wait under **Transfers → Quarantine** have to be sent again after the update, because this version asks for more than their records say: those that no antivirus has scanned to the end, and some with a high threat score. The message says so. **Do not approve such files before the update to save the time.**
+Open **Transfers → Quarantine** after the update. For a waiting file, look at who can release it.
+
+- **Nobody can approve this transfer.** If the record cannot establish which copy may leave or which verdict applies, reject the transfer and request a fresh submission. An urgent override cannot replace missing evidence.
+- **Only an administrator** can release a file with an unfinished check, and only with an urgent override if the policy permits one. This also applies if a required antivirus scan is missing. Prefer a fresh submission after the checks are working.
+
+Do not approve waiting files before the update just to clear the queue.
 
 ### 6. Make a backup
 
@@ -60,6 +65,8 @@ As before each update: [how](deployment-guide.md#update-and-go-back).
 **It worked if** the file and the mail have arrived.
 
 ## What else is different
+
+- The default [cleaning policy](../reference/console/policies.md#rules) removes Office comment author lists and PDF application data in `/PieceInfo`. Existing copies stay as they are. Clean the source again if you need a new copy.
 
 - **Nobody can release known malware,** also not with an urgent override. If the antivirus is wrong about a file, put it on the safelist and have it sent again. A different cleaned copy still needs a complete scan. If the badlist is wrong, take the entry away. That also counts if it became known while the file waited for a reviewer. Gantry also checks for known malware before it hands over a released file.
 - **Each download of a sample** from **Files** is in the audit log, as `file.download`, or as `file.download.restricted` for a restricted marking.

@@ -34,12 +34,14 @@ export function HeldMailNote({
   id,
   mail,
   status,
+  nobodyCanApprove,
   onOpen,
   onSent,
 }: {
   id: string;
   mail: HeldMail;
   status: string;
+  nobodyCanApprove: boolean;
   onOpen: (id: string) => void;
   /** Missing for people who may not send it. */
   onSent?: (transfer: unknown) => Promise<void>;
@@ -71,7 +73,7 @@ export function HeldMailNote({
   };
   let news = null;
   if (status === 'pending_review') {
-    news = (
+    news = nobodyCanApprove ? null : (
       <p>
         If you approve this part, Gantry checks the mail again and sends it on. Your approval covers only the problems
         listed here. If anything else is found, the mail is held again.
