@@ -235,6 +235,11 @@ jobs:
 
       - name: Give runtime files the permissions of a checkout under umask 077
         run: |
+          # Older builders cannot apply symbolic modes in COPY instructions.
+          if grep -Ei '^[[:space:]]*COPY[[:space:]].*--chmod=' Dockerfile; then
+            echo "Set file permissions with chmod in a build stage instead." >&2
+            exit 1
+          fi
           chmod 700 models/ocr
           chmod 600 models/ocr/* LICENSE NOTICE
 

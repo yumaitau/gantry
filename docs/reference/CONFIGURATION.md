@@ -1172,6 +1172,8 @@ Back up with `gantry --backup`, which copies `gantry.db`, `filestore/` and `tran
 
 ## 19. Container image and Docker Compose
 
+We tested `docker compose up --build` from a checkout made under `umask 077` on Linux ARM64 with Docker Engine 29.5.2, BuildKit 0.30.0 and Docker Compose 5.8.0. With BuildKit 0.16.0 we tested only the `runtime-files` stage. User 65532 could read the models and licences. We have not established a minimum Docker version or tested Podman for this build.
+
 ### `Dockerfile`
 
 | Setting | Value |
@@ -1181,7 +1183,7 @@ Back up with `gantry --backup`, which copies `gantry.db`, `filestore/` and `tran
 | Working directory | `/data` |
 | Volume | `/data` |
 | Exposed ports | `8080` (HTTP), `1344` (ICAP), `2525` (mail gateway) |
-| Environment | `GANTRY_BIND=0.0.0.0:8080`, `GANTRY_DATA_DIR=/data`, `GANTRY_CDR_SANDBOX=true`, `RUST_LOG=info,gantry=info` |
+| Environment | `GANTRY_BIND=0.0.0.0:8080`, `GANTRY_DATA_DIR=/data`, `GANTRY_CDR_SANDBOX=true`, `GANTRY_OCR_MODELS=/usr/share/gantry/ocr`, `RUST_LOG=info,gantry=info` |
 | Health check | `gantry --healthcheck`, every 30 s, timeout 5 s, start period 10 s, 3 retries |
 | Entrypoint | `/usr/local/bin/gantry` (arguments after the image name become flags) |
 

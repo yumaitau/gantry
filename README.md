@@ -211,7 +211,9 @@ docker compose pull
 docker compose up -d --no-build
 ```
 
-From source, in a clone of this repository:
+We tested the source build on Linux ARM64 with Docker Engine 29.5.2, BuildKit 0.30.0 and Docker Compose 5.8.0. See [builder compatibility](docs/reference/CONFIGURATION.md#19-container-image-and-docker-compose) for the scope of the older BuildKit test.
+
+To build from source, run these commands in a clone of this repository.
 
 ```bash
 (umask 077; echo "GANTRY_ADMIN_PASSWORD=$(openssl rand -hex 16)" > .env)

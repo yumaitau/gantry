@@ -1,9 +1,18 @@
 # syntax=docker/dockerfile:1
 
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS node-base
+
+# Prepare the public files independently of both builds. Even with umask 077,
+# the service needs to traverse the directories and read the files.
+FROM node-base AS runtime-files
+COPY models/ocr/ /assets/ocr/
+COPY LICENSE NOTICE /assets/
+RUN chmod -R u=rwX,go=rX /assets
+
 # ==============================================================================
 # Stage 1: Build React + TypeScript + Tailwind SPA (frontend/dist)
 # ==============================================================================
-FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS frontend-builder
+FROM node-base AS frontend-builder
 
 WORKDIR /app/frontend
 
@@ -60,9 +69,7 @@ COPY --from=libgcc /usr/lib/*-linux-gnu/libgcc_s.so.1 /usr/lib/
 COPY --from=libgcc /var/lib/dpkg/status.d/libgcc-s1 /var/lib/dpkg/status.d/libgcc-s1.md5sums /var/lib/dpkg/status.d/gcc-14-base /var/lib/dpkg/status.d/
 COPY --from=rust-builder --chown=65532:65532 /gantry-data /data
 COPY --from=rust-builder /app/target/release/gantry /usr/local/bin/gantry
-# Keep the bundled files readable by the service even after a checkout with umask 077.
-COPY --chmod=u=rwX,go=rX models/ocr/ /usr/share/gantry/ocr/
-COPY --chmod=u=rwX,go=rX LICENSE NOTICE /usr/share/gantry/
+COPY --from=runtime-files /assets/ /usr/share/gantry/
 
 ENV GANTRY_BIND=0.0.0.0:8080 \
     GANTRY_DATA_DIR=/data \
