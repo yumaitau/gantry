@@ -300,7 +300,7 @@ export function AccountDialog({
                         type="button"
                         disabled={saving}
                         onClick={() => void makeCode()}
-                        className="g-btn-secondary h-7! px-2.5! text-[11px]!"
+                        className="g-btn-secondary px-2.5"
                       >
                         Make a code for a passkey
                       </button>
@@ -310,7 +310,7 @@ export function AccountDialog({
                         type="button"
                         disabled={saving}
                         onClick={() => setAsking('reset')}
-                        className="g-btn-secondary h-7! px-2.5! text-[11px]!"
+                        className="g-btn-secondary px-2.5"
                       >
                         Reset
                       </button>

@@ -2,7 +2,7 @@
 
 ## Console layout under review
 
-On 1 January 2027 we used a local Gantry server and Chromium to compare the console at 1440, 1024 and 390 px, check reflow at 360 and 720 px (equivalent to 200% zoom on a 1440 px window), and check light and dark contrast. [Browser tests](../frontend/e2e/finding_things.spec.ts) cover filter layout, keyboard focus, selection and export scope. The pictures use synthetic data, with simulated responses for refusal, unfinished checks, a scanner outage, undelivered mail and an unscanned file. These are display checks. They do not establish how well a scanner detects threats.
+On 1 January 2027 we used a local Gantry server and Chromium to compare the console at 1440, 1024 and 390 px, check reflow at 360 and 720 px (equivalent to 200% zoom on a 1440 px window), and check light and dark contrast. [Browser tests](../frontend/e2e/finding_things.spec.ts) cover filter layout, keyboard focus, selection, export scope, failed requests and the visibility of denied and failed audit outcomes at 390 and 1024 px. The pictures use synthetic data, with simulated responses for refusal, unfinished checks, a scanner outage, undelivered mail and an unscanned file. These are display checks. They do not establish how well a scanner detects threats.
 
 ## 0.1.4
 

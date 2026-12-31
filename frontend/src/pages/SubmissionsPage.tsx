@@ -189,7 +189,7 @@ export function SubmissionsPage() {
         </FilterBar>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] text-xs text-left border-collapse">
+          <table className="g-list w-full min-w-[640px] text-xs text-left border-collapse">
             <thead className="border-b border-[var(--color-rule)] text-[11px] font-medium text-[var(--color-muted)]">
               <tr>
                 <th className="px-4 py-2.5 font-medium">Verdict</th>
@@ -212,12 +212,12 @@ export function SubmissionsPage() {
                   <td className="px-4 py-2.5 whitespace-nowrap">
                     <VerdictBadge score={sub.max_score} compact />
                   </td>
-                  <td className="px-4 py-2.5 max-w-md lg:max-xl:max-w-[240px]">
+                  <td className="px-4 py-2.5 max-lg:min-w-[210px] max-w-md lg:max-xl:max-w-[240px]">
                     <div className="flex items-center gap-3">
                       <Link
                         to={`/submission/${sub.sid}`}
                         onClick={(e) => e.stopPropagation()}
-                        className="font-medium text-[var(--color-ink)] truncate hover:underline"
+                        className="min-w-0 font-medium text-[var(--color-ink)] [overflow-wrap:anywhere] hover:underline"
                       >
                         {submissionName(sub)}
                       </Link>

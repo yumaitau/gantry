@@ -234,7 +234,7 @@ export function PartnerReport({ about = '', onOpen }: { about?: string; onOpen: 
                     <button
                       type="button"
                       onClick={() => setPartner((was) => (was.trim() ? `${was.trim()}; ${it}` : it))}
-                      className="g-btn-secondary h-7 px-2 text-[11px]"
+                      className="g-btn-secondary px-2"
                       title={`Look for ${it} as well`}
                     >
                       {it} ({files.toLocaleString()})
@@ -258,7 +258,7 @@ export function PartnerReport({ about = '', onOpen }: { about?: string; onOpen: 
             </p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[900px] text-xs text-left">
+              <table className="g-list w-full min-w-[900px] text-xs text-left">
                 <thead>
                   <tr className="border-b border-[var(--color-rule)] text-[11px] text-[var(--color-muted)]">
                     {['Sent', 'File', 'Marking', 'Outcome', 'Who decided, and why', 'Links'].map((it) => (

@@ -818,7 +818,7 @@ function GatekeeperProfilesTab({
               No profiles returned by the server.
             </div>
           ) : (
-            <table className="w-full min-w-[820px] text-xs text-left border-collapse">
+            <table className="g-list w-full min-w-[720px] text-xs text-left border-collapse lg:max-xl:[&_th]:px-2 lg:max-xl:[&_td]:px-2">
               <thead>
                 <tr className="border-b border-[var(--color-rule)] text-[11px] font-medium text-[var(--color-muted)]">
                   <th className="px-4 py-2.5 font-medium">Name</th>
@@ -885,7 +885,7 @@ function GatekeeperProfilesTab({
                             type="button"
                             onClick={() => openEditEditor(profile)}
                             aria-label={`Edit ${profile.name}`}
-                            className="g-btn-secondary h-7 px-2.5 text-[11px]"
+                            className="g-btn-secondary px-2.5"
                           >
                             Edit
                           </button>
@@ -1238,7 +1238,7 @@ function GatekeeperProfilesTab({
                       setEvalFilename(sample.filename);
                       setEvalText(sample.content);
                     }}
-                    className="g-btn-secondary h-7 px-2 text-[11px]"
+                    className="g-btn-secondary px-2"
                   >
                     {sample.label}
                   </button>
@@ -1655,7 +1655,7 @@ function ProactiveDlpTab({
               </button>
             </div>
           ) : (
-            <table className="w-full min-w-[720px] text-xs text-left border-collapse">
+            <table className="g-list w-full min-w-[720px] text-xs text-left border-collapse">
               <thead>
                 <tr className="border-b border-[var(--color-rule)] text-[11px] font-medium text-[var(--color-muted)]">
                   <th className="px-4 py-2.5 font-medium">Name</th>
@@ -1713,7 +1713,7 @@ function ProactiveDlpTab({
                             type="button"
                             onClick={() => setEditing(policy)}
                             aria-label={`Edit ${policy.name}`}
-                            className="g-btn-secondary h-7 px-2.5 text-[11px]"
+                            className="g-btn-secondary px-2.5"
                           >
                             Edit
                           </button>
@@ -1805,7 +1805,7 @@ function ProactiveDlpTab({
                   setFilename('customer-export.csv');
                   setSampleText(SYNTHETIC_DLP_SAMPLE);
                 }}
-                className="g-btn-secondary h-7 px-2.5 text-[11px]"
+                className="g-btn-secondary px-2.5"
               >
                 Load sample
               </button>
@@ -2209,7 +2209,7 @@ function SbomVulnTab() {
                         setManifestName(s.filename);
                         setManifestText(s.content);
                       }}
-                      className="g-btn-secondary h-7 px-2 text-[11px]"
+                      className="g-btn-secondary px-2"
                     >
                       {s.label}
                     </button>

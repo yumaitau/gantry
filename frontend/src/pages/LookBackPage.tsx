@@ -342,13 +342,13 @@ function Finding({ finding, onReview }: { finding: LookBackFinding; onReview: ()
           <CopyButton
             value={detailsOf(finding)}
             label="Copy details"
-            className="g-btn-secondary h-7 px-2.5 text-[11px]"
+            className="g-btn-secondary px-2.5"
           />
           <button
             type="button"
             onClick={onReview}
             aria-label={`${finding.is_closed ? 'Open again' : 'Mark as dealt with'}: ${finding.name}`}
-            className="g-btn-secondary h-7 px-2.5 text-[11px]"
+            className="g-btn-secondary px-2.5"
           >
             {finding.is_closed ? 'Open again' : 'Mark as dealt with'}
           </button>

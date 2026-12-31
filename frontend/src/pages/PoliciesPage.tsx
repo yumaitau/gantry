@@ -1500,7 +1500,7 @@ export function PoliciesPage() {
           ) : (
             <div className="rounded-[var(--radius-sm)] border border-[var(--color-rule)] overflow-hidden">
               <div className="overflow-x-auto max-h-[52vh]">
-                <table className="w-full text-xs text-left border-collapse">
+                <table className="g-list w-full text-xs text-left border-collapse">
                   <thead className="sticky top-0 bg-[var(--color-paper-2)] border-b border-[var(--color-rule)] text-[11px] font-medium text-[var(--color-muted)]">
                     <tr>
                       <th className="px-3.5 py-2 font-medium whitespace-nowrap">ID</th>

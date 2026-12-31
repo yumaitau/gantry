@@ -246,7 +246,7 @@ export function PartnerStops({ onChanged, onReport }: { onChanged: () => void; o
           Stopped partners
         </h2>
         {canStop && !isAsking && (
-          <button type="button" onClick={() => setIsAsking(true)} className="g-btn-secondary h-7 px-2.5 text-[11px]">
+          <button type="button" onClick={() => setIsAsking(true)} className="g-btn-secondary px-2.5">
             <Ban className="w-3 h-3" strokeWidth={1.75} /> Stop a partner
           </button>
         )}
@@ -277,12 +277,12 @@ export function PartnerStops({ onChanged, onReport }: { onChanged: () => void; o
               ) : (
                 <div className="flex flex-wrap gap-2 pt-1">
                   {onReport && (
-                    <button type="button" onClick={() => onReport(it.words[0] ?? it.name)} className="g-btn-secondary h-7 px-2.5 text-[11px]">
+                    <button type="button" onClick={() => onReport(it.words[0] ?? it.name)} className="g-btn-secondary px-2.5">
                       What they got
                     </button>
                   )}
                   {isAdmin ? (
-                    <button type="button" onClick={() => setEnding(it.id)} className="g-btn-secondary h-7 px-2.5 text-[11px]">
+                    <button type="button" onClick={() => setEnding(it.id)} className="g-btn-secondary px-2.5">
                       Let them back in
                     </button>
                   ) : (

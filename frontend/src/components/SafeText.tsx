@@ -64,7 +64,7 @@ export function SafeText({ sha256 }: { sha256: string }) {
         <p role="alert" className="min-w-0 flex-1 basis-60">
           There is no text to show. {error}
         </p>
-        <button type="button" onClick={() => void load()} className="g-btn-secondary h-7 px-2.5 text-[11px]">
+        <button type="button" onClick={() => void load()} className="g-btn-secondary px-2.5">
           Try again
         </button>
       </div>
@@ -89,7 +89,7 @@ export function SafeText({ sha256 }: { sha256: string }) {
             <CopyButton
               value={found.text}
               label={found.next_offset === null ? 'Copy text' : 'Copy the shown part'}
-              className="g-btn-secondary h-7 px-2.5 text-[11px]"
+              className="g-btn-secondary px-2.5"
             />
           )}
         </div>
@@ -114,7 +114,7 @@ export function SafeText({ sha256 }: { sha256: string }) {
             type="button"
             aria-disabled={busy}
             onClick={() => void more()}
-            className="g-btn-secondary h-7 px-2.5 text-[11px]"
+            className="g-btn-secondary px-2.5"
           >
             {busy ? 'Loading…' : 'Show more'}
           </button>

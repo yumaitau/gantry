@@ -1372,7 +1372,7 @@ function QuarantineQueueTab({
                           }}
                           isBusy={downloadingId === item.id}
                           aria-label={`Download ${item.filename}`}
-                          className="g-btn-secondary h-7 px-2.5 text-[11px] shrink-0"
+                          className="g-btn-secondary px-2.5 shrink-0"
                         >
                           {downloadingId === item.id ? (
                             <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.75} />
@@ -1451,7 +1451,7 @@ function QuarantineQueueTab({
                       type="button"
                       onClick={openNext}
                       aria-label={`Next one that waits: ${next.filename}`}
-                      className="g-btn-secondary h-7 px-2.5 text-[11px] shrink-0"
+                      className="g-btn-secondary px-2.5 shrink-0"
                     >
                       Next one that waits
                     </button>
@@ -2174,7 +2174,7 @@ function DirectionalTransferTab({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] text-xs text-left border-collapse">
+            <table className="g-list w-full min-w-[760px] text-xs text-left border-collapse">
               <thead>
                 <tr className="border-b border-[var(--color-rule)] text-[11px] font-medium text-[var(--color-muted)]">
                   <th className="px-4 py-2.5 font-medium">Name</th>
@@ -2245,7 +2245,7 @@ function DirectionalTransferTab({
                             type="button"
                             onClick={() => setEditing(policy)}
                             aria-label={`Edit ${policy.name}`}
-                            className="g-btn-secondary h-7 px-2.5 text-[11px]"
+                            className="g-btn-secondary px-2.5"
                           >
                             Edit
                           </button>
@@ -2520,7 +2520,7 @@ function DirectionalTransferTab({
                   <button
                     type="button"
                     onClick={() => setIdempotencyKey(generateIdempotencyKey())}
-                    className="g-btn-secondary h-9 px-2.5 text-[11px] shrink-0"
+                    className="g-btn-secondary px-2.5 shrink-0"
                     title="Generate UUID Idempotency-Key"
                   >
                     UUID
@@ -2589,7 +2589,7 @@ function DirectionalTransferTab({
                   <button
                     type="button"
                     onClick={() => onOpenQuarantineItem(outcome.transfer_id)}
-                    className="g-btn-secondary h-7 px-2 text-[11px] shrink-0"
+                    className="g-btn-secondary px-2 shrink-0"
                   >
                     Open transfer
                   </button>
@@ -3213,7 +3213,7 @@ function ExternalSharesTab({
                 type="button"
                 onClick={() => void onRefreshShares()}
                 disabled={loadingShares}
-                className="g-btn-secondary h-7 px-2 text-[11px] ml-1"
+                className="g-btn-secondary px-2 ml-1"
                 aria-label="Refresh external shares"
               >
                 <RefreshCw
@@ -3693,7 +3693,7 @@ export function TransfersPage() {
               void loadPolicies();
               void loadShares();
             }}
-            className="g-btn-secondary h-7 px-2 text-[11px]"
+            className="g-btn-secondary px-2"
           >
             Retry
           </button>

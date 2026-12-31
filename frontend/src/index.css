@@ -164,6 +164,7 @@
   .g-tab-active {
     color: var(--color-ink);
     background: var(--color-paper-3);
+    box-shadow: inset 0 -3px var(--color-focus);
   }
 
   /* With forced colours, the browser drops the ones that say what is chosen. */
@@ -376,8 +377,7 @@
   .g-surface table { font-variant-numeric: tabular-nums; }
   .g-surface thead { background: var(--color-paper-inset); }
   .g-surface thead th { font-size: 12px; font-weight: 500; color: var(--color-muted); }
-  .g-surface tbody tr { height: 44px; }
-  .g-surface th { white-space: nowrap; }
+  .g-list > tbody > tr { height: 44px; }
 
   .g-row-hover {
     transition: background-color var(--dur-short) var(--ease-out);

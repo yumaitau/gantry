@@ -190,7 +190,7 @@ export function SignaturesPage() {
           <FilterInput label="Filter signatures" placeholder="Name, source, or status" value={query} onChange={setQuery} />
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[680px] text-xs text-left border-collapse">
+          <table className="g-list w-full min-w-[680px] text-xs text-left border-collapse">
             <thead>
               <tr className="border-b border-[var(--color-rule)] text-[11px] font-medium text-[var(--color-muted)]">
                 <th className="px-4 py-2.5 font-medium">Rule</th>

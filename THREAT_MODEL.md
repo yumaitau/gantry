@@ -107,7 +107,7 @@ flowchart LR
    - *Invariant:* Each SIEM sink owns an independent bounded `mpsc::channel(256)` delivery worker task with non-blocking `try_send` and `dropped_count` Prometheus telemetry (`sinks.rs`, `routes/system.rs`).
 10. **Air-gap egress / supply-chain compromise**
     - *Attack:* Console phones home to third-party font/CDN hosts in air-gapped networks, or vulnerable npm/Rust crates slip into releases.
-    - *Invariant:* `@fontsource/ibm-plex-sans` and `@fontsource/ibm-plex-mono` are self-hosted inside `frontend/dist` with strict `'self'` CSP (`lib.rs`); CI enforces `npm audit --audit-level=high`, `cargo-audit`, Clippy `-D warnings`, and a live Docker container smoke test (`.github/workflows/ci.yml`).
+    - *Invariant:* The console uses system fonts and serves `@fontsource/ibm-plex-mono` from `frontend/dist` under a strict `'self'` CSP (`lib.rs`). CI enforces `npm audit --audit-level=high`, `cargo-audit`, Clippy `-D warnings`, and a live Docker container smoke test (`.github/workflows/ci.yml`).
 
 11. **Malware released because a scanner was down, skipped, or cut short**
     - *Attack:* Attacker waits for or causes an antivirus outage, buries a payload below the archive depth or file-count limit, hides it in an unnamed or nested MIME part, or uses an entry point that does not scan.

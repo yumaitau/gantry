@@ -237,7 +237,7 @@ export function ThreatPlatforms() {
                     disabled={busy !== null}
                     onClick={() => void test(p)}
                     aria-label={`Test ${p.name}`}
-                    className="g-btn-secondary h-7 px-2.5 text-[11px]"
+                    className="g-btn-secondary px-2.5"
                   >
                     {busy?.id === p.id && busy.doing === 'test' ? 'Testing…' : 'Test'}
                   </button>
@@ -245,7 +245,7 @@ export function ThreatPlatforms() {
                     type="button"
                     onClick={() => setEditing(p)}
                     aria-label={`Edit ${p.name}`}
-                    className="g-btn-secondary h-7 px-2.5 text-[11px]"
+                    className="g-btn-secondary px-2.5"
                   >
                     Edit
                   </button>
@@ -254,7 +254,7 @@ export function ThreatPlatforms() {
                     disabled={busy !== null || !p.enabled}
                     onClick={() => void sync(p)}
                     aria-label={`Sync ${p.name}`}
-                    className="g-btn-secondary h-7 px-2.5 text-[11px]"
+                    className="g-btn-secondary px-2.5"
                   >
                     <RefreshCw
                       className={`w-3 h-3 ${isSyncing ? 'animate-spin' : ''}`}

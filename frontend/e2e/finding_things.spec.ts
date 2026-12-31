@@ -185,6 +185,35 @@ test.describe('Console layout', () => {
     await expect(search).toHaveValue('');
   });
 
+  test('a failed first alert request keeps the requested priority and shows an error', async ({ page }) => {
+    await page.route('**/api/v4/alert/?*', (route) => route.fulfill({ status: 503 }));
+    await page.goto('/alerts?priority=HIGH');
+    await expect(page.getByRole('alert').filter({ hasText: 'Could not load alerts' })).toBeVisible();
+    await expect(page.getByText('No alerts match your filters.')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Remove Priority: High' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Filter/ })).toHaveText(/Filter\s*1/);
+  });
+
+  test('phone audit outcomes stay in view even with long actors and actions', async ({ page }) => {
+    const items = ['denied', 'failed'].map((outcome, id) => ({
+      id: id + 1, outcome, ts: new Date().toISOString(),
+      actor: 'operator.with.a.long.name@partner.example', action: 'transfer.quarantine.download',
+    }));
+    await page.route('**/api/v4/system/audit/?*', (route) =>
+      route.fulfill({ json: { api_status_code: 200, api_response: { items, total: items.length } } })
+    );
+    await page.goto('/status?tab=audit');
+    for (const width of [390, 1024]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const outcome of ['Denied', 'Failed']) {
+        const badge = page.getByText(outcome, { exact: true }).filter({ visible: true });
+        await expect(badge).toBeInViewport({ ratio: 1 });
+      }
+      const table = page.getByRole('table');
+      expect(await table.evaluate((el) => el.scrollWidth <= el.parentElement!.clientWidth)).toBe(true);
+    }
+  });
+
   test('storage keeps Not scanned in view and shows the loaded name and verdict', async ({ page }) => {
     const store = {
       id: 'records', kind: 's3', name: 'Records', bucket: 'records', path: '', classification: 'TLP:CLEAR',
@@ -194,9 +223,12 @@ test.describe('Console layout', () => {
     await page.route('**/api/v4/storage', (route) =>
       route.fulfill({ json: { api_status_code: 200, api_response: { items: [store] } } })
     );
-    await page.route('**/api/v4/storage/records/objects?*', (route) =>
-      route.fulfill({ json: { api_status_code: 200, api_response: { items: [], total: 0 } } })
-    );
+    await page.route('**/api/v4/storage/records/objects?*', (route) => {
+      if (new URL(route.request().url()).searchParams.get('verdict') === 'malicious') {
+        return route.fulfill({ status: 503 });
+      }
+      return route.fulfill({ json: { api_status_code: 200, api_response: { items: [], total: 0 } } });
+    });
     await page.goto('/storage');
     const files = page.getByRole('region', { name: 'Files in Records' });
     await expect(files.getByRole('button', { name: 'Not scanned 1' })).toBeVisible();
@@ -210,6 +242,13 @@ test.describe('Console layout', () => {
     await files.getByRole('button', { name: /^Filter/ }).click();
     await expect(files.getByRole('button', { name: 'Remove Verdict: Suspicious' })).toBeVisible();
     await expect(files.getByRole('button', { name: 'Remove Name: berth' })).toBeVisible();
+    const toggle = files.getByRole('button', { name: /^Filter/ });
+    await toggle.click();
+    await files.getByRole('button', { name: 'Malicious 0' }).click();
+    await toggle.click();
+    await expect(files.getByRole('alert')).toBeVisible();
+    await expect(files.getByRole('button', { name: 'Remove Verdict: Malicious' })).toBeVisible();
+    await expect(toggle).toHaveText(/Filter\s*2/);
   });
 
   test('a transfer state remains visible with Filter closed', async ({ page }) => {
@@ -240,6 +279,10 @@ test.describe('Console layout', () => {
     await expect(states.getByRole('button', { name: /Mail not delivered/ })).toBeVisible();
     await expect(page.getByText('Approved, but not delivered').first()).toBeVisible();
     expect(await states.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    const mail = await states.getByRole('button', { name: /Mail not delivered/ }).boundingBox();
+    const refresh = await page.getByRole('button', { name: 'Refresh', exact: true }).boundingBox();
+    expect(mail!.x + mail!.width).toBeLessThanOrEqual(refresh!.x);
+    expect(mail!.y + mail!.height / 2).toBeCloseTo(refresh!.y + refresh!.height / 2, 0);
   });
 
   test('report heading keeps the displayed partner while a new download uses the visible fields', async ({ page }) => {

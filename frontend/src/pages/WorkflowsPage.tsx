@@ -171,7 +171,7 @@ export function WorkflowsPage() {
 
       <div className="g-surface overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] text-xs text-left border-collapse">
+          <table className="g-list w-full min-w-[640px] text-xs text-left border-collapse">
             <thead>
               <tr className="border-b border-[var(--color-rule)] text-[11px] font-medium text-[var(--color-muted)]">
                 <th className="px-4 py-2.5 font-medium">Name</th>
@@ -225,7 +225,7 @@ export function WorkflowsPage() {
                           type="button"
                           disabled={runningId === id}
                           onClick={() => void handleRunRetroactive(wf)}
-                          className="g-btn-secondary h-7! px-2.5! text-[11px]!"
+                          className="g-btn-secondary px-2.5"
                         >
                           {runningId === id ? 'Running…' : 'Run on existing alerts'}
                         </button>

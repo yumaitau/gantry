@@ -180,7 +180,7 @@ function Link({ link, onClose }: { link: NewLink; onClose: () => void }) {
           onClick={async () => {
             if (await copyTextToClipboard(url)) toast.success('Copied');
           }}
-          className="g-btn-secondary h-7 px-2 text-[11px]"
+          className="g-btn-secondary px-2"
         >
           <Copy className="w-3 h-3" strokeWidth={1.75} aria-hidden />
           Copy

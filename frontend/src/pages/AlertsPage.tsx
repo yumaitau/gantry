@@ -1,5 +1,5 @@
 import { FilterBar } from '../components/FilterBar';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   Bug,
@@ -68,7 +68,11 @@ export function AlertsPage() {
   const [priorityFilter, setPriorityFilter] = useUrlValue('priority');
   const [verdictFilter, setVerdictFilter] = useUrlValue('verdict');
 
-  const [shown, setShown] = useState({ q: '', status: '', priority: '', verdict: '' });
+  const requested = { q, status: statusFilter, priority: priorityFilter, verdict: verdictFilter };
+  const [loaded, setLoaded] = useState<typeof requested | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const latestRequest = useRef(0);
+  const shown = loaded ?? requested;
 
   // Selection & Batch
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -79,6 +83,7 @@ export function AlertsPage() {
   const [newLabel, setNewLabel] = useState('');
 
   const load = useCallback(async () => {
+    const request = ++latestRequest.current;
     setLoading(true);
     try {
       const found = await alertApi.list({
@@ -93,14 +98,17 @@ export function AlertsPage() {
         rows: 50,
         offset: 0,
       });
+      if (request !== latestRequest.current) return;
+      setLoadError(null);
       setAlerts(found.items ?? []);
-      setShown({ q, status: statusFilter, priority: priorityFilter, verdict: verdictFilter });
+      setLoaded({ q, status: statusFilter, priority: priorityFilter, verdict: verdictFilter });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to load alerts');
+      if (request !== latestRequest.current) return;
+      setLoadError(err instanceof Error ? err.message : 'Failed to load alerts');
     } finally {
-      setLoading(false);
+      if (request === latestRequest.current) setLoading(false);
     }
-  }, [q, statusFilter, priorityFilter, verdictFilter, toast]);
+  }, [q, statusFilter, priorityFilter, verdictFilter]);
 
   useEffect(() => {
     void load();
@@ -412,8 +420,14 @@ export function AlertsPage() {
             ))}
           </select>
         </FilterBar>
+        {loadError && (
+          <p role="alert" className="px-4 py-3 text-xs text-[var(--verdict-critical)]">
+            Could not load alerts. {loadError}
+            {loaded && ' Showing the previous results.'}
+          </p>
+        )}
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[700px] text-xs text-left border-collapse">
+          <table className="g-list w-full min-w-[700px] text-xs text-left border-collapse">
             <thead>
               <tr className="border-b border-[var(--color-rule)] text-[11px] font-medium text-[var(--color-muted)]">
                 <th className="px-3 py-2.5 w-9">
@@ -500,7 +514,7 @@ export function AlertsPage() {
                   </tr>
                 );
               })}
-              {!loading && alerts.length === 0 && (
+              {!loading && !loadError && alerts.length === 0 && (
                 <tr>
                   <td colSpan={7} className="px-4 py-12 text-center text-[var(--color-muted)]">
                     No alerts match your filters.

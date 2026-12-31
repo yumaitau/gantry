@@ -396,17 +396,17 @@ export function AuditLog() {
             </button>
           )}
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[620px] text-xs text-left border-collapse">
+            <table className="g-list w-full table-fixed sm:table-auto sm:min-w-[620px] text-xs text-left border-collapse">
               <thead>
                 <tr className="border-b border-[var(--color-rule)] text-[11px] font-medium text-[var(--color-muted)]">
-                  <th className="pl-4 pr-1 py-2 w-6">
+                  <th className="pl-4 pr-1 py-2 w-9">
                     <span className="sr-only">Details</span>
                   </th>
-                  <th className="px-2 py-2 font-medium">Time</th>
-                  <th className="px-2 sm:px-4 py-2 font-medium">Actor</th>
-                  <th className="px-2 sm:px-4 py-2 font-medium">Action</th>
-                  <th className="hidden sm:table-cell px-4 py-2 font-medium">Target</th>
-                  <th className="hidden sm:table-cell px-4 py-2 font-medium text-right">Outcome</th>
+                  <th className="px-2 py-2 font-medium w-24 sm:w-auto">Time</th>
+                  <th className="px-2 xl:px-4 py-2 font-medium">Actor</th>
+                  <th className="px-2 xl:px-4 py-2 font-medium">Action</th>
+                  <th className="hidden sm:table-cell px-2 xl:px-4 py-2 font-medium">Target</th>
+                  <th className="hidden sm:table-cell px-2 xl:px-4 py-2 font-medium text-right">Outcome</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--color-rule)]">
@@ -440,27 +440,27 @@ export function AuditLog() {
                           </button>
                         </td>
                         <td
-                          className="px-2 py-2 align-middle text-[11px] tabular-nums text-[var(--color-ink-2)] sm:whitespace-nowrap"
+                          className="px-2 py-2 align-middle text-[11px] tabular-nums text-[var(--color-ink-2)] xl:whitespace-nowrap"
                           title={formatRelativeTime(entry.ts)}
                         >
                           {formatTimestamp(entry.ts)}
-                        </td>
-                        <td className="px-2 sm:px-4 py-2 align-middle font-semibold text-[var(--color-ink)] whitespace-nowrap">
-                          {entry.actor || 'system'}
-                        </td>
-                        <td className="px-2 sm:px-4 py-2 align-middle sm:whitespace-nowrap">
-                          <span className="text-[var(--color-ink)] whitespace-nowrap">{entry.action}</span>
-                          <span className="sm:hidden block mt-1">
+                          <span className="sm:hidden block mt-1 text-xs font-medium">
                             <OutcomeBadge entry={entry} />
                           </span>
                         </td>
+                        <td className="px-2 xl:px-4 py-2 align-middle font-semibold text-[var(--color-ink)] [overflow-wrap:anywhere] xl:whitespace-nowrap">
+                          {entry.actor || 'system'}
+                        </td>
+                        <td className="px-2 xl:px-4 py-2 align-middle xl:whitespace-nowrap">
+                          <span className="text-[var(--color-ink)] [overflow-wrap:anywhere]">{entry.action}</span>
+                        </td>
                         <td
-                          className="hidden sm:table-cell px-4 py-2 align-middle font-mono text-[11px] text-[var(--color-ink-2)] max-w-xs truncate"
+                          className="hidden sm:table-cell px-2 xl:px-4 py-2 align-middle font-mono text-[11px] text-[var(--color-ink-2)] max-w-xs truncate"
                           title={entry.target || undefined}
                         >
                           {entry.target}
                         </td>
-                        <td className="hidden sm:table-cell px-4 py-2 align-middle text-right whitespace-nowrap">
+                        <td className="hidden sm:table-cell px-2 xl:px-4 py-2 align-middle text-right whitespace-nowrap">
                           <OutcomeBadge entry={entry} />
                         </td>
                       </tr>
@@ -502,7 +502,7 @@ export function AuditLog() {
                   type="button"
                   onClick={() => void loadOlder()}
                   disabled={loadingOlder}
-                  className="g-btn-secondary h-7 px-3 text-[11px]"
+                  className="g-btn-secondary px-3"
                 >
                   {loadingOlder && <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.75} />}
                   Load older entries

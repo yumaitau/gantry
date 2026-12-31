@@ -468,7 +468,7 @@ function Results({
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {hunt.is_running ? (
-            <button type="button" onClick={onStop} className="g-btn-secondary h-7 px-2.5 text-[11px]">
+            <button type="button" onClick={onStop} className="g-btn-secondary px-2.5">
               Stop
             </button>
           ) : (
@@ -477,14 +477,14 @@ function Results({
                 <CopyButton
                   value={hunt.items.map((item) => item.sha256).join('\n')}
                   label="Copy hashes"
-                  className="g-btn-secondary h-7 px-2.5 text-[11px]"
+                  className="g-btn-secondary px-2.5"
                 />
               )}
-              <button type="button" onClick={onEdit} className="g-btn-secondary h-7 px-2.5 text-[11px]">
+              <button type="button" onClick={onEdit} className="g-btn-secondary px-2.5">
                 Edit and hunt again
               </button>
               {isAdmin && (
-                <button type="button" onClick={save} className="g-btn-secondary h-7 px-2.5 text-[11px]">
+                <button type="button" onClick={save} className="g-btn-secondary px-2.5">
                   {signature?.id ? 'Update the signature' : 'Save as signature'}
                 </button>
               )}
@@ -537,7 +537,7 @@ function Results({
           <button
             type="button"
             onClick={() => setMost(most + NEXT_PAGE)}
-            className="g-btn-secondary h-7 px-2.5 text-[11px]"
+            className="g-btn-secondary px-2.5"
           >
             Show more ({count(hunt.items.length - most)} left)
           </button>

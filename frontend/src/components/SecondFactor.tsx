@@ -202,7 +202,7 @@ export function SecondFactor({
       {error && (
         <div className="flex items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-[var(--verdict-critical-rule)] bg-[var(--verdict-critical-bg)] px-3.5 py-2.5 text-xs text-[var(--verdict-critical)]">
           <span>{error}</span>
-          <button type="button" onClick={() => void loadMfaStatus()} className="g-btn-secondary h-7 px-2 text-[11px]">
+          <button type="button" onClick={() => void loadMfaStatus()} className="g-btn-secondary px-2">
             Try again
           </button>
         </div>
@@ -391,7 +391,7 @@ export function SecondFactor({
                           toast.success('Copied');
                         }
                       }}
-                      className="g-btn-secondary h-7 px-2 text-[11px]"
+                      className="g-btn-secondary px-2"
                     >
                       <Copy className="w-3 h-3" strokeWidth={1.75} />
                       Copy all

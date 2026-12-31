@@ -145,7 +145,7 @@ export function UsersPage() {
       )}
       <div className="g-surface overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] text-xs text-left border-collapse">
+          <table className="g-list w-full min-w-[640px] text-xs text-left border-collapse">
             <thead>
               <tr className="border-b border-[var(--color-rule)] text-[11px] font-medium text-[var(--color-muted)]">
                 <th className="px-4 py-2.5 font-medium">Username</th>
@@ -183,7 +183,7 @@ export function UsersPage() {
                             type="button"
                             disabled={currentUser?.second_factor_missing || confirming !== null}
                             onClick={() => void confirmRoles(u.username)}
-                            className="g-btn-secondary h-6! px-2! text-[11px]!"
+                            className="g-btn-secondary px-2"
                             aria-label={`Confirm the roles of ${u.username}`}
                           >
                             Confirm

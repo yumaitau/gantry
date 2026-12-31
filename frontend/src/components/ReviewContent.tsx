@@ -292,7 +292,7 @@ function Failure({ why, onRetry }: { why: string; onRetry: () => void }) {
       <p role="alert" className="min-w-0 flex-1 basis-60 text-[var(--verdict-critical)]">
         {why}
       </p>
-      <button type="button" onClick={onRetry} className="g-btn-secondary h-7 px-2.5 text-[11px]">
+      <button type="button" onClick={onRetry} className="g-btn-secondary px-2.5">
         Try again
       </button>
     </div>

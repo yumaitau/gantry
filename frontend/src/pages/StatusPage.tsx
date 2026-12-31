@@ -134,7 +134,7 @@ function EngineTable({
 }) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[560px] text-xs text-left border-collapse">
+      <table className="g-list w-full min-w-[560px] text-xs text-left border-collapse">
         <tbody className="divide-y divide-[var(--color-rule)]">
           {engines.map((engine) => {
             const result = results[engine.id];
@@ -166,7 +166,7 @@ function EngineTable({
                       disabled={testing === engine.id}
                       onClick={() => onTest(engine)}
                       aria-label={`Test ${engine.display_name}`}
-                      className="g-btn-secondary h-7 px-2.5 text-[11px]"
+                      className="g-btn-secondary px-2.5"
                     >
                       {testing === engine.id ? 'Testing…' : 'Test'}
                     </button>
@@ -716,7 +716,7 @@ export function StatusPage() {
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[580px] text-xs text-left border-collapse">
+          <table className="g-list w-full min-w-[580px] text-xs text-left border-collapse">
             <thead>
               <tr className="border-b border-[var(--color-rule)] text-[11px] font-medium text-[var(--color-muted)]">
                 <th className="px-4 py-2 font-medium">Name</th>
@@ -794,7 +794,7 @@ export function StatusPage() {
                           type="button"
                           disabled={isTesting || isDeleting}
                           onClick={() => void handleTestSink(sink)}
-                          className="g-btn-secondary h-7! px-2.5! text-[11px]!"
+                          className="g-btn-secondary px-2.5"
                         >
                           {isTesting ? 'Testing…' : 'Test'}
                         </button>

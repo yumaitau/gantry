@@ -290,7 +290,7 @@ function StoreRow({
   onEdit: () => void;
   onDelete: () => void;
 }) {
-  const small = 'h-7 px-2.5 text-[11px]';
+  const small = 'px-2.5 text-xs';
   return (
     <li
       className={`px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 ${
@@ -350,7 +350,7 @@ function StoreRow({
         ))}
       </div>
       {isAdmin && (
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 max-sm:grid max-sm:grid-cols-[auto_1fr] max-sm:w-full">
           <button
             type="button"
             disabled={busy || store.is_running}
@@ -517,8 +517,8 @@ function StoreFiles({
         </h2>
         <FilterBar
           choices={[
-            { label: 'Name', value: list ? text : '', clear: () => { setTyped(''); setText(''); } },
-            { label: 'Verdict', value: list ? FILTERS.find((f) => f.id === filter)?.label ?? '' : '', clear: () => onFilter(null) },
+            { label: 'Name', value: text, clear: () => { setTyped(''); setText(''); } },
+            { label: 'Verdict', value: FILTERS.find((f) => f.id === filter)?.label ?? '', clear: () => onFilter(null) },
           ]}
           more={
             <div role="group" aria-label="Show files by verdict" className="g-segments flex-wrap">
@@ -568,7 +568,7 @@ function StoreFiles({
         </p>
       )}
       <div className="overflow-x-auto">
-        <table className="w-full text-xs text-left border-collapse">
+        <table className="g-list w-full text-xs text-left border-collapse">
           <thead className="border-b border-[var(--color-rule)] text-[11px] font-medium text-[var(--color-muted)]">
             <tr>
               <th className="px-4 py-2.5 font-medium">Verdict</th>
