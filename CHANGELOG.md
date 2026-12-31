@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The console aligns search fields, filters and actions across file lists. **Filter** holds additional choices on Transfers, Alerts and Storage. The choices in use stay above the results, including the search that limits an audit CSV. During a download, the original CSV search stays visible even if the table search changes.
 - The overview leads with the number of decisions waiting. Policy and connection forms give labels, help and errors more room. The guides and screenshots show the new layout.
 
+### Fixed
+
+- Images built from a checkout under `umask 077` now give the service account read access to the bundled text recognition models and licences. [Rebuild and recreate the container](docs/reference/CONFIGURATION.md#--ocr-models--gantry_ocr_models) to pick up the change.
+
 ## [0.1.4] - 2027-01-01
 
 Read the [upgrade guide](docs/admin/upgrade-to-0.1.4.md) before installing this version. It covers antivirus settings, mail policies and past releases.

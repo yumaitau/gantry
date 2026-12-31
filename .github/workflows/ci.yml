@@ -233,6 +233,11 @@ jobs:
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
+      - name: Give runtime files the permissions of a checkout under umask 077
+        run: |
+          chmod 700 models/ocr
+          chmod 600 models/ocr/* LICENSE NOTICE
+
       - name: Build multi-stage Docker image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -256,7 +261,7 @@ jobs:
             gantry:ci-smoke
           trap 'docker logs gantry-ci-smoke || true; docker rm -f gantry-ci-smoke >/dev/null 2>&1 || true' EXIT
 
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:18080/readyz | grep '"status":"ready"' > /dev/null; then
               break
             fi
@@ -265,6 +270,23 @@ jobs:
 
           curl -fsS http://127.0.0.1:18080/readyz | grep '"status":"ready"' > /dev/null
           curl -fsS http://127.0.0.1:18080/api/v4/openapi.json | grep '"openapi":"3.1.0"' > /dev/null
+
+          # Readiness alone would also pass if text recognition were switched off.
+          test "$(docker inspect --format '{{.Config.User}}' gantry-ci-smoke)" = "65532:65532"
+          docker logs gantry-ci-smoke 2>&1 | grep -F "reading the text in pictures and scanned pages" > /dev/null
+          docker cp gantry-ci-smoke:/usr/share/gantry - | python3 -c '
+          import sys, tarfile
+          with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
+              files = {entry.name: entry for entry in archive}
+          for name in ("gantry", "gantry/ocr"):
+              entry = files[name]
+              if not entry.isdir() or entry.uid != 0 or entry.mode != 0o755:
+                  sys.exit(f"{name}: uid {entry.uid}, mode {entry.mode:o}")
+          for name in ("LICENSE", "NOTICE", "ocr/README.md", "ocr/text-detection.onnx", "ocr/text-recognition.onnx"):
+              entry = files["gantry/" + name]
+              if not entry.isfile() or entry.uid != 0 or entry.mode != 0o644:
+                  sys.exit(f"{name}: uid {entry.uid}, mode {entry.mode:o}")
+          '
 
           HEADERS="$(curl -fsSI http://127.0.0.1:18080/)"
           echo "$HEADERS" | grep -qi "x-content-type-options: nosniff"

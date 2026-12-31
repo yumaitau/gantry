@@ -400,8 +400,14 @@ Put the new certificate and its key in the place of the old files, for the web p
 
 ### `--ocr-models` / `GANTRY_OCR_MODELS`
 
-- Set it to nothing to turn this off in the container: `-e GANTRY_OCR_MODELS=`.
-- The folder must hold `text-detection.onnx` and `text-recognition.onnx`, which are in `models/ocr` in the source. Gantry does not start if they cannot be loaded.
+The operator who starts Gantry sets this folder. The image uses `/usr/share/gantry/ocr` and the Linux installer uses `/usr/local/share/gantry/ocr`. The program on its own leaves text recognition off. An empty value (`GANTRY_OCR_MODELS=`) turns it off, so marking and data loss checks can miss words in pictures.
+
+1. When building the image, keep your usual checkout permissions, even with `umask 077`. The build gives the root-owned models and licences mode `0644` inside the image. Rebuild and recreate the container to update an older build. This leaves the host files, stored settings and data alone.
+2. Use the bundled models or point `GANTRY_OCR_MODELS` at a folder containing [the two models](../../models/ocr/README.md), `text-detection.onnx` and `text-recognition.onnx`. For a custom mount, give the service user (UID 65532 in the image) search permission on each directory in the path and read permission on both files. A mount hides the files underneath it.
+3. Start Gantry and check for `reading the text in pictures and scanned pages` in the startup log at info level. If it says `--ocr-models is set, but pictures cannot be read`, startup failed before any scan. Check the path named in the error, permissions and model checksums, then restart.
+
+If a sandbox worker loses access after startup, a transfer that needs it stays held for review. The reason says `Gantry could not look into the file`. This means the check failed. The transfer does not say which model failed, so look for `could not load` in the server log. Restore access, restart Gantry and submit the file again for a full check. Without a restart, Gantry can remember a stopped check for ten minutes.
+
 - Covers JPEG, PNG, GIF, BMP, WebP, TIFF, ICO, PNM, and QOI files, and those inside archives, email, RTF, and Office files, old and new. In PDF files it covers JPEG, JPEG 2000, fax (CCITT), JBIG2, and uncompressed or Flate pictures.
 - It reads English letters. Handwriting, very small or faint text, and PICT drawings are not covered.
 - Drawings in EMF and WMF format, which charts and diagrams pasted from other programs often are, have their text read whether or not this is on, and the pictures in them if it is. Text that a drawing writes by the number of each glyph is not covered, because the font is not in the file.

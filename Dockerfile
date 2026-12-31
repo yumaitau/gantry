@@ -60,8 +60,9 @@ COPY --from=libgcc /usr/lib/*-linux-gnu/libgcc_s.so.1 /usr/lib/
 COPY --from=libgcc /var/lib/dpkg/status.d/libgcc-s1 /var/lib/dpkg/status.d/libgcc-s1.md5sums /var/lib/dpkg/status.d/gcc-14-base /var/lib/dpkg/status.d/
 COPY --from=rust-builder --chown=65532:65532 /gantry-data /data
 COPY --from=rust-builder /app/target/release/gantry /usr/local/bin/gantry
-COPY models/ocr /usr/share/gantry/ocr
-COPY LICENSE NOTICE /usr/share/gantry/
+# Keep the bundled files readable by the service even after a checkout with umask 077.
+COPY --chmod=u=rwX,go=rX models/ocr/ /usr/share/gantry/ocr/
+COPY --chmod=u=rwX,go=rX LICENSE NOTICE /usr/share/gantry/
 
 ENV GANTRY_BIND=0.0.0.0:8080 \
     GANTRY_DATA_DIR=/data \
