@@ -417,6 +417,23 @@ If a sandbox worker loses access after startup, a transfer that needs it stays h
 - Every frame of an animation is read, so a long one can run out of time.
 - The `ProactiveDlp` analysis service does not read pictures when the parser sandbox is on, and its report does not say so. The checks on transfers, email, and ICAP uploads do.
 
+#### Override the OCR folder in Docker Compose
+
+The supplied `docker-compose.yml` does not pass `GANTRY_OCR_MODELS` from `.env` to the container. To use your own models, put both files in `./ocr` beside `docker-compose.yml`. Add the following settings to `docker-compose.override.yml` in the same directory, keeping any other service settings you already have.
+
+```yaml
+services:
+  gantry:
+    volumes:
+      - ./ocr:/opt/ocr:ro
+    environment:
+      GANTRY_OCR_MODELS: /opt/ocr
+```
+
+To turn text recognition off, omit the OCR mount and set `GANTRY_OCR_MODELS: ""` under `environment`. Removing both entries restores the bundled models. After each change, run `docker compose up -d` to recreate the service and check the startup log.
+
+With `docker run`, use `-v "$PWD/ocr:/opt/ocr:ro" -e GANTRY_OCR_MODELS=/opt/ocr` for the custom folder or `-e GANTRY_OCR_MODELS=` to turn recognition off.
+
 ### `--require-mfa` / `GANTRY_REQUIRE_MFA`
 
 - Applies to reviewing transfers, every change that only administrators may make, sharing files for download, and creating API keys for administrators and approvers. Without a second factor these give HTTP 403, and an audit event `transfer.mfa_required_blocked` or `auth.mfa_required_blocked` is written. For an API key, it counts what its owner had signed in with when they made it.
@@ -1221,6 +1238,7 @@ Notes on the shipped compose file:
 
 1. **`GANTRY_ADMIN_PASSWORD` is required.** Without it, `docker compose` stops before starting the container with `set a strong admin password in GANTRY_ADMIN_PASSWORD`. This also applies with `GANTRY_NO_AUTH=true`. Set it in `.env`, for example with `echo "GANTRY_ADMIN_PASSWORD=$(openssl rand -hex 16)" > .env`. Gantry refuses examples from these guides, and passwords that are easy to guess (§3).
 2. `RUST_LOG` is always set, so `GANTRY_LOG_LEVEL` is ignored (§2).
+3. Use a [Compose override for OCR](#override-the-ocr-folder-in-docker-compose) to change the model folder or turn text recognition off.
 
 The commented `worker-example` service uses its own variables (`SERVICE_API_HOST`, `SERVICE_API_KEY`, `SERVICE_NAME`, `CONTAINER_MODE`). These belong to the example worker image, not to Gantry.
 
