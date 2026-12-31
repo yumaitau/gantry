@@ -1,33 +1,26 @@
-# The film
+# Gantry in 51 seconds
 
-[![What file security should have been: play the film](cover.png)](https://films.middler.io/gantry)
+[![A crane lifts a berth plan above a container ship. Watch the Gantry film.](cover.png)](gantry.mp4)
 
-[The film](https://films.middler.io/gantry) is 51 seconds long, with music and no speech. It shows a macro taken out of a document, a
-script found in an archive inside other files, a sensitive file that waits until somebody else has read and approved it, a link for a
-partner that ends after a day or one download, a release that is taken back, an email that is held, and the audit log.
+[Watch or download the MP4](gantry.mp4) · [Rebuild the film](source/README.md)
 
-## What is real in it
+The film has music and no speech. The captions tell the story of two files at a harbour office.
 
-| Part | Where it comes from |
+| Time | What happens |
 |---|---|
-| The console and the partner's page | The real pages of Gantry 0.1.1, photographed step by step in a browser on a private copy. The film adds the pointer, the camera, the light on some parts, and the cuts between the pictures. It is not a recording of a window, and the waiting between the steps is left out |
-| The results | What 0.1.1 said about these files: scores, reasons, checksums, and entries in the log |
-| The people, the companies, and the files | Made up. The files are harmless stand-ins. No real malware was used |
+| 0:00 | A berth plan arrives with an embedded macro. |
+| 0:11 | Gantry removes the macro from `berth-plan.docm`. The report lists the part it took out. The office gets `berth-plan.docx`. |
+| 0:18 | A supplier needs a different file, `harbour-plan.txt`. Maya tries to send it from `TLP:AMBER` to `TLP:CLEAR`. The transfer policy requires another person to approve it. |
+| 0:26 | Tom reads the plan and approves its release. |
+| 0:32 | Tom sets the link to expire after 24 hours or one completed download, whichever comes first. |
+| 0:35 | The office spots an old version and takes back the release. The supplier can no longer use the link. Anyone who already downloaded the file keeps their copy. |
+| 0:40 | Check what comes in. Control what goes out. [Explore Gantry](../../README.md). |
 
-## What the captions mean
+## What the film shows
 
-| Caption | More exactly |
-|---|---|
-| Sensitive file leaving? It waits. | The file is marked `TLP:AMBER` and goes out as `TLP:CLEAR`. A file with the lowest marking in which nothing is found can leave without a person, if the transfer policy lets it |
-| Somebody else decides. | Whoever sent a file cannot approve it. [What that does not cover](../SECURITY_ASSURANCE.md) |
-| For one day. For one download. | These are the settings that Tom chose for this link. A download that breaks off does not count, three times at most |
-| Wrong file? End the link. | Nobody gets the file through the link after that. Whoever has downloaded it before keeps their copy |
-| Sensitive email? Held. | The [mail gateway](../EMAIL.md) found a number that the policy does not let through |
+The console and supplier pages are close-ups of Gantry 0.1.1 captured in a browser on a private test instance. The results came from Gantry. The harbour, documents on the crane, pointer and highlights are illustrations. The edit skips waiting time. The people, companies and files are fictional. The demonstration used harmless samples.
 
-The partner's page in the film still names the marking that the file had before it was released. That is how 0.1.1 shows it.
-
-Nobody outside the project has assessed Gantry yet. [Security assurance](../SECURITY_ASSURANCE.md) says what is tested, how to
-check it yourself, and where each claim ends.
+The approval rule and link limits are choices made for this demonstration. A transfer policy can allow some files through automatically. The supplier page shows the original marking, as it did in 0.1.1. See [partner sharing](../guides/06-partners-and-shares.md) and [security assurance](../SECURITY_ASSURANCE.md) for the controls and their limits.
 
 ## Credit
 
@@ -46,5 +39,3 @@ Edited: cut, faded, and made louder
 
 The artist's page on the Internet Archive named this licence on 30 December 2026. The full title there is "TRAP CULTURE TRAP
 BEAT 2018 BASE DE RAP HIP HOP INSTRUMENTAL BEAT FREE USE [ BASE RAP]".
-
-The film was made with [Bloodshot](https://github.com/anomalyco/bloodshot).
