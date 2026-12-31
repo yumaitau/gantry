@@ -341,6 +341,21 @@ async fn gantry_makes_backups_by_itself_and_deletes_old_ones() {
     backups.look_what_is_there();
     let name = by_hand.file_name().unwrap().to_str().unwrap();
     assert_eq!(backups.status().last.unwrap().name, name);
+    // The clock was wrong once. That one must not make the next backup due every minute.
+    let later = old("gantry-20990101T000000Z");
+    fs::rename(&by_hand, &later).unwrap();
+    let manifest = later.join("backup.json");
+    let mut content: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    content["created_at"] = "2099-01-01T00:00:00Z".into();
+    fs::write(&manifest, content.to_string()).unwrap();
+    backups.look_what_is_there();
+    assert!(backups.status().last.is_none());
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    assert!(back_up(&state, &backups).await);
+    let made = backups.status().last.unwrap().name;
+    backups.look_what_is_there();
+    assert_eq!(backups.status().last.unwrap().name, made);
 
     let inside = BackupSettings {
         folder: data.path().join("backups"),

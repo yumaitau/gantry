@@ -57,7 +57,7 @@ openssl pkeyutl -verify -pubin -inkey gantry.pem -rawin -in lc-0123456789ab.json
 
 It says `Signature Verified Successfully`. If a single letter was changed, it says `Signature Verification Failure`. Put the names of your own files in the place of those in the example.
 
-Compare the public key with one that you got from your Gantry in another way: the button **Public key** under **Transfers → Report** saves it. If you give the report to somebody outside, give them the key too, and tell them its first and last letters by phone. They need no account.
+Compare the public key with one that you got from your Gantry in another way: the button **Public key** under **Transfers → Report** saves it. If you give the report to somebody outside, give them the key too, and compare its fingerprint by phone, all of it: the beginning of such keys is always the same. Both of you get it with `openssl pkey -pubin -in gantry.pem -outform DER | openssl dgst -sha256`, with the same OpenSSL as above. They need no account.
 
 The [report about a partner](guides/12-monthly-log-check-and-audit.md#show-what-went-to-a-partner) is signed in the same way. Its signatures end in `.signature.json`: one for the `.json`, and one for the `.signed.csv`. Do not open and save the spreadsheet in Excel before you check it, because that changes the file. If you get it from the API, save `payload` without a new line at the end, with `jq -j` and not `jq -r`, or the signature does not fit.
 

@@ -137,8 +137,11 @@ impl Backups {
             },
             false => Vec::new(),
         };
+        // One from the future was made while the clock was wrong. It must not make the next one due again and again.
+        let now = Utc::now();
         let last = all
-            .last()
+            .iter()
+            .rfind(|(_, manifest)| manifest.created_at <= now)
             .map(|(directory, manifest)| LastBackup::new(directory, manifest));
         let mut status = self.lock();
         let name = |it: &Option<LastBackup>| it.as_ref().map(|it| it.name.clone());
