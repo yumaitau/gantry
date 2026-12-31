@@ -34,7 +34,7 @@ test('without an antivirus, files are held until an administrator takes that upo
   await expect(page.getByText('Browser tests')).toBeVisible();
   await page.goto('/status');
   await page.getByRole('button', { name: 'Hold files again that no antivirus has scanned' }).click();
-  await expect(page.getByText('No antivirus is set up, so every file and mail is held.')).toBeVisible();
+  await expect(page.getByText('No antivirus is set up. Files and mail are held by default.')).toBeVisible();
   expect(await isReleased('held.txt')).toBe(false);
 
   await page.getByRole('button', { name: 'Let files go without an antivirus…' }).click();

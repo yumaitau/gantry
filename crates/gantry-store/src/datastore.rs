@@ -1491,6 +1491,33 @@ impl Datastore {
         self.set_meta(WITHOUT_ANTIVIRUS, value.as_deref())
     }
 
+    /// Never enable the exception without its audit record. Ending it must still work if the log fails.
+    pub fn change_without_antivirus(
+        &self,
+        actor: &str,
+        accepted: Option<&WithoutAntivirus>,
+        why: &str,
+    ) -> StoreResult<()> {
+        let action = "system.without_antivirus";
+        let detail =
+            serde_json::json!({ "files_go_without_antivirus": accepted.is_some(), "why": why });
+        let Some(accepted) = accepted else {
+            self.set_without_antivirus(None)?;
+            self.append_audit_log(actor, action, "antivirus", "success", detail)?;
+            return Ok(());
+        };
+        let value = serde_json::to_string(accepted)?;
+        let written = self.write_with_entry(actor, action, "antivirus", "success", detail, |tx| {
+            Self::write_meta(tx, WITHOUT_ANTIVIRUS, Some(&value))?;
+            Ok(true)
+        });
+        self.note_audit_write(
+            written.as_ref().err(),
+            (actor, action, "antivirus", "success"),
+        );
+        written.map(|_| ())
+    }
+
     /// Whether there is a rule that files are compared with.
     pub fn has_deployed_signatures(&self) -> StoreResult<bool> {
         Ok(!self.get_deployed_signatures(None)?.is_empty())

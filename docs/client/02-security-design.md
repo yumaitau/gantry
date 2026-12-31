@@ -65,9 +65,9 @@ Cleaning does not look for something bad. It writes a new file from the parts th
 
 ## Malware engines
 
-Connect at least one engine, better two of different makers: ClamAV, Microsoft Defender, MetaDefender Core, or any that speaks ICAP. **A file leaves by itself only if one of them has scanned it to the end,** or if it is on the safelist. That also goes for the copy that cleaning makes, because that is what somebody opens. A file is held if an engine does not answer, breaks off, or is not set up, if no signatures are turned on, or if the service that unpacks files is off.
+Connect at least one engine, better two of different makers: ClamAV, Microsoft Defender, MetaDefender Core, or any that speaks ICAP. **Automatic release normally requires a completed antivirus scan.** Empty files and files cleared by the safelist are exempt from this requirement. Other checks still apply. That also goes for the copy that cleaning makes, because that is what somebody opens. A file is held if an engine does not answer, breaks off, or is not set up, if no signatures are turned on, or if the service that unpacks files is off.
 
-The signatures and lists that come with Gantry are no antivirus. If you have to work without one, an administrator accepts that under **System → Status**, with a reason. It stays visible there, is in the audit log, and all administrators get a mail.
+The signatures and lists that come with Gantry are no antivirus. If you have to work without one, an administrator accepts that under **System → Status**, with a reason. Acceptance stays visible there and is recorded in the audit log. With outgoing mail configured, Gantry emails active administrators who have an address.
 
 **Nobody can release known malware:** not with an approval, not with an urgent override, and not as a cleaned copy. Known means that an antivirus or the badlist names it, in the scan or at any time before it is handed over. Analysts with the clearance can download samples to examine them, and each download is in the audit log.
 

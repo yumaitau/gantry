@@ -663,8 +663,10 @@ async function main() {
     // 19 - What Status says without an antivirus, on a server of its own
     const bareDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gantry-shot-bare-'));
     const bareUrl = `http://127.0.0.1:${PORT + 1}`;
+    // Keep the example independent of any scanners or mail services configured on the host.
     const bare = spawn(bin, ['--bind', `127.0.0.1:${PORT + 1}`, '--data-dir', bareDir, '--admin-password', ADMIN_PASS], {
       stdio: 'ignore',
+      env: { PATH: process.env.PATH, HOME: bareDir, TMPDIR: os.tmpdir() },
     });
     try {
       for (let i = 0; i < 60; i++) {

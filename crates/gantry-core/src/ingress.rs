@@ -121,6 +121,8 @@ pub struct StrelkaScanSummary {
     /// The file is on the safelist, and the scan went by that.
     #[serde(skip)]
     pub safelisted: bool,
+    #[serde(skip)]
+    pub relied_on_acceptance: bool,
     /// The file scored as malicious on findings the caller is not cleared to see.
     #[serde(skip)]
     pub withheld_detection: bool,
@@ -535,6 +537,7 @@ impl GantryEngine {
                 found_score,
                 slow: coverage.slow,
                 safelisted: coverage.safelisted,
+                relied_on_acceptance: coverage.relied_on_acceptance,
                 withheld_detection,
                 failed_services: failed_set.into_iter().collect(),
             },

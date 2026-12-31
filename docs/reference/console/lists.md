@@ -9,7 +9,7 @@ A file with a hash on the **Badlist** is malicious, and one on the **Safelist** 
 | Entry | On the badlist | On the safelist |
 | --- | --- | --- |
 | Hash of a file | The score goes up by 1,000, so the file is **Critical** | The score goes down by 1,000, and the file is not looked at further, unless somebody ticks **Scan files on the safelist too** |
-| The cleaned copy of such a file | Nobody can release it | What an antivirus says about the copy does not count either. The badlist does, also for what is in the copy |
+| The cleaned copy of such a file | Nobody can release it | The copy must be fully scanned. The safelist can clear an antivirus detection, but the badlist still applies. With ICAP scanning off by agreement, only available top-level SHA-256 hashes are checked, not nested files or MD5-only or SHA-1-only entries. |
 | Tag, such as a domain | Counts as a hit wherever a service finds it | Findings that only have such tags do not count |
 
 If a file is on both lists, the badlist wins.

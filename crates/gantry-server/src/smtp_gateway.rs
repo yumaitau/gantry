@@ -1621,6 +1621,7 @@ pub(crate) async fn process_and_relay_message(
         }
     }
     let mut attachments_scanned = 0usize;
+    let mut relied_on_acceptance = false;
     let mut any_sanitised = had_signature;
     let mut replacements: std::collections::BTreeMap<usize, LeafReplacement> =
         std::collections::BTreeMap::new();
@@ -1840,6 +1841,7 @@ pub(crate) async fn process_and_relay_message(
                 approved_texts.push((accepted, shown.text));
             }
         }
+        relied_on_acceptance |= scan.relied_on_acceptance;
         scan.enforce(&mut gk_eval.decision);
 
         if blocked {
@@ -2009,7 +2011,9 @@ pub(crate) async fn process_and_relay_message(
     if let Some(stop) = crate::partner_stops::stop_of(&storage.db, all)? {
         bail!("{} was stopped while this mail was checked", stop.name);
     }
-    if !rules.still_count(&storage.db) {
+    if !rules.still_count(&storage.db)
+        || (relied_on_acceptance && storage.db.without_antivirus()?.is_none())
+    {
         bail!("somebody changed the rules while this mail was checked, so it is checked again");
     }
     let refused = forward_smtp_message(

@@ -267,7 +267,7 @@ pub async fn ingest(
             .engine
             .hold_if_listed_since(&mut scan, &received, copy.as_deref());
         let rules = (&profile, &cdr_policy, &dlp_policy);
-        if !Rules::profile_still_counts(state.db(), rules) && scan.hold_reason.is_none() {
+        if !Rules::profile_still_counts(state.db(), rules, false) && scan.hold_reason.is_none() {
             let why = "Somebody changed the rules while the file was checked. Send it again";
             scan.hold_reason = Some(why.to_string());
         }

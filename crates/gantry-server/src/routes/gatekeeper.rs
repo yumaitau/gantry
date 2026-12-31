@@ -369,13 +369,16 @@ pub async fn evaluate(
 
     let final_filename = file.name.unwrap_or_else(|| "upload.bin".to_string());
 
-    let profile = if let Some(requested_name) = settings.profile {
-        policies::gatekeeper_profile(state.db(), &requested_name)?
+    let (profile, fallback) = if let Some(requested_name) = settings.profile {
+        (
+            policies::gatekeeper_profile(state.db(), &requested_name)?,
+            false,
+        )
     } else {
-        state
-            .db()
-            .get_gatekeeper_profile("default")?
-            .unwrap_or_else(GatekeeperProfile::preset_default)
+        match state.db().get_gatekeeper_profile("default")? {
+            Some(profile) => (profile, false),
+            None => (GatekeeperProfile::preset_default(), true),
+        }
     };
 
     let cdr_policy = policies::cdr_policy(state.db(), &profile.cdr_policy_name)?;
@@ -427,10 +430,8 @@ pub async fn evaluate(
         let sha = |bytes: &[u8]| hex::encode(Sha256::digest(bytes));
         let copy = copy.map(sha);
         engine.hold_if_listed_since(scan, &sha(&bytes), copy.as_deref());
-        // `default` has rules even if nobody has stored it.
-        let is_stored = state.db().get_gatekeeper_profile(&profile.name)?.is_some();
         let rules = (&profile, &cdr_policy, &dlp_policy);
-        if is_stored && !Rules::profile_still_counts(state.db(), rules) {
+        if !Rules::profile_still_counts(state.db(), rules, fallback) {
             let why = "Somebody changed the rules while the file was checked. Send it again";
             scan.hold_reason.get_or_insert_with(|| why.to_string());
         }

@@ -559,14 +559,14 @@ Gantry can also scan the files in S3 buckets and Azure containers where they are
 
 ### Malware scanning before release
 
-Transfers, external shares, connectors, the email gateway, diode ingest, and ICAP all scan files before release. A file is held or blocked unless an antivirus is set up, every configured engine returned a verdict, and all of its contents were inspected. The rules and lists that come with Gantry are no antivirus: [working without one](reference/CONFIGURATION.md#working-without-an-antivirus) has to be accepted. The copy that cleaning makes is scanned too, for malware and for sensitive data, because that is what leaves. That includes a deployed YARA rule that cannot run, which the reason names. External antivirus workers do not scan files on their way out, so files are held while one is enabled.
+Transfers, external shares, connectors, the email gateway, diode ingest, and ICAP all scan files before release. By default an antivirus must be set up. Empty files and files cleared by the safelist are exempt from this requirement. A file is held or blocked if a required engine fails or inspection is incomplete. The rules and lists that come with Gantry are no antivirus: [working without one](reference/CONFIGURATION.md#working-without-an-antivirus) has to be accepted. The copy that cleaning makes is scanned too, for malware and for sensitive data, because that is what leaves. That includes a deployed YARA rule that cannot run, which the reason names. External antivirus workers do not scan files on their way out, so files are held while one is enabled.
 
 | Situation | Transfers, shares, connectors | Email gateway | Diode ingest | ICAP |
 | :--- | :--- | :--- | :--- | :--- |
 | The antivirus scans the file, and cannot scan its cleaned copy | Tried three times, then held. Only an administrator can release it | Tried three times, then quarantined, `550` | Not accepted, `503`; the bundle can be ingested again | Blocked (`ICAP-SCAN-INCOMPLETE`) |
 | ClamAV or Defender is configured but down | Held for review | `451`, so the sender retries | `503`; the bundle can be ingested again | Blocked (`ICAP-SCAN-INCOMPLETE`) |
 | Archive that is locked, damaged, in an unsupported format, or nested beyond the limits | Held for review | Quarantined, `550` | Not accepted | Blocked |
-| No antivirus is set up | Held. Only an administrator can release it | Quarantined, `550` | Not accepted, `503`; the bundle can be ingested again | Blocked (`ICAP-SCAN-INCOMPLETE`) |
+| No antivirus is set up and a scan is required | Held. Only an administrator can release it | Quarantined, `550` | Not accepted, `503`; the bundle can be ingested again | Blocked (`ICAP-SCAN-INCOMPLETE`) |
 | Known malware: an antivirus or the badlist knows the file, something in it, or its cleaned copy | Rejected. **Nobody can release it** | Quarantined, `550`. Nobody can release it | Not accepted | Blocked (`ICAP-MALWARE`) |
 | A high threat score without that | Quarantined or blocked by profile | Quarantined, `550` | Not accepted | Blocked (`ICAP-MALWARE`) |
 | A rule was changed while the file was checked | Held, so that it is sent again | `451`, so the sender retries | Held | Blocked (`ICAP-RULES-CHANGED`) |

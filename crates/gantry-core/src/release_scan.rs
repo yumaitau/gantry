@@ -160,7 +160,9 @@ pub fn antivirus_has_looked(evidence: &Value) -> bool {
     let engines = evidence["engines"].as_array().into_iter().flatten();
     let mut real = engines.filter(|it| REAL_ENGINES.iter().any(|name| it["name"] == *name));
     evidence["complete"] == true
-        && real.any(|it| it["status"] == "completed" || it["status"] == "skipped")
+        && evidence["relied_on_acceptance"] != true
+        && (evidence["antivirus_exempt"] == true
+            || real.any(|it| it["status"] == "completed" || it["status"] == "skipped"))
 }
 
 /// What happened to one malware engine during a scan.
@@ -205,6 +207,7 @@ pub(crate) struct ScanCoverage {
     pub slow: bool,
     /// The file is on the safelist, and the scan went by that.
     pub safelisted: bool,
+    pub relied_on_acceptance: bool,
 }
 
 /// Which services take part in a release scan.
@@ -244,6 +247,10 @@ pub struct ReleaseScan {
     pub known_malware: bool,
     /// Whether this version has judged that. A record without this is from an older one.
     pub asked_each_antivirus: bool,
+    /// The original was empty or the scan honoured a safelist entry.
+    pub antivirus_exempt: bool,
+    /// At least one required scan depended on the administrator's acceptance.
+    pub relied_on_acceptance: bool,
     /// The SHA-256 of the files that are, which can be inside of the scanned one.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub malware: Vec<String>,
@@ -296,6 +303,8 @@ impl ReleaseScan {
             hold_reason: Some(reason.into()),
             retryable: false,
             slow: false,
+            antivirus_exempt: false,
+            relied_on_acceptance: false,
             cleared: false,
             listed: false,
             lacks_antivirus: false,
@@ -343,6 +352,8 @@ impl ReleaseScan {
             engines: scan.engines.clone(),
             retryable: !scan.complete && scan.outage,
             slow: !scan.complete && scan.slow,
+            antivirus_exempt: scan.safelisted || event.file.size == 0,
+            relied_on_acceptance: scan.relied_on_acceptance,
             cleared: scan.safelisted,
             listed: scan.heuristics.iter().any(|it| it == ON_THE_BADLIST),
             lacks_antivirus: scan.incomplete_reasons.iter().any(|it| it == NO_ANTIVIRUS),
@@ -468,7 +479,7 @@ impl GantryEngine {
         };
         let started = Instant::now();
         let mut tries = 0;
-        let mut of_copy = loop {
+        let of_copy = loop {
             let of_copy = self
                 .scan_for_release(ReleaseScanRequest {
                     bytes: copy.to_vec(),
@@ -484,16 +495,19 @@ impl GantryEngine {
             }
             tokio::time::sleep(Duration::from_secs(tries * tries)).await;
         };
-        // Such as an entry of the badlist that whoever sends the file may not see.
-        let is_withheld = of_copy.complete && of_copy.hold_reason.is_some();
-        if scan.cleared && !of_copy.listed && !is_withheld && !of_copy.contents.is_empty() {
+        scan.relied_on_acceptance |= of_copy.relied_on_acceptance;
+        scan.lacks_antivirus |= of_copy.lacks_antivirus;
+        // Only a complete scan can clear a false alarm. A withheld finding still holds the copy.
+        if scan.cleared
+            && of_copy.complete
+            && !of_copy.listed
+            && of_copy.hold_reason.is_none()
+            && !of_copy.contents.is_empty()
+        {
             // An administrator has said that the file is harmless although an antivirus names it, and that antivirus
             // names its copy too. Nobody could put the copy on the safelist, because it can be another one each time.
             // The badlist still counts: nobody has looked at what is in the file, only at its hash.
             return;
-        }
-        if scan.cleared {
-            of_copy.known_malware = of_copy.listed;
         }
         let found = if of_copy.known_malware {
             Some("The cleaned copy is known as malware".to_string())
@@ -528,7 +542,7 @@ impl GantryEngine {
         };
     }
 
-    /// Holds the file if it, something in it, or its cleaned copy got on the badlist after the scan began. A long
+    /// Recheck any antivirus exception and whether the file or its contents were listed during scanning. A long
     /// scan has looked at the badlist long before it ends, and cleaning takes time too. Look back does not know yet
     /// that the file goes out, so call this right before it does.
     ///
@@ -539,6 +553,12 @@ impl GantryEngine {
         received: &str,
         clean_sha256: Option<&str>,
     ) {
+        if scan.relied_on_acceptance && !matches!(self.db().without_antivirus(), Ok(Some(_))) {
+            scan.complete = false;
+            scan.lacks_antivirus = true;
+            scan.hold_reason
+                .get_or_insert_with(|| NO_ANTIVIRUS.to_string());
+        }
         let Some(started) = scan.started else {
             return;
         };
@@ -777,6 +797,7 @@ impl GantryEngine {
             outage,
             slow,
             safelisted,
+            relied_on_acceptance: needs_antivirus && !lacks_antivirus,
         })
     }
 }

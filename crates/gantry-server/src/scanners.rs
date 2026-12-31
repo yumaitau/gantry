@@ -38,9 +38,9 @@ pub fn say_if_files_are_held(state: &AppState) -> StoreResult<()> {
     if state.engine.has_antivirus() || state.db().without_antivirus()?.is_some() {
         return Ok(());
     }
-    tracing::error!("no antivirus is set up, so all files are held. Set one up, or accept under Status that files go without one");
-    let text = "No antivirus is set up in Gantry, or none is turned on, so every file and mail is held until a reviewer has \
-                decided.\n\nSet up an antivirus, such as ClamAV with \
+    tracing::error!("no antivirus is set up, so files are held by default. Set one up, or accept under Status that files go without one");
+    let text = "No antivirus is set up in Gantry, or none is turned on, so files and mail are held by default. \
+                Empty files and files cleared by the safelist are exempt.\n\nSet up an antivirus, such as ClamAV with \
                 GANTRY_CLAMD_ADDR. If files have to go without one, an administrator can accept that under System, Status, with \
                 a reason."
         .to_string();

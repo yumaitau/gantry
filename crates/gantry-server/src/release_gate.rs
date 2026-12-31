@@ -44,9 +44,15 @@ impl Rules {
     pub fn profile_still_counts(
         db: &Datastore,
         (profile, cdr, dlp): (&GatekeeperProfile, &CdrPolicy, &DlpPolicy),
+        fallback: bool,
     ) -> bool {
         let now = || -> ApiResult<_> {
-            let now = policies::gatekeeper_profile(db, &profile.name)?;
+            let now = if fallback {
+                db.get_gatekeeper_profile("default")?
+                    .unwrap_or_else(GatekeeperProfile::preset_default)
+            } else {
+                policies::gatekeeper_profile(db, &profile.name)?
+            };
             let cdr = policies::cdr_policy(db, &now.cdr_policy_name)?;
             let dlp = policies::dlp_policy(db, &now.dlp_policy_name)?;
             Ok(json!([now, cdr, dlp]))
@@ -156,7 +162,10 @@ pub(crate) fn rule(
         also,
     } = evidence;
     let rules_count = rules.still_count(state.db());
-    let goes = lets_it_go(gatekeeper)
+    let revoked =
+        scan.relied_on_acceptance && !matches!(state.db().without_antivirus(), Ok(Some(_)));
+    let goes = !revoked
+        && lets_it_go(gatekeeper)
         && scan.complete
         && !scan.known_malware
         && scan.hold_reason.is_none()
@@ -177,6 +186,10 @@ pub(crate) fn rule(
     let (mut reasons, mut details) =
         collect_quarantine_reasons(gatekeeper, Some(direction), is_urgent, urgent.flatten());
     note_scan(scan, &mut reasons, &mut details);
+    if revoked && !scan.lacks_antivirus {
+        push_unique_reason(&mut reasons, QuarantineReason::NotChecked);
+        details.push(gantry_core::NO_ANTIVIRUS.to_string());
+    }
     for stage in unfinished_stages(gatekeeper) {
         push_unique_reason(&mut reasons, QuarantineReason::NotChecked);
         // The scan and the Gatekeeper mostly say why themselves.

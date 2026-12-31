@@ -359,3 +359,147 @@ async fn the_badlist_counts_for_what_is_in_a_file_on_the_safelist() {
         );
     }
 }
+
+#[tokio::test]
+async fn safelisted_files_keep_their_exemption_through_approval() {
+    let place = Place::new().await;
+    let db = place.server.engine.db();
+    db.set_without_antivirus(None).unwrap();
+    let bytes = b"Quarterly figures";
+    let hash = hex::encode(Sha256::digest(bytes));
+    list(&place, true, "sha256", &hash, "TLP:CLEAR");
+    let held = place.send("plan.txt", bytes, "asks").await;
+    let scan = &held.gatekeeper_summary["malware_evidence"];
+    assert_eq!(scan["antivirus_exempt"], true, "{scan}");
+    assert_eq!(scan["relied_on_acceptance"], false);
+    assert_eq!(place.who_can(&held.id).await, "approver");
+    let (status, reply) = place.approve(&place.approver, &held.id, false).await;
+    assert_eq!(status, 200, "{reply}");
+}
+
+#[tokio::test]
+async fn a_copy_that_needed_acceptance_still_needs_it_at_approval() {
+    let place = Place::new().await;
+    let hash = hex::encode(Sha256::digest(PAGE));
+    list(&place, true, "sha256", &hash, "TLP:CLEAR");
+    let held = place.send("page.html", PAGE, "asks").await;
+    assert!(held.clean_sha256.is_some());
+    let scan = &held.gatekeeper_summary["malware_evidence"];
+    assert_eq!(scan["antivirus_exempt"], true, "{scan}");
+    assert_eq!(scan["relied_on_acceptance"], true, "{scan}");
+    assert_eq!(place.who_can(&held.id).await, "approver");
+    place
+        .server
+        .engine
+        .db()
+        .set_without_antivirus(None)
+        .unwrap();
+    assert_eq!(place.who_can(&held.id).await, "administrator");
+    let (status, reply) = place.approve(&place.approver, &held.id, false).await;
+    assert_eq!(status, 403, "{reply}");
+}
+
+#[tokio::test]
+async fn a_safelisted_original_still_needs_a_complete_copy_scan() {
+    let place = Place::new().await;
+    let hash = hex::encode(Sha256::digest(PAGE));
+    list(&place, true, "sha256", &hash, "TLP:CLEAR");
+    place
+        .server
+        .engine
+        .db()
+        .set_without_antivirus(None)
+        .unwrap();
+    let held = place.send("page.html", PAGE, "goes").await;
+    assert_eq!(held.status, QuarantineStatus::PendingReview);
+    assert!(held.reasons.contains(&QuarantineReason::NotChecked));
+    assert_eq!(
+        held.gatekeeper_summary["malware_evidence"]["complete"],
+        false
+    );
+}
+
+#[tokio::test]
+async fn disabled_inline_scan_does_not_call_an_engine_for_the_copy() {
+    let place = Place::new().await;
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = calls.clone();
+    let address = clamd::antivirus(move |_| {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        clamd::MALWARE
+    })
+    .await;
+    place.server.engine.registry().register_native(Arc::new(
+        gantry_services::ClamAvService::with_addr(&address),
+    ));
+    let body = json!({"name":"page.html", "content_base64":STANDARD.encode(PAGE), "policy":"goes", "run_scan":false});
+    let (status, reply) = place
+        .server
+        .call(&place.boss, "post", "/api/v4/transfer/submit", &body)
+        .await;
+    assert_eq!(status, 200, "{reply}");
+    let reply: Value = serde_json::from_str(&reply).unwrap();
+    let held = place.get(reply["api_response"]["transfer"]["id"].as_str().unwrap());
+    assert!(held.clean_sha256.is_some());
+    assert_eq!(held.status, QuarantineStatus::PendingReview);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn evaluation_rechecks_a_profile_removed_during_scanning() {
+    let place = Place::new().await;
+    let db = place.server.engine.db().clone();
+    let mut profile = db.get_gatekeeper_profile("default").unwrap().unwrap();
+    profile.name = "temporary".into();
+    db.put_gatekeeper_profile(&profile).unwrap();
+    let address = clamd::antivirus(move |_| {
+        db.delete_gatekeeper_profile("temporary").unwrap();
+        clamd::NOTHING
+    })
+    .await;
+    place.server.engine.registry().register_native(Arc::new(
+        gantry_services::ClamAvService::with_addr(&address),
+    ));
+    let body = json!({"filename":"page.html", "content_base64":STANDARD.encode(PAGE), "profile":"temporary"});
+    let (status, reply) = place
+        .server
+        .call(&place.boss, "post", "/api/v4/gatekeeper/evaluate", &body)
+        .await;
+    assert_eq!(status, 200, "{reply}");
+    let reply: Value = serde_json::from_str(&reply).unwrap();
+    assert!(reply["api_response"]["output_base64"].is_null(), "{reply}");
+    assert!(reply.to_string().contains("changed the rules"), "{reply}");
+}
+
+#[tokio::test]
+async fn audit_failure_prevents_acceptance_but_allows_revocation() {
+    let place = Place::new().await;
+    let db = place.server.engine.db();
+    let sql = rusqlite::Connection::open(place.server.database()).unwrap();
+    sql.execute_batch(
+        "CREATE TRIGGER fail_acceptance BEFORE INSERT ON audit_log
+        WHEN NEW.action = 'system.without_antivirus' BEGIN SELECT RAISE(ABORT, 'test'); END;",
+    )
+    .unwrap();
+    let path = "/api/v4/system/without-antivirus";
+    for accept in [false, true] {
+        let body = json!({"accept":accept,"why":"test"});
+        let (status, _) = place.server.call(&place.boss, "put", path, &body).await;
+        assert!(status >= 500, "{status}");
+        assert!(db.without_antivirus().unwrap().is_none());
+    }
+    assert!(db.audit_write_failures() >= 2);
+    sql.execute_batch("DROP TRIGGER fail_acceptance").unwrap();
+    let body = json!({"accept":true,"why":"test"});
+    let (status, reply) = place.server.call(&place.boss, "put", path, &body).await;
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(db.without_antivirus().unwrap().unwrap().by, "max");
+    let count: i64 = sql
+        .query_row(
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'system.without_antivirus'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 1);
+}

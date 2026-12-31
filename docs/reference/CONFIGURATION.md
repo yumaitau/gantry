@@ -478,7 +478,7 @@ Put the new certificate and its key in the place of the old files, for the web p
 
 ### Working without an antivirus
 
-There is no setting for that, on purpose. Until ClamAV, Microsoft Defender, MetaDefender Core, or an ICAP antivirus has scanned a file to the end, it is held. An administrator can accept under **System → Status** that files go without one, with a reason that stays visible. **That stays until an administrator ends it,** also after an antivirus is set up. So end it then, or files go again without a scan if the antivirus is taken away later. Programs use [`PUT /api/v4/system/without-antivirus`](API_REFERENCE.md#put-apiv4systemwithout-antivirus).
+By default, automatic release requires a completed scan by ClamAV, Microsoft Defender, MetaDefender Core or an ICAP antivirus. Empty files and files cleared by the safelist are exempt from this requirement. Other checks still apply. An administrator can accept under **System → Status** that files go without one, with a reason that stays visible. **That stays until an administrator ends it,** also after an antivirus is set up. So end it then, or files go again without a scan if the antivirus is taken away later. If acceptance ends during processing, Gantry withholds any result that depended on it. Send the file again after configuring an antivirus. Programs use [`PUT /api/v4/system/without-antivirus`](API_REFERENCE.md#put-apiv4systemwithout-antivirus).
 
 A scan also counts as not finished if no signature is turned on (**Detection → Signatures**), if the service `YaraScanner` is turned off, or if `Extract` is turned off, which looks for other files in nearly every kind of file.
 

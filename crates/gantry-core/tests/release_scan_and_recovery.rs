@@ -51,6 +51,39 @@ async fn scan(engine: &GantryEngine, name: &str, bytes: &[u8], class: &str) -> R
         .await
 }
 
+#[tokio::test]
+async fn ending_acceptance_stops_a_release_that_depended_on_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open_engine(dir.path());
+    let mut file = scan(&engine, "note.txt", b"Hello", "TLP:CLEAR").await;
+    assert!(file.complete && file.relied_on_acceptance);
+    let received = file.contents[0].sha256.clone();
+    let mut copy_only = ReleaseScan::not_run("test");
+    copy_only.complete = true;
+    copy_only.hold_reason = None;
+    copy_only.cleared = true;
+    let like = ReleaseScanRequest {
+        bytes: b"Before".to_vec(),
+        filename: "note.txt".into(),
+        source: "test".into(),
+        classification: "TLP:CLEAR".into(),
+        actor: "test".into(),
+        clearance: None,
+        scope: ScanScope::LocalOnly,
+        timeout_secs: 30,
+    };
+    engine
+        .scan_copy(&mut copy_only, Some(b"After"), 500, &like)
+        .await;
+    assert!(copy_only.complete && copy_only.relied_on_acceptance);
+    engine.db().set_without_antivirus(None).unwrap();
+    for scan in [&mut file, &mut copy_only] {
+        engine.hold_if_listed_since(scan, &received, None);
+        assert!(!scan.complete && scan.lacks_antivirus);
+        assert_eq!(scan.hold_reason.as_deref(), Some(gantry_core::NO_ANTIVIRUS));
+    }
+}
+
 fn status_of(scan: &ReleaseScan, engine: &str) -> EngineRunStatus {
     scan.engines
         .iter()

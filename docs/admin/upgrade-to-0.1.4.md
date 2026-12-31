@@ -6,7 +6,7 @@ For administrators. Read the first part **before** you install it. It decides wh
 
 ### 1. Is an antivirus set up?
 
-From 0.1.4 on, **a file or a mail leaves only if a real antivirus has scanned it to the end.** The signatures that come with Gantry do not count as one.
+From 0.1.4 on, **automatic release normally requires a completed antivirus scan.** This also applies to mail and to changed copies. Empty files and files the scan clears against the safelist are exempt from the antivirus requirement. Other checks still apply. Built-in signatures alone do not count as an antivirus.
 
 Open **System → Status**, and look under **Antivirus and threat intelligence**. One of these has to be there, and **Test** has to say **Works**:
 
@@ -20,9 +20,9 @@ If there is none, choose one of two ways:
 | Way | What to do |
 | :--- | :--- |
 | **Set one up first.** We suggest that. | [Connect the antivirus](../guides/02-administrator-setup.md#connect-the-antivirus), and test it. Then update. |
-| **Go on without one,** for example because another system scans everything | Update at a quiet time. Right after the start, sign in as an administrator, open **System → Status**, click **Let files go without an antivirus…**, and say why. **Until then, everything is held.** With `GANTRY_TWO_ADMINISTRATORS`, have the second administrator there. |
+| **Go on without one,** for example because another system scans everything | Update at a quiet time. Right after the start, sign in as an administrator, open **System → Status**, click **Let files go without an antivirus…**, and say why. **Until then, files requiring an antivirus are held.** With `GANTRY_TWO_ADMINISTRATORS`, have the second administrator there. |
 
-If you forget it, nothing is lost: files wait, all administrators with an address get a mail, and **Overview** and **Status** say it in red. Files that were held in that time have to be sent again. **Bundles of a data diode** are not accepted in that time (`503`), and do not use up their number. Keep them, and take them in again once there is an antivirus.
+If you miss this step, **Overview** and **Status** show a red warning. With outgoing mail configured, Gantry emails active administrators who have an address. Files that were held in that time have to be sent again. **Bundles of a data diode** are not accepted in that time (`503`), and do not use up their number. Keep them, and take them in again once there is an antivirus.
 
 ### 2. Do you use the mail gateway?
 
@@ -51,7 +51,7 @@ As before each update: [how](deployment-guide.md#update-and-go-back).
 
 ## After the update
 
-1. **Overview** has nothing in red about the antivirus.
+1. Check **Overview**. With an antivirus configured and no exception, there is no red antivirus warning. If you accepted working without one, the red **Files go without an antivirus** banner stays visible. Check the name, date and reason. End the exception under **System → Status** once the antivirus is ready.
 2. Send a small file. It arrives.
 3. Send yourself a mail through the gateway with a harmless attachment. It arrives.
 4. Look at **Transfers → Quarantine**. Files and mails that wait with **Could not be looked into** were not scanned. Have them sent again.
@@ -61,7 +61,7 @@ As before each update: [how](deployment-guide.md#update-and-go-back).
 
 ## What else is different
 
-- **Nobody can release known malware,** also not with an urgent override. If the antivirus is wrong about a file, put it on the safelist and have it sent again. Its cleaned copy goes too then. If the badlist is wrong, take the entry away. That also counts if it became known while the file waited for a reviewer. Gantry also checks for known malware before it hands over a released file.
+- **Nobody can release known malware,** also not with an urgent override. If the antivirus is wrong about a file, put it on the safelist and have it sent again. A different cleaned copy still needs a complete scan. If the badlist is wrong, take the entry away. That also counts if it became known while the file waited for a reviewer. Gantry also checks for known malware before it hands over a released file.
 - **Each download of a sample** from **Files** is in the audit log, as `file.download`, or as `file.download.restricted` for a restricted marking.
 - **The cleaned copy is scanned too,** for malware and for sensitive data. A photo or a scanned page takes about a third longer for that.
 - **A check that did not finish** needs an administrator with an urgent override, as if it had found something.

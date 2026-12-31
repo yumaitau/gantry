@@ -526,7 +526,17 @@ async fn nobody_releases_a_file_that_became_known_as_malware_while_it_waited() {
     let (status, reply) = server.call(&boss, "post", &path, &review(false)).await;
     assert_eq!(status, 403, "{reply}");
     assert!(reply.contains("its scan did not say so"), "{reply}");
+    // The heuristic score already covers the points, but not a new antivirus identification.
+    let mut item = db.get_quarantine_item(&id).unwrap().unwrap();
+    let evidence = &mut item.gatekeeper_summary["malware_evidence"];
+    evidence["points"] = json!({ (hash.clone()): 1000 });
+    assert_eq!(evidence["complete"], true);
+    db.put_quarantine_item(&item).unwrap();
+    let (_, shown) = server.call(&boss, "get", &one, &Value::Null).await;
+    assert!(!shown.contains(r#""who_can_release":"nobody""#), "{shown}");
     db.put_result(&result("CLAMAV-1")).unwrap();
+    let (_, shown) = server.call(&boss, "get", &one, &Value::Null).await;
+    assert!(shown.contains(r#""who_can_release":"nobody""#), "{shown}");
     let (status, reply) = server.call(&boss, "post", &path, &review(true)).await;
     assert_eq!(status, 403, "{reply}");
     raw.execute(

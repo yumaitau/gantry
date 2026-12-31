@@ -7540,7 +7540,7 @@ curl -fsS https://gantry.example/metrics
 
 **Request body:** `accept` (bool), and `why` (string, up to 500 characters, required with `accept: true`).
 
-**Response:** `api_response` = `{ "accepted": { by, at, why } }`, or `{ "accepted": null }`. Audit action `system.without_antivirus`. All administrators get a mail.
+**Response:** `api_response` = `{ "accepted": { by, at, why } }`, or `{ "accepted": null }`. Audit action `system.without_antivirus`. With outgoing mail configured, Gantry emails active administrators who have an address. Enabling the exception and recording it in the audit log succeed or fail together. If logging fails while ending the exception, the request reports an error but the exception still ends. Check **Status**, restore the audit log and verify the setting.
 
 #### `GET /api/v4/system/status`
 **Auth:** `CallerAuth`, so any authenticated user. The response shape depends on `is_effective_admin()`.

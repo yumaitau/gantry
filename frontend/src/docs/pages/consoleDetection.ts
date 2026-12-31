@@ -521,7 +521,7 @@ export const PAGES: DocPage[] = [
         callout: {
           tone: 'info',
           title: 'Malware scan of the web gateway',
-          body: '**Scan ICAP traffic for malware** (`sys.icap_malware_scan`) is on. Turn it off only if another product scans this traffic. It only counts if an administrator has accepted to work without an antivirus, under **System → Status**; otherwise web traffic is scanned all the same. Files are still cleaned, and transfers, email, and connectors are always scanned.',
+          body: '**Scan ICAP traffic for malware** (`sys.icap_malware_scan`) is on. Turn it off only if another product scans this traffic. It only counts if an administrator has accepted to work without an antivirus, under **System → Status**; otherwise web traffic is scanned all the same. With scanning off, Gantry still cleans files. It can check the badlist only against the SHA-256 of the whole file when available. It misses entries given only as MD5 or SHA-1 and files inside archives. Transfers, email and connectors are still scanned.',
         },
         table: {
           headers: ['Setting', 'Field', 'What it does', 'At first'],
@@ -1084,7 +1084,7 @@ export const PAGES: DocPage[] = [
               cells: [
                 'The cleaned copy of such a file',
                 'Nobody can release it',
-                'What an antivirus says about the copy does not count either. The badlist does, also for what is in the copy',
+                'The copy must be fully scanned. The safelist can clear an antivirus detection, but the badlist still applies. With ICAP scanning off by agreement, only available top-level SHA-256 hashes are checked, not nested files or MD5-only or SHA-1-only entries.',
               ],
             },
             {

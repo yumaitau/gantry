@@ -864,6 +864,7 @@ async fn handle_mod_request<W: AsyncWriteExt + Unpin>(
                     output: None,
                     engines: String::new(),
                     contents: Vec::new(),
+                    relied_on_acceptance: false,
                 }),
                 Ok(None) => {
                     inspect_object(
@@ -888,6 +889,7 @@ async fn handle_mod_request<W: AsyncWriteExt + Unpin>(
         mut report,
         output: sanitized_opt,
         engines,
+        relied_on_acceptance,
         contents,
     } = match inspected {
         Ok(res) => res,
@@ -916,7 +918,7 @@ async fn handle_mod_request<W: AsyncWriteExt + Unpin>(
     if matches!(report.outcome, CdrOutcome::Clean | CdrOutcome::Sanitised) {
         let (rules, file) = ((&policy, policy_source), (names.filename.as_str(), &*body));
         let refusal = trip
-            .refusal_if_rules_changed(engine, upload.as_ref(), rules, file)
+            .refusal_if_rules_changed(engine, upload.as_ref(), rules, file, relied_on_acceptance)
             .or_else(|| trip.refusal_if_listed(engine, (&report, &contents), rules, &body));
         if let Some(report) = refusal {
             return write_disallowed_response(writer, metrics, &report).await;
@@ -942,6 +944,7 @@ async fn handle_mod_request<W: AsyncWriteExt + Unpin>(
 
 /// One object after disarm and malware scanning.
 struct Inspected {
+    relied_on_acceptance: bool,
     report: CdrAnalysisReport,
     /// Rebuilt bytes, when disarming changed the object.
     output: Option<Vec<u8>>,
@@ -1027,12 +1030,16 @@ impl WebTrip {
         upload: Option<&UploadRules>,
         (policy, policy_source): (&CdrPolicy, &str),
         (filename, body): (&str, &[u8]),
+        relied_on_acceptance: bool,
     ) -> Option<CdrAnalysisReport> {
         let is_same = self.policy.as_ref().is_none_or(|before| {
             let now = engine.db().get_cdr_policy(&before.name).ok().flatten();
             json!(now) == json!(before)
         });
-        if is_same && upload.is_none_or(|rules| rules.still_count(engine)) {
+        if is_same
+            && upload.is_none_or(|rules| rules.still_count(engine))
+            && (!relied_on_acceptance || matches!(engine.db().without_antivirus(), Ok(Some(_))))
+        {
             return None;
         }
         Some(build_icap_disallowed_report(
@@ -1130,6 +1137,7 @@ async fn inspect_object(
         output: None,
         engines: String::new(),
         contents: Vec::new(),
+        relied_on_acceptance: false,
     };
     if let Some(rules) = upload {
         if let Some(reason) = rules.violation(engine, metrics, filename, body).await? {
@@ -1154,11 +1162,13 @@ async fn inspect_object(
             output,
             engines: String::new(),
             contents: Vec::new(),
+            relied_on_acceptance: true,
         });
     }
 
     let (disarmed, mut scan) = tokio::join!(disarm, scan_object(engine, body, filename));
     let contents = std::mem::take(&mut scan.contents);
+    let original_relied = scan.relied_on_acceptance;
     let (report, output) = disarmed?;
     let threshold = engine.config().alert_threshold;
     let rejected = matches!(
@@ -1196,6 +1206,7 @@ async fn inspect_object(
             output: None,
             engines: String::new(),
             contents: Vec::new(),
+            relied_on_acceptance: false,
         });
     }
     let copy = output.as_deref();
@@ -1204,6 +1215,7 @@ async fn inspect_object(
     }
     Ok(Inspected {
         engines: scan.completed_engines().join(", "),
+        relied_on_acceptance: original_relied || scan.relied_on_acceptance,
         report,
         output,
         contents,
@@ -1283,6 +1295,7 @@ async fn inspect_text(
         output: None,
         engines: String::new(),
         contents: Vec::new(),
+        relied_on_acceptance: false,
     };
 
     if let Some(rules) = upload {
@@ -1295,6 +1308,7 @@ async fn inspect_text(
         return Ok(block(9017, "ICAP-FILE-IN-TEXT", reason));
     }
     let mut contents = Vec::new();
+    let mut relied_on_acceptance = false;
     for file in &request.files {
         let (bytes, file_type) = (&file.bytes, file.file_type);
         let name = match file_type {
@@ -1313,6 +1327,7 @@ async fn inspect_text(
             upload,
         )
         .await?;
+        relied_on_acceptance |= found.relied_on_acceptance;
         contents.append(&mut found.contents);
         match found.report.outcome {
             // Typed markup is only text. A file has to be the copy that Gantry wrote, which cannot go there.
@@ -1333,8 +1348,11 @@ async fn inspect_text(
     }
 
     let mut engines = String::new();
-    if scans_web(engine, policy) && !text.is_empty() {
+    if !text.is_empty() && !scans_web(engine, policy) {
+        relied_on_acceptance = true;
+    } else if !text.is_empty() {
         let mut scan = scan_object(engine, text, NAME).await;
+        relied_on_acceptance |= scan.relied_on_acceptance;
         contents.append(&mut scan.contents);
         let threshold = engine.config().alert_threshold;
         if let Some((item_id, code, reason)) = scan_refusal(metrics, &scan, threshold, false) {
@@ -1356,6 +1374,7 @@ async fn inspect_text(
         ),
         output: None,
         engines,
+        relied_on_acceptance,
         contents,
     })
 }
@@ -1549,6 +1568,7 @@ async fn handle_reqmod_multipart<W: AsyncWriteExt + Unpin>(
     let mut last_result_code = 0u16;
     let mut scan_engines = String::new();
     let mut form_text = RequestText::default();
+    let mut relied_on_acceptance = false;
     let mut files: Vec<(CdrAnalysisReport, Vec<ContainedFile>, Option<Vec<u8>>)> = Vec::new();
 
     for part in &mut parts {
@@ -1637,6 +1657,7 @@ async fn handle_reqmod_multipart<W: AsyncWriteExt + Unpin>(
             mut report,
             output: sanitized_opt,
             engines,
+            relied_on_acceptance: part_relied,
             contents,
         } = match inspected {
             Ok(res) => res,
@@ -1648,6 +1669,7 @@ async fn handle_reqmod_multipart<W: AsyncWriteExt + Unpin>(
             }
         };
         report.applied_policy_source = policy_source.to_string();
+        relied_on_acceptance |= part_relied;
         scan_engines = engines;
         if let Some(reason) = names.refusal(&report) {
             let report = build_icap_disallowed_report(
@@ -1711,6 +1733,7 @@ async fn handle_reqmod_multipart<W: AsyncWriteExt + Unpin>(
             if scan_engines.is_empty() {
                 scan_engines = found.engines;
             }
+            relied_on_acceptance |= found.relied_on_acceptance;
             files.push((found.report, found.contents, None));
         }
         Ok(found) => return write_disallowed_response(writer, metrics, &found.report).await,
@@ -1723,7 +1746,7 @@ async fn handle_reqmod_multipart<W: AsyncWriteExt + Unpin>(
 
     let (rules, file) = ((policy, policy_source), ("multipart-upload", &*body));
     let refusal = trip
-        .refusal_if_rules_changed(engine, upload, rules, file)
+        .refusal_if_rules_changed(engine, upload, rules, file, relied_on_acceptance)
         .or_else(|| {
             let mut files = files.iter();
             files.find_map(|(file, contents, _)| {
@@ -3094,6 +3117,46 @@ AIUOUOLwbKLYHo+7gQfj6wXZfPKJocCgiGozJ2MObD/OoM1jGyWf4nyQzHR5EjMu
 MNGVdij9Mo+/WDPuSlPs6Aw=
 -----END CERTIFICATE-----
 ";
+
+    #[tokio::test]
+    async fn a_web_response_that_relied_on_acceptance_stops_when_it_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = gantry_store::Storage::open(dir.path(), Default::default()).unwrap();
+        let engine = super::GantryEngine::with_defaults(storage);
+        engine.bootstrap().unwrap();
+        let db = engine.db();
+        let accepted = gantry_store::WithoutAntivirus::new("test", "test");
+        db.set_without_antivirus(Some(&accepted)).unwrap();
+        let mut policy = db.get_cdr_policy("default").unwrap().unwrap();
+        policy.sys.icap_malware_scan = false;
+        let request = super::parse_icap_request_headers(
+            b"REQMOD icap://localhost/reqmod ICAP/1.0\r\nHost: localhost\r\n\r\n",
+        )
+        .unwrap();
+        let trip = super::WebTrip::new(&engine, &request, None, true);
+        let metrics = super::IcapMetrics::new();
+        let file = ("note.txt", &b"hello"[..]);
+        let rules = (&policy, "fallback");
+        let inspected = super::inspect_object(
+            &engine,
+            &metrics,
+            &policy,
+            "fallback",
+            file.1,
+            "text/plain".into(),
+            file.0,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(inspected.relied_on_acceptance);
+        let refusal = |relied| trip.refusal_if_rules_changed(&engine, None, rules, file, relied);
+        assert!(refusal(true).is_none());
+        db.set_without_antivirus(None).unwrap();
+        assert!(refusal(inspected.relied_on_acceptance).is_some());
+        assert!(refusal(false).is_none());
+    }
 
     fn test_key_pem() -> String {
         SigningKey::from_bytes(&[7u8; 32])

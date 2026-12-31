@@ -2015,16 +2015,17 @@ async fn check_and_send(
         dlp_policy.clone(),
     )
     .await?;
-    let copy = gk_eval.cleaned_bytes();
-    let engine = &state.engine;
-    engine
-        .scan_copy(
-            &mut scan,
-            copy,
-            rules.profile.max_threat_score,
-            &scan_request,
-        )
-        .await;
+    if should_scan {
+        state
+            .engine
+            .scan_copy(
+                &mut scan,
+                gk_eval.cleaned_bytes(),
+                rules.profile.max_threat_score,
+                &scan_request,
+            )
+            .await;
+    }
     scan.annotate(&mut gk_eval.decision);
     let content_report = inspect_rebuilt(
         &state,
@@ -3831,8 +3832,18 @@ fn news_since(
             // Another list names the same file.
             || known.iter().filter(is_same).any(|it| is_listed(it) && was_known(it))
     };
-    let news = known.iter().filter(|it| !is_covered(it));
-    Ok(news.map(|it| it.reason.clone()).collect())
+    let mut news = Vec::new();
+    for it in &known {
+        // A later antivirus identification is independent of any earlier heuristic score.
+        if !is_covered(it)
+            || (it.at > started
+                && !was_known(it)
+                && says_known_malware(state, &it.reason)?.unwrap_or(true))
+        {
+            news.push(it.reason.clone());
+        }
+    }
+    Ok(news)
 }
 
 /// Whether the badlist or an antivirus says so, and not only many points from something else. `None` if nobody knows any
@@ -9639,6 +9650,9 @@ pub async fn ingest_diode_bundle(
     state
         .engine
         .hold_if_listed_since(&mut scan, &received_sha, clean_sha.as_deref());
+    if scan.lacks_antivirus && !scan.known_malware {
+        return Err(defer(&scan));
+    }
     let stored_sha = clean_sha.clone().unwrap_or_else(|| received_sha.clone());
 
     // Every received bundle becomes a transfer record: accepted ones can be downloaded, held ones

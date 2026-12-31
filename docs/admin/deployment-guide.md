@@ -41,7 +41,7 @@ Gantry is always one server. Two of them cannot share their data.
 | 2 cores, 4 GiB of memory, 50 GB of disk to try it | For a gateway, see [how big the server has to be](#how-big-the-server-has-to-be) |
 | A local disk | Not NFS or SMB: the database can be damaged there |
 | A name and a certificate | For the console, and for mail if you use it |
-| An antivirus engine | ClamAV, or one that speaks ICAP. Better two. **Without one, every file is held** until an administrator [accepts to work without](../guides/02-administrator-setup.md#connect-the-antivirus) |
+| An antivirus engine | ClamAV, or one that speaks ICAP. Better two. **Required by default.** Empty files and files cleared by the safelist are exempt. Other files need an antivirus or [explicit acceptance](../guides/02-administrator-setup.md#connect-the-antivirus). Other checks still apply. |
 | An identity provider with OpenID Connect | Or local accounts with passkeys |
 | A place for keys | A safe or a vault that does not depend on this machine |
 | A place for logs and for backups | Not on this machine |
@@ -202,7 +202,7 @@ Then write down the version, the settings, and the results, and who accepted the
 
 ## Update, and go back
 
-**To 0.1.4,** read [this page](upgrade-to-0.1.4.md) **before** the update: without an antivirus, everything is held.
+**To 0.1.4,** read [this page](upgrade-to-0.1.4.md) **before** the update: an antivirus is required by default.
 
 **From 0.1.2 or older to 0.1.3,** read [this page](upgrade-to-0.1.3.md) too: there is something to look at afterwards.
 

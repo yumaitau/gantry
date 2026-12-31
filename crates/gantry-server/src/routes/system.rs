@@ -1408,7 +1408,7 @@ pub struct WithoutAntivirusRequest {
 }
 
 /// `PUT /api/v4/system/without-antivirus`: an administrator takes it upon themselves that files go without an antivirus, or
-/// ends that. Without this, every file is held that no engine has scanned.
+/// ends that. Automatic release normally requires an antivirus.
 pub async fn put_without_antivirus(
     State(state): State<AppState>,
     AdminUser(admin): AdminUser,
@@ -1441,14 +1441,9 @@ pub async fn put_without_antivirus(
             let accepted = req
                 .accept
                 .then(|| WithoutAntivirus::new(&admin.username, &why));
-            state.db().set_without_antivirus(accepted.as_ref())?;
-            state.db().append_audit_log(
-                &admin.username,
-                "system.without_antivirus",
-                "antivirus",
-                "success",
-                json!({ "files_go_without_antivirus": req.accept, "why": why }),
-            )?;
+            state
+                .db()
+                .change_without_antivirus(&admin.username, accepted.as_ref(), &why)?;
             let news = match req.accept {
                 true => format!(
                     "{} has accepted that files go although no antivirus has scanned them. The reason: {why}\n\nThis stays \
@@ -1456,7 +1451,7 @@ pub async fn put_without_antivirus(
                     admin.name
                 ),
                 false => format!(
-                    "{} has ended that files go without an antivirus. From now on, files are held that none has scanned.",
+                    "{} has ended that files go without an antivirus. An antivirus is required again by default.",
                     admin.name
                 ),
             };

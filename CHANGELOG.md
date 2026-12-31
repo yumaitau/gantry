@@ -17,7 +17,7 @@ What a fifth round found: a partner on a phone, a deputy with four problems on o
 
 ### Before you update
 
-**Is an antivirus set up?** From this version on, a file or a mail leaves only if a real antivirus has scanned it to the end. Without one, **everything is held** until an administrator accepts under **System → Status** to work without. [Read this page first](docs/admin/upgrade-to-0.1.4.md). It also says what is different for mail.
+**Is an antivirus set up?** Automatic release of files and mail now requires an antivirus by default. Empty files and files cleared by the safelist are exempt. Other checks still apply. An administrator can accept working without an antivirus under **System → Status**. Gantry checks that acceptance again before release. [Read this page first](docs/admin/upgrade-to-0.1.4.md). It also says what is different for mail.
 
 ### Upgrade notes
 

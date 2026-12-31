@@ -6,7 +6,7 @@ import { Field } from './Field';
 
 const LINE = 'g-surface px-4 py-3 text-xs space-y-3';
 
-/** Without an antivirus, everything is held. An administrator can take it upon themselves that files go all the same. */
+/** An antivirus is required by default. An administrator can take it upon themselves that files go all the same. */
 export function NoAntivirus({ antivirus, onChanged }: { antivirus: SystemStatusResponse['antivirus']; onChanged: () => void }) {
   const [isAsking, setIsAsking] = useState(false);
   const [why, setWhy] = useState('');
@@ -50,8 +50,8 @@ export function NoAntivirus({ antivirus, onChanged }: { antivirus: SystemStatusR
         </p>
       ) : (
         <p role="alert">
-          <strong>No antivirus is set up, so every file and mail is held.</strong> Set one up, such as ClamAV with{' '}
-          <code>GANTRY_CLAMD_ADDR</code>. The signatures that come with Gantry are no antivirus.
+          <strong>No antivirus is set up. Files and mail are held by default.</strong> Set one up, such as ClamAV with{' '}
+          <code>GANTRY_CLAMD_ADDR</code>. Empty files and files cleared by the safelist are exempt. Other checks still apply.
         </p>
       )}
       {!isAsking && (
@@ -74,7 +74,7 @@ export function NoAntivirus({ antivirus, onChanged }: { antivirus: SystemStatusR
         >
           <p>
             If files go without an antivirus, known malware can leave without anybody noticing. Your name, the time, and the reason stay
-            here and in the audit log, and all administrators get a mail.
+            here and in the audit log. With outgoing mail configured, Gantry emails administrators who have an address.
           </p>
           <Field label="Why files may go without an antivirus">
             <input
