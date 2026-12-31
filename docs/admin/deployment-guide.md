@@ -239,7 +239,7 @@ To go back, start the older version with that copy. Then read the **Upgrade note
 | :--- | :--- | :--- |
 | It does not start, and names a setting | A setting is wrong or missing. Gantry does not guess | Read the last lines of the log (`journalctl -u gantry`), and correct it |
 | It refuses to start without a password | It listens on the network, and has no accounts yet | Set `GANTRY_ADMIN_PASSWORD` for the first start |
-| Every file is held | No antivirus is set up, or it does not answer | **Status** says which. Then the setting, the engine, and the firewall |
+| Files that normally pass are held | No antivirus is set up, or it does not answer | **Status** says which. Then the setting, the engine, and the firewall |
 | Sign-in works, but ends at once | No HTTPS, or the proxy does not pass on the host name | Check `X-Forwarded-Proto` and `Host` in the proxy |
 | Files are refused with "no room" | The disk is full | [Make room](operating-procedures.md#6-the-disk-is-full) |
 | Large files fail with 413 | The proxy in front limits their size | Raise its limit to more than `GANTRY_MAX_FILE_MIB` |

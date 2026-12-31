@@ -1,10 +1,10 @@
 # NIST SP 800-218, Secure Software Development Framework, version 1.1
 
-What Gantry does for each, as of 2026-12-29. The makers of Gantry. Nobody outside has checked it. See [the statement](README.md).
+What Gantry does for each, as of 2026-12-31. The makers of Gantry. Nobody outside has checked it. See [the statement](README.md).
 
 | Yes | Partly | No | Does not apply |
 | :---: | :---: | :---: | :---: |
-| 20 | 20 | 2 | 0 |
+| 19 | 21 | 2 | 0 |
 
 The words of the practices are from [the source](https://csrc.nist.gov/pubs/sp/800/218/final), shortened.
 
@@ -12,12 +12,12 @@ The words of the practices are from [the source](https://csrc.nist.gov/pubs/sp/8
 | :--- | :--- | :--- | :--- | :--- |
 | PO.1.1 | Security requirements for the places where software is developed are written down | Partly | Rules for contributions, pinned tools, and what CI may do are in the repository. [CONTRIBUTING.md](../../CONTRIBUTING.md), [ci.yml](../../.github/workflows/ci.yml) | No written requirements for the computers of developers. |
 | PO.1.2 | Security requirements for the software are written down | Yes | Threat model with what must always hold, the ISM matrix, and claims with their limits. [THREAT_MODEL.md](../../THREAT_MODEL.md), [ISM_CONTROLS_MATRIX.md](../../docs/ISM_CONTROLS_MATRIX.md), [SECURITY_ASSURANCE.md](../../docs/SECURITY_ASSURANCE.md) |  |
-| PO.1.3 | Requirements are passed on to makers of components | Partly | Libraries have to meet rules for licence, source, and known weaknesses, or a change fails. [deny.toml](../../deny.toml) | Open-source authors have no contract with us. |
+| PO.1.3 | Requirements are passed on to makers of components | Partly | Libraries have to meet rules for licence, source, and known weaknesses, or CI fails, and there is no release. [deny.toml](../../deny.toml) | Open-source authors have no contract with us. |
 | PO.2.1 | Roles are defined | Partly | One maintainer owns all code and decides. [CODEOWNERS](../../.github/CODEOWNERS), [SECURITY.md](../../SECURITY.md) | One person holds all roles. Nobody stands in. |
 | PO.2.2 | People are trained for their role | **No** |  | No record of training. |
 | PO.2.3 | Management commits to secure development | Partly | Times for answers to reports are public. [SECURITY.md](../../SECURITY.md) | No signed policy. The statement in this folder is one once it is signed. |
 | PO.3.1 | Tools are chosen | Yes | The same tools run for every change. [ci.yml](../../.github/workflows/ci.yml) |  |
-| PO.3.2 | Tools are used and kept in a secure way | Partly | GitHub Actions are pinned to a commit and have only the rights they need. Dependabot proposes updates. [ci.yml](../../.github/workflows/ci.yml), [dependabot.yml](../../.github/dependabot.yml) | Base images are pinned to a version, not to their content. |
+| PO.3.2 | Tools are used and kept in a secure way | Partly | GitHub Actions are pinned to a commit, and base images to their content. Dependabot proposes updates. [ci.yml](../../.github/workflows/ci.yml), [dependabot.yml](../../.github/dependabot.yml), [Dockerfile](../../Dockerfile) | Three jobs of CI have rights to sign that they do not need. |
 | PO.3.3 | Tools leave evidence | Yes | Logs of each run, a list of components, and a signed record of the build. [ci.yml](../../.github/workflows/ci.yml), [release.yml](../../.github/workflows/release.yml) |  |
 | PO.4.1 | There are criteria for security checks | Yes | No warnings from the linter, all tests, proofs, no known weakness above the limits, and the sandbox has to hold. A release needs all of that. [ci.yml](../../.github/workflows/ci.yml), [release.yml](../../.github/workflows/release.yml) |  |
 | PO.4.2 | Data for these criteria is collected | Partly | Results of each run are kept by GitHub. [ci.yml](../../.github/workflows/ci.yml) | No figures over time. |
@@ -29,12 +29,12 @@ The words of the practices are from [the source](https://csrc.nist.gov/pubs/sp/8
 | PS.3.2 | Where each release came from is recorded | Yes | List of components (CycloneDX) and record of the build (SLSA). [release.yml](../../.github/workflows/release.yml), [RELEASES.md](../../docs/RELEASES.md) |  |
 | PW.1.1 | Risks are modelled | Yes | Attackers, boundaries, and abuse cases, with the tests that cover them. A model for clients too. [THREAT_MODEL.md](../../THREAT_MODEL.md), [03-threat-model.md](../../docs/client/03-threat-model.md) |  |
 | PW.1.2 | Requirements, risks, and design decisions are recorded | Partly | In the changelog, the threat model, and the messages of commits. [CHANGELOG.md](../../CHANGELOG.md), [THREAT_MODEL.md](../../docs/THREAT_MODEL.md) | No separate records of decisions. |
-| PW.1.3 | Standard security features are used | Yes | TLS, OpenID Connect, WebAuthn, Argon2id, and Sigstore come from known libraries. [Cargo.toml](../../Cargo.toml) |  |
-| PW.2.1 | Somebody who did not design it reviews the design | Partly | Changes to security are reviewed by separate AI reviewers with the task to break them. What they find is corrected and tested. [THREAT_MODEL.md](../../docs/THREAT_MODEL.md) | No second person, and nobody from outside. |
-| PW.4.1 | Well-made components are used | Yes | Reasons for the choice of important libraries are written down. Only the official registry is allowed. [deny.toml](../../deny.toml), [ARCHITECTURE.md](../../docs/ARCHITECTURE.md) |  |
+| PW.1.3 | Standard security features are used | Partly | TLS, WebAuthn, Argon2id, and the check of signed tokens come from known libraries. [Cargo.toml](../../Cargo.toml) | The steps of OpenID Connect and the codes of authenticator apps are our own code. |
+| PW.2.1 | Somebody who did not design it reviews the design | Partly | Changes to security are reviewed by separate AI reviewers with the task to break them. What they find is corrected and tested. [RELEASE_EVIDENCE.md](../../docs/RELEASE_EVIDENCE.md) | No second person, and nobody from outside. |
+| PW.4.1 | Well-made components are used | Yes | Reasons for the choice of important libraries are written down. Only the official registry is allowed, and one library with our changes, in vendor/. [deny.toml](../../deny.toml), [ARCHITECTURE.md](../../docs/ARCHITECTURE.md) |  |
 | PW.4.2 | Own components are made and kept in the same way | Yes | All of them are in this repository, under the same checks. [ci.yml](../../.github/workflows/ci.yml) |  |
 | PW.4.4 | Components are checked all the time | Partly | For known weaknesses with each change and by Dependabot. Versions are locked with their hashes. [Cargo.lock](../../Cargo.lock), [package-lock.json](../../frontend/package-lock.json), [ci.yml](../../.github/workflows/ci.yml) | Their code is not read as a rule. Two are not maintained any more: chrono and unsafe-libyaml. |
-| PW.5.1 | Code follows secure practices | Yes | Rust, with few unsafe lines. Warnings of the linter stop a change. [CONTRIBUTING.md](../../CONTRIBUTING.md), [ci.yml](../../.github/workflows/ci.yml) |  |
+| PW.5.1 | Code follows secure practices | Yes | Rust, with few unsafe lines. Warnings of the linter fail CI, and there is no release without it. [CONTRIBUTING.md](../../CONTRIBUTING.md), [ci.yml](../../.github/workflows/ci.yml) |  |
 | PW.6.1 | Compilers with security features are used | Yes | Current Rust, which checks access to memory and makes position-independent programs. [Dockerfile](../../Dockerfile) |  |
 | PW.6.2 | These features are configured | Partly | Standard settings for releases. [Dockerfile](../../Dockerfile) | No written decision on each setting. Builds are not the same byte for byte. |
 | PW.7.1 | It is decided how code is reviewed and analysed | Partly | The template for changes asks for the checks. [PULL_REQUEST_TEMPLATE.md](../../.github/PULL_REQUEST_TEMPLATE.md) | Changes by the maintainer go to the main branch without one. |

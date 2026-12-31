@@ -4,12 +4,12 @@ How Gantry is developed, against the practices that government buyers ask suppli
 
 | Against | Practices | Yes | Partly | No | Does not apply |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| [NIST SP 800-218](ssdf.md), Secure Software Development Framework 1.1 | 42 | 20 | 20 | 2 | 0 |
-| [ISM, Guidelines for software development](ism.md), December 2026 | 116 | 56 | 40 | 16 | 4 |
+| [NIST SP 800-218](ssdf.md), Secure Software Development Framework 1.1 | 42 | 19 | 21 | 2 | 0 |
+| [ISM, Guidelines for software development](ism.md), December 2026 | 116 | 52 | 42 | 18 | 4 |
 
 These cover how the software is made. What the software does for you is in the [ISM matrix](../ISM_CONTROLS_MATRIX.md) (85 controls) and in [Security assurance](../SECURITY_ASSURANCE.md).
 
-- **Yes** means that it is done and that the linked file shows it.
+- **Yes** means that it is done, and the linked file shows it or says how.
 - **Partly** and **No** say what is missing. We wrote them for ourselves too: it is the list of what to do next.
 - We left out the controls for training AI models and for mobile apps, because Gantry has neither.
 - Every link to evidence is checked by a [script](../../scripts/attestation.py), and the words of the ISM are compared with those of ASD.

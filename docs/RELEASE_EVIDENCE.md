@@ -1,15 +1,15 @@
 # What was tested for versions 0.1.0 to 0.1.3
 
-From 29 to 31 December 2026, by the makers of Gantry. This table is for 0.1.3, with the commit of the release. A release is only made if all of it passed for that commit. Rows that say so were tested with older commits. Nobody outside has tested it.
+From 29 to 31 December 2026, by the makers of Gantry. This table is for 0.1.3, with the commit of the release. The release workflow only makes a release if CI passed for that commit, which is what has a star. The rest are steps that we did by hand. Rows that say so were tested with older commits. Nobody outside has tested it.
 
-The proofs and the tests of the console ran on a Mac, and everything else in a virtual machine with Docker (Ubuntu 24.04, ARM) that was made for this. It is still used for later tests, and will be deleted after them. GitHub repeats the rows with a star on Intel/AMD for every push to `main`, also for the commit of the release.
+The proofs and the tests of the console ran on a Mac, and everything else in a virtual machine with Docker (Ubuntu 24.04, ARM) that was made for this. It is still used for later tests, and will be deleted after them. GitHub repeats the rows with a star on Intel/AMD for pushes to `main` (a newer push ends the run of an older one), and for the commit of the release.
 
 | What | How | Result |
 | :--- | :--- | :--- |
 | Code * | Lint, and all tests of the server | Passed |
 | Proofs * | The [verified parts](ASSURANCE.md), and the account of what they rely on | Passed |
 | Console | 103 tests in a browser | 102 passed. One is skipped, because it needs a store in the cloud |
-| Sandbox * | Five attempts to break out, in the kernel of Linux | Each was stopped or refused |
+| Sandbox * | Five attempts to break out, in the kernel of Linux. GitHub repeats four of them, not the one that reads pictures | Each was stopped or refused |
 | Install with Docker Compose * | [`compose.sh`](../packaging/test/compose.sh), by the [administrator guide](ADMIN_GUIDE.md#option-a-docker-compose-recommended), and the [example with keys as files](reference/CONFIGURATION.md#23-example-minimal-production-configuration) by hand | Passed. The example was wrong, and is corrected |
 | Install as a Linux service * | [`systemd.sh`](../packaging/test/systemd.sh) on AlmaLinux 10, Debian 12, and Ubuntu 24.04, without a network. With updates that fail half-way | Passed: AlmaLinux with 0.1.3, all three with `9dcc95f`. GitHub tries AlmaLinux only |
 | Install on Kubernetes * | [`kubernetes.sh`](../packaging/test/kubernetes.sh) in a cluster made with kind, with the strictest standard for pods: a wrong setting, a rollback, TLS, ingress, backup, and restore | Passed |
@@ -105,7 +105,7 @@ What held: with the mail server away for a night, an upgrade from `0.1.0` in bet
 | Somebody who can write to the database points a release to a held file, adds an approval, or sets a rejected file to released | Found by the [log check](LOG_CHECKS.md) only, which is monthly | Not handed out, and the administrators are told |
 | A process that reads files was taken over | It has no way to files, keys, or the network. It can lie about its own file | A program in place of a document is refused |
 
-A review of these corrections by somebody who had not made them found eight more points, among them ways past the comparison with the audit log, and files from a diode that it refused. They are corrected too. The review of the pull request found nineteen, and all are corrected. The weightiest of them: a download that was under way got the file although the release was just taken back, only a part of a very long record was compared, and a restore could also hold what people had approved after it. The first and the last have new tests, the second has none. A last look found eleven more in what was new, corrected too: a connector could still deliver a file whose release was just taken back, and a file with two markings that do not fit together could be shared with only one of them. Both have tests that fail without the correction. Six small ones came after that, and are corrected as well. The trials above were not done again.
+A review of these corrections by a separate AI reviewer found eight more points, among them ways past the comparison with the audit log, and files from a diode that it refused. They are corrected too. The review of the pull request found nineteen, and all are corrected. The weightiest of them: a download that was under way got the file although the release was just taken back, only a part of a very long record was compared, and a restore could also hold what people had approved after it. The first and the last have new tests, the second has none. A last look found eleven more in what was new, corrected too: a connector could still deliver a file whose release was just taken back, and a file with two markings that do not fit together could be shared with only one of them. Both have tests that fail without the correction. Six small ones came after that, and are corrected as well. The trials above were not done again.
 
 ## The third round, after 0.1.1
 
@@ -140,7 +140,7 @@ What held: of 17 mails that Gantry had accepted, all 17 arrived, also with the m
 | A reviewer who approves what they sent, with their account or a key | All files, and mails from their address | |
 | Many small files to one partner in a second | Each is checked and on record | |
 
-A review of these corrections by somebody who had not made them found fifteen more points, and all are corrected. The weightiest of them: the message of a mail that Gantry had given up was deleted a minute later, so nobody could send it any more; links were still deleted after 30 days; text in the variables of a Word document stayed; and the report about a partner missed files that were sent before the period and shared in it. A second reviewer read those corrections before the release and found six more, which are corrected too: among them, a partner could still see the name that a file has at a place with a higher marking, and a webhook that worked hid that no reviewer had got a mail. The review of the pull request found four small ones in those, also corrected.
+A review of these corrections by a separate AI reviewer found fifteen more points, and all are corrected. The weightiest of them: the message of a mail that Gantry had given up was deleted a minute later, so nobody could send it any more; links were still deleted after 30 days; text in the variables of a Word document stayed; and the report about a partner missed files that were sent before the period and shared in it. A second AI reviewer read those corrections before the release and found six more, which are corrected too: among them, a partner could still see the name that a file has at a place with a higher marking, and a webhook that worked hid that no reviewer had got a mail. The review of the pull request found four small ones in those, also corrected.
 
 **Still possible, and in the guides:** a reviewer can send a mail with a false address, and approve it, if the mail server in front lets them. Many files from one person raised no alarm in 0.1.2; [the fourth round](#the-fourth-round-after-012) added one. Whoever hides something on purpose, in the choice of words or in technical lines of a mail, is not found.
 
@@ -175,11 +175,11 @@ On 31 December, version `0.1.2` ran again with made-up people, companies, and fi
 
 What held in all of that: nobody approved their own file, a decision that was asked about went to the file that was shown in the question, two people who decided at the same time got a clear answer, and nothing left without a decision.
 
-A review of these corrections by somebody who had not made them found nine more points and some small ones, and all are corrected. The weightiest of them: a folder whose name does not say whose it is went on delivering to a stopped partner, an approved mail that waited was given up when its partner was stopped, a form that stayed open could still turn an account on again, and the hold after many files ended by itself after a day. All four have tests now.
+A review of these corrections by a separate AI reviewer found nine more points and some small ones, and all are corrected. The weightiest of them: a folder whose name does not say whose it is went on delivering to a stopped partner, an approved mail that waited was given up when its partner was stopped, a form that stayed open could still turn an account on again, and the hold after many files ended by itself after a day. All four have tests now.
 
 The review of the pull request found nine more, and all are corrected, with a test for each part on the server. The weightiest of them: more than 200 mails that waited for a stopped partner kept all others from being sent, such mails expired if the stop lasted long, a stop did not count for a mail that was just arriving or a visitor who was already at a station, and a colleague's change was lost if it came while somebody saved a new password for the same account. A look at those corrections led to one that is older: at a station, a file whose check ended after the next visitor had begun counted as theirs, and they could have got it. Now each file keeps the visit that it came with. Files from before the update go by the list that the station had made for the visit, and by the time if they are not on it. That can pick the wrong visit, if the next one had begun before the check ended.
 
-A second look by the same reviewer found four small points in that, also corrected: a link keeps the names of its last 200 uploads only, so older ones could miss a stop that goes by the title of the link, and a very large Office file could count as thousands of files.
+A second look by the same AI reviewer found four small points in that, also corrected: a link keeps the names of its last 200 uploads only, so older ones could miss a stop that goes by the title of the link, and a very large Office file could count as thousands of files.
 
 **The update from 0.1.2,** by [its page](admin/upgrade-to-0.1.3.md), with the published 0.1.2, encryption, mail, and made-up data of some first days: 217 files from partners, files and a mail that waited, open links, a new rule, and an account that an old form had turned on again.
 
@@ -227,7 +227,7 @@ On 31 December, version `0.1.3` ran with made-up people and files again. This ti
 
 What held: the lists stayed quick, no decision and no download was lost, the 185 files in the report were the right ones with the right people, a corrected file reached the partner within minutes, and nobody could approve their own.
 
-A review of these corrections by somebody who had not made them found twelve points, and all are corrected. They compared the old and the new rule for what may be deleted on 6,000 made-up databases: both chose the same 16,538 files.
+A review of these corrections by a separate AI reviewer found twelve points, and all are corrected. It compared the old and the new rule for what may be deleted on 6,000 made-up databases: both chose the same 16,538 files.
 
 **Not explained:** in the fourth round, the test in Kubernetes failed once, because the tunnel of `kubectl port-forward` ran and never opened its port. The test threw away what the tunnel said. It keeps that now, and has not failed since.
 

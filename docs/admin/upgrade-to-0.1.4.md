@@ -35,7 +35,7 @@ The transfer policy (`GANTRY_SMTP_POLICY`, usually `external-exchange`) counts f
 
 ### 3. Are all services on?
 
-Open **Detection → Services**. If `YaraScanner` or `Extract` is off, or no signature is on, files are held.
+Open **Detection → Services**. Keep `YaraScanner` and at least one signature enabled for non-empty files. If `Extract` is off, formats that require unpacking cannot pass automatically.
 
 ### 4. Do you use a cleaning policy that does not scan web traffic?
 

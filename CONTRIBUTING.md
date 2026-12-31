@@ -25,7 +25,7 @@ For substantial architectural changes, new API endpoints, new Cargo/npm dependen
 
 ## Prerequisites
 
-- **Rust** 1.86+ (with `rustfmt` and `clippy`: `rustup component add rustfmt clippy`)
+- **Rust** 1.95+ (with `rustfmt` and `clippy`: `rustup component add rustfmt clippy`)
 - **Node.js** 22+ and `npm`
 - **Docker** (optional, for verifying the multi-stage container build or running external service workers)
 - **`cargo-audit`** (optional, for running RustSec vulnerability checks locally: `cargo install cargo-audit`)

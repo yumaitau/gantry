@@ -23,22 +23,22 @@ This document says how Gantry protects {{CLIENT_NAME}} from the files that it ta
 | Principle | What it means here |
 |---|---|
 | Every file is hostile | Nothing about a file is believed: not its name, its type, its headers, or its own description |
-| No rights where files are read | The code most likely to be attacked can reach nothing worth attacking |
+| Limit what a file reader can access | Restrict the worker processes that handle complex formats |
 | Not checked is not released | An outage, a time limit, or a crash holds the file |
 | Small rules decide | What decides is separate from what reads files, and short enough to be proved |
 | Nobody alone | Approval by somebody else, and a second administrator for changes if turned on |
-| Everything leaves a trace | A log that shows changes, and signed receipts |
+| Evidence for review | A hash-linked audit log and signed receipts |
 
 ## Controls at a glance
 
 | Area | Control | On by default |
 |---|---|---|
-| Sandbox | Processes without files, network, or keys, enforced by the Linux kernel | Yes, on Linux |
+| Sandbox | Linux restricts file, network and process access for isolated workers | Enabled in the supplied Compose deployment. Check **System → Status** on your host. |
 | Malware | YARA rules and known files. Antivirus engines when connected | Rules yes, engines when connected |
-| Failing safely | Files are held if an engine or a check does not answer | Yes |
+| Failing safely | An incomplete required check stops automatic release | Yes |
 | Sign-in | OpenID Connect, passkeys, codes from an app | Local accounts yes, a second factor when required |
 | Separation of duties | Nobody approves what they sent | Yes, cannot be turned off |
-| Second administrator | Changes to rules wait for somebody else | No: `GANTRY_TWO_ADMINISTRATORS` |
+| Second administrator | Covered changes require another administrator to approve | No: `GANTRY_TWO_ADMINISTRATORS` |
 | Encryption on the way | TLS 1.2 and 1.3 | When a certificate is given |
 | Encryption of what is stored | AES-256-GCM | No: a master key has to be given |
 | Audit log | Each entry has the hash of the one before | Yes |
@@ -46,14 +46,14 @@ This document says how Gantry protects {{CLIENT_NAME}} from the files that it ta
 
 # Protection from hostile files
 
-## Processes without rights
+## Isolated workers
 
-Programs that read complicated formats have mistakes, and hostile files use them. Gantry is written in Rust, which rules out the most common kind. It does not rely on that. Files are opened, cleaned, unpacked, and checked in short-lived processes that
+When the full Linux sandbox is active, Gantry runs cleaning, archive extraction and selected content checks in short-lived worker processes. These workers
 
 - can open no file, no network connection, and no other program,
-- get no key, password, or setting of the server. The one that opens a locked file gets the passwords for it,
+- get no key of the server, only the rules for this file, and the passwords to open it if it is locked,
 - have a limit for memory, time, and size,
-- are ended by the kernel (seccomp) the moment they try anything else.
+- run under a seccomp filter that restricts which system calls they can make.
 
 What they say about a file is treated as untrusted too: the server checks that an answer has the right form, and decides itself.
 
@@ -61,13 +61,13 @@ Some simple reading is still done by the server: the kind of a file, its hashes,
 
 ## Cleaning
 
-Cleaning does not look for something bad. It writes a new file from the parts that it knows, and leaves everything else out: scripts, macros, embedded programs, links in documents, forms that send data away, hidden data, and whatever does not belong to the format. [What happens to each kind of file](../FILE_KINDS.md) has the list. A file that cannot be written again is held. What exactly is taken out is set in a cleaning policy, and listed in the receipt.
+For most formats, cleaning does not look for something bad. It writes a new file from the parts that it knows, and leaves everything else out. In web pages, SVG pictures, and the text of mails, it takes out what can run or load something, and keeps the rest. Either way, this goes: scripts, macros, embedded programs, links in documents, forms that send data away, hidden data, and whatever does not belong to the format. [What happens to each kind of file](../FILE_KINDS.md) has the list. A file that cannot be written again is held. What exactly is taken out is set in a cleaning policy, and listed in the receipt.
 
 ## Malware engines
 
-Connect at least one engine, better two of different makers: ClamAV, Microsoft Defender, MetaDefender Core, or any that speaks ICAP. **Automatic release normally requires a completed antivirus scan.** Empty files and files cleared by the safelist are exempt from this requirement. Other checks still apply. That also goes for the copy that cleaning makes, because that is what somebody opens. A file is held if an engine does not answer, breaks off, or is not set up, if no signatures are turned on, or if the service that unpacks files is off.
+Connect at least one antivirus engine, preferably two from different vendors. Gantry supports ClamAV, Microsoft Defender, MetaDefender Core and ICAP antivirus services. **Automatic release normally requires a completed antivirus scan.** Empty files and files cleared by the safelist are exempt from that requirement. Other checks still apply. A changed copy needs its own complete scan. A failed engine, missing signatures for a non-empty file or a disabled unpacker for a format that needs it prevents automatic release.
 
-The signatures and lists that come with Gantry are no antivirus. If you have to work without one, an administrator accepts that under **System → Status**, with a reason. Acceptance stays visible there and is recorded in the audit log. With outgoing mail configured, Gantry emails active administrators who have an address.
+Built-in signatures and lists do not replace antivirus. An administrator can accept working without one under **System → Status** and must give a reason. Gantry records the decision in the audit log and displays it on the status page. With outgoing mail configured, Gantry emails active administrators who have an address. Only while that acceptance is active can a cleaning policy turn off malware scanning for web traffic.
 
 **Nobody can release known malware:** not with an approval, not with an urgent override, and not as a cleaned copy. Known means that an antivirus or the badlist names it, in the scan or at any time before it is handed over. Analysts with the clearance can download samples to examine them, and each download is in the audit log.
 
@@ -79,8 +79,8 @@ The signatures and lists that come with Gantry are no antivirus. If you have to 
 
 - **Single sign-on** with OpenID Connect and PKCE. Groups of the identity provider can give roles and clearances.
 - **Local accounts** with Argon2id, a passkey or codes from an app, and recovery codes that work once. Keep one or two for emergencies.
-- Sessions end after 15 minutes without activity. Repeated wrong passwords are slowed down.
-- With `GANTRY_REQUIRE_MFA`, reviewers and administrators need a second factor.
+- By default, sessions end after 15 minutes without activity (`GANTRY_SESSION_IDLE_MINUTES`). Repeated wrong passwords are slowed down.
+- `GANTRY_REQUIRE_MFA` defaults to off. Enable it to require a second factor for transfer reviews, administrative changes, file sharing and creation of administrator or approver API keys.
 - **API keys** have only the rights that they are given, and can expire.
 
 ## Roles
@@ -90,7 +90,7 @@ The signatures and lists that come with Gantry are no antivirus. If you have to 
 | Everybody | Send files, see their own transfers and what is within their clearance | See held files of others |
 | Approver | Decide about held files of others, up to their clearance | Decide about files that they sent |
 | Auditor | Read records and the audit log, do the monthly check | Approve or change anything |
-| Administrator | Policies, accounts, connections, urgent override if the policy allows it | Get around a one-way policy or the separation of duties |
+| Administrator | Policies, accounts, connections, urgent override if the policy allows it | Release against a one-way policy, or approve what they sent. They can change the policies that {{CLIENT_NAME}} made, alone unless `GANTRY_TWO_ADMINISTRATORS` is on |
 
 ## Markings
 
@@ -140,7 +140,7 @@ Everything is in one folder on this server. Gantry sends nothing of it to its ma
 | Mail that is held | 30 days to decide. After it is delivered or rejected, the message is deleted. The part that was held stays until the transfer expires, 30 days after it came or a few days after the approval | Fixed |
 | Files checked for a web proxy | Not kept | |
 | Which files went out, with names, hashes, senders, and receivers | A year | `GANTRY_LOOK_BACK_DAYS` |
-| Audit log | For ever. Entries cannot be deleted | |
+| Audit log | For ever. Gantry has no way to delete entries. Whoever can write to the database file has | |
 | Accounts | Until they are deleted. Their names stay reserved | |
 | Backups | The newest 30 | `GANTRY_BACKUP_KEEP` |
 
@@ -158,12 +158,12 @@ Keep both outside of the data folder and of its backups, and a copy in a place t
 ## Leaving the organisation
 
 - No file, hash, or name goes to the makers of Gantry.
-- Lookups at services on the internet are off until somebody gives a key. Files with a high marking are never sent there.
+- Decide which security services may receive files, hashes or other details. Configure each service and its marking limits, and restrict network access to the destinations {{CLIENT_NAME}} has approved.
 - Files that leave through transfers, mail, web uploads, or shares are checked for markings and sensitive data. For the web, an upload policy has to be set.
 
 # Audit and monitoring
 
-Each entry in the audit log has the hash of the one before it. The database refuses changes, and `gantry --verify-audit-log` finds an entry that was changed. **It cannot find that the last entries are missing.** The copy in the SIEM shows that. Turn on `GANTRY_SIEM_AUDIT_EVENTS`.
+Each entry in the audit log has the hash of the one before it. The database refuses changes, and `gantry --verify-audit-log` finds an entry that was changed. **It cannot find that the last entries are missing, or that somebody has written the whole log again.** Enable `GANTRY_SIEM_AUDIT_EVENTS` and compare the log with events received by an independently managed SIEM. Monitor delivery failures and dropped events.
 
 Every month, Gantry leads an auditor through what went out: it compares each transfer with the log and the rules, shows exceptions and a sample, and signs a report.
 
@@ -183,7 +183,7 @@ What to raise an alarm about:
 
 ![Figure 3. From the source to your server.](images/09-build-and-release.png)
 
-The source is public. Releases are signed by the workflow that builds them, with a list of all components. {{CLIENT_NAME}} checks the signature before installing, also in a network without internet. The self-attestation says how Gantry is developed, and what is missing there.
+The source is public. Releases are signed by the workflow that builds them, with a list of the Rust and system packages. {{CLIENT_NAME}} checks the signature before installing, also in a network without internet. The self-attestation says how Gantry is developed, and what is missing there.
 
 # What {{CLIENT_NAME}} has to do
 

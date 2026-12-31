@@ -8,8 +8,8 @@
 <text x="52" y="186" font-size="12" fill="#55616e">Groups give role and clearance</text>
 <rect x="40" y="216" width="218" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
 <text x="52" y="238" font-size="14" fill="#1b2530" font-weight="600">Local account</text>
-<text x="52" y="257" font-size="12" fill="#55616e">Password, and a passkey</text>
-<text x="52" y="274" font-size="12" fill="#55616e">or a code from an app</text>
+<text x="52" y="257" font-size="12" fill="#55616e">Password. Optional passkey</text>
+<text x="52" y="274" font-size="12" fill="#55616e">or authenticator app.</text>
 <rect x="40" y="304" width="218" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
 <text x="52" y="326" font-size="14" fill="#1b2530" font-weight="600">API key</text>
 <text x="52" y="345" font-size="12" fill="#55616e">Read, write, or</text>
@@ -43,7 +43,7 @@
 <text x="734" y="313" font-size="12" fill="#55616e">An override cannot send a file down</text>
 <rect x="722" y="344" width="418" height="56" rx="7" fill="#ffffff" stroke="#9b2c2c" stroke-width="1.2"/>
 <text x="734" y="366" font-size="14" fill="#1b2530" font-weight="600">Second administrator, if you turn it on</text>
-<text x="734" y="385" font-size="12" fill="#55616e">Changes to rules wait for somebody else</text>
+<text x="734" y="385" font-size="12" fill="#55616e">Covered changes need another administrator</text>
 <polyline points="274,255 330,255" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
 <polyline points="650,255 706,255" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
 <text x="24" y="455" font-size="13" fill="#1b2530">Not covered: two people who work together, or one person with two accounts. Look at the list of accounts regularly.</text>

@@ -19,17 +19,9 @@ Gantry is currently in pre-1.0 development (`0.1.x`). Security fixes are applied
 
 **Please do NOT report security vulnerabilities through public GitHub issues, pull requests, or discussions.**
 
-### Preferred Channel: GitHub Private Vulnerability Reporting
+### How to report
 
-Submit a private report directly through GitHub Security Advisories:
-
-- **URL:** <https://github.com/yumaitau/gantry/security/advisories/new>
-
-This creates an encrypted, private discussion with the maintainers where we can triage, collaborate on a fix, and request a CVE if warranted.
-
-### Fallback Channel: Direct Maintainer Email
-
-If you are unable to use GitHub Security Advisories, email the maintainer directly:
+Email the maintainer:
 
 - **Email:** `justin@yumait.com.au`
 - **Subject prefix:** `[SECURITY][Gantry]`
@@ -48,7 +40,7 @@ To help us reproduce and remediate the issue quickly, please include:
 
 - **Do not attach live, unencrypted malware** to public issues or unencrypted emails.
 - Prefer minimal, benign synthetic PoCs (e.g., a harmless PDF with `/JavaScript` or an OOXML file with a benign macro stream) that demonstrate the bypass or parser bug without weaponized payloads.
-- If a malicious sample is necessary to reproduce a CDR or parser vulnerability, package it in a **ZipCrypto-encrypted ZIP using the standard password `infected`** or CSE **CaRT v1** format and attach it only via the private GitHub Security Advisory (or request a secure transfer method by email).
+- If a malicious sample is necessary to reproduce a CDR or parser vulnerability, package it in a **ZipCrypto-encrypted ZIP using the standard password `infected`** or CSE **CaRT v1** format and ask by mail how to send it.
 
 ---
 
@@ -65,7 +57,7 @@ We aim to meet the following response targets:
 
 For Critical vulnerabilities (e.g., remote code execution, CDR fail-open bypass, authentication/RBAC bypass, or `TLP:RED` data exfiltration), we prioritize an expedited patch and advisory release.
 
-With your permission, we will credit you in the GitHub Security Advisory and `CHANGELOG.md`.
+With your permission, we will credit you in `CHANGELOG.md`.
 
 ---
 
@@ -97,7 +89,7 @@ The following are considered deployment misconfigurations rather than vulnerabil
 
 ## Security Architecture & Hardening Resources
 
-- [**Living Threat Model**](THREAT_MODEL.md) — Assets, actors, trust boundaries, top 10 abuse cases, and STRIDE posture.
+- [**Living Threat Model**](THREAT_MODEL.md) — Assets, actors, trust boundaries, threats and controls, and STRIDE posture.
 - [**Full STRIDE Audit & Remediation Ledger**](docs/THREAT_MODEL.md) — Detailed threat register and historical security remediations.
 - [**Hardened Container Deployment**](docker-compose.yml) — Non-root user (`uid 65532`), `cap_drop: ALL`, `no-new-privileges:true`, and `GANTRY_CDR_SANDBOX=true` enabled by default.
-- **Automated Supply-Chain Checks:** CI continuously runs `cargo audit --deny warnings`, `npm audit --audit-level=high`, strict air-gap font verification, and live container security-header smoke tests (see [.github/workflows/ci.yml](.github/workflows/ci.yml)).
+- **Automated Supply-Chain Checks:** For each change, CI runs `cargo audit --deny warnings` (with two exceptions that [`ci.yml`](.github/workflows/ci.yml) explains), `npm audit --audit-level=high`, strict air-gap font verification, and live container security-header smoke tests (see [.github/workflows/ci.yml](.github/workflows/ci.yml)).

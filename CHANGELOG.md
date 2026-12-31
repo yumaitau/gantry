@@ -43,6 +43,7 @@ What a fifth round found: a partner on a phone, a deputy with four problems on o
 
 - **One gate for all ways out.** Transfers, partners, connectors, diodes, mail, the web, and the API let a file go only if every check has finished, and none of them can leave one out: a test sends a file through each of them, with each way in which a check can end.
 - **The copy that cleaning makes is scanned too,** for malware and for sensitive data.
+- **Deployment and assurance guidance.** The client designs and diagrams explain where Linux isolation applies, how mail retries work and which controls need configuration. The ISM matrix lists 27 controls met by default. The assurance ledger distinguishes verified contracts from tests and trusted dependencies.
 - **Nobody can release known malware,** also not with an urgent override, and also not if it became known while the file waited.
 - **Each download of a sample is in the audit log,** as `file.download` or, for a restricted marking, `file.download.restricted`.
 - **The transfer policy counts for mail** as it does for files.

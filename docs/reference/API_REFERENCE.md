@@ -9268,14 +9268,14 @@ After the end of the message:
 | Passed through more than 50 mail servers | `554 5.4.6 Too many hops, the message is going in circles` |
 | Too large | `552 5.3.4 Message exceeds maximum permitted size` |
 | A line that ends in a bare line feed | `550 5.5.2 Bare <LF> is not permitted in message data`, and the session ends |
-| Any other error, such as a virus scanner that is down | `451 4.3.0 Temporary local error in Gantry Email Gateway (fail closed)` |
+| Temporary processing failure, such as a retryable scan error | `451 4.3.0 Temporary local error in Gantry Email Gateway (fail closed)` |
 
 #### Message processing
 
 1. **Policies.** The transfer policy is `GANTRY_SMTP_POLICY`; the Gatekeeper profile is `email-gateway`, which names the CDR and DLP policies. If one of them does not exist, the reply is `451`.
 2. **Headers and text.** They are checked for protective markings, Purview labels, dirty words, and caveats. A marking higher than `GANTRY_SMTP_CLASSIFICATION` (default: the lowest level), or anything else that the policy holds, holds the **whole message**.
-3. **Parts.** A message that is not valid MIME is held. Every part at any depth, also message text and HTML, is decrypted if a password of the policy fits, checked for markings, scanned for malware without outside lookups, and run through Gatekeeper with CDR. The first part that is not allowed is held, and the message is refused.
-4. **Rebuild.** Parts that changed are replaced. A message in which nothing changed is passed on exactly as it came. `Received` and `X-Gantry-Gateway: scanned; outcome=<sanitised|clean>; attachments=<n>` are added at the top.
+3. **Parts.** Invalid MIME holds the message. Gantry checks the parts it can extract within the configured limits, including text and HTML. It tries applicable passwords, checks markings, runs a local malware scan and applies Gatekeeper and CDR. A hold on a part stops delivery of the message with `550`. A temporary error can instead return `451`.
+4. **Rebuild.** Parts that changed are replaced. If no part changes, Gantry keeps the original message body. `Received` and `X-Gantry-Gateway: scanned; outcome=<sanitised|clean>; attachments=<n>` are added at the top.
 5. **Delivery.** To the mail server in `GANTRY_SMTP_UPSTREAM`. With `GANTRY_SMTP_UPSTREAM_TLS`, only after STARTTLS and with a certificate for its host name from a trusted authority.
 6. **Audit log.** `smtp.gateway.forward` with the sender, the recipients, the mail server, whether the connection to it was encrypted, and the result of the malware scan. If the audit log cannot be written to, no mail is delivered.
 

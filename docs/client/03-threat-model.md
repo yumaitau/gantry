@@ -55,7 +55,7 @@ Ratings are a proposal. **Likelihood** and **impact** are after the measures in 
 | ID | Threat | Measures | Likelihood | Impact |
 |---|---|---|---|---|
 | T1 | A file with new malware passes the scan | The file is written again, so what makes it dangerous is left out. Files that cannot be cleaned are held | Low | High |
-| T2 | A file says it is something else, or is two things at once | The content decides. What does not match, or can be read in two ways, is held | Low | High |
+| T2 | A file says it is something else, or is two things at once | The content decides. Programs and web pages under another name, and files that can be read in two ways, are held. The profile can hold every name that does not fit | Low | High |
 | T3 | A file is built to use up memory, time, or disk | Limits for each file and step, and for connections of one sender | Medium | Medium |
 | T4 | A file goes around Gantry, such as over another mail server | Firewall and mail connector of {{CLIENT_NAME}} | Medium | High |
 | T5 | Many files at once make others wait | Turns, limits, files that nobody waits for leave room | Medium | Medium |
@@ -65,9 +65,9 @@ Ratings are a proposal. **Likelihood** and **impact** are after the measures in 
 
 | ID | Threat | Measures | Likelihood | Impact |
 |---|---|---|---|---|
-| T7 | Somebody approves their own file | Not possible, whatever the role. Proved for every input | Low | High |
+| T7 | Somebody approves their own file | The server compares the reviewer with the sender and sponsor. The proof covers the identity comparison. Tests cover its use during approval. | Low | High |
 | T8 | Two people work together, or one has two accounts | Several approvers, the monthly check, reviews of accounts | Low | High |
-| T9 | A stolen password or session | Second factor or passkey, sessions that end, sign-in from the identity provider | Low | High |
+| T9 | A stolen password or session | Session expiry, identity provider sign-in and optional second-factor checks for sensitive actions (`GANTRY_REQUIRE_MFA`) | Low | High |
 | T10 | Somebody sees what is marked higher | Clearance is checked for every list, search, and file | Low | High |
 | T11 | Marked text is disguised to take it out | Letters that look alike, hidden text, text in pictures, and formatting are seen through. Not every trick is | Medium | High |
 | T12 | A message hidden in the noise of a picture or in the wording | Not found by Gantry. Cleaning changes most pictures | Medium | Medium |
@@ -76,8 +76,8 @@ Ratings are a proposal. **Likelihood** and **impact** are after the measures in 
 
 | ID | Threat | Measures | Likelihood | Impact |
 |---|---|---|---|---|
-| T13 | A file takes over the process that reads it | It has no files, network, or keys of the server, and ends with the file | Low | Low |
-| T14 | Such a process hides what is in the file, or gives back a bad copy | Other steps look at the file too: engines, rules, and people. The server does not believe the form of its answer | Low | High |
+| T13 | A file takes over the process that reads it | The full Linux sandbox restricts the worker to its input and output. Check the sandbox status before accepting files. | Low | Low |
+| T14 | Such a process hides what is in the file, or gives back a bad copy | The server validates the response format. Scanners, policy checks and reviewers provide additional checks. | Low | High |
 | T15 | A weakness in the kernel lets it out of the sandbox | Updates of the host. Containers and a machine of its own limit the damage | Low | High |
 | T16 | A file takes over the server where it still reads itself | Written in Rust, with limits. Zstandard archives are read by a C library there, but only in a hunt | Low | High |
 
@@ -96,7 +96,7 @@ Ratings are a proposal. **Likelihood** and **impact** are after the measures in 
 | T20 | The antivirus is down or was changed | Files are held if it does not answer. A second engine finds what a changed one hides | Medium | Medium |
 | T21 | The identity provider is taken over | It can give any role from groups. Limit which groups count, and look at new administrators | Low | High |
 | T22 | A server that Gantry fetches files from is not the right one | Known keys for SFTP, encryption for SMB, names that cannot lead elsewhere | Low | Medium |
-| T23 | Gantry is used to reach other servers | Only administrators set addresses. Local and cloud management addresses are refused | Low | Medium |
+| T23 | Gantry is used to reach other servers | Administrators configure services and allow callback hosts explicitly. Limit outbound access at the firewall too. | Low | Medium |
 
 ## TB7: host, administrators, and build
 

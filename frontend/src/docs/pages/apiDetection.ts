@@ -1289,11 +1289,11 @@ icap://<gantry-host>:1344/reqmod?policy=default`,
         ],
         bullets: [
           'The headers and text are first checked for protective markings, dirty words and caveats. A hit holds the whole message, and the reply is `550`.',
-          'Then every part at any depth is decrypted where possible, checked for markings, scanned for malware, and run through Gatekeeper with CDR. The first part that is not allowed is held and the message is refused with `550`. Otherwise parts are replaced with their clean versions and the message is stamped `X-Gantry-Gateway: scanned; ...`.',
+          'Gantry processes MIME parts within its limits, checks markings and malware, and applies Gatekeeper and CDR. A held part stops delivery with `550`. A temporary error can return `451`, asking the sending server to retry. Gantry replaces changed parts and adds an `X-Gantry-Gateway` header before forwarding.',
           'Mail that is marked higher than `GANTRY_SMTP_CLASSIFICATION` (default: the lowest level) is held.',
           'Senders can encrypt with STARTTLS if the gateway has a certificate (`GANTRY_SMTP_TLS_CERT`, `GANTRY_SMTP_TLS_KEY`). `GANTRY_SMTP_UPSTREAM_TLS=true` passes mail on only encrypted. There is no SMTPS and no AUTH.',
           'Limits: 64 concurrent connections, 25 MiB per message, 100 recipients, 60-second I/O timeout, 10 minutes for one message to arrive, and 300 commands without a message.',
-          'Held messages and attachments appear in Transfers → Quarantine with source domain `SMTP:<sender>`. When a reviewer approves one, Gantry sends the mail on to its recipients.',
+          'Held messages and attachments appear in Transfers → Quarantine with source domain `SMTP:<sender>`. After final approval, Gantry checks the message again. Check the delivery state for delivery, another hold, retries or failure.',
         ],
         callout: {
           tone: 'warn',

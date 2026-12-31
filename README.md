@@ -36,13 +36,13 @@ You should not have to believe us, so each claim comes with something that you c
 
 | Claim | Evidence | Check it |
 | :--- | :--- | :--- |
-| Malware, scripts, disguised files, and files that nobody can read are stopped, whichever way they come. So are markings and sensitive data, except in web downloads and the ingest API | [Ten kinds of content through nine ways in](docs/ASSURANCE_MATRIX.md), in a table that a test makes | [`acceptance-test.py`](docs/ACCEPTANCE_TEST.md#3-send-samples-through-it) sends 14 harmless samples through your own server |
-| A file that attacks its reader gets nowhere | Files are cleaned, unpacked, and checked in processes that can open no files, no network, and get no keys of the server, which the Linux kernel stops if they try | `gantry --sandbox-selftest`, and [attempts to break out](docs/ACCEPTANCE_TEST.md#2-try-to-break-out-of-the-sandbox) |
-| The rules that decide are right for every input | [Eight of them are proved](docs/ASSURANCE.md) in the code that ships, such as that nobody can approve what they sent | CI proves them again for each change |
-| If a check that decides cannot be done, the file is held | More than 1,100 tests, among them with the antivirus gone and files cut off | [Take your antivirus away](docs/ACCEPTANCE_TEST.md#5-take-the-antivirus-away) and look |
-| It says which controls of the ISM it meets, and which not | [85 controls](docs/ISM_CONTROLS_MATRIX.md): 37 met, 22 with a setting, 18 partly, 8 not | A script compares the list with the data of ASD |
-| It is developed in a secure way | [Self-attestation](docs/attestation/README.md) against NIST SP 800-218 and the ISM, with what is missing | Each practice links to its evidence |
-| You run what was published | [Signed releases](docs/RELEASES.md) with a list of components | `cosign verify`, also without a network |
+| The test matrix covers known malware, scripts, disguised programs and unreadable files. Marking and DLP checks depend on the route. Web uploads require an [upload policy](docs/ICAP_MFT_INTEROP.md) for those checks. | [Ten kinds of content through ten ways in](docs/ASSURANCE_MATRIX.md), in a table that a test makes | [`acceptance-test.py`](docs/ACCEPTANCE_TEST.md#3-send-samples-through-it) sends 14 harmless samples through your own server |
+| The Linux sandbox restricts file processing | With the sandbox enabled, Linux restricts file and network access for workers that clean, unpack and inspect content. Some processing, including type detection, [still happens in the server itself](docs/THREAT_MODEL.md) | `gantry --sandbox-selftest`, and [attempts to break out](docs/ACCEPTANCE_TEST.md#2-try-to-break-out-of-the-sandbox) |
+| Some of the rules that decide are proved for every input | [Small functions that the server calls](docs/ASSURANCE.md), such as the one that says that nobody can approve what they sent. The rest is tested | CI proves them again for each change |
+| An incomplete required check stops automatic release | [A test](docs/ASSURANCE_MATRIX.md#when-a-check-does-not-end-well) sends a file through each way out, with the antivirus gone, silent, or broken, and with rules that change meanwhile | [Take your antivirus away](docs/ACCEPTANCE_TEST.md#5-take-the-antivirus-away) and look |
+| It says which controls of the ISM it meets, and which not | [85 controls](docs/ISM_CONTROLS_MATRIX.md): 27 met, 23 with a setting, 27 partly, 8 not | A script compares the list with the data of ASD |
+| The project documents its development practices | [Self-attestation](docs/attestation/README.md) against NIST SP 800-218 and the ISM, with what is missing | Each practice links to its evidence |
+| You run what was published | [Signed releases](docs/RELEASES.md) with a list of the Rust and system packages | `cosign verify`, also without a network |
 
 These pages describe version 0.1.3. [What changed](CHANGELOG.md) says what is new since 0.1.2.
 
@@ -122,12 +122,12 @@ The files, people, and addresses in these are made up. `npm run screenshots` in 
 
 ## Why Gantry?
 
-Traditional automated malware analysis platforms require a heavy cluster of Elasticsearch, multiple Redis instances, Python API workers, Socket.IO servers, C FFI libraries (`libmagic`, `libyara`), and dozens of container sidecars just to triage a suspicious file.
+Assemblyline v4, whose API Gantry follows, runs as a cluster with Elasticsearch, Redis, Python workers, and a container for each service.
 
-**Gantry** compiles the entire pipeline—multi-stage dispatcher, 21 pure-Rust analysis services (including Proactive DLP & SBOM/CVE assessment), spec-driven Content Disarm & Reconstruction (CDR), Unified Gatekeeper profiles, directional cross-domain transfer & quarantine/SoD workflows, RFC 3507 ICAP gateway, Strelka-inspired fast-path ingress, SIEM/Sentinel/Elastic output sinks, Assemblyline v4-compatible REST API with OpenAPI 3.1.0, passkeys and TOTP codes, single sign-on with OpenID Connect, external entity dropboxes, native WebSockets, external worker bridge, built-in 24-tool MCP server, and a clean warm-stone / matte-graphite React 19 security console—into a **single self-contained Rust binary** (`gantry`):
+**Gantry** compiles the entire pipeline—multi-stage dispatcher, 21 analysis services (including Proactive DLP & SBOM/CVE assessment), spec-driven Content Disarm & Reconstruction (CDR), Unified Gatekeeper profiles, directional cross-domain transfer & quarantine/SoD workflows, RFC 3507 ICAP gateway, Strelka-inspired fast-path ingress, SIEM/Sentinel/Elastic output sinks, Assemblyline v4-compatible REST API with OpenAPI 3.1.0, passkeys and TOTP codes, single sign-on with OpenID Connect, external entity dropboxes, native WebSockets, external worker bridge, built-in 24-tool MCP server, and a clean warm-stone / matte-graphite React 19 security console—into a **single self-contained Rust binary** (`gantry`):
 
-- **Zero External Daemons Required:** Runs out of the box with embedded SQLite (WAL mode) and a 4-level sharded content-addressed local filestore. No Elasticsearch, Redis, Python runtime, or C FFI (`libmagic`, `libyara`, `libclamav`) required.
-- **Pure-Rust Speed & Memory Safety:** Binary parsing (`goblin`), archive unpacking, entropy analysis, string/IOC carving, YARA scanning, spec-driven CDR (`lopdf` PDF object-graph rebuild, `quick-xml` ECMA-376 OOXML allow-list rebuild, pixel-decoded JPEG/PNG/GIF/BMP/WebP re-encoding, HTML/SVG sanitisation, recursive ZIP reconstruction), RFC 3507 ICAP (`:1344`), and async `clamd` streaming execute natively in safe Rust inside Tokio.
+- **Zero External Daemons Required:** Starts without other services, with embedded SQLite (WAL mode) and a 4-level sharded content-addressed local filestore. No Elasticsearch, Redis, Python runtime, or C FFI (`libmagic`, `libyara`, `libclamav`) required. **Automatic release normally needs antivirus.** See the [exceptions and administrator settings](docs/reference/CONFIGURATION.md#working-without-an-antivirus).
+- **Processing in Rust:** Binary parsing (`goblin`), archive unpacking, entropy analysis, string/IOC carving, YARA scanning, spec-driven CDR (`lopdf` PDF object-graph rebuild, `quick-xml` ECMA-376 OOXML allow-list rebuild, pixel-decoded JPEG/PNG/GIF/BMP/WebP re-encoding, HTML/SVG sanitisation, recursive ZIP reconstruction), RFC 3507 ICAP (`:1344`), and async `clamd` streaming use Rust services. Some dependencies, including Zstandard, use native libraries.
 - **Pluggable Ecosystem Connectors:** Enable built-in connectors for ClamAV (`clamd`), OPSWAT MetaDefender Cloud v4, VirusTotal v3, CAPEv2, and SIEM/Sentinel/Elastic sinks via environment variables—or attach out-of-process Python, Go, Rust, or Assemblyline v4 Docker workers over `/api/v1/service/`.
 - **AI-Native SOC Workflows:** Includes a native Streamable HTTP **Model Context Protocol (MCP)** endpoint (`/api/v4/mcp`) exposing 24 tools so coding and SOC agents can search, submit, inspect, clean/protect files under named policies, run Proactive DLP & SBOM/CVE assessments, evaluate Gatekeeper profiles, query directional transfer policies and quarantine queues, query the permanent CDR ID catalogue, inspect SIEM sinks, and triage directly against Gantry with full authentication and TLP/PSPF classification enforcement.
 
@@ -138,8 +138,8 @@ Gantry is an independent Rust + React re-architecture inspired by [Assemblyline 
 ## Key Capabilities
 
 - **5-Stage DAG Analysis Pipeline:** Orchestrates submissions across `FILTER → EXTRACT → CORE → SECONDARY → POST` with concurrent per-stage execution, stage barriers, deterministic result caching, safelist short-circuiting, cycle-safe recursive extraction, and a 5-tier verdict scale (`safe`, `info`, `suspicious`, `malicious`, `highly_malicious`).
-- **21 Built-in Pure-Rust Services:** Local static, extraction, YARA, DLP, SBOM/CVE, and filtering analyzers (`SafelistBadlist`, `Extract`, `Characterize`, `BinaryInspector`, `FrankenStrings`, `YaraScanner`, `ScriptDocAnalyzer`, `QrCodeReader`, `HiddenTextAnalyzer`, `ModelInspector`, `ProactiveDlp`, `VulnSbom`), pure-Rust `CdrSanitizer`, local on-prem AV engines (`ClamAV` TCP `zINSTREAM\0`, `IcapMultiAv` ICAP multi-AV consensus, `MetaDefenderCore` on-prem multi-AV, and `MicrosoftDefender` via `mdatp`/`MpCmdRun`), and `TLP:RED`/`PROTECTED+`-guarded external connectors (`MicrosoftDefenderCloud`, `MetaDefender`, `VirusTotal`, `CapeSandbox`) that gracefully no-op when unconfigured.
-- **Enterprise Spec-Driven Content Disarm & Reconstruction (CDR):** Pure-Rust policy-driven rebuilders (`Allow` / `Sanitise` / `Disallow` across a versioned 43-switch v1 schema + per-file `sys` resource limits) covering:
+- **21 Built-in Services:** Local static, extraction, YARA, DLP, SBOM/CVE, and filtering analyzers (`SafelistBadlist`, `Extract`, `Characterize`, `BinaryInspector`, `FrankenStrings`, `YaraScanner`, `ScriptDocAnalyzer`, `QrCodeReader`, `HiddenTextAnalyzer`, `ModelInspector`, `ProactiveDlp`, `VulnSbom`), pure-Rust `CdrSanitizer`, local on-prem AV engines (`ClamAV` TCP `zINSTREAM\0`, `IcapMultiAv` ICAP multi-AV consensus, `MetaDefenderCore` on-prem multi-AV, and `MicrosoftDefender` via `mdatp`/`MpCmdRun`), and `TLP:RED`/`PROTECTED+`-guarded external connectors (`MicrosoftDefenderCloud`, `MetaDefender`, `VirusTotal`, `CapeSandbox`) that gracefully no-op when unconfigured.
+- **Enterprise Spec-Driven Content Disarm & Reconstruction (CDR):** Pure-Rust policy-driven rebuilders (`Allow` / `Sanitise` / `Disallow` across a versioned v1 schema of 44 switches + per-file `sys` resource limits) covering:
   - **PDF (`lopdf`):** Reachable object-graph rewrite with fresh xref table, encrypted PDF rejection (result code `15`), JavaScript/action/AcroForm/XFA/embedded-file/hyperlink/metadata/signature controls, and structural fallback repair.
   - **OOXML (`quick-xml` + `zip`):** ECMA-376 allow-list package rebuild (`.docm`→`.docx`, `.xlsm`→`.xlsx`, `.pptm`→`.pptx`), recursive embedded OOXML CDR (depth up to 9), 14-element `core.xml`/`app.xml`/`custom.xml` metadata scrub, tracked-changes acceptance, hidden sheet/slide/text reveal, field-code flattening, and embedded image CDR.
   - **Images (`image`):** Pixel decode and clean re-encode for **JPEG, PNG, GIF, BMP, and WebP**, stripping EXIF/XMP/IPTC/ancillary chunks and trailing polyglot payloads with verified Pass-2 idempotency. **TIFF** keeps every page and every number, and the position of maps; see [Maps and scans](docs/MAPS_AND_SCANS.md).
@@ -175,7 +175,7 @@ Gantry is an independent Rust + React re-architecture inspired by [Assemblyline 
 
 ### Option 1: Build & Run with Cargo
 
-Prerequisites: **Rust 1.86+** and **Node.js 22+**.
+Prerequisites: **Rust 1.95+** and **Node.js 22+**.
 
 `gantry-server` embeds `frontend/dist` at compile time via `rust-embed`, so build the React bundle once before compiling the Rust binary:
 
@@ -230,7 +230,7 @@ See [docker-compose.yml](docker-compose.yml) for the commented `worker-example` 
 
 ### Option 3: Kubernetes, or a Service on Linux
 
-The [Helm chart](docs/KUBERNETES.md) installs Gantry in a cluster, as one pod that has no rights and can connect only to what you list. For a Linux machine without containers, an installer sets it up [as a service with systemd](docs/LINUX_AND_OFFLINE.md). Both work [without a network](docs/LINUX_AND_OFFLINE.md#without-a-network).
+The [Helm chart](docs/KUBERNETES.md) installs Gantry in a cluster, as one pod that has no rights, and can connect only to what you list if your cluster enforces network policies. For a Linux machine without containers, an installer sets it up [as a service with systemd](docs/LINUX_AND_OFFLINE.md). Both work [without a network](docs/LINUX_AND_OFFLINE.md#without-a-network).
 
 ### Option 4: Local Development (Vite HMR Proxy)
 
@@ -267,7 +267,7 @@ cd frontend && npm run dev
 
 ### Optional External Engine, CDR & SIEM Environment Variables
 
-All external engines, pixel CDR, and SIEM output sinks are **opt-in** and safely skipped with zero errors when unset. Outbound lookups (`MetaDefender`, `VirusTotal`, `CapeSandbox`) automatically enforce a strict **`TLP:RED` guardrail** and never transmit `TLP:RED` hashes or files externally.
+All external engines and SIEM output sinks are **opt-in**. **Without an antivirus, files are held** until an administrator [accepts to work without one](docs/reference/CONFIGURATION.md#working-without-an-antivirus). Outbound lookups (`MetaDefender`, `VirusTotal`, `CapeSandbox`) send no hashes or files with the marking `TLP:AMBER+STRICT`, `TLP:RED`, or `PROTECTED` and higher to the internet. A CAPE server in your own network does get them.
 
 | Environment Variable | Component | Description |
 | :--- | :--- | :--- |
@@ -294,7 +294,7 @@ Gantry is organized as a **7-crate Cargo workspace** plus a **Vite 8 + React 19 
 | Component | Path | Responsibility |
 | :--- | :--- | :--- |
 | **`gantry-markings`** | `crates/gantry-markings` | Pure-Rust hierarchical TLP 2.0, AU PSPF/ISM (`au-pspf-ism`), & custom YAML classification lattice (`normalize`, `is_accessible`, `min`/`max`). |
-| **`gantry-models`** | `crates/gantry-models` | Canonical domain models (`Submission`, `FileInfo`, `AnalysisResult`, 14 `BodyFormat` variants, `Alert`, `Workflow`, `Signature`, `Heuristic`, `Badlist`/`Safelist`), `ApiEnvelope<T>`, 5-tier `Verdict`, and MITRE ATT&CK table. |
+| **`gantry-models`** | `crates/gantry-models` | Canonical domain models (`Submission`, `FileInfo`, `AnalysisResult`, 15 `BodyFormat` variants, `Alert`, `Workflow`, `Signature`, `Heuristic`, `Badlist`/`Safelist`), `ApiEnvelope<T>`, 5-tier `Verdict`, and MITRE ATT&CK table. |
 | **`gantry-identify`** | `crates/gantry-identify` | Zero-FFI single-pass file identification: MD5/SHA-1/SHA-256/SSDEEP hashing, Shannon & block entropy, and PE/ELF/Mach-O/ZIP/OOXML/OLE2/PDF/script classification. |
 | **`gantry-store`** | `crates/gantry-store` | Embedded SQLite WAL datastore (`rusqlite` + `r2d2`), safe parameterized Lucene query compiler & faceted search, 4-level sharded `LocalFileStore`, and `EventHub` broadcast channels. |
 | **`gantry-services`** | `crates/gantry-services` | Async `GantryService` trait SDK, result/section/tag builders, 21 built-in pure-Rust analysis/CDR/DLP/SBOM/connector services, and 12 default YARA rules. |
@@ -311,7 +311,7 @@ Gantry is organized as a **7-crate Cargo workspace** plus a **Vite 8 + React 19 
 - [**Enterprise & Government Readiness Audit**](docs/ENTERPRISE_READINESS_AUDIT.md) — What is missing and what is in place for government and enterprise use, checked against the code.
 - [**Security Policy**](SECURITY.md) — Supported versions, private vulnerability reporting, PoC sample handling, and response timelines.
 - [**Assurance Matrix**](docs/ASSURANCE_MATRIX.md) — Test results for each kind of prohibited content through each way into Gantry, including what is not checked.
-- [**Living Threat Model**](THREAT_MODEL.md) — Concise assets, actors, trust boundaries, data flows, top 10 abuse cases, and STRIDE posture maintained on every major PR (and full remediation ledger in [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)).
+- [**Living Threat Model**](THREAT_MODEL.md) — Concise assets, actors, trust boundaries, data flows, threats and controls, and STRIDE posture maintained on every major PR (and full remediation ledger in [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)).
 - [**Architecture Guide**](docs/ARCHITECTURE.md) — Crate dependency graph, upstream Assemblyline 4 parity & ecosystem matrices, pipeline sequence diagrams, storage layout, CDR/ingress/SIEM architecture, and extension points.
 - [**Unified API & WebSocket Contract**](docs/api-contract.md) — Summary of the `/api/v4/*` REST (including Enterprise CDR, fast-path ingress, ICAP, and SIEM sinks), `/api/v4/ws/*` WebSocket, `/api/v1/service/*` worker, and 24-tool `/api/v4/mcp` specifications. The complete endpoint list is the [API Reference](docs/reference/API_REFERENCE.md).
 - [**Contributing Guide**](CONTRIBUTING.md) — Local development workflow, writing native Rust or external Python/Docker services, commit conventions, and running CI checks.
@@ -346,7 +346,7 @@ Heuristic triggers, caps and how scores combine into a verdict are documented in
 | `CORE` | **`MicrosoftDefender`** | Antivirus | Runs the local Microsoft Defender command-line scanner (`GANTRY_MDE_LOCAL_CMD`: `mdatp` or `MpCmdRun.exe`). | `MDE-1` Local Malware Detection (`+1000`), `MDE-2` Local Scan Error, fail-closed only (`+500`) |
 | `SECONDARY` | **`MetaDefender`** | External | Queries OPSWAT MetaDefender Cloud v4 (`/v4/hash/{sha256}`) for multi-AV hash reputation (`GANTRY_METADEFENDER_API_KEY`). Enforces `TLP:RED` outbound block. | `MD-1` High Consensus ≥3 engines (`+750`), `MD-2` Low Consensus 1–2 engines (`+300`) |
 | `SECONDARY` | **`VirusTotal`** | External | Queries VirusTotal v3 (`/api/v3/files/{sha256}`) for multi-engine detections and threat labels (`GANTRY_VT_API_KEY`). Enforces `TLP:RED` outbound block. | `VT-1` High Consensus ≥3 engines (`+750`), `VT-2` Low Consensus 1–2 engines (`+300`) |
-| `SECONDARY` | **`CapeSandbox`** | Dynamic Analysis | Integrates with CAPEv2 REST API v2 (`GANTRY_CAPE_URL`, optional `submit_on_miss`), mapping `malscore`, behavioral signatures + MITRE TTPs, `PROCESS_TREE`, and `CAPE.configs`. Enforces `TLP:RED` outbound block. | `CAPE-1` High Malscore ≥6.0 (`+800`), `CAPE-2` Moderate Malscore ≥3.0 (`+350`) |
+| `SECONDARY` | **`CapeSandbox`** | Dynamic Analysis | Integrates with CAPEv2 REST API v2 (`GANTRY_CAPE_URL`, optional `submit_on_miss`), mapping `malscore`, behavioral signatures + MITRE TTPs, `PROCESS_TREE`, and `CAPE.configs`. Files marked `TLP:RED` only go to a CAPE server in your own network. | `CAPE-1` High Malscore ≥6.0 (`+800`), `CAPE-2` Moderate Malscore ≥3.0 (`+350`) |
 | `SECONDARY` | **`MicrosoftDefenderCloud`** | External | Hash lookup against the Microsoft Defender for Endpoint API plus tenant fleet prevalence (`GANTRY_MDE_TENANT_ID`, `GANTRY_MDE_CLIENT_ID`, `GANTRY_MDE_CLIENT_SECRET`). Enforces restricted-classification outbound block. | `MDE-CLOUD-1` Confirmed Malware (`+900`), `MDE-CLOUD-2` Suspicious / Unwanted (`+400`), `MDE-CLOUD-3` Observed in Tenant Fleet (`+150`) |
 | `POST` | **`CdrSanitizer`** | Sanitization | Spec-driven pure-Rust CDR across PDF (`lopdf`), OOXML (`quick-xml` ECMA-376 allow-list, `.docm`→`.docx`), 5-format pixel-re-encoded images (JPEG/PNG/GIF/BMP/WebP), HTML/SVG, and recursive ZIP archives (`manifest.json`, `.txt` placeholders, Zip Slip normalisation), under the built-in `default` CDR policy. Emits a `sanitized_*` supplementary artifact. | `CDR-1` Macro / Active Content Disarmed (`+200`), `CDR-2` External Link / OLE / Embedded Disarmed (`+150`), `CDR-3` Script / JavaScript Disarmed (`+200`) |
 
@@ -354,7 +354,7 @@ Heuristic triggers, caps and how scores combine into a verdict are documented in
 
 ## API & MCP Examples
 
-All `/api/v4/*` endpoints return the Assemblyline v4 JSON envelope (`{ api_response, api_error_message, api_server_version, api_status_code }`). When authentication is enabled, pass `-H "X-User: admin" -H "X-Apikey: <key>"` (or `-H "Authorization: Bearer <key>"`); in `--no-auth` mode, auth headers can be omitted.
+Except for downloads, `openapi.json`, and MCP, `/api/v4/*` endpoints return the Assemblyline v4 JSON envelope (`{ api_response, api_error_message, api_server_version, api_status_code }`). When authentication is enabled, pass `-H "X-User: admin" -H "X-Apikey: <key>"` (or `-H "Authorization: Bearer <key>"`); in `--no-auth` mode, auth headers can be omitted.
 
 ### Submit a File for Analysis
 

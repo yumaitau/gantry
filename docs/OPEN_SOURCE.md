@@ -64,7 +64,7 @@ Contributions are accepted under the same Apache-2.0 licence (section 5 of the [
 
 ## Third-party software and services
 
-Gantry's source is Apache-2.0, and it depends on other open-source libraries under their own compatible licences (listed in `Cargo.lock` and `frontend/package-lock.json`). Optional integrations such as Microsoft Defender for Endpoint, OPSWAT MetaDefender, VirusTotal, Splunk or Microsoft Sentinel connect to products you license separately from their vendors; Gantry does not include or resell those products.
+Gantry's source is Apache-2.0, and it depends on other open-source libraries under their own compatible licences (the names are in `Cargo.lock` and `frontend/package-lock.json`). The models for text recognition in the repository and the image are under CC BY-SA 4.0, see `NOTICE`. Optional integrations such as Microsoft Defender for Endpoint, OPSWAT MetaDefender, VirusTotal, Splunk or Microsoft Sentinel connect to products you license separately from their vendors; Gantry does not include or resell those products.
 
 The list of common passwords that nobody may choose is made from [SecLists](https://github.com/danielmiessler/SecLists) (MIT, © Daniel Miessler). It has only the start of a hash of each.
 

@@ -47,7 +47,7 @@ Gantry can be evaluated and piloted now, on a single server. These three things 
 | Area | What exists | Turned on by default |
 | :--- | :--- | :--- |
 | Sign-in | OpenID Connect with PKCE for Entra ID, Okta, Keycloak, and others; passkeys; TOTP with recovery codes; sessions that end after 15 minutes without activity | Yes |
-| Encryption in transit | TLS 1.3 for the console, API, and ICAP; client certificates; syslog over TLS | When you supply certificates |
+| Encryption in transit | TLS 1.2 and 1.3, or only 1.3, for the console, API, and ICAP; client certificates; syslog over TLS | When you supply certificates |
 | Encryption at rest | AES-256-GCM for stored files and secrets; optional FIPS 140-3 build | No: `--encrypt-at-rest` |
 | Audit log | Hash-chained, protected from changes by database triggers, verifiable offline, and exported with a signature | Yes |
 | Recovery from crashes | Interrupted scans resume at start-up; SIEM events are retried and kept if they cannot be delivered | Yes |

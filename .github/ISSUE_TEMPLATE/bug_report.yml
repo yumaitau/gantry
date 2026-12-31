@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        > **Security Notice:** Do **not** use this form for security vulnerabilities (CDR bypasses, TLP clearance leakage, auth/RBAC flaws, SSRF, XSS, etc.). Report them privately via [GitHub Security Advisories](https://github.com/jusso-dev/gantry/security/advisories/new) as described in `SECURITY.md`.
+        > **Security reports** belong in a private email to the maintainer. Follow [SECURITY.md](https://github.com/yumaitau/gantry/blob/main/SECURITY.md) and leave sensitive details out of public issues.
         >
         > Never attach live malware or confidential (`TLP:AMBER`/`TLP:RED`) files to public issues.
 

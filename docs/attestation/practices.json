@@ -1,6 +1,6 @@
 {
  "product": "Gantry",
- "assessed": "2026-12-29",
+ "assessed": "2026-12-31",
  "by": "The makers of Gantry. Nobody outside has checked it.",
  "frameworks": [
   {
@@ -35,7 +35,7 @@
      "id": "PO.1.3",
      "practice": "Requirements are passed on to makers of components",
      "status": "partly",
-     "how": "Libraries have to meet rules for licence, source, and known weaknesses, or a change fails.",
+     "how": "Libraries have to meet rules for licence, source, and known weaknesses, or CI fails, and there is no release.",
      "evidence": [
       "deny.toml"
      ],
@@ -84,12 +84,13 @@
      "id": "PO.3.2",
      "practice": "Tools are used and kept in a secure way",
      "status": "partly",
-     "how": "GitHub Actions are pinned to a commit and have only the rights they need. Dependabot proposes updates.",
+     "how": "GitHub Actions are pinned to a commit, and base images to their content. Dependabot proposes updates.",
      "evidence": [
       ".github/workflows/ci.yml",
-      ".github/dependabot.yml"
+      ".github/dependabot.yml",
+      "Dockerfile"
      ],
-     "gap": "Base images are pinned to a version, not to their content."
+     "gap": "Three jobs of CI have rights to sign that they do not need."
     },
     {
      "id": "PO.3.3",
@@ -209,12 +210,12 @@
     {
      "id": "PW.1.3",
      "practice": "Standard security features are used",
-     "status": "yes",
-     "how": "TLS, OpenID Connect, WebAuthn, Argon2id, and Sigstore come from known libraries.",
+     "status": "partly",
+     "how": "TLS, WebAuthn, Argon2id, and the check of signed tokens come from known libraries.",
      "evidence": [
       "Cargo.toml"
      ],
-     "gap": ""
+     "gap": "The steps of OpenID Connect and the codes of authenticator apps are our own code."
     },
     {
      "id": "PW.2.1",
@@ -222,7 +223,7 @@
      "status": "partly",
      "how": "Changes to security are reviewed by separate AI reviewers with the task to break them. What they find is corrected and tested.",
      "evidence": [
-      "docs/THREAT_MODEL.md"
+      "docs/RELEASE_EVIDENCE.md"
      ],
      "gap": "No second person, and nobody from outside."
     },
@@ -230,7 +231,7 @@
      "id": "PW.4.1",
      "practice": "Well-made components are used",
      "status": "yes",
-     "how": "Reasons for the choice of important libraries are written down. Only the official registry is allowed.",
+     "how": "Reasons for the choice of important libraries are written down. Only the official registry is allowed, and one library with our changes, in vendor/.",
      "evidence": [
       "deny.toml",
       "docs/ARCHITECTURE.md"
@@ -263,7 +264,7 @@
      "id": "PW.5.1",
      "practice": "Code follows secure practices",
      "status": "yes",
-     "how": "Rust, with few unsafe lines. Warnings of the linter stop a change.",
+     "how": "Rust, with few unsafe lines. Warnings of the linter fail CI, and there is no release without it.",
      "evidence": [
       "CONTRIBUTING.md",
       ".github/workflows/ci.yml"
@@ -645,7 +646,7 @@
      "id": "ISM-2040",
      "practice": "Secure programming practices for the chosen programming language are used for software development.",
      "status": "yes",
-     "how": "Warnings of the linter stop a change.",
+     "how": "Warnings of the linter fail CI, and a release is only made if CI passed.",
      "evidence": [
       ".github/workflows/ci.yml"
      ],
@@ -761,7 +762,7 @@
      "id": "ISM-2049",
      "practice": "When user permissions or credentials are changed, software forces all impacted users to re-authenticate.",
      "status": "yes",
-     "how": "New password, role, or clearance ends all sessions.",
+     "how": "A new password, or fewer rights, ends the other sessions of that account.",
      "evidence": [
       "docs/ADMIN_GUIDE.md"
      ],
@@ -790,12 +791,12 @@
     {
      "id": "ISM-2052",
      "practice": "Event logs produced by software ensure that any sensitive data is protected.",
-     "status": "yes",
-     "how": "Names of files and content are left out of events. Secrets are never logged.",
+     "status": "partly",
+     "how": "Secrets are never logged. The entries of the audit log that go to a SIEM have no names of files and no content.",
      "evidence": [
       "docs/reference/CONFIGURATION.md"
      ],
-     "gap": ""
+     "gap": "Events about alerts, transfers, and cleaning have the names of files."
     },
     {
      "id": "ISM-1798",
@@ -920,11 +921,12 @@
      "id": "ISM-2220",
      "practice": "Third-party actions, reusable workflows, plugins and other externally sourced components used within CI/CD pipelines are obtained from trustworthy sources, authorised before use and pinned to approved component versions in a manner that prevents referenced content from changing without approval.",
      "status": "partly",
-     "how": "Actions are pinned to a commit.",
+     "how": "Actions are pinned to a commit, and base images to their content.",
      "evidence": [
-      ".github/workflows/ci.yml"
+      ".github/workflows/ci.yml",
+      "Dockerfile"
      ],
-     "gap": "No list of allowed ones. Base images are pinned to a version only."
+     "gap": "No list of allowed ones."
     },
     {
      "id": "ISM-2221",
@@ -965,13 +967,13 @@
     {
      "id": "ISM-2225",
      "practice": "User accounts and credentials used by CI/CD pipelines are scoped to the minimum privileges required for each discrete automated task, with short-lived dynamically issued credentials used in preference to long-lived static credentials.",
-     "status": "yes",
-     "how": "Each job has only the rights that it needs, with credentials that last for the job.",
+     "status": "partly",
+     "how": "Each job has credentials that last for the job, and only release jobs can write packages.",
      "evidence": [
       ".github/workflows/ci.yml",
       ".github/workflows/release.yml"
      ],
-     "gap": ""
+     "gap": "Three jobs of CI may sign, and do not need to."
     },
     {
      "id": "ISM-2226",
@@ -1048,7 +1050,7 @@
      "id": "ISM-2102",
      "practice": "Existing software artefacts in the authoritative source for software are periodically tested to detect known weaknesses using SAST, DAST or SCA, depending on the software artefact type, throughout the software development life cycle.",
      "status": "partly",
-     "how": "Dependabot looks all the time, CI with each change.",
+     "how": "Dependabot looks every week, CI with each change.",
      "evidence": [
       ".github/dependabot.yml"
      ],
@@ -1058,9 +1060,10 @@
      "id": "ISM-2029",
      "practice": "The authoritative source for software restricts the use and import of third-party libraries and software components to trustworthy sources.",
      "status": "yes",
-     "how": "Only the official registries.",
+     "how": "Only the official registries, and one library with our changes, in vendor/.",
      "evidence": [
-      "deny.toml"
+      "deny.toml",
+      "Cargo.toml"
      ],
      "gap": ""
     },
@@ -1086,12 +1089,10 @@
     {
      "id": "ISM-2030",
      "practice": "Scanning is used during commits to identify plain text or encoded credentials, keys and secrets, which are then blocked from being stored in the authoritative source for software.",
-     "status": "yes",
-     "how": "GitHub refuses pushes with known kinds of secrets.",
-     "evidence": [
-      "SECURITY.md"
-     ],
-     "gap": ""
+     "status": "partly",
+     "how": "GitHub is set to refuse pushes with known kinds of secrets.",
+     "evidence": [],
+     "gap": "That is a setting of the repository, so nothing in it shows it."
     },
     {
      "id": "ISM-2031",
@@ -1281,12 +1282,12 @@
     {
      "id": "ISM-2059",
      "practice": "File uploads or input are restricted to specific file types, with malicious content scanning occurring prior to file access, file execution or file storage.",
-     "status": "yes",
-     "how": "That is what Gantry is for.",
+     "status": "partly",
+     "how": "Every file is scanned before it is released. Kinds of files can be limited in a transfer policy.",
      "evidence": [
       "docs/ASSURANCE_MATRIX.md"
      ],
-     "gap": ""
+     "gap": "The built-in policies allow all kinds. A file is stored first, and then scanned."
     },
     {
      "id": "ISM-1275",
@@ -1334,7 +1335,7 @@
      "status": "no",
      "how": "AI reviewers look at them.",
      "evidence": [
-      "docs/THREAT_MODEL.md"
+      "docs/RELEASE_EVIDENCE.md"
      ],
      "gap": "No review by a second person."
     },
@@ -1362,7 +1363,7 @@
      "id": "ISM-0402",
      "practice": "Software is comprehensively tested for vulnerabilities using SAST, DAST and SCA prior to its initial release, any subsequent release, and periodically to help identify any previously unidentified vulnerabilities.",
      "status": "partly",
-     "how": "Before each release: libraries, image, fuzzers, and running program.",
+     "how": "Before each release: libraries, image, and running program. Fuzzers are run by hand after changes.",
      "evidence": [
       ".github/workflows/ci.yml",
       "fuzz/fuzz_targets"
@@ -1375,7 +1376,7 @@
      "status": "yes",
      "how": "AI models review changes to security.",
      "evidence": [
-      "docs/THREAT_MODEL.md"
+      "docs/RELEASE_EVIDENCE.md"
      ],
      "gap": ""
     },
@@ -1480,22 +1481,18 @@
     {
      "id": "ISM-0971",
      "practice": "The OWASP Application Security Verification Standard is used in the development of web applications.",
-     "status": "partly",
-     "how": "Used as a guide.",
-     "evidence": [
-      "THREAT_MODEL.md"
-     ],
-     "gap": "Not gone through point by point."
+     "status": "no",
+     "how": "",
+     "evidence": [],
+     "gap": "Known to the makers, but not gone through point by point."
     },
     {
      "id": "ISM-1849",
      "practice": "The OWASP Top 10 Proactive Controls are used in the development of web applications.",
-     "status": "partly",
-     "how": "Used as a guide.",
-     "evidence": [
-      "THREAT_MODEL.md"
-     ],
-     "gap": "Not gone through point by point."
+     "status": "no",
+     "how": "",
+     "evidence": [],
+     "gap": "Known to the makers, but not gone through point by point."
     },
     {
      "id": "ISM-1850",
@@ -1557,11 +1554,11 @@
      "id": "ISM-1424",
      "practice": "Content-Security-Policy, Hypertext Transfer Protocol Strict Transport Security and X-Frame-Options are specified by web server software via security policy in response headers.",
      "status": "partly",
-     "how": "Content-Security-Policy and X-Frame-Options.",
+     "how": "Content-Security-Policy and X-Frame-Options, and Strict-Transport-Security with GANTRY_COOKIE_SECURE.",
      "evidence": [
-      "THREAT_MODEL.md"
+      "docs/reference/CONFIGURATION.md"
      ],
-     "gap": "Strict-Transport-Security has to come from the proxy."
+     "gap": "Strict-Transport-Security is off by default."
     },
     {
      "id": "ISM-1552",

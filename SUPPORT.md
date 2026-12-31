@@ -24,4 +24,4 @@ Before opening a question or issue, check the built-in documentation:
 
 **Do not open a public GitHub issue for security vulnerabilities.**
 
-Follow the private disclosure process in [SECURITY.md](SECURITY.md) or submit a report directly via [GitHub Private Vulnerability Reporting](https://github.com/yumaitau/gantry/security/advisories/new).
+Send a mail, as [SECURITY.md](SECURITY.md) describes.

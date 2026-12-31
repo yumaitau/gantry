@@ -131,12 +131,12 @@ Gantry can also check what your people send, for example for tax file numbers. U
 
 | Message | What the sender's server hears | Where it is |
 | :--- | :--- | :--- |
-| Nothing to change | `250` | Delivered as it came |
+| Nothing to change | `250` | The next server accepted the original body with gateway headers |
 | Active content that can be taken out, such as a script in a web page, a picture that tells the sender who opened the mail, or a form that sends a password to somebody. Links in the text of a mail stay, those in attached PDF and Office files go: [what happens to each kind of file](FILE_KINDS.md) | `250` | Delivered, with cleaned attachments |
 | Malware, macros, a marking that is too high, sensitive data, a locked or damaged file, or one that cannot be cleaned | `550`, with a number and the kind of reason | **Held.** The recipient does not get it, and most senders get a notice from their own server |
-| The antivirus or your mail server does not answer | `451` | With the sender, whose server tries again for some days. Nothing is lost, and nothing gets in unchecked |
+| Temporary processing failure, such as a retryable scan error | `451` | The sending server decides when to retry and when to give up. Check its queue and retry period. |
 
-**When a message is held,** reviewers see it under **Transfers**, with the reasons. They get a mail about new ones, at most one in 15 minutes, and see the number in the menu and on **Overview**. What they see is the attachment that was the problem, or the text.
+**When a message is held,** reviewers see it under **Transfers**, with the reasons. With outgoing mail configured, reviewers with an email address get a notice at most once in 15 minutes, and see the number in the menu and on **Overview**. What they see is the attachment that was the problem, or the text.
 
 A held mail goes this way:
 
@@ -151,7 +151,7 @@ stateDiagram-v2
   Waiting --> Failed: refused, or no answer for 5 days
 ```
 
-**If they approve it, Gantry sends the mail on** to everybody it was for. The whole mail is checked again first. An approval covers only the problems that were listed, for exactly that part. If anything else is found, in that part or in another one, the mail is held again, and the transfer has a link to what has to be decided next. Text that is there twice, as plain text and as a page, is approved once if both have the same numbers and words in them. If your mail server does not answer, Gantry tries again after 2, 4, 8, 16, 32, and 64 minutes, and then about each hour, for up to five days. After a restart, it tries at once. **Send now** in the transfer does that too, also for a mail that Gantry has given up. The transfer and the audit log (`smtp.gateway.release`) say what became of it.
+**After final approval, Gantry checks the whole message again before attempting delivery.** An approval covers only the problems that were listed, for exactly that part. If anything else is found, in that part or in another one, the mail is held again, and the transfer has a link to what has to be decided next. Text that is there twice, as plain text and as a page, is approved once if both have the same numbers and words in them. If your mail server does not answer, Gantry tries again after 2, 4, 8, 16, 32, and 64 minutes, and then about each hour, for up to five days. After a restart, it tries at once. **Send now** in the transfer does that too, also for a mail that Gantry has given up. The transfer and the audit log (`smtp.gateway.release`) say what became of it.
 
 - **Most held mails need an administrator.** A part with a problem that is still in it can only be approved by an administrator, with **Urgent override**, one by one, if the policy allows that. That is so for sensitive data, macros, locked archives, a marking that is too high, and unknown kinds of files. Approvers can decide about the rest, and can reject everything. Plan who does it on a normal day.
 - **A part is cleaned if that is possible.** If it is not, the mail is held for that too, and goes as it came only if somebody approves that as well.

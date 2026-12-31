@@ -52,7 +52,7 @@ People and systems have to exchange files with others whom they do not trust in 
 |---|---|
 | Cleaning | Takes a file apart and writes a new one from the parts that it knows. PDF, Office, pictures, mail, web pages, archives, video and sound, maps, drawings, and AI models. |
 | Malware scan | YARA rules, lists of known files, and the antivirus engines that {{CLIENT_NAME}} connects. |
-| Content check | Protective markings, caveats, words of {{CLIENT_NAME}}'s own, and sensitive data, also in pictures. |
+| Content check | Protective markings, caveats, words of {{CLIENT_NAME}}'s own, and sensitive data. Also printed English in pictures, if text recognition is on, as it is in the container and the Linux package. |
 | Transfers | Policies for each direction, one to ten approvers, signed receipts, and a monthly check of the log. |
 | Ways in and out | Console, links for partners, programming interface, mail (SMTP), web proxies (ICAP), folders, SFTP, Windows shares, USB drives, and bundles for a diode. |
 | Investigation | Results of each check, search, alerts, and who got a file that turned out to be malicious later. |
@@ -60,8 +60,8 @@ People and systems have to exchange files with others whom they do not trust in 
 ## Design principles
 
 - **It runs on its own.** One program and one folder of data. No cloud service, licence server, or internet connection is needed.
-- **Not checked means not released.** If a check cannot be done, the file is held or the sender tries again.
-- **Whatever reads a file has no rights.** Files are read in processes that can open no files and no network.
+- **An incomplete required check stops automatic release.** Gantry holds or refuses the file, or asks the sender to retry. The transfer policy determines whether an administrator can override a hold.
+- **Linux can isolate file processing.** With the sandbox enabled, the kernel restricts cleaning, unpacking and content checks in worker processes. The server still identifies file types, runs YARA rules and parses mail and web requests.
 - **Nobody decides alone about their own file.**
 - **It can be checked.** The source is public, and each claim comes with a way to test it.
 
@@ -87,14 +87,14 @@ There is no separate database server, message queue, or cache. That makes Gantry
 ![Figure 2. The life of a file.](images/02-life-of-a-file.png)
 
 1. **Take in.** Size, number of files, and rate are limited before anything is read in full.
-2. **What is it?** The content decides, not the name. If they do not match, the file is held.
+2. **What is it?** The content decides, not the name. A program or a web page under another name is held. Other names that do not fit are held by all built-in profiles but `default`, which notes them.
 3. **Open.** Locked files are opened with a password that the sender or the policy gives. Archives are unpacked, also inside each other.
-4. **Scan.** Each file in it is scanned by all connected engines.
-5. **Clean.** The file is written again. What Gantry does not know is left out. If it cannot be written again, it is held.
-6. **Read.** The text, also the hidden one, is checked for markings, words, and sensitive data.
+4. **Scan.** Gantry checks the file and the contents it can extract, subject to the configured limits. If cleaning changes the file, Gantry checks the copy too. A required scan that cannot finish stops automatic release.
+5. **Clean.** The policy determines which formats Gantry rebuilds and which content it removes. If required cleaning cannot finish, the file cannot pass automatically.
+6. **Read.** Gantry checks extracted text for markings, policy words and sensitive data. Text recognition must be on to read text in pictures.
 7. **Decide.** The policy of the transfer says whether the file may go, needs approval, or is refused.
 
-Released files come with a receipt, signed by the installation: hashes before and after, what was taken out, and who approved.
+For each released transfer, there is a receipt on request, signed by the installation: hashes before and after, what was taken out, and who approved.
 
 # Hosting
 
@@ -131,7 +131,7 @@ These are starting points and not measured limits. How much is needed depends on
 | System | How | Needed |
 |---|---|---|
 | Identity provider | OpenID Connect (Entra ID, Okta, Keycloak, and others). No SAML, no direct LDAP | Recommended |
-| Antivirus | ClamAV, any engine that speaks ICAP, Microsoft Defender, MetaDefender Core | Yes, for malware beyond Gantry's own rules |
+| Antivirus | ClamAV, ICAP antivirus, Microsoft Defender, MetaDefender Core | Required by default for automatic release. Empty files and files cleared by the safelist are exempt. An administrator can accept working without antivirus. |
 | Mail system | SMTP, before Exchange, Microsoft 365, or others | For mail |
 | Web proxy | ICAP, for example with Squid | For web traffic |
 | Monitoring | Syslog (CEF), Microsoft Sentinel, Elastic, webhooks, Prometheus | Recommended |
@@ -147,7 +147,7 @@ Use at least a test installation next to {{ENVIRONMENT_NAME}}. Try updates, poli
 
 ## Updates
 
-New versions are published as signed releases, also as one archive for networks without internet. An update stops Gantry for the time of a restart. Mail servers wait during that time and try again. Going back to an older version needs the backup from before.
+New versions are published as signed releases, including an archive for networks without internet access. Plan for a restart and check the retry settings on the sending mail server. Make a backup before upgrading. Follow the release-specific rollback instructions to determine whether you need to restore it.
 
 # Operations
 

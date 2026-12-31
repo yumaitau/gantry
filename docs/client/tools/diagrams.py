@@ -87,23 +87,23 @@ class Drawing:
 
 
 def logical():
-    d = Drawing("01-logical-architecture", 1180, 760, "Gantry logical architecture", "One program on one server. Files are read in processes of their own, which have no rights.")
+    d = Drawing("01-logical-architecture", 1180, 760, "Gantry logical architecture", "One server. With the Linux sandbox enabled, restricted workers clean and inspect files.")
     d.panel(24, 90, 230, 520, "Where files come from")
     for n, (title, *lines) in enumerate([
         ("People", "Console in the browser"), ("Partners", "Upload links"), ("Programs", "REST API, MCP"), ("Mail servers", "SMTP"),
         ("Web proxies", "ICAP"), ("Other systems", "Folders, SFTP, SMB, diode"), ("USB drives", "In the browser"),
     ]):
         d.box(40, 126 + 68 * n, 198, 56, title, *lines)
-    d.panel(300, 90, 560, 520, "Gantry server", "One process, one account without rights on the machine")
+    d.panel(300, 90, 560, 520, "Gantry server", "Server and workers under a non-root account")
     d.box(318, 150, 250, 92, "Ways in", "Sign-in, roles, clearance,", "limits for size and rate,", "each protocol checked strictly")
-    d.box(592, 150, 250, 92, "Rules that decide", "Direction, markings, approvals,", "names of files. Eight of them", "are proved mathematically", line=GOOD)
+    d.box(592, 150, 250, 92, "Rules that decide", "Direction, markings, approvals,", "file names. Selected rules", "have formal proofs.", line=GOOD)
     d.box(318, 270, 250, 74, "Malware scan", "YARA rules, lists of known files,", "your antivirus engines")
     d.box(592, 270, 250, 74, "Review", "Held files, content as it would", "leave, up to ten approvers")
-    d.panel(318, 368, 524, 124, "Processes that read files", "No files, no network, no keys of the server. The kernel enforces it.", dashed=True, line=STOP)
+    d.panel(318, 368, 524, 124, "Isolated Linux workers", "The kernel limits access to files and the network.", dashed=True, line=STOP)
     d.box(332, 424, 156, 56, "Cleaning", "Writes a new file")
     d.box(502, 424, 156, 56, "Analysis", "Unpacks and looks")
     d.box(672, 424, 156, 56, "Content check", "Markings, words, DLP")
-    d.box(318, 516, 250, 76, "Database and files", "SQLite and files by hash,", "encrypted if you turn it on")
+    d.box(318, 516, 250, 76, "Database and files", "SQLite and files by hash.", "Optional file encryption.")
     d.box(592, 516, 250, 76, "Audit log", "Each entry has the hash", "of the one before")
     d.panel(906, 90, 250, 250, "Where files go")
     d.box(922, 126, 218, 56, "People and partners", "Download, share")
@@ -121,15 +121,15 @@ def logical():
     d.arrow((842, 196), (906, 196))
     d.arrow((842, 555), (906, 555), dashed=True)
     d.arrow((568, 325), (580, 325), (580, 256), (874, 256), (874, 494), (906, 494), dashed=True)
-    d.notes(645, "Nothing outside of the server is needed to run it. Dashed lines are optional or carry no files.",
-            "The files themselves leave only by the lines at the top right, and only after the rules have decided.",
-            "Lookups on the internet, such as VirusTotal, are off unless you give a key, and never get marked files.",
+    d.notes(645, "Dashed lines show integrations. Antivirus services can receive file contents. Restrict their destinations.",
+            "Automatic release normally requires a completed antivirus scan. Other checks still apply to exempt files.",
+            "The server identifies file types, parses mail and web requests, and runs YARA. The worker restrictions do not cover those tasks.",
             "Everything on this page is one installation. Two networks need two of them: see the deployment guide.")
     d.save()
 
 
 def life():
-    d = Drawing("02-life-of-a-file", 1180, 520, "The life of a file", "Each step can hold or refuse it. No step can be skipped by whoever sends the file.")
+    d = Drawing("02-life-of-a-file", 1180, 520, "The life of a file", "Typical transfer checks. An incomplete required check stops automatic release.")
     steps = [
         ("1 Take in", "Limits of size,", "rate, and time"), ("2 What is it?", "By its content,", "not its name"), ("3 Open", "Passwords, archives", "in archives"),
         ("4 Scan", "Antivirus, YARA,", "known files"), ("5 Clean", "Written again", "from known parts"), ("6 Read", "Markings, words,", "sensitive data"), ("7 Decide", "Policy of", "the transfer"),
@@ -139,17 +139,17 @@ def life():
         d.box(x, 100, 146, 78, title, *lines, line=STOP if n in (2, 4, 5) else GOOD if n == 6 else LINE)
         if n:
             d.arrow((x - 17, 139), (x, 139))
-    d.box(24, 270, 300, 96, "Refused", "Known malware, broken checks of a", "policy that blocks. Kept as evidence,", "never delivered.", line=STOP)
+    d.box(24, 270, 300, 96, "Refused", "Known malware cannot be released.", "Policy can also block the transfer.", "Check the reason in Quarantine.", line=STOP)
     d.box(440, 270, 300, 96, "Held for people", "They see the content as it would leave.", "Nobody approves what they sent.", "One to ten approvals.")
-    d.box(856, 270, 300, 96, "Released", "The cleaned copy, with a signed", "receipt: hashes, who approved,", "what was taken out.", line=GOOD)
+    d.box(856, 270, 300, 96, "Released", "Original or cleaned copy. Request", "a signed receipt for hashes,", "approvals and cleaning results.", line=GOOD)
     d.arrow((1075, 178), (1075, 270), color=GOOD)
     d.arrow((1050, 178), (1050, 224), (590, 224), (590, 270))
     d.arrow((590, 224), (174, 224), (174, 270), color=STOP)
     d.arrow((740, 318), (856, 318), color=GOOD, label="approved", at=(770, 308))
     d.arrow((440, 318), (324, 318), color=STOP, label="rejected", at=(355, 308))
-    d.notes(405, "Red frames: these steps read the file in a locked process. If it is stopped, runs out of time, or gives no answer, the file is held.",
+    d.notes(405, "Red frames show steps that use isolated workers with the Linux sandbox enabled. A changed copy is checked again before release.",
             "If an antivirus engine that you connected does not answer, the file is held too, or the sender is asked to try again.",
-            "Afterwards: if the file is found to be malicious later, Look back says who got it. Every month, an auditor goes through the log.")
+            "Use Look back to trace recorded deliveries within the retention period. Have an auditor review the log monthly.")
     d.save()
 
 
@@ -162,7 +162,7 @@ def trust():
     d.box(40, 424, 218, 56, "Answers of servers", "SFTP, SMB, identity")
     d.panel(340, 90, 480, 420, "Gantry server")
     d.box(358, 126, 444, 74, "Protocols", "HTTP, SMTP, ICAP, diode bundles. Bounded, strict,", "with sign-in or a list of who may connect")
-    d.panel(358, 222, 444, 104, "Locked processes", "They see the file. The server does not trust what they say.", dashed=True, line=STOP)
+    d.panel(358, 222, 444, 104, "Isolated workers on Linux", "The server checks the format of their replies.", dashed=True, line=STOP)
     d.box(372, 276, 130, 40, "Cleaning")
     d.box(515, 276, 130, 40, "Analysis")
     d.box(658, 276, 130, 40, "Checks")
@@ -254,11 +254,11 @@ def kubernetes():
     d.box(40, 130, 168, 56, "People", "HTTPS")
     d.box(40, 216, 168, 56, "Web proxies", "ICAP")
     d.box(40, 302, 168, 56, "Mail servers", "SMTP")
-    d.panel(270, 90, 640, 310, "Namespace gantry", "Pod security: restricted. Network policy: nothing in or out that is not listed.")
+    d.panel(270, 90, 640, 310, "Namespace gantry", "Set ingress peers. Empty peer lists allow any reachable source.")
     d.box(288, 154, 160, 56, "Ingress", "TLS")
     d.box(288, 230, 160, 56, "Service for ICAP", "If you turn it on")
     d.box(288, 306, 160, 56, "Service for SMTP", "If you turn it on")
-    d.box(500, 154, 180, 208, "Pod gantry-0", "One, never two", "No root, no capabilities", "File system read-only", "No token for the cluster", "The sandbox of Gantry", "works inside of it", line=GOOD)
+    d.box(500, 154, 180, 208, "Gantry pod", "One replica", "No root, no capabilities", "File system read-only", "No token for the cluster", "The sandbox of Gantry", "works inside of it", line=GOOD)
     d.box(724, 154, 168, 56, "Volume: data", "A disk, not NFS")
     d.box(724, 230, 168, 56, "Volume: backups", "Copy it elsewhere too")
     d.box(724, 306, 168, 56, "Secrets", "Password, keys, TLS")
@@ -273,7 +273,7 @@ def kubernetes():
         d.arrow((448, y), (500, y))
         d.arrow((680, y), (724, y), both=y != 334)
     d.arrow((590, 362), (590, 384), (932, 384), (932, 330), (972, 330), dashed=True)
-    d.notes(435, "One pod, because the database is a file on its disk. If a node fails, an administrator has to say that it is off before the pod moves.",
+    d.notes(435, "Run one replica. Before forcing a replacement after a node failure, confirm that the old pod can no longer write to the volume.",
             "Keep the master key and the signing key in a Secret that also exists outside of the cluster. Without the master key, the data cannot be read.",
             "Network policies count only if the network plugin of the cluster enforces them, such as Calico or Cilium.")
     d.save()
@@ -283,7 +283,7 @@ def mail():
     d = Drawing("07-deployment-mail", 1180, 500, "In the way of mail", "Gantry stands between the filter that knows senders and the server with the mailboxes.")
     d.box(24, 130, 170, 74, "Internet", "Other mail servers", line=STOP)
     d.box(254, 130, 200, 92, "Spam filter", "Who sent it?", "SPF, DKIM, DMARC,", "blocklists, phishing")
-    d.box(514, 110, 260, 146, "Gantry", "What is in it?", "Scans each attachment, writes it", "again, checks markings and data.", "Passes the mail on, and answers only", "when the next server has it.", line=GOOD)
+    d.box(514, 110, 260, 146, "Gantry", "What is in it?", "Checks message parts and markings.", "Replaces parts that need cleaning.", "Confirms delivery after the next", "server accepts the message.", line=GOOD)
     d.box(834, 130, 200, 92, "Mail system", "Exchange, Microsoft 365,", "Postfix. Takes mail from", "Gantry only.")
     d.box(1074, 148, 82, 56, "People", "")
     d.arrow((194, 167), (254, 167))
@@ -291,12 +291,12 @@ def mail():
     d.arrow((774, 167), (834, 167), color=GOOD)
     d.arrow((1034, 176), (1074, 176), color=GOOD)
     d.box(514, 310, 260, 74, "Held", "Under Transfers, for reviewers.", "The sender hears 550.", line=STOP)
-    d.box(114, 310, 340, 74, "The sender's server waits", "Antivirus or mail system down: it hears 451", "and tries again for days. Nothing is lost.")
+    d.box(114, 310, 340, 74, "Temporary failure", "A 451 asks the sending server to retry.", "That server sets the retry period.")
     d.arrow((644, 256), (644, 310), color=STOP)
     d.arrow((540, 256), (540, 284), (354, 284), (354, 310), dashed=True)
     d.notes(425, "Port 25 of the filter leads to port 2525 of Gantry. Use encryption (STARTTLS) on both sides, and let only the filter connect.",
             "Microsoft 365: the connector knows Gantry by its public address. Enhanced filtering tells Microsoft who really sent the mail.",
-            "If a reviewer approves a held mail, Gantry sends it on. The sender has heard 550 by then.")
+            "A 550 quarantine reply ends this delivery attempt. After approval, Gantry checks the message again. It may be held again.")
     d.save()
 
 
@@ -304,7 +304,7 @@ def identity():
     d = Drawing("08-identity-and-duties", 1180, 560, "Who may do what", "Clearance decides what somebody can see. The role decides what they can do. No role gets around the separation of duties.")
     d.panel(24, 90, 250, 330, "Sign-in")
     d.box(40, 128, 218, 74, "Identity provider", "Entra ID, Okta, Keycloak.", "Groups give role and clearance")
-    d.box(40, 216, 218, 74, "Local account", "Password, and a passkey", "or a code from an app")
+    d.box(40, 216, 218, 74, "Local account", "Password. Optional passkey", "or authenticator app.")
     d.box(40, 304, 218, 74, "API key", "Read, write, or", "administer. Can expire")
     for n, (title, *lines) in enumerate([
         ("Everybody", "Send files, see their own transfers,", "clean files, read results"),
@@ -317,7 +317,7 @@ def identity():
     d.box(722, 128, 418, 56, "Own files", "Nobody approves what they sent or sponsored", line=STOP)
     d.box(722, 200, 418, 56, "Clearance", "What is marked higher is not shown, not even in a search", line=STOP)
     d.box(722, 272, 418, 56, "One-way policies", "An override cannot send a file down", line=STOP)
-    d.box(722, 344, 418, 56, "Second administrator, if you turn it on", "Changes to rules wait for somebody else", line=STOP)
+    d.box(722, 344, 418, 56, "Second administrator, if you turn it on", "Covered changes need another administrator", line=STOP)
     d.arrow((274, 255), (330, 255))
     d.arrow((650, 255), (706, 255))
     d.notes(455, "Not covered: two people who work together, or one person with two accounts. Look at the list of accounts regularly.",
@@ -328,8 +328,8 @@ def identity():
 
 def supply():
     d = Drawing("09-build-and-release", 1180, 470, "From the source to your server", "What is checked on the way, and what you can check yourself.")
-    d.box(24, 110, 250, 126, "Source", "Public repository", "Libraries locked to versions", "Known vulnerabilities stop", "a change: cargo audit, npm audit")
-    d.box(324, 110, 250, 126, "Checks for each change", "Lint, tests on Linux, proofs,", "image starts, sandbox tested,", "scan of the image,", "Helm and systemd installation")
+    d.box(24, 110, 250, 126, "Source", "Public repository", "Libraries locked to versions", "cargo audit and npm audit", "apply CI thresholds")
+    d.box(324, 110, 250, 126, "Checks on main and PRs", "Lint, tests on Linux, proofs,", "image starts, sandbox tested,", "scan of the image,", "Helm and systemd installation")
     d.box(624, 110, 250, 126, "Release", "Only from a tag on the main", "branch for which CI passed.", "Signed by the workflow, with", "a list of components")
     d.box(924, 110, 232, 126, "Your server", "Check the signature, also", "without a network. Test the", "sandbox, send samples:", "the acceptance test", line=GOOD)
     for x in (274, 574, 874):
@@ -339,7 +339,7 @@ def supply():
     d.box(624, 290, 250, 74, "Record of the build", "Which commit and workflow", "a file came from (SLSA)")
     d.arrow((749, 236), (749, 290), dashed=True)
     d.notes(405, "The signature says that a file came from the release workflow of this repository, at the version that you name.",
-            "Two builds of the same commit are not the same byte for byte yet, so a build of your own cannot be compared with ours.")
+            "Compare the published checksums and signatures. Local builds may produce different bytes.")
     d.save()
 
 

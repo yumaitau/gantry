@@ -13,7 +13,7 @@
 <text x="52" y="343" font-size="12" fill="#55616e">SMTP</text>
 <rect x="270" y="90" width="640" height="310" rx="7" fill="#f4f6fa" stroke="#7b8794" stroke-width="1.6"/>
 <text x="284" y="115" font-size="15" fill="#1b2530" font-weight="600">Namespace gantry</text>
-<text x="284" y="134" font-size="12" fill="#55616e">Pod security: restricted. Network policy: nothing in or out that is not listed.</text>
+<text x="284" y="134" font-size="12" fill="#55616e">Set ingress peers. Empty peer lists allow any reachable source.</text>
 <rect x="288" y="154" width="160" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
 <text x="300" y="176" font-size="14" fill="#1b2530" font-weight="600">Ingress</text>
 <text x="300" y="195" font-size="12" fill="#55616e">TLS</text>
@@ -24,8 +24,8 @@
 <text x="300" y="328" font-size="14" fill="#1b2530" font-weight="600">Service for SMTP</text>
 <text x="300" y="347" font-size="12" fill="#55616e">If you turn it on</text>
 <rect x="500" y="154" width="180" height="208" rx="7" fill="#ffffff" stroke="#2c6e49" stroke-width="1.2"/>
-<text x="512" y="176" font-size="14" fill="#1b2530" font-weight="600">Pod gantry-0</text>
-<text x="512" y="195" font-size="12" fill="#55616e">One, never two</text>
+<text x="512" y="176" font-size="14" fill="#1b2530" font-weight="600">Gantry pod</text>
+<text x="512" y="195" font-size="12" fill="#55616e">One replica</text>
 <text x="512" y="212" font-size="12" fill="#55616e">No root, no capabilities</text>
 <text x="512" y="229" font-size="12" fill="#55616e">File system read-only</text>
 <text x="512" y="246" font-size="12" fill="#55616e">No token for the cluster</text>
@@ -61,6 +61,6 @@
 <polyline points="448,334 500,334" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
 <polyline points="680,334 724,334" fill="none" stroke="#2f4d6b" stroke-width="1.8" marker-end="url(#2f4d6be)"/>
 <polyline points="590,362 590,384 932,384 932,330 972,330" fill="none" stroke="#2f4d6b" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#2f4d6be)"/>
-<text x="24" y="435" font-size="13" fill="#1b2530">One pod, because the database is a file on its disk. If a node fails, an administrator has to say that it is off before the pod moves.</text>
+<text x="24" y="435" font-size="13" fill="#1b2530">Run one replica. Before forcing a replacement after a node failure, confirm that the old pod can no longer write to the volume.</text>
 <text x="24" y="456" font-size="13" fill="#1b2530">Keep the master key and the signing key in a Secret that also exists outside of the cluster. Without the master key, the data cannot be read.</text>
 <text x="24" y="477" font-size="13" fill="#1b2530">Network policies count only if the network plugin of the cluster enforces them, such as Calico or Cilium.</text></svg>

@@ -26,10 +26,10 @@ Fixes #<!-- issue number if applicable -->
 
 - [ ] REST API endpoints follow the Assemblyline v4 JSON envelope, update `openapi.rs`, and enforce `gantry-markings` clearance checks.
 - [ ] Outbound connectors/sinks enforce `TLP:RED` egress guardrails and SSRF/path-confinement protections.
-- [ ] [THREAT_MODEL.md](THREAT_MODEL.md) reviewed and updated if this PR affects auth, RBAC, markings, CDR rebuilders, storage, external connectors, ICAP/REST/MCP/WS endpoints, or container defaults.
+- [ ] [THREAT_MODEL.md](https://github.com/yumaitau/gantry/blob/main/THREAT_MODEL.md) reviewed and updated if this PR affects auth, RBAC, markings, CDR rebuilders, storage, external connectors, ICAP/REST/MCP/WS endpoints, or container defaults.
 - [ ] No secrets, tokens, `.env` files, or live malware samples committed; no C/Python FFI added to core crates without prior discussion.
-- [ ] [CHANGELOG.md](CHANGELOG.md) (`[Unreleased]`) updated if user-facing behavior changed.
+- [ ] [CHANGELOG.md](https://github.com/yumaitau/gantry/blob/main/CHANGELOG.md) (`[Unreleased]`) updated if user-facing behavior changed.
 
 ## Licensing
 
-By submitting this pull request, I confirm that my contribution is licensed under the [Apache License 2.0](LICENSE) (Section 5).
+By submitting this pull request, I confirm that my contribution is licensed under the [Apache License 2.0](https://github.com/yumaitau/gantry/blob/main/LICENSE) (Section 5).

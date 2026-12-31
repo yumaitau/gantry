@@ -74,7 +74,7 @@ rules:
 
   - id: gantry-rule-audit-tamper-005
     name: Gantry - Tamper-Evident Audit Log Chain Verification Failure
-    description: Critical alert if Gantry reports a broken SHA-256 hash chain in its immutable security audit log.
+    description: Critical alert if Gantry reports a broken SHA-256 hash chain in its security audit log.
     severity: High
     queryFrequency: 5m
     queryPeriod: 15m

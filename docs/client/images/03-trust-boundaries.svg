@@ -25,8 +25,8 @@
 <text x="370" y="167" font-size="12" fill="#55616e">HTTP, SMTP, ICAP, diode bundles. Bounded, strict,</text>
 <text x="370" y="184" font-size="12" fill="#55616e">with sign-in or a list of who may connect</text>
 <rect x="358" y="222" width="444" height="104" rx="7" fill="#f4f6fa" stroke="#9b2c2c" stroke-width="1.6" stroke-dasharray="7 5"/>
-<text x="372" y="247" font-size="15" fill="#1b2530" font-weight="600">Locked processes</text>
-<text x="372" y="266" font-size="12" fill="#55616e">They see the file. The server does not trust what they say.</text>
+<text x="372" y="247" font-size="15" fill="#1b2530" font-weight="600">Isolated workers on Linux</text>
+<text x="372" y="266" font-size="12" fill="#55616e">The server checks the format of their replies.</text>
 <rect x="372" y="276" width="130" height="40" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
 <text x="384" y="298" font-size="14" fill="#1b2530" font-weight="600">Cleaning</text>
 <rect x="515" y="276" width="130" height="40" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>

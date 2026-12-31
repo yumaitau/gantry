@@ -21,7 +21,7 @@ The tab says **due** if there are transfers that nobody checked for 31 days.
 | An audit log that was changed, or entries that could not be written | Nothing else in the check counts then. Each entry has the hash of the one before. |
 | A transfer in the audit log whose record is gone | Somebody deleted it. |
 | A released file that the audit log does not know | Somebody could have put it into the database. |
-| Another file, another cleaned file, or other markings than in the audit log | The record was changed afterwards. |
+| Another file, another cleaned file, or another marking of the file or its destination than in the audit log | The record was changed afterwards. |
 | Decisions that the audit log does not have | An approval was added to the record. |
 | A held file that left with too few approvals | The rules were not followed. |
 | Somebody who approved their own transfer | The same |
@@ -36,7 +36,7 @@ The check keeps what Gantry knew about a transfer when it started. If the record
 
 ## The same comparison at each hand-out
 
-Gantry does not wait for the monthly check with this. Each time that a file is about to leave, by a download, a link for a partner, a connector, a drive, or an approved mail, it compares the record of that transfer with the audit log: the file, the cleaned copy, the markings, who decided what, and whether it was released at last. If the record says something that the log does not:
+Gantry does not wait for the monthly check with this. Each time that a file is about to leave, by a download, a link for a partner, a connector, a drive, or an approved mail, it compares the record of that transfer with the audit log: the file, the cleaned copy, the markings that were declared for it and its destination, who decided what, and whether it was released at last. If the record says something that the log does not:
 
 - Nothing leaves. People read `The record of this transfer does not fit the audit log, so Gantry does not hand the file out.` Partners only read that the file is not available any more.
 - The administrators get a mail, once for each transfer until the next restart. The audit log has `transfer.record_changed` with what is different, and the log of the server an error.
@@ -69,5 +69,5 @@ The [report about a partner](guides/12-monthly-log-check-and-audit.md#show-what-
 - A record that somebody deletes after its check is not found by the next one. The audit log still has the transfer, and so has the report if somebody looked at it.
 - Up to version 0.1.0-rc.2, files that a connector or a share brought in and that were held had no entry of their own in the audit log. If the record of one from that time was deleted, no check finds that.
 - It does not know whether a transfer made sense. That is what people look for: does this person send such files, to there, at that time?
-- Mail that went through the mail gateway without being held, and files that the ICAP gateway let through, are no transfers. They are under **Look back** and in the audit log.
+- Mail that went through the mail gateway without being held, and files that the ICAP gateway let through, are no transfers. They are under **Look back**. Mails are in the audit log too, and of web traffic, only refused uploads.
 - It is no replacement for reading the audit log when something has happened.

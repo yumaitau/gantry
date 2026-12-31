@@ -2,7 +2,7 @@
 
 > **Scope:** Full-repository STRIDE threat model covering all 7 Rust workspace crates (`gantry-markings`, `gantry-models`, `gantry-identify`, `gantry-store`, `gantry-core`, `gantry-services`, `gantry-server`), the embedded React 19 security console (`frontend/`), RFC 3507 ICAP gateway (`:1344`), built-in 24-tool MCP JSON-RPC 2.0 server, SIEM output sinks, and container packaging (`Dockerfile`, `docker-compose.yml`).
 >
-> **Last Reviewed:** 2026-12-18 (Commit series following P0 Deep CDR Hardening)
+> **Last changed:** 2026-12-31. The makers wrote and reviewed it, with AI reviewers. Nobody from outside has.
 >
 > **Important Note:** Gantry is an open-source Apache-2.0-licensed threat triage and Content Disarm & Reconstruction (CDR) platform. It does **not** claim formal Common Criteria, NSA ISG, or IRAP certifications.
 
@@ -59,7 +59,7 @@ flowchart LR
 
 ## 2. STRIDE Threat Register & Remediations
 
-All **Critical** and **High** findings identified during the repository-wide threat modeling exercise have been remediated and covered by automated regression tests.
+All **Critical** and **High** findings identified during the repository-wide threat modeling exercise have been fixed. Most of the fixes have a test that keeps them.
 
 ### Critical Findings (All Remediated)
 
@@ -100,14 +100,14 @@ All **Critical** and **High** findings identified during the repository-wide thr
 | **TM-HIGH-16** | Spoofing / Tampering | **Frontend Stored XSS & Live C2 Click-Through in `URL` Section Renderer**: Unsanitized `<a href={item.url}>` permitted `javascript:` execution and live C2 clicks (`ResultSectionRenderer.tsx`). | **Fixed** | Validated `http:`/`https:` schemes via `URL`, defanged URLs (`hxxp://`/`hxxps://`) with copy-only controls, and rendered non-HTTP schemes as inert text with a `Blocked Scheme` badge. |
 
 ### Additional Medium/Hardening Fixes Applied
-- **Login Brute-Force & Timing Hardening (`routes/auth.rs`, `state.rs`):** Moved Argon2id verification to `tokio::task::spawn_blocking`, added dummy Argon2id verification + uniform error messages to prevent username/disabled-account enumeration, added per-username rate limiting (15 failures / 5 min), and added automatic `Secure` cookie attribute under HTTPS / `GANTRY_COOKIE_SECURE=true`.
+- **Login Brute-Force & Timing Hardening (`routes/auth.rs`, `state.rs`):** Moved Argon2id verification to `tokio::task::spawn_blocking`, added dummy Argon2id verification + uniform error messages to prevent username/disabled-account enumeration, added a limit of 15 failures in 5 minutes for each address and username together, and 60 for each address, and added automatic `Secure` cookie attribute under HTTPS / `GANTRY_COOKIE_SECURE=true`.
 - **Session Revocation on Password Change / Deactivation (`routes/user.rs`, `datastore.rs`):** `save_user` revokes all active sessions for the user whenever their password changes or `is_active` becomes `false`.
 - **Alert Hijacking & Submission Bounds (`routes/submit.rs`, `alerter.rs`):** Stripped untrusted `params.psid`, clamped `max_depth`/`max_extracted`/`max_supplementary`, restricted `ignore_size` to admins, sanitized URL shortcut newlines, and verified alert clearance before merging.
 - **Fail-Closed File Blobs & Static Symlink Guard (`routes/file.rs`, `static_files.rs`):** Required DB metadata + 64-hex SHA-256 on `/hex`, `/strings`, `/download`, and canonicalized `--static-dir` paths to prevent symlink escapes.
 - **WebSocket CSWSH Protection (`routes/ws.rs`):** Validated HTTP `Origin` on WS upgrades against `Host` / `GANTRY_CORS_ORIGINS`.
 - **Dynamic CDR Policy Limit Ceiling (`routes/cdr.rs`):** Prevented non-admin per-request dynamic policy overrides from loosening `sys` or `archive` resource limits above baseline ceilings.
-- **Bootstrap Secret Hygiene & Container Hardening (`main.rs`, `LoginPage.tsx`, `Dockerfile`, `.dockerignore`, `docker-compose.yml`):** Removed plaintext operator password logging, removed default credentials banner from login UI, added `.dockerignore`, enforced `npm ci` + `cargo build --locked`, bound `docker-compose.yml` to `127.0.0.1` with `cap_drop: [ALL]` and `/healthz` healthcheck, and hardened `try_dangerzone_cli` with `tempfile::Builder` + child timeout.
-- **Markings Sentinel Guard (`gantry-markings`):** Rejected reserved `EMPTY_GROUP` (`__EMPTY__`) sentinel in dynamic group tokens.
+- **Bootstrap Secret Hygiene & Container Hardening (`main.rs`, `LoginPage.tsx`, `Dockerfile`, `.dockerignore`, `docker-compose.yml`):** Removed plaintext operator password logging, removed default credentials banner from login UI, added `.dockerignore`, enforced `npm ci` + `cargo build --locked`, bound `docker-compose.yml` to `127.0.0.1` with `cap_drop: [ALL]` and `/healthz` healthcheck.
+- **Markings Sentinel Guard (`gantry-markings`):** The name `__EMPTY__` has a meaning of its own, and is refused as a group in the marking of a file. It is not looked for in a scheme of markings that an administrator writes, so do not use it there.
 
 ---
 
@@ -118,7 +118,7 @@ All **Critical** and **High** findings identified during the repository-wide thr
 3. **Slow files:** each check is limited in time and memory, but several files that use all of both make others wait, or be held.
 4. **The end of the audit log:** deleting the last entries does not break the chain. Send the entries to another server.
 5. **What a person hides on purpose:** a message in the noise of a picture, or text in letters that a font draws as others, is not found.
-6. **Build tools:** GitHub Actions are pinned to a commit, but the base images in the `Dockerfile` only to a version. `chrono` and `unsafe-libyaml` are not maintained any more, and have no known vulnerability.
+6. **Build tools:** GitHub Actions are pinned to a commit, and the base images in the `Dockerfile` to their content. CI builds with the current stable Rust, whichever that is, and three of its jobs have rights to sign that they do not need. `chrono` and `unsafe-libyaml` are not maintained any more, and have no known vulnerability.
 7. **No outside review:** see [Security assurance](SECURITY_ASSURANCE.md#what-is-missing).
 
-What the first version of this page recommended besides has been done: hashed session tokens, an audit log that cannot be changed through the database, metrics and `/readyz`, an index for classifications, fonts without an outside server, downloads of samples in locked archives, stored SIEM connections, and pinned actions with checks of libraries in CI.
+What the first version of this page recommended besides has been done: hashed session tokens, an audit log in which changes are found, metrics and `/readyz`, an index for classifications, fonts without an outside server, downloads of samples in locked archives, stored SIEM connections, and pinned actions with checks of libraries in CI.
