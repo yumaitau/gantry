@@ -134,6 +134,11 @@ pub struct ServerConfig {
     #[arg(long, env = "GANTRY_MANY_FILES_EXCEPT", value_delimiter = ',')]
     pub many_files_except: Vec<String>,
 
+    /// For how many days the file of a transfer stays if nobody said how long when it was sent. After that, nobody can
+    /// download it any more, and it is deleted. The record stays. `0` keeps such files for good.
+    #[arg(long, env = "GANTRY_TRANSFER_DAYS", default_value_t = 0, value_parser = clap::value_parser!(u32).range(..=3650))]
+    pub transfer_days: u32,
+
     /// For how many days the file of a rejected transfer stays, so that a reviewer can put it back for review. `0`
     /// deletes it with the next clean-up.
     #[arg(long, env = "GANTRY_REJECTED_DAYS", default_value_t = gantry_store::DEFAULT_REJECTED_DAYS, value_parser = clap::value_parser!(u32).range(..=365))]

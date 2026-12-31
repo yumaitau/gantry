@@ -865,6 +865,7 @@ pub async fn system_status(
             "disk": DiskSpace::at(&state.data_dir()),
             "certificates": crate::dates_watch::certificates(chrono::Utc::now()),
             "definitions": crate::dates_watch::definitions(),
+            "strict_without_address": crate::scanners::ScannerSettings::of(&state).strict_without_address(),
             "notices_reach_no_administrator": crate::notices::reach_no_administrator(&state)?,
             "counts": counts,
         }))

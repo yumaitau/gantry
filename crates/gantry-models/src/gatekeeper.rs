@@ -243,7 +243,7 @@ impl GatekeeperProfile {
     pub fn preset_zero_trust() -> Self {
         Self {
             name: "zero-trust".to_string(),
-            description: "For uploads from the web. Sensitive data is blacked out, and anything doubtful is blocked.".to_string(),
+            description: "For uploads from the web. Sensitive data is blacked out in the copy that leaves, and anything doubtful is blocked.".to_string(),
             is_builtin: true,
             channel: "web_upload".to_string(),
             verify_true_type: true,
@@ -335,6 +335,10 @@ pub struct GatekeeperDecision {
     pub allowed: bool,
     pub sanitized: bool,
     pub redacted: bool,
+    /// There is a copy of a held file only because sensitive data was blacked out in it. What else is wrong with the file is
+    /// in there as well, so the copy does not count as a cleaned one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub copy_only_lacks_data: bool,
     #[serde(default)]
     pub blocked_reasons: Vec<String>,
     pub true_type: TrueTypeCheckResult,
@@ -617,6 +621,7 @@ mod tests {
             allowed: false,
             sanitized: false,
             redacted: false,
+            copy_only_lacks_data: false,
             blocked_reasons: vec!["True-type mismatch".to_string()],
             true_type: TrueTypeCheckResult {
                 filename: "invoice.pdf".to_string(),

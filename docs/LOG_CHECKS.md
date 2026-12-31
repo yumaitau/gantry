@@ -55,9 +55,11 @@ jq -r .signature_b64 lc-0123456789ab.signature.json | base64 -d > check.sig
 openssl pkeyutl -verify -pubin -inkey gantry.pem -rawin -in lc-0123456789ab.json -sigfile check.sig
 ```
 
-Compare the public key with one that you got from your Gantry in another way, for example with `GET /api/v4/drive/public-key`.
+It says `Signature Verified Successfully`. If a single letter was changed, it says `Signature Verification Failure`. Put the names of your own files in the place of those in the example.
 
-The [report about a partner](guides/12-monthly-log-check-and-audit.md#show-what-went-to-a-partner) is signed in the same way. If you get it from the API, save `payload` without a new line at the end, with `jq -j` and not `jq -r`, or the signature does not fit.
+Compare the public key with one that you got from your Gantry in another way: the button **Public key** under **Transfers → Report** saves it. If you give the report to somebody outside, give them the key too, and tell them its first and last letters by phone. They need no account.
+
+The [report about a partner](guides/12-monthly-log-check-and-audit.md#show-what-went-to-a-partner) is signed in the same way. Its signatures end in `.signature.json`: one for the `.json`, and one for the `.signed.csv`. Do not open and save the spreadsheet in Excel before you check it, because that changes the file. If you get it from the API, save `payload` without a new line at the end, with `jq -j` and not `jq -r`, or the signature does not fit.
 
 **What somebody from outside needs to believe it:** the report, its signature, the public key from another source than the report, and a copy of the audit log for that time from a system that the administrators of Gantry cannot change. Keep exports there each month. What was never kept elsewhere can only be checked with Gantry's own word.
 

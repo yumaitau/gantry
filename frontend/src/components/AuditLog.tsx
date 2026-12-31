@@ -46,9 +46,18 @@ function exactTime(iso: string): string {
   }).format(date);
 }
 
-function OutcomeBadge({ outcome }: { outcome: string }) {
+/** The outcome is the status that the transfer has now. What somebody did about it can be the bigger news. */
+function OutcomeBadge({ entry }: { entry: AuditLogEntry }) {
+  const { action, urgent_override: isOverride } = (entry.detail ?? {}) as { action?: unknown; urgent_override?: unknown };
+  if (entry.action === 'transfer.review' && action === 'withdraw') return <span>Taken back</span>;
+  if (entry.action === 'transfer.review' && action === 'call_off') return <span>Called off</span>;
   return (
-    <span className={outcomeClass(outcome)}>{inWords(outcome)}</span>
+    <span className={outcomeClass(entry.outcome)}>
+      {inWords(entry.outcome)}
+      {isOverride === true && (
+        <span className="block font-medium text-[var(--verdict-suspicious)]">Urgent override</span>
+      )}
+    </span>
   );
 }
 
@@ -435,7 +444,7 @@ export function AuditLog() {
                         <td className="px-2 sm:px-4 py-2 align-middle sm:whitespace-nowrap">
                           <span className="text-[var(--color-ink)] break-all">{entry.action}</span>
                           <span className="sm:hidden block mt-1">
-                            <OutcomeBadge outcome={entry.outcome} />
+                            <OutcomeBadge entry={entry} />
                           </span>
                         </td>
                         <td
@@ -445,7 +454,7 @@ export function AuditLog() {
                           {entry.target}
                         </td>
                         <td className="hidden sm:table-cell px-4 py-2 align-middle text-right whitespace-nowrap">
-                          <OutcomeBadge outcome={entry.outcome} />
+                          <OutcomeBadge entry={entry} />
                         </td>
                       </tr>
                       {isOpen && (

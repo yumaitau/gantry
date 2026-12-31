@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Loader2, RefreshCw, Upload } from 'lucide-react';
-import { alertApi, submissionApi } from '../api/client';
-import type { Alert, Submission } from '../api/types';
+import { alertApi, submissionApi, systemApi } from '../api/client';
+import type { Alert, Submission, SystemStatusResponse } from '../api/types';
 import { formatRelativeTime, submissionName } from '../lib/format';
 import { useToast } from '../context/ToastContext';
 import { ClassificationBadge } from '../components/ClassificationBadge';
 import { SubmissionStateBadge, VerdictBadge } from '../components/VerdictBadge';
+import { SystemProblems } from '../components/SystemProblems';
 import { WhatWaits } from '../components/WhatWaits';
 import { useAuth } from '../context/AuthContext';
 import { useLiveReload } from '../hooks/useLiveReload';
@@ -23,6 +24,8 @@ export function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [status, setStatus] = useState<SystemStatusResponse | null>(null);
+  const isAdmin = Boolean(user?.is_admin);
   const [dragOver, setDragOver] = useState(false);
   const [uploading, setUploading] = useState(false);
 
@@ -45,6 +48,15 @@ export function DashboardPage() {
   }, [loadAll]);
 
   useLiveReload('any', loadAll);
+
+  // A full disk or an old certificate is no alert about a file, and nobody opens Status every morning.
+  useEffect(() => {
+    if (!isAdmin) return;
+    const look = () => void systemApi.status().then(setStatus, () => undefined);
+    look();
+    const timer = window.setInterval(look, 60_000);
+    return () => window.clearInterval(timer);
+  }, [isAdmin]);
 
   const recentSubmissions = submissions.slice(0, 12);
 
@@ -95,6 +107,8 @@ export function DashboardPage() {
           </Link>
         </div>
       </div>
+
+      <SystemProblems status={status} />
 
       <WhatWaits waiting={waiting} />
 

@@ -334,6 +334,10 @@ pub fn api_router() -> Router<AppState> {
             "/api/v4/public/share/{token}/download",
             get(transfers::public_share_download),
         )
+        .route(
+            "/api/v4/public/share/{token}/sent/{number}/withdraw",
+            post(transfers::public_share_withdraw),
+        )
         // Enterprise Identity: TOTP MFA, OIDC/SSO & AD/LDAP Directory
         .route(
             "/api/v4/auth/login/passkey",

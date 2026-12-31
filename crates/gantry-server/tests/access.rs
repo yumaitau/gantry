@@ -24,6 +24,8 @@ async fn only_public_routes_answer_without_signing_in() {
         "/api/v4/public/share/{token}",
         "/api/v4/public/share/{token}/upload",
         "/api/v4/public/share/{token}/download",
+        // Only the browser that sent the file has the cookie for it
+        "/api/v4/public/share/{token}/sent/{number}/withdraw",
         "/api/v4/auth/sso/providers",
         "/api/v4/auth/oidc/{id}/authorize",
         "/api/v4/auth/login",

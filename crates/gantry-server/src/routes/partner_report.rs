@@ -1,12 +1,13 @@
 //! What went out to a partner, and everything that somebody has to show about it: one line for each file and link, put
 //! together from the transfers and from the audit log.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::extract::{Query, State};
 use chrono::{DateTime, Utc};
 use gantry_models::{
-    ApprovalDecision, MailDeliveryState, QuarantineStatus, TransferQuarantineItem, User,
+    ApprovalDecision, MailDeliveryState, QuarantineStatus, TransferDirection,
+    TransferQuarantineItem, User,
 };
 use gantry_store::AuditLogEntry;
 use serde::{Deserialize, Serialize};
@@ -21,7 +22,8 @@ use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
 pub struct ReportQuery {
-    /// A part of the name of the partner. Everybody without it.
+    /// A part of the name of the partner, or several with semicolons between them, because people write the same name
+    /// in different ways. Names can have commas in them. Everybody without it.
     #[serde(default)]
     pub partner: Option<String>,
     /// When the files were sent, decided about, shared, or downloaded, with the time zone.
@@ -40,6 +42,7 @@ struct Link {
     id: String,
     partner: String,
     made_by: String,
+    made_by_name: Option<String>,
     made_at: DateTime<Utc>,
     /// Downloads to the end.
     taken_at: Vec<DateTime<Utc>>,
@@ -58,6 +61,8 @@ struct Link {
 #[derive(Debug, Serialize)]
 struct Decision {
     who: String,
+    /// The full name that belonged to the account then.
+    name: Option<String>,
     action: String,
     at: DateTime<Utc>,
     why: String,
@@ -75,6 +80,7 @@ struct Line {
     left_as: Option<String>,
     transfer_id: Option<String>,
     sent_by: String,
+    sent_by_name: Option<String>,
     purpose: Option<String>,
     from: String,
     to: String,
@@ -93,6 +99,69 @@ struct Line {
     sensitive_data: Option<String>,
     /// What does not fit the audit log. It is empty if all does.
     misfits: Vec<String>,
+}
+
+/// Until when an account had this full name.
+type NameUntil = (DateTime<Utc>, Option<String>);
+
+/// The full names of accounts. Decisions outlive the people who made them, so this also knows deleted accounts.
+struct Names<'a> {
+    state: &'a AppState,
+    /// The name now with the time from which it counts, and what the log says about deleted accounts, oldest first.
+    known: HashMap<String, Vec<NameUntil>>,
+}
+
+impl<'a> Names<'a> {
+    fn new(state: &'a AppState) -> Self {
+        Self {
+            state,
+            known: HashMap::new(),
+        }
+    }
+
+    /// Whose account it was at that time. A name can belong to somebody else after an account is deleted.
+    fn of(&mut self, account: &str, at: DateTime<Utc>) -> ApiResult<Option<String>> {
+        // Partners, connectors, and other servers are no accounts.
+        if account.contains(':') {
+            return Ok(None);
+        }
+        if !self.known.contains_key(account) {
+            let db = self.state.db();
+            let shown = |name: &str| {
+                Some(name.trim().to_string()).filter(|it| !it.is_empty() && it != account)
+            };
+            let deleted = db.audit_logs_about(account, &["user.delete"])?.into_iter();
+            let deleted = deleted.filter(|it| it.outcome == "success");
+            let mut ends: Vec<_> = deleted
+                .map(|it| (it.ts, it.detail["name"].as_str().and_then(shown)))
+                .collect();
+            if let Some(user) = db.get_user(account)? {
+                ends.push((DateTime::<Utc>::MAX_UTC, shown(&user.name)));
+            }
+            self.known.insert(account.to_string(), ends);
+        }
+        let ends = &self.known[account];
+        let then = ends.iter().find(|(until, _)| at <= *until);
+        Ok(then.and_then(|(_, name)| name.clone()))
+    }
+}
+
+/// `Peter Voss (peter)`, or just `peter` if nobody knows more.
+fn with_name(account: &str, name: Option<&String>) -> String {
+    match name {
+        Some(name) => format!("{name} ({account})"),
+        None => account.to_string(),
+    }
+}
+
+/// What the report has, and what a reader has to know about what it does not have.
+struct Report {
+    lines: Vec<Line>,
+    /// Files that the reader is not cleared for.
+    above_clearance: usize,
+    /// Everybody else that something was sent to in these days, and how many files. One of them can be the same partner,
+    /// written in another way.
+    other_names: BTreeMap<String, usize>,
 }
 
 /// `GET /api/v4/transfer/report`: what was sent to a partner in a period, who decided about it and why, and whether the
@@ -123,21 +192,68 @@ pub async fn report(
         .unwrap_or_default()
         .to_string();
     let (from, to, name) = (query.from, query.to, partner.clone());
-    let (lines, above_clearance) = {
+    let report = {
         let (state, reader) = (state.clone(), reader.clone());
         tokio::task::spawn_blocking(move || lines(&state, &reader, &name, from, to))
             .await
             .map_err(|e| ApiError::Internal(format!("The report failed: {e}")))??
     };
+    let Report {
+        lines,
+        above_clearance,
+        other_names,
+    } = report;
+    let records_since = state.db().first_record()?;
     let total = lines.len();
     let (content_type, payload) = match format.as_str() {
-        "csv" => ("text/csv", in_csv(&lines)),
+        "csv" => {
+            let mut csv = in_csv(&lines);
+            // Whoever gets only this one has to know what was looked for, and what is not in it.
+            if query.sign {
+                let names = other_names
+                    .iter()
+                    .map(|(name, files)| format!("{name} ({files})"));
+                let names = names.collect::<Vec<_>>().join("; ");
+                let since = records_since.map_or(String::new(), |at| at.to_rfc3339());
+                for (what, value) in [
+                    (
+                        "Report about",
+                        if partner.is_empty() {
+                            "everybody"
+                        } else {
+                            &partner
+                        },
+                    ),
+                    ("From", &from.to_rfc3339()),
+                    ("To", &to.to_rfc3339()),
+                    ("Made at", &Utc::now().to_rfc3339()),
+                    ("Made by", &with_name(&reader.username, Some(&reader.name))),
+                    ("Records of this Gantry begin at", &since),
+                    (
+                        "Files marked above the clearance of the reader, and left out",
+                        &above_clearance.to_string(),
+                    ),
+                    (
+                        "Files in these days that went to other names, and are not in this report",
+                        &names,
+                    ),
+                ] {
+                    csv.push_str(&format!(
+                        "\n{},{}",
+                        csv_escape_field(what),
+                        csv_escape_field(value)
+                    ));
+                }
+                csv.push('\n');
+            }
+            ("text/csv", csv)
+        }
         _ => {
             let report = json!({
                 "report_type": "partner_report", "partner": partner, "from": from, "to": to,
                 "generated_at": Utc::now(), "generated_by": reader.username,
                 "gantry_version": env!("CARGO_PKG_VERSION"), "above_clearance": above_clearance,
-                "lines": lines,
+                "records_since": records_since, "other_names": other_names, "lines": lines,
             });
             ("application/json", serde_json::to_string(&report)?)
         }
@@ -164,20 +280,28 @@ pub async fn report(
     );
     ok(json!({
         "format": format, "content_type": content_type, "total": total,
-        "above_clearance": above_clearance, "payload": payload, "signature": signature,
+        "above_clearance": above_clearance, "records_since": records_since, "other_names": other_names,
+        "payload": payload, "signature": signature,
     }))
 }
 
-/// The lines that the reader is cleared for, and how many others there are.
+/// The lines that the reader is cleared for, and what is not in them.
 fn lines(
     state: &AppState,
     reader: &User,
     partner: &str,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
-) -> ApiResult<(Vec<Line>, usize)> {
+) -> ApiResult<Report> {
     let partner = partner.to_lowercase();
-    let is_theirs = |name: &str| name.to_lowercase().contains(&partner);
+    let wanted = partner.split(';').map(str::trim);
+    let wanted: Vec<&str> = wanted.filter(|it| !it.is_empty()).collect();
+    let is_theirs = |name: &str| {
+        let name = name.to_lowercase();
+        wanted.is_empty() || wanted.iter().any(|it| name.contains(it))
+    };
+    let mut names = Names::new(state);
+    let mut other_names = BTreeMap::new();
     let period = from..=to;
     let mut links = links(state)?;
     // A file can have been sent and approved long before somebody shared it, or before the partner took it.
@@ -240,31 +364,57 @@ fn lines(
         let is_for_them = is_theirs(&item.target_domain)
             || (!connector.is_empty() && is_theirs(connector))
             || name.is_some_and(|it| is_theirs(it));
-        let mut own = links_of.remove(item.id.as_str()).unwrap_or_default();
+        let all = links_of.remove(item.id.as_str()).unwrap_or_default();
+        let is_cleared = is_cleared_for(state, reader, item);
+        let mut others: HashSet<&str> = all.iter().map(|it| it.partner.trim()).collect();
+        others.insert(name.unwrap_or(&item.target_domain).trim());
+        // What a partner sent in goes to nobody outside.
+        let goes_out = item.direction != TransferDirection::ExternalIngress;
+        others.retain(|it| is_cleared && goes_out && !it.is_empty() && !is_theirs(it));
+        let mut own = all;
         own.retain(|it| is_for_them || is_theirs(&it.partner));
         if !is_for_them && own.is_empty() {
+            for other in others {
+                *other_names.entry(other.to_string()).or_default() += 1;
+            }
             continue;
         }
-        if !is_cleared_for(state, reader, item) {
+        if !is_cleared {
             above += 1;
             continue;
         }
-        lines.push(line(state, item, own.into_iter().cloned().collect())?);
+        lines.push(line(
+            state,
+            &mut names,
+            item,
+            own.into_iter().cloned().collect(),
+        )?);
     }
     for link in &links {
         // Its transfer is gone, or there never was one.
         let is_alone = !link.transfer.as_ref().is_some_and(|id| known.contains(id));
-        if is_alone && has_news(link) && is_theirs(&link.partner) {
-            if state.ensure_accessible(reader, &link.marking).is_err() {
+        if is_alone && has_news(link) {
+            let is_cleared = state.ensure_accessible(reader, &link.marking).is_ok();
+            if !is_theirs(&link.partner) {
+                if is_cleared && !link.partner.trim().is_empty() {
+                    let name = link.partner.trim().to_string();
+                    *other_names.entry(name).or_default() += 1;
+                }
+                continue;
+            }
+            if !is_cleared {
                 above += 1;
                 continue;
             }
+            let mut link = link.clone();
+            link.made_by_name = names.of(&link.made_by, link.made_at)?;
             lines.push(Line {
                 sent_at: link.made_at,
                 file: link.filename.clone(),
                 left_as: None,
                 transfer_id: None,
                 sent_by: link.made_by.clone(),
+                sent_by_name: link.made_by_name.clone(),
                 purpose: None,
                 from: String::new(),
                 to: link.partner.clone(),
@@ -274,8 +424,8 @@ fn lines(
                 released_at: Some(link.made_at),
                 released_by_policy: true,
                 decisions: Vec::new(),
-                links: vec![link.clone()],
                 sha256: link.sha256.clone(),
+                links: vec![link],
                 sha256_of_copy: None,
                 sensitive_data: None,
                 misfits: Vec::new(),
@@ -283,7 +433,11 @@ fn lines(
         }
     }
     lines.sort_by_key(|it| it.sent_at);
-    Ok((lines, above))
+    Ok(Report {
+        lines,
+        above_clearance: above,
+        other_names,
+    })
 }
 
 /// All links to files, from the audit log: old ones are deleted from the list of links.
@@ -320,6 +474,7 @@ fn links(state: &AppState) -> ApiResult<Vec<Link>> {
         links.push(Link {
             partner: text(&entry.detail["entity_name"]),
             made_by: entry.actor,
+            made_by_name: None,
             made_at: entry.ts,
             taken_at,
             broke_off_at,
@@ -333,7 +488,15 @@ fn links(state: &AppState) -> ApiResult<Vec<Link>> {
     Ok(links)
 }
 
-fn line(state: &AppState, item: &TransferQuarantineItem, links: Vec<Link>) -> ApiResult<Line> {
+fn line(
+    state: &AppState,
+    names: &mut Names,
+    item: &TransferQuarantineItem,
+    mut links: Vec<Link>,
+) -> ApiResult<Line> {
+    for link in &mut links {
+        link.made_by_name = names.of(&link.made_by, link.made_at)?;
+    }
     let last = item.approvals.last().map(|it| it.action.as_str());
     let approvals = item.approvals.iter().filter(|it| it.action == "approve");
     let approved_at = approvals.map(|it| it.decided_at).max();
@@ -371,22 +534,28 @@ fn line(state: &AppState, item: &TransferQuarantineItem, links: Vec<Link>) -> Ap
         QuarantineStatus::Expired if approved_at.is_some() || by_policy => "Release has ended",
         QuarantineStatus::Expired => "Expired without a decision",
     };
-    let decision = |it: &ApprovalDecision, is_over| Decision {
-        who: it.reviewer.clone(),
-        action: it.action.clone(),
-        at: it.decided_at,
-        why: it.justification.clone(),
-        read_at: it.looked_at,
-        is_over,
+    let mut decision = |it: &ApprovalDecision, is_over| {
+        ApiResult::Ok(Decision {
+            name: names.of(&it.reviewer, it.decided_at)?,
+            who: it.reviewer.clone(),
+            action: it.action.clone(),
+            at: it.decided_at,
+            why: it.justification.clone(),
+            read_at: it.looked_at,
+            is_over,
+        })
     };
-    let earlier = item.earlier_decisions.iter().map(|it| decision(it, true));
-    let decisions = earlier.chain(item.approvals.iter().map(|it| decision(it, false)));
+    let earlier = item.earlier_decisions.iter().map(|it| (it, true));
+    let all = earlier.chain(item.approvals.iter().map(|it| (it, false)));
+    let decisions = all.map(|(it, is_over)| decision(it, is_over));
+    let decisions = decisions.collect::<ApiResult<Vec<_>>>()?;
     Ok(Line {
         sent_at: item.created_at,
         file: item.filename.clone(),
         left_as: item.clean_filename.clone(),
         transfer_id: Some(item.id.clone()),
         sent_by: item.submitter.clone(),
+        sent_by_name: names.of(&item.submitter, item.created_at)?,
         purpose: item.retention_purpose.clone(),
         from: item.source_domain.clone(),
         to: item.target_domain.clone(),
@@ -395,7 +564,7 @@ fn line(state: &AppState, item: &TransferQuarantineItem, links: Vec<Link>) -> Ap
         outcome,
         released_at: approved_at.or_else(|| by_policy.then_some(item.created_at)),
         released_by_policy: by_policy,
-        decisions: decisions.collect(),
+        decisions,
         links,
         sha256: item.sha256.clone(),
         sha256_of_copy: item.clean_sha256.clone(),
@@ -417,7 +586,8 @@ fn sensitive_data(summary: &Value) -> Option<String> {
 fn in_csv(lines: &[Line]) -> String {
     let mut csv = String::from(
         "sent_at_utc,file,left_as,marking,released_as,from,to,outcome,sent_by,purpose,released_at_utc,decisions,link_for,\
-         link_made_by,link_made_at_utc,taken_at_utc,broke_off_at_utc,transfer_id,sha256,sha256_of_copy,misfits,sensitive_data\n",
+         link_made_by,link_made_at_utc,taken_at_utc,broke_off_at_utc,transfer_id,sha256,sha256_of_copy,misfits,sensitive_data,\
+         sent_by_name,link_made_by_name\n",
     );
     let time = |at: &DateTime<Utc>| at.format("%Y-%m-%d %H:%M:%S").to_string();
     let times = |all: &[DateTime<Utc>]| all.iter().map(time).collect::<Vec<_>>().join("; ");
@@ -431,17 +601,19 @@ fn in_csv(lines: &[Line]) -> String {
                 });
                 format!(
                     "{} {} {}{read}: {}",
-                    it.who,
+                    with_name(&it.who, it.name.as_ref()),
                     it.action,
                     time(&it.at),
                     it.why
                 )
             })
             .collect();
-        let decisions = match line.released_by_policy {
-            true if decisions.is_empty() => "released by the policy, without a person".to_string(),
-            _ => decisions.join(" | "),
-        };
+        // It says so too if somebody took the file back later.
+        let by_policy = line
+            .released_by_policy
+            .then(|| "released by the policy, without a person".to_string());
+        let decisions = by_policy.into_iter().chain(decisions);
+        let decisions = decisions.collect::<Vec<_>>().join(" | ");
         let none = vec![None];
         let links: Vec<Option<&Link>> = line.links.iter().map(Some).collect();
         for link in if links.is_empty() { none } else { links } {
@@ -469,6 +641,8 @@ fn in_csv(lines: &[Line]) -> String {
                 line.sha256_of_copy.clone().unwrap_or_default(),
                 line.misfits.join("; "),
                 line.sensitive_data.clone().unwrap_or_default(),
+                line.sent_by_name.clone().unwrap_or_default(),
+                of_link(&|it| it.made_by_name.clone().unwrap_or_default()),
             ];
             let fields: Vec<String> = fields.iter().map(|it| csv_escape_field(it)).collect();
             csv.push_str(&fields.join(","));

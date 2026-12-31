@@ -698,7 +698,7 @@ export const PAGES: DocPage[] = [
           },
           { title: 'Choose the Gatekeeper profile that checks what they send', body: '' },
           {
-            title: 'Set Hours until it expires (24 at first, at most 8,760) and How often it can be used (1 at first)',
+            title: 'Set Hours until it expires (24 at first, at most 8,760) and How many files they can send, or How often it can be used (1 at first)',
             body: '',
           },
           {
@@ -846,7 +846,8 @@ export const PAGES: DocPage[] = [
           'The link must not be revoked, expired or used up, and its creator must still be an active user.',
           'For a download tied to a released transfer, that release must still be valid.',
           'If a passphrase was set, uploads and downloads need it (sent in the `X-Share-Passphrase` header). After 10 wrong passphrases the link is revoked automatically.',
-          'Each successful upload or download uses up one use when the share has a limit.',
+          'Each file that arrives and each download uses up one use when the share has a limit. A file that is taken back gives its use back, as often as the link has uses.',
+          'Gantry knows the browser again by a cookie. Only the browser that sent a file sees what became of it, and can take it back for 24 hours.',
         ],
       },
       {
@@ -856,7 +857,7 @@ export const PAGES: DocPage[] = [
           'Theme toggle (top right), then the Gantry logo with "Gantry / File exchange".',
           'Loading: spinner and "Checking share link…".',
           'Unavailable: "Share link unavailable" and a reason.',
-          'Share details: entity name and what the link is for (`You can send files`, `You can download a file`, `You can send and download files`); `Folder: <label>`; `Expires <timestamp>` and `Uses remaining: <n>` (or `Unlimited`); error box after a failed action; Available file with Download (read-only and read-write); Choose file and Upload file (write-only and read-write); the receipt after an upload.',
+          'Share details: entity name and what the link is for (`You can send files`, `You can download a file`, `You can send and download files`); `Folder: <label>`; `Expires <timestamp>`, and `Files that you can still send: <n>` or `Uses remaining: <n>`; error box after a failed action; Available file with Download (read-only and read-write); Choose files and Upload file (write-only and read-write); What you sent from this browser.',
           'With a passphrase, the page first shows only "Passphrase needed", the field for it, and Continue. The rest comes after the right one.',
         ],
       },
@@ -870,7 +871,7 @@ export const PAGES: DocPage[] = [
             {
               cells: [
                 'Passphrase',
-                'Empty; placeholder "Enter passphrase provided by sender"',
+                'Empty; placeholder "From whoever sent you the link"',
                 'Continue sends it, and the page shows what the link is for. It is then sent with each upload and download.',
               ],
             },
@@ -883,16 +884,23 @@ export const PAGES: DocPage[] = [
             },
             {
               cells: [
-                'Choose file',
-                'One file',
-                'Shows `<name> (<size>)`. Upload file is disabled until a file is chosen ("Select a file to upload.").',
+                'Choose files',
+                'One or several',
+                'Adds them to a list, from which each can be taken out again. Upload file is disabled until there is one, and if there are more than the link takes.',
               ],
             },
             {
               cells: [
                 'Upload file',
-                'Shows "Uploading…" while running',
-                '`POST /api/v4/public/share/<token>/upload` (multipart, 100 MiB limit). Failure: server message, else `Upload rejected (HTTP <status>)`.',
+                'Shows how much was sent, and then that the file is being checked',
+                '`POST /api/v4/public/share/<token>/upload` for one file after another (multipart, 100 MiB limit). If the connection breaks off, the page asks whether the file has arrived. A file that is there already is not taken twice.',
+              ],
+            },
+            {
+              cells: [
+                'Wrong file? Take it back',
+                'For 24 hours, in the browser that sent it',
+                'Nobody can download the file any more, whoever has a copy is asked by mail to delete it, and another file can be sent instead. `POST /api/v4/public/share/<token>/sent/<number>/withdraw`.',
               ],
             },
           ],
@@ -916,7 +924,7 @@ export const PAGES: DocPage[] = [
               ],
             },
             { cells: ['`This share link requires a valid X-Share-Passphrase header`', 'Passphrase missing (normally caught by the page).'] },
-            { cells: ['`Invalid share passphrase`', 'Wrong passphrase.'] },
+            { cells: ['`The passphrase is wrong. After 10 wrong ones in all, the link ends`', 'Wrong passphrase.'] },
             { cells: ['`Too many passphrase attempts; please wait before retrying`', 'Temporarily locked out.'] },
             { cells: ['`Share link has been revoked after repeated failed passphrase attempts`', 'After 10 wrong passphrases.'] },
             {
@@ -933,18 +941,18 @@ export const PAGES: DocPage[] = [
       },
       {
         id: 'receipt',
-        heading: 'Receipt after upload',
+        heading: 'What you sent from this browser',
         paragraphs: [
-          'Uploads are screened by the share’s Gatekeeper profile, the `external-exchange` transfer policy, content markings and decryption where applicable. A file is held for internal review if any check blocks it, needs human approval, cannot be scanned or decrypted, or has content reasons to hold it. A file whose content recommends blocking is stored as `Rejected`, but the page still shows "Received — held for review". The uploader never receives the cleaned file.',
+          'Uploads are screened by the share’s Gatekeeper profile, the `external-exchange` transfer policy, content markings and decryption where applicable. A file is held for internal review if any check blocks it, needs human approval, cannot be scanned or decrypted, or has content reasons to hold it. A file whose content recommends blocking is stored as `Rejected`, but the page still says that somebody has to look at it: the answer must not help anybody to find out what gets through. The uploader never receives the cleaned file.',
         ],
         table: {
-          headers: ['Field', 'Content'],
+          headers: ['Text', 'Meaning'],
           rows: [
-            { cells: ['Heading', '"Received — held for review" when quarantined; otherwise "Received and cleared".'] },
-            { cells: ['File:', 'Stored file name.'] },
-            { cells: ['Size:', 'Size.'] },
-            { cells: ['SHA-256:', 'First 16 characters of the original file’s SHA-256.'] },
-            { cells: ['Receipt:', 'Quarantine ID such as `tx-…` (only when held).'] },
+            { cells: ['Arrived, and is being checked', 'The checks are not finished. The page can be closed.'] },
+            { cells: ['Received and cleared', 'The file passed the checks.'] },
+            { cells: ['Received. Somebody has to look at it first', 'It waits for a reviewer, or Gantry refused it. The number next to it, such as `tx-…`, is for questions.'] },
+            { cells: ['Not accepted', 'A reviewer rejected it. Whoever made the link gets a mail with the reason.'] },
+            { cells: ['Taken back', 'Whoever sent it, or somebody inside, took it back.'] },
           ],
         },
       },
@@ -958,7 +966,7 @@ export const PAGES: DocPage[] = [
           },
           {
             title: 'Upload to a dropbox',
-            body: 'If the page asks for a passphrase, enter it and click Continue. Click Choose file, choose one, and click Upload file. A receipt appears; "Received — held for review" includes a Receipt ID to give your contact. Uses remaining updates from the response. Upload again for more files while uses remain.',
+            body: 'If the page asks for a passphrase, enter it and click Continue. Click Choose files, choose one or several, and click Upload file. Leave the page open until all are in the list under What you sent from this browser. If the connection breaks off, the page looks whether the file has arrived, and says whether you have to send it again. Wrong file? Take it back, and send the right one.',
           },
           {
             title: 'Download a shared file',

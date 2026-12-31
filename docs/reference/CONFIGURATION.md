@@ -288,6 +288,7 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 | `--password-blocklist` | `GANTRY_PASSWORD_BLOCKLIST` | File | Unset | More passwords that nobody may choose. The 10,000 most common ones are refused anyway. |
 | `--ism-password-policy` | `GANTRY_ISM_PASSWORD_POLICY` | Flag / `true`, `false` | `false` | Ask for at least 15 characters, as ISM-0421 does up to PROTECTED. |
 | `--definitions-days` | `GANTRY_DEFINITIONS_DAYS` | Days | `7` | Tell the administrators when the malware definitions of ClamAV are this old. `0` never does. |
+| `--transfer-days` | `GANTRY_TRANSFER_DAYS` | Days | `0` (for good) | Delete the files of a transfer after this long, if nobody said how long when it was sent. |
 | `--rejected-days` | `GANTRY_REJECTED_DAYS` | Days | `7` | Keep the file of a rejected transfer this long, so that a reviewer can put it back for review. `0` deletes it at once. |
 | `--notify-reviewers-minutes` | `GANTRY_NOTIFY_REVIEWERS_MINUTES` | Minutes | `15` | Mail reviewers about what waits for them, at most once in this time. `0` never does. |
 | `--disable-unused-days` | `GANTRY_DISABLE_UNUSED_DAYS` | Days | `0` (never) | Turn off accounts that nobody used for this long. The ISM asks for `45`. |
@@ -300,8 +301,18 @@ Source: `crates/gantry-server/src/lib.rs`, `crates/gantry-server/src/auth.rs`, `
 
 Put the new certificate and its key in the place of the old files, for the web page, the mail gateway, and ICAP alike. Gantry looks at the files once a minute, and uses the new ones for new connections. No restart is needed, and connections that are open stay.
 
-- Both files have to fit together. As long as only one of them is new, Gantry keeps the old certificate, says so in the log, and tries again after a minute.
-- If the files cannot be read, the old certificate stays as well. Look for `the new TLS certificate cannot be used` in the log.
+- **Check them before you copy them.** Both commands have to print the same line, and the second one must not ask for a password:
+
+  ```bash
+  openssl x509 -in new.crt -noout -pubkey | openssl sha256
+  openssl pkey -in new.key -pubout | openssl sha256
+  ```
+
+- Gantry has to be able to read both files. As a service, they belong to the group `gantry` (mode `0640`). In a container, they have to be readable for user `65532`: `chown 65532 tls.key && chmod 0400 tls.key`.
+- Both files have to fit together. As long as only one of them is new, Gantry keeps the old certificate, and tries again after a minute.
+- If the new files cannot be used after two minutes, **the old certificate stays**. **Status** says why, with the name of the file, and the administrators get one mail. The log says `the new TLS certificate cannot be used`.
+- **Do not restart Gantry with files that it refuses.** It does not start without a certificate that works, and then nobody gets to the console. If that has happened, put the right files, or the old ones, in their place: a container starts again by itself, and a service with `systemctl restart gantry`.
+- **It worked if** the warning is gone from **Status** after a minute, and your browser shows the new date.
 - In a container, mount the folder with the certificates and not the single files. Docker keeps the old content of a file that was mounted by itself and then replaced.
 - `GANTRY_TLS_CLIENT_CA`, `GANTRY_EXTRA_CA_FILE`, and certificates that Gantry only trusts still need a restart.
 - **Status** and the administrators' mail say when a certificate runs out in less than 30 days. The metric is `gantry_certificate_not_after_seconds`.
@@ -310,7 +321,7 @@ Put the new certificate and its key in the place of the old files, for the web p
 
 - Each entry is trimmed and a trailing `/` removed. Empty entries are ignored.
 - If the list is empty, no CORS headers are sent (same-origin only).
-- If not empty, Gantry allows those origins with credentials, methods `GET POST PUT DELETE PATCH OPTIONS`, and headers `Content-Type`, `Authorization`, `X-User`, `X-Apikey`, `X-Service-Key`, `X-XSRF-Token`, `X-Filename`, `X-File-Name`, `X-Gantry-Policy-Json`, `Idempotency-Key`, `X-Share-Passphrase`.
+- If not empty, Gantry allows those origins with credentials, methods `GET POST PUT DELETE PATCH OPTIONS`, and headers `Content-Type`, `Authorization`, `X-User`, `X-Apikey`, `X-Service-Key`, `X-XSRF-Token`, `X-Filename`, `X-File-Name`, `X-Gantry-Policy-Json`, `Idempotency-Key`, `X-Share-Passphrase`, `X-Upload-Number`.
 - The same list is used by the CSRF check on state-changing requests that use a session cookie (or `--no-auth`), and by the WebSocket origin check. An origin is also accepted if it equals `http://<Host>` or `https://<Host>` of the request.
 - Use this when a reverse proxy rewrites the `Host` header and CSRF checks fail.
 - Example: `GANTRY_CORS_ORIGINS=https://gantry.example.gov.au,https://soc.example.gov.au`
@@ -439,6 +450,16 @@ Put the new certificate and its key in the place of the old files, for the web p
 - ISM-1595 asks for passwords to be changed on first use. The console asks for that when you create a user, and API requests can with `must_change_password: true`. Change the one in `GANTRY_ADMIN_PASSWORD` yourself after the first sign-in; Gantry does not force that.
 - Example: `GANTRY_ISM_PASSWORD_POLICY=true`
 
+### `--transfer-days` / `GANTRY_TRANSFER_DAYS`
+
+- For how many days the files of a transfer stay if nobody said how long. When the time is over, nobody can download them any more, links to them end, and they are deleted within minutes. The record stays: name, checksums, markings, decisions, and who got the file.
+- From 0 to 3650. `0`, the default, keeps such files for good. **Then the disk fills up**, because nobody can enter an end under **Send a file**. We suggest a number, such as `90`.
+- It counts for transfers that come after you set it. Those from before keep what they had.
+- `retention_days` in the API, **Days to keep files** of a link, and the days of a watched folder come before it. Held mails have [their own time](../client/02-security-design.md#what-is-stored-and-for-how-long).
+- A file that still waits for a decision when the time is over expires as well. Do not choose fewer days than your reviewers need.
+- Files in older backups stay until those backups are deleted.
+- Example: `GANTRY_TRANSFER_DAYS=90`
+
 ### `--rejected-days` / `GANTRY_REJECTED_DAYS`
 
 - For how many days the file of a transfer stays after somebody rejected it, marked it remediated, called it off, or took it back. Until then, a reviewer can [put it back for review](../guides/05-review-held-files.md#a-rejection-was-a-mistake).
@@ -457,7 +478,7 @@ Put the new certificate and its key in the place of the old files, for the web p
 
 ### `--definitions-days` / `GANTRY_DEFINITIONS_DAYS`
 
-- Once an hour, Gantry asks ClamAV how old its definitions are. If they are this many days old, **Status** says so, the log has a warning, and the administrators get one mail, if [notifications](#gantry_notify_smtp_addr-and-gantry_notify_smtp_from) are set up.
+- Once an hour, Gantry asks ClamAV how old its definitions are, and once a minute while they are too old, so the warning goes soon after an update. If they are this many days old, **Status** says so, the log has a warning, and the administrators get one mail, if [notifications](#gantry_notify_smtp_addr-and-gantry_notify_smtp_from) are set up.
 - Files are still scanned and released. If that must not be, stop ClamAV: with `GANTRY_CLAMAV_FAIL_CLOSED=true`, everything is held then.
 - For a network without internet, use the number of days between two deliveries of definitions, and one more.
 - It is about ClamAV only. **Status → Engines** shows what other engines say about their definitions.
@@ -846,7 +867,7 @@ Source: `crates/gantry-services/src/clamav.rs`.
 | :--- | :--- | :--- | :--- |
 | `GANTRY_CLAMD_ADDR` | `host:port`, optionally prefixed `tcp://` or `clamd://` | Unset (service does nothing) | `clamd` TCP address. |
 | `CLAMD_ADDR` | Same | Unset | Alias, used only if `GANTRY_CLAMD_ADDR` is unset or empty. |
-| `GANTRY_CLAMAV_FAIL_CLOSED` | `true` or `false` | Unset | Treat an unreachable `clamd` as a blocking detection (`CLAMAV-2`). |
+| `GANTRY_CLAMAV_FAIL_CLOSED` | `true` or `false` | Unset | Treat an unreachable `clamd` as a blocking detection (`CLAMAV-2`). It needs `GANTRY_CLAMD_ADDR`: without an address, nobody is asked. **Overview** and **Status** then have a warning, and so has the log. The same goes for the switches of the other engines. |
 
 - Fail-closed is on if the environment variable or the service parameter `fail_closed` says so.
 - While a fail-closed engine cannot scan, its submissions get 1,000 points (500 for Defender), and files on their way out are held. Alerts, storage scans, indicators for Defender, and exports to other platforms leave these points out, because nobody has found anything.
@@ -1437,6 +1458,7 @@ Counts: 35 server flags (30 with environment variables; 4 hidden internal flags)
 | `--password-min-chars` / `GANTRY_PASSWORD_MIN_CHARS` | 5 |
 | `--password-blocklist` / `GANTRY_PASSWORD_BLOCKLIST` | 5 |
 | `--definitions-days` / `GANTRY_DEFINITIONS_DAYS` | 5 |
+| `--transfer-days` / `GANTRY_TRANSFER_DAYS` | 5 |
 | `--rejected-days` / `GANTRY_REJECTED_DAYS` | 5 |
 | `--notify-reviewers-minutes` / `GANTRY_NOTIFY_REVIEWERS_MINUTES` | 5 |
 | `--disable-unused-days` / `GANTRY_DISABLE_UNUSED_DAYS` | 5 |

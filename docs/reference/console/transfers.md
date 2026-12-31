@@ -37,7 +37,7 @@ With an API key, administration also needs the `E` permission, and a share for d
 
 ## Quarantine
 
-The list has those that wait for a decision first, then the newest. **All**, **Pending review**, **Released**, **Rejected**, **Remediated**, and **Expired** narrow it, and **Mail not delivered** while there is any, and so does the text field (name, subject, submitter, domain, ID, or reason). Both only look at the transfers that are loaded. **Load older transfers** gets more.
+The list has those that wait for a decision first, then the newest. **All**, **Pending review**, **Released**, **Rejected**, **Remediated**, and **Expired** narrow it, and **Mail not delivered** while there is any, and so does the text field (name, subject, submitter, domain, ID, or reason). The text field looks through all transfers, also through those that are not in the list yet. The filters and their numbers cover those that are loaded: **Load older transfers** gets more.
 
 Each entry says from where to where the file goes, its marking, who sent it, and, while it waits, why it is held and when it expires. Released ones have **Download**. A transfer whose release was taken back says **Taken back**, and one that its sender called off **Called off**. An approved mail says whether it was **Delivered**. The list loads again every 20 seconds.
 
@@ -239,7 +239,7 @@ Directions, the highest classification, and more approvals also count for transf
 1. Say **Who it is for**, and give the share a **Title (optional)** that they see.
 2. Under **They can**, choose `send files`, `download a file`, or `do both`. Under **Marking of the file**, choose how the file is marked, or how highly marked the files may be that they send. People see the marking behind the link: the one that the file was released under, if it was released as something else. The list has both. For a download, enter the **SHA-256 of the file**, which has to be in Gantry. **Name that they see (optional)** is the name of the file for them. It cannot change what kind of file it is, and Gantry checks it for markings, words that the policy blocks, and sensitive data.
 3. Choose the **Gatekeeper profile** that checks what they send.
-4. Set **Hours until it expires** (24 at first, at most 8,760) and **How often it can be used** (1 at first). If a download breaks off, the same browser can try again up to three times without a new use.
+4. Set **Hours until it expires** (24 at first, at most 8,760) and **How many files they can send**, or for a download **How often it can be used** (1 at first). If a download breaks off, the same browser can try again up to three times without a new use.
 5. A **Passphrase (optional)** is a good idea. Send it another way than the link. After 10 wrong ones, the link ends, and whoever made it gets a mail.
 6. Set **Days to keep files** and **Why they are kept**.
 7. Click **Create share**, and then **Copy link**. Gantry does not keep the link, and cannot show it again.
@@ -337,7 +337,7 @@ SFTP and SMB servers, S3, Azure Blob, and SharePoint are set up through the [API
 
 ## Report
 
-For auditors and administrators. **Partner** and the two dates give all files that went out to somebody in that time: when, by whom, the markings, who decided and why, the links, and when the partner downloaded them. **Spreadsheet (CSV)** and **Signed report** save it. [Guide 12](../../guides/12-monthly-log-check-and-audit.md#show-what-went-to-a-partner) goes through it.
+For auditors and administrators. **Partner** and the two dates give all files that went out to somebody in that time: when, by whom, the markings, who decided and why, the links, and when the partner downloaded them. **Partner** takes several names with semicolons between them. Names that files also went to in these days, and that are not in the report, stand above the table: click one to look for it as well. **Spreadsheet (CSV)** and **Signed report** save it, and **Public key** saves the key to check the signature with. [Guide 12](../../guides/12-monthly-log-check-and-audit.md#show-what-went-to-a-partner) goes through it.
 
 Not in the console: receipts, the status of one transfer, and the monthly report (`/api/v4/transfer/quarantine/{id}/receipt`, `/api/v4/transfer/status/{id}`, `/api/v4/transfer/report/monthly`). The [API reference](../API_REFERENCE.md) has all fields and messages.
 

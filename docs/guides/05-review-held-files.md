@@ -90,6 +90,14 @@ The page says `Only an administrator can release this one` if you cannot. If a f
 
 Often the better way is to reject the file, and to ask the sender for a corrected one.
 
+### Sensitive data was blacked out
+
+Some profiles, such as `zero-trust`, black out sensitive data. If the file is held all the same, the copy that leaves after your approval is the one without the data, also with **Urgent override**. The page of the transfer says `blacked out`. The notes under **Look at the content** still show you what was in the file as it was sent.
+
+If Gantry could not make such a copy, the page says `is still in the file`. Then your approval lets the file go as it is, with all of the data. Reject it, and ask the sender to take the data out.
+
+If the receiver needs the data, black-out is the wrong way: the sender chooses another profile, and an administrator decides.
+
 ### Urgent override, for administrators
 
 Use it only in an emergency, and only if your organisation's rules allow it. It releases a file although checks failed.
@@ -99,7 +107,7 @@ Use it only in an emergency, and only if your organisation's rules allow it. It 
 3. Write in the reason who asked for it, and why it cannot wait.
 4. Click **Approve and release**, and confirm.
 
-The record then says **Released with an urgent override**. The audit log is flagged for a security officer, and the [monthly check](12-monthly-log-check-and-audit.md) always shows such a file. The policy must allow exceptions. If it needs several approvals, it still needs them.
+The record then says **Released with an urgent override**. All other administrators and the auditors get a mail with the number of the transfer, the list of the audit log says **Urgent override** next to the entry, and the [monthly check](12-monthly-log-check-and-audit.md) always shows such a file. The policy must allow exceptions. If it needs several approvals, it still needs them.
 
 ### Take back a release
 
@@ -107,11 +115,11 @@ For reviewers, administrators, and whoever sent the file, when a release was a m
 
 1. Open the transfer under **Quarantine**. **Released** in the row of filters helps to find it.
 2. Click **Take back the release**, write why, and click **Take back**.
-3. Read where the file has gone before: to people, links, drives, the folder or server of a connector, or a diode. Ask them to delete it, and delete it there: Gantry cannot do that. If you only sent the file, the page says in how many ways it has gone out, and a reviewer can tell you to whom.
+3. Read where the file has gone before: to people, links, drives, the folder or server of a connector, or a diode. People with an account who downloaded it get a mail that asks them to delete their copy. Ask the others, and delete it there: Gantry cannot do that. If you only sent the file, the page says in how many ways it has gone out, and a reviewer can tell you to whom.
 
 ![A released file, with the buttons Share with a partner and Take back the release](../assets/screenshots/12-released.png)
 
-From then on, nobody can get the file through this transfer, and its links end at once. If the same file was released in another transfer too, that release stays, so take it back there as well. Whoever opens the transfer later sees where the file had gone too, if they review or audit. The transfer then says **Taken back**, still has the approval and its reason, and the audit log has who took it back, and who had it. To release the file after all, a reviewer [puts it back for review](#a-rejection-was-a-mistake) within 7 days, or it is sent again.
+From then on, nobody can get the file through this transfer, and its links end at once. If the same file was released in another transfer too, that release stays, so take it back there as well. If the file came through a link, whoever made the link gets a mail too. Whoever opens the transfer later sees where the file had gone too, if they review or audit. The transfer then says **Taken back**, still has the approval and its reason, and the audit log has who took it back, and who had it. To release the file after all, a reviewer [puts it back for review](#a-rejection-was-a-mistake) within 7 days, or it is sent again.
 
 A mail that has gone to the mail server cannot be taken back. One that still waits for the mail server can.
 

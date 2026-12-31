@@ -742,6 +742,19 @@ fn transfer_share_and_identity_paths() -> Value {
                 "responses": { "200": { "description": "Upload & Gatekeeper decision" }, "401": { "description": "Invalid or missing passphrase" }, "403": { "description": "Revoked, expired, mode disallowed, or lockout" }, "429": { "description": "Rate limit exceeded", "headers": { "Retry-After": { "schema": { "type": "integer" } } } } }
             }
         },
+        "/api/v4/public/share/{token}/sent/{number}/withdraw": {
+            "post": {
+                "tags": ["Cross-Domain Transfers & Shares"],
+                "summary": "Take back a file that was sent through this link, within 24 hours and from the same browser",
+                "security": [],
+                "parameters": [
+                    { "name": "token", "in": "path", "required": true, "schema": { "type": "string" } },
+                    { "name": "number", "in": "path", "required": true, "schema": { "type": "string" } },
+                    { "name": "X-Share-Passphrase", "in": "header", "required": false, "schema": { "type": "string" } }
+                ],
+                "responses": { "200": { "description": "What was sent, and the uses left" }, "404": { "description": "Not sent from this browser" }, "409": { "description": "Too late, still being checked, or not released" } }
+            }
+        },
         "/api/v4/public/share/{token}/download": {
             "get": {
                 "tags": ["Cross-Domain Transfers & Shares"],

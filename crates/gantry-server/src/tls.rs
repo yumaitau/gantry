@@ -66,6 +66,14 @@ struct Certificate {
     key_path: PathBuf,
     provider: Arc<CryptoProvider>,
     now: RwLock<Loaded>,
+    refused: Mutex<Refused>,
+}
+
+/// New files that cannot be used. One of the two can just be on its way, so it counts from the second time on.
+#[derive(Debug, Default)]
+struct Refused {
+    times: u32,
+    why: String,
 }
 
 #[derive(Debug)]
@@ -92,7 +100,24 @@ impl Certificate {
             key_path: key_path.to_path_buf(),
             provider: Arc::clone(provider),
             now: RwLock::new(read(cert_path, key_path, provider)?),
+            refused: Mutex::default(),
         })
+    }
+
+    /// The same, and remember why the files cannot be used if they cannot.
+    fn renew_or_say_why(&self) -> anyhow::Result<bool> {
+        let renewed = self.renew();
+        let mut refused = self.refused.lock().unwrap_or_else(|e| e.into_inner());
+        match &renewed {
+            Ok(_) => *refused = Refused::default(),
+            Err(err) => (refused.times, refused.why) = (refused.times + 1, format!("{err:#}")),
+        }
+        renewed
+    }
+
+    fn why_refused(&self) -> Option<String> {
+        let refused = self.refused.lock().unwrap_or_else(|e| e.into_inner());
+        (refused.times > 1).then(|| refused.why.clone())
     }
 
     /// Use the files as they are now. Returns whether they are others than before.
@@ -165,7 +190,7 @@ fn read(cert_path: &Path, key_path: &Path, provider: &CryptoProvider) -> anyhow:
 pub(crate) fn renew_certificates() {
     let all = IN_USE.lock().unwrap_or_else(|e| e.into_inner()).clone();
     for certificate in all {
-        match certificate.renew() {
+        match certificate.renew_or_say_why() {
             Ok(false) => {}
             Ok(true) => info!(what = certificate.what, "the new TLS certificate is in use"),
             Err(err) => warn!(
@@ -177,11 +202,13 @@ pub(crate) fn renew_certificates() {
     }
 }
 
-/// What each listener shows its certificate for, and until when that is valid.
-pub(crate) fn certificates() -> Vec<(&'static str, DateTime<Utc>)> {
+/// What each listener shows its certificate for, until when that is valid, and why the new files cannot be used if there
+/// are any.
+pub(crate) fn certificates() -> Vec<(&'static str, DateTime<Utc>, Option<String>)> {
     let all = IN_USE.lock().unwrap_or_else(|e| e.into_inner());
     let end = |it: &Arc<Certificate>| it.now.read().unwrap_or_else(|e| e.into_inner()).not_after;
-    all.iter().map(|it| (it.what, end(it))).collect()
+    let all = all.iter();
+    all.map(|it| (it.what, end(it), it.why_refused())).collect()
 }
 
 /// TLS with the PEM certificate chain and private key at these paths. `protocols` are offered with
@@ -376,10 +403,15 @@ mod tests {
         assert_eq!((days(), used.renew().unwrap()), (1, false));
 
         std::fs::copy(&new_cert, &cert).unwrap();
-        used.renew().unwrap_err();
+        used.renew_or_say_why().unwrap_err();
         assert_eq!(days(), 1, "the old one stays");
+        // The key may just be on its way. If it does not come, somebody has to hear why.
+        assert!(used.why_refused().is_none());
+        used.renew_or_say_why().unwrap_err();
+        assert!(used.why_refused().is_some());
         std::fs::copy(&new_key, &key).unwrap();
-        assert!(used.renew().unwrap());
+        assert!(used.renew_or_say_why().unwrap());
+        assert!(used.why_refused().is_none());
         assert_eq!((days(), used.renew().unwrap()), (299, false));
         std::fs::remove_file(&cert).unwrap();
         used.renew().unwrap_err();

@@ -178,11 +178,7 @@ pub async fn login(
     let candidate_pw = req.password.clone();
 
     let pw_ok = {
-        let _argon_permit = state.argon2_semaphore.try_acquire().map_err(|_| {
-            ApiError::TooManyRequests(
-                "Authentication service is busy; please retry shortly".to_string(),
-            )
-        })?;
+        let _argon_permit = state.turn_for_password().await?;
         tokio::task::spawn_blocking(move || verify_password(&candidate_pw, &stored_hash))
             .await
             .unwrap_or(false)

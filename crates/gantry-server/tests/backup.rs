@@ -324,8 +324,23 @@ async fn gantry_makes_backups_by_itself_and_deletes_old_ones() {
     assert!(back_up(&state, &backups).await);
     let status = backups.status();
     assert!(status.problem.is_none() && !status.is_running);
-    let whole = backup::verify(&old(&status.last.unwrap().name)).unwrap().1;
+    let newest = status.last.unwrap().name;
+    let whole = backup::verify(&old(&newest)).unwrap().1;
     assert_eq!(whole, [""; 0]);
+
+    // Somebody makes room, and later makes one with the command.
+    fs::remove_dir_all(old(&newest)).unwrap();
+    backups.look_what_is_there();
+    assert_eq!(backups.status().last.unwrap().name, second.name);
+    for name in names() {
+        fs::remove_dir_all(old(&name)).unwrap();
+    }
+    backups.look_what_is_there();
+    assert!(backups.status().last.is_none());
+    let (by_hand, _) = backup::create(data.path(), &folder).unwrap();
+    backups.look_what_is_there();
+    let name = by_hand.file_name().unwrap().to_str().unwrap();
+    assert_eq!(backups.status().last.unwrap().name, name);
 
     let inside = BackupSettings {
         folder: data.path().join("backups"),

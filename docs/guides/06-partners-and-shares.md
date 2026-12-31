@@ -20,11 +20,11 @@ At the end of this guide, somebody outside your organisation can send you a file
 1. **Open the page.** Click **Clean & transfer → Transfers**, and then the tab **External shares**.
 2. **Name the partner.** Fill in **Who it is for**. In **Title (optional)**, enter something that the partner recognises, such as `Drawings for March`. The partner can see both.
 3. **Set They can to** `send files`.
-4. **Choose the Gatekeeper profile** that checks the files. `zero-trust` is stricter than `default`: it blocks files with macros and scripts, and blacks out sensitive data.
+4. **Choose the Gatekeeper profile** that checks the files. `zero-trust` is stricter than `default`: it holds files with macros and scripts, and blacks out sensitive data in the copy that leaves. A file with a tax file number is held all the same, and [a reviewer releases the copy without it](05-review-held-files.md#sensitive-data-was-blacked-out).
 5. **Choose Marking of what they send.** Your partner sees it as `For files up to`. Leave the lowest one unless you agreed on more.
 6. **Set the limits:**
    - **Hours until it expires** starts at 24. The most is 8,760, which is one year.
-   - **How often it can be used** starts at 1. Each file counts as one use, so enter 5 for five files, or 2 if two people share the link. If a download breaks off, the same browser can try again without a new use, three times at most. A file that they send counts as soon as Gantry has all of it, even if the connection breaks off after that.
+   - **How many files they can send** starts at 1. Enter 3 for three files. A file that they [take back](#the-partner-sent-the-wrong-file) does not count. For a link to download, this field is **How often it can be used**: enter 2 if two people share the link. If a download breaks off, the same browser can try again without a new use, three times at most.
    - **Days to keep files** starts at 30.
    - **Why they are kept** is for the record.
 7. **Set a passphrase.** Fill in **Passphrase (optional)**. It protects you if somebody else gets the link. Use letters from A to Z, digits, spaces, and plain signs. Gantry refuses accents and curly quotes, because the partner could not enter them.
@@ -62,18 +62,36 @@ Send them these lines:
 
 > 1. Open the link in your browser. You need no account.
 > 2. If you see **Passphrase needed**, enter the one that we told you, and click **Continue**. You then see who it is from and how it is marked.
-> 3. To send a file, click **Choose file**, and then **Upload file**.
-> 4. To get a file, click **Download**. When it is there, the page says so. If the download breaks off, stay in the same browser, and click **Download** again.
-> 5. If you see a **Receipt** number, send it to us.
+> 3. To send files, click **Choose files**. You can choose several, up to 100 MB each. Then click **Upload**, and leave the page open until all are there.
+> 4. If the connection breaks off, stay on the page. It looks whether the file has arrived, and says whether you have to send it again.
+> 5. If it was the wrong file, click **Wrong file? Take it back** on the same day, and send the right one.
+> 6. To get a file, click **Download**. When it is there, the page says so. If the download breaks off, stay in the same browser, and click **Download** again.
+> 7. If somebody has to look at a file first, the page has a number for it. Send us that if you ask about it.
 
 ![The page of a partner: who it is from, the marking, how long and how often it works, and the file](../assets/screenshots/15-partner-page.png)
 
-After an upload, they read one of these:
+**What you sent from this browser** on that page lists their files. It is still there when they open the link again, also when the link is used up. Each file says one of these:
 
 | Message | Meaning |
 | --- | --- |
+| **Arrived, and is being checked** | Gantry has all of it. They can close the page. |
 | **Received and cleared** | The file passed the checks. |
-| **Received — held for review** | One of your reviewers has to look at it, or Gantry refused it. The partner sees the same words for both. |
+| **Received. Somebody has to look at it first** | One of your reviewers has to look at it, or Gantry refused it. The partner sees the same words for both. |
+| **Not accepted** | A reviewer rejected it. The partner does not read why: you get a mail with the reason, and tell them. |
+| **Taken back** | They took it back, or one of you did. |
+| **Its time is over** | Nobody decided about it in time, or its record is gone. It was deleted. |
+
+Only the browser that sent a file lists it. Somebody else with the link sees nothing of it, and in another browser or a private window the list is empty.
+
+![The page of a partner who sent two files: one is cleared, and one has to be looked at](../assets/screenshots/18-partner-sent-files.png)
+
+### The partner sent the wrong file
+
+**They can take it back themselves** for 24 hours, in the browser that they sent it from: **Wrong file? Take it back**. Nobody can download it from Gantry any more, you get a mail, and everybody who has downloaded it is asked by mail to delete their copy. They can then send the right one, also if the link was used up. A link for three files gives three uses back at most.
+
+**Later, or if they cannot,** you do it: open the transfer, and click [Take back the release](05-review-held-files.md#take-back-a-release). That gives no use back, so make a new link if the old one is used up.
+
+The record stays in both cases: which file it was, who sent it, when, and who had it.
 
 ### Has the partner got it?
 
@@ -85,7 +103,9 @@ Before the right passphrase, the page says only that a passphrase is needed, whe
 
 ### Find what they sent
 
-15. **Open Transfers → External shares.** Each share lists **Files they sent**.
+You get a mail for each file. It names the partner, the title of the link, and the file, so you see at once if it is not the one that you expected. If a reviewer rejects one, you get another mail with the reason.
+
+15. **Open Transfers → External shares.** Each share lists **Files they sent**, and what became of each: released, waits for a reviewer, rejected, or taken back.
 16. **Get the file.** Click its name in the list. If it is released, click **Download**. You can do that for files that came through your own links, and so can approvers and administrators. All files that partners send are under **Quarantine** too, also those that passed the checks at once.
 17. **Do not try to approve it yourself.** You made the link, so somebody else has to decide.
 
@@ -140,7 +160,9 @@ While a partner is stopped:
 | --- | --- |
 | The partner reads `This link does not work at the moment` | Somebody [stopped the partner](#a-partners-mailbox-was-taken-over). The list under **External shares** says so. Do not send the file in another way: ask whoever stopped them. |
 | The partner sees **Share link unavailable** | The link was revoked, has expired, or was used up. The page says which. Make a new one. |
-| `Invalid share passphrase` | Tell them the passphrase again. After 10 wrong ones, Gantry ends the link, and you get a mail. The list then says **Ended after 10 wrong passphrases**. Make a new link. |
+| `The passphrase is wrong. After 10 wrong ones in all, the link ends` | Tell them the passphrase again. After 10 wrong ones, Gantry ends the link, and you get a mail. The list then says **Ended after 10 wrong passphrases**. Make a new link. |
+| The connection breaks off while they send | They stay on the page. It asks Gantry for up to a minute whether the file has arrived. If it has not, they click **Upload** again, and it starts from the beginning. A file that is there already is not taken twice. Before you ask for a file again, look into the list of the link: it may be there. |
+| `This link takes no more files` | All uses are used up. That is no error if all files are in their list. Make a new link for more. |
 | The download broke off | The partner clicks **Download** again. This works three times without counting as a use, **only in the same browser**. In another browser, in a private window that was closed meanwhile, or on another computer, it is a new use. If the link is used up, make a new one. |
 | The partner uses a download manager | Each of its requests is a use of its own, and it cannot go on where it stopped. Ask them to use the browser, or allow a few more uses. |
 | The company of the partner opens links in mails to check them | Opening the page is no use. Only **Download** and **Upload file** are. |

@@ -8,13 +8,13 @@ use gantry_markings::ClassificationEngine;
 use gantry_models::User;
 use gantry_store::{Datastore, EventHub, LocalFileStore, SecondFactor, Storage};
 use sha2::{Digest, Sha256};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 use crate::auth::CallerAuth;
 use crate::backup_schedule::Backups;
 use crate::client_ip::TrustedProxies;
 use crate::enterprise_auth::{ApiRateLimiter, OidcDiscoveryCache};
-use crate::error::ApiError;
+use crate::error::{ApiError, ApiResult};
 use crate::icap::{IcapMetrics, IcapStatus, IcapUploadPolicy};
 use crate::look_back::DEFAULT_LOOK_BACK_DAYS;
 use crate::passkeys::Passkeys;
@@ -33,6 +33,9 @@ pub const DEFAULT_SESSION_IDLE_MINUTES: u32 = 15;
 pub const MAX_LOGIN_FAILURE_ENTRIES: usize = 10_000;
 /// Maximum concurrent Argon2id password verification / hashing jobs.
 pub const MAX_CONCURRENT_ARGON2_JOBS: usize = 8;
+/// How long somebody who signs in waits for a turn. Many people do that at the same moment in the morning. A request for
+/// that is cut off after 15 seconds.
+const LONGEST_WAIT_FOR_PASSWORD: Duration = Duration::from_secs(10);
 /// Maximum concurrent WebSocket connections across all clients.
 pub const MAX_CONCURRENT_WS_CONNECTIONS: usize = 128;
 /// Maximum concurrent archive / CaRT packing jobs.
@@ -335,6 +338,18 @@ impl AppState {
     pub fn with_oidc_allow_loopback(mut self, allow: bool) -> Self {
         self.oidc_allow_loopback = allow;
         self
+    }
+
+    /// A turn to check or make a password, which takes a processor for a moment. One after another is a matter of
+    /// seconds, so whoever comes while all are busy waits instead of having to try again.
+    pub async fn turn_for_password(&self) -> ApiResult<SemaphorePermit<'_>> {
+        let turn = self.argon2_semaphore.acquire();
+        match tokio::time::timeout(LONGEST_WAIT_FOR_PASSWORD, turn).await {
+            Ok(Ok(turn)) => Ok(turn),
+            _ => Err(ApiError::ServiceUnavailable(
+                "Many people are signing in just now. Try again in a minute".to_string(),
+            )),
+        }
     }
 
     /// Atomically consume a login attempt slot BEFORE Argon2/MFA verification so a burst

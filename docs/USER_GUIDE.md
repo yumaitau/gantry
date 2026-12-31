@@ -176,7 +176,7 @@ On the tab **Profiles**, under **Try a file**, choose a **Profile** and a file, 
 | Profile | What it is for |
 | --- | --- |
 | `default` | Everyday files. Threats are blocked, and locked archives are held. |
-| `zero-trust` | Uploads from the web. Sensitive data is blacked out, and anything doubtful is blocked. |
+| `zero-trust` | Uploads from the web. Sensitive data is blacked out in the copy that leaves, and anything doubtful is blocked. |
 | `email-gateway` | Attachments of emails. Threats and locked archives are held, and sensitive data is blocked. |
 | `kiosk` | Files from USB sticks and other media. The strictest one. |
 

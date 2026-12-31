@@ -38,11 +38,11 @@ pub use datastore::{
     redact_list_sources, schema_for_index, search_fields_metadata, verify_password,
     AlertStatistics, AuditChainVerification, AuditLogEntry, Datastore, DeletedSubmission,
     DiodeChannelState, DiodeSequenceCheck, ExpiryReport, HashSearchResult, IdempotencyRecord,
-    LabelCount, OidcStateFull, OidcStateRecord, QuarantinePosition, Session, SiemDlqEntry,
-    SiemSinkRow, SsoAccount, SubmissionFileEdge, SystemCounts, TipConnectorRow, UserMfaRecord,
-    ALERTS_SCHEMA, AUDIT_GENESIS_HASH, BADLIST_SCHEMA, DEFAULT_REJECTED_DAYS, ERRORS_SCHEMA,
-    FILES_SCHEMA, HEURISTICS_SCHEMA, RESULTS_SCHEMA, SAFELIST_SCHEMA, SIGNATURES_SCHEMA,
-    SUBMISSIONS_SCHEMA, WORKFLOWS_SCHEMA,
+    LabelCount, OidcStateFull, OidcStateRecord, QuarantinePosition, Session, ShareArrival,
+    SiemDlqEntry, SiemSinkRow, SsoAccount, StateOfTransfer, SubmissionFileEdge, SystemCounts,
+    TipConnectorRow, UserMfaRecord, ALERTS_SCHEMA, AUDIT_GENESIS_HASH, BADLIST_SCHEMA,
+    DEFAULT_REJECTED_DAYS, ERRORS_SCHEMA, FILES_SCHEMA, HEURISTICS_SCHEMA, RESULTS_SCHEMA,
+    SAFELIST_SCHEMA, SIGNATURES_SCHEMA, SUBMISSIONS_SCHEMA, WORKFLOWS_SCHEMA,
 };
 pub use error::{StoreError, StoreResult};
 pub use events::EventHub;
@@ -176,10 +176,18 @@ impl Storage {
 
     /// Delete expired database records and remove any expired file blobs from the filestore.
     pub async fn purge_expired(&self, now: DateTime<Utc>) -> StoreResult<ExpiryReport> {
-        let mut report = self.db.delete_expired(now)?;
+        let db = Arc::clone(&self.db);
+        let deleting = tokio::task::spawn_blocking(move || db.delete_expired(now));
+        let mut report = deleting
+            .await
+            .map_err(|err| StoreError::Io(std::io::Error::other(err)))??;
         let mut candidates = self.filestore.take_deferred_deletes();
         candidates.extend(report.expired_file_sha256s.drain(..));
         for sha256 in candidates {
+            // Most have been gone for months.
+            if !self.filestore.exists(&sha256).await? {
+                continue;
+            }
             // Something may have started using the blob since the query ran.
             if self.db.is_blob_referenced(&sha256)? {
                 continue;

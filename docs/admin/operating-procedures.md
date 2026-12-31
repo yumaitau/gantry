@@ -8,7 +8,7 @@ What has to be done to run Gantry, step by step, for administrators. Each proced
 | [2. New person, new role, somebody leaves](#2-new-person-new-role-somebody-leaves) | When needed |
 | [3. Somebody lost their second factor](#3-somebody-lost-their-second-factor) | When needed |
 | [4. Change a rule](#4-change-a-rule) | When needed |
-| [5. Antivirus does not answer](#5-antivirus-does-not-answer) | When it happens |
+| [5. Antivirus does not answer, or its definitions are old](#5-antivirus-does-not-answer-or-its-definitions-are-old) | When it happens |
 | [6. The disk is full](#6-the-disk-is-full) | When it happens |
 | [7. A released file was malicious](#7-a-released-file-was-malicious) | When it happens |
 | [8. A file is here that should not be](#8-a-file-is-here-that-should-not-be) | When it happens |
@@ -22,7 +22,7 @@ What has to be done to run Gantry, step by step, for administrators. Each proced
 
 ## 1. Daily look
 
-1. Open **System → Status**. Engines, gateways, connections, and the last backup have to be well.
+1. Open **Triage → Overview**. What an administrator has to see to is at the top, in red: the disk, certificates, the antivirus, backups, and the audit log. Then open **System → Status**: engines, gateways, connections, and the last backup have to be well.
 2. Open **Transfers → Quarantine**. Nothing should wait longer than you agreed.
 3. Open **Alerts**, and **Look back** if it shows a number.
 4. Look at **Changes** if you work with two administrators.
@@ -38,12 +38,12 @@ It sees a problem at night, and also if Gantry itself does not run any more. `/r
 | `/readyz` does not answer with `200` for 2 minutes | Gantry, its database, or its folder is away | The log, then [restart or restore](#10-back-up-and-restore) |
 | `gantry_disk_free_bytes / gantry_disk_size_bytes < 0.15` | Gantry stops taking files when the disk is full | [Make room](#6-the-disk-is-full) |
 | `gantry_certificate_not_after_seconds - time() < 14 * 86400` | Browsers and mail servers refuse Gantry after that | [Renew the certificate](../reference/CONFIGURATION.md#renewing-certificates) |
-| `gantry_malware_definitions_age_seconds > 7 * 86400` | Newer malware is not recognised | Look why `freshclam` gets no updates. Without internet, copy the definitions |
+| `gantry_malware_definitions_age_seconds > 7 * 86400` | Newer malware is not recognised | [Update them](#its-definitions-are-old) |
 | `increase(gantry_audit_write_failures_total[10m]) > 0` | Entries are missing from the audit log, and files are not released | The disk, and the log of Gantry |
 | `time() - gantry_backup_last_success_timestamp_seconds > 172800` | No good backup for two days | **Status** says why |
 | `gantry_transfers_waiting{for="decision"} > 0` for longer than you agreed | Files or mails wait for a reviewer | Who reviews today? |
 | `gantry_transfers_waiting{for="mail_given_up"} > 0` | An approved mail did not arrive | **Transfers → Mail not delivered** says why. **Send now** tries again |
-| `increase(gantry_smtp_messages_total{result="error"}[15m]) > 5` | The antivirus or the mail server does not answer | [The antivirus](#5-antivirus-does-not-answer), and the mail server |
+| `increase(gantry_smtp_messages_total{result="error"}[15m]) > 5` | The antivirus or the mail server does not answer | [The antivirus](#5-antivirus-does-not-answer-or-its-definitions-are-old), and the mail server |
 | `increase(gantry_smtp_messages_total{result="refused"}[15m]) > 20` | Many mails are turned away unread: a setting is wrong, or somebody tries to use Gantry as a relay | **Last problem** under **Status → Connections** |
 | `gantry_smtp_messages_total` does not grow for an hour of a working day | No mail arrives here any more | The way from your filter to Gantry |
 | `increase(gantry_siem_sink_events_total{status="dropped"}[1h]) > 0` | The SIEM lacks events | **Status → Connections** |
@@ -78,7 +78,9 @@ Policies, profiles, and cleaning decide what passes. A small change can open a l
 
 **It worked if** both files do what you said. If not, change it back at once.
 
-## 5. Antivirus does not answer
+## 5. Antivirus does not answer, or its definitions are old
+
+### It does not answer
 
 Files are held and mail waits with the sender. That is right, and nothing is lost for some days.
 
@@ -88,14 +90,31 @@ Files are held and mail waits with the sender. That is right, and nothing is los
 
 **Never** turn off the check to get rid of the queue. If it takes longer than a day, tell people, and think of a second engine.
 
+### Its definitions are old
+
+A mail and **Status** say from when they are. Files are still scanned and still go, but malware that is newer is not recognised.
+
+1. **Look why the updates stopped.** On the server of ClamAV: `systemctl status clamav-freshclam`, or `docker logs <container>`. Usually, the way to `database.clamav.net` is closed, or its disk is full.
+2. **Update by hand:** `freshclam`. Without internet, download `main.cvd`, `daily.cvd`, and `bytecode.cvd` on another computer, copy them into the folder of the definitions (`/var/lib/clamav`), and restart ClamAV.
+3. **Decide whether files may go meanwhile.** A few days are normal in closed networks. If nothing may go without new definitions, stop ClamAV: with `GANTRY_CLAMAV_FAIL_CLOSED=true`, everything is held until it answers again.
+4. **Afterwards,** submit files from these days again if they came from outside. [Look back](../guides/10-look-back-and-hunt.md) says which went out.
+
+**It worked if** the warning goes away within a few minutes, and the row of ClamAV under **Status** shows the new date.
+
+### The page says that no address is set
+
+`Files are to wait if ClamAV cannot scan them, but no address is set for it`: somebody wants files to be held without the antivirus, and Gantry does not know where it is. Look for a mistyped name in the settings: it is `GANTRY_CLAMD_ADDR`.
+
 ## 6. The disk is full
 
 Gantry warns the administrators when less than a tenth of the disk is free, or less than 10 GiB on a large one. With less than 50 MiB, it takes no more files: uploads are refused, and mail that has to be held waits with its sender. Ordinary mail still gets through, because nothing of it is stored. Nothing is lost, and nothing gets out unchecked.
 
-1. Look at **System → Status**: it says how much is stored and how much is free. If Gantry stores little, something else fills the disk. Often that is old backups in the same place, or logs.
+1. Look at **System → Status**: it says how much is stored and how much is free. If Gantry stores little, something else fills the disk. Often that is one of these:
+   - a copy of the data folder from before an update, such as `data.before-0.1.2` or `/var/lib/gantry.before`. Delete it when the new version has run well for some weeks and you have newer backups.
+   - old backups in the same place, or logs.
 2. Make the disk larger. That is the safest way, and Gantry can keep running.
-3. If you cannot, delete submissions that nobody needs, as an administrator under **Submissions**, and backups that you have in another place. **Never delete anything in the data folder by hand.** The files there belong to entries in the database.
-4. Files of released transfers stay until their time is over. If senders give none, they stay for ever: [what is kept, and for how long](../client/02-security-design.md#what-is-stored-and-for-how-long).
+3. If you cannot, delete submissions that nobody needs, as an administrator under **Submissions**, and backups that you have in another place. **Keep the newest backup.** Backups share files that did not change, and have those that you deleted: that room comes back only when all backups with them are gone. So make a new backup first, and then delete the older ones. **Never delete anything in the data folder by hand.** The files there belong to entries in the database.
+4. **So that it does not happen again,** set [`GANTRY_TRANSFER_DAYS`](../reference/CONFIGURATION.md#--transfer-days--gantry_transfer_days). Without it, files of released transfers stay for ever if senders give no time: [what is kept, and for how long](../client/02-security-design.md#what-is-stored-and-for-how-long).
 
 **It worked if** the warning is gone, and `/readyz` says `"disk":"ok"`. Files and mail get through again without a restart.
 
@@ -149,7 +168,7 @@ Gantry makes and checks a backup every day if you give it a folder. Copy it to a
 
 | What | How | What else |
 | :--- | :--- | :--- |
-| Certificate of the console, mail, or ICAP | Replace the two files. Gantry [uses them](../reference/CONFIGURATION.md#renewing-certificates) within a minute | Before it runs out. **Status**, a mail, and `gantry_certificate_not_after_seconds` tell you 30 days before |
+| Certificate of the console, mail, or ICAP | [Check that both fit](../reference/CONFIGURATION.md#renewing-certificates), and replace the two files. Gantry uses them within a minute. If **Status** says that it cannot, do not restart it | Before it runs out. **Status**, a mail, and `gantry_certificate_not_after_seconds` tell you 30 days before |
 | Master key | [Changing the master key](../reference/CONFIGURATION.md#changing-the-master-key). Gantry is stopped meanwhile | Keep the old one as long as you keep backups from its time |
 | Signing key | Replace the file and restart | Keep the old public key to check old receipts. On a diode, carry the new one over first |
 | API keys | Make a new one, change the program, then delete the old one | Give them an end |
@@ -160,6 +179,8 @@ Gantry makes and checks a backup every day if you give it a folder. Copy it to a
 See [Update, and go back](deployment-guide.md#update-and-go-back), and [what to look at after the update to 0.1.3](upgrade-to-0.1.3.md). Install security updates within the time that your rules ask for. The ISM asks for 48 hours if a weakness is critical or is already used by attackers.
 
 ## 13. Monthly and yearly reviews
+
+**When somebody else takes over for a while,** write down what is not in the audit log: new certificates, files and backups that you deleted on the server, and changes of settings.
 
 - **Monthly:** the auditor goes through [the log check](../guides/12-monthly-log-check-and-audit.md). An administrator helps with questions, but does not do it.
 - **Yearly:** confirm roles, look at all policies and connections, remove what nobody uses, repeat the [acceptance test](../ACCEPTANCE_TEST.md), and go through the [threat model](../client/03-threat-model.md) again.

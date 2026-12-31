@@ -38,7 +38,7 @@ Gantry is always one server. Two of them cannot share their data.
 | You need | Notes |
 | :--- | :--- |
 | A Linux machine, x86-64 or ARM | glibc 2.36 or later for the service, such as Debian 12, Ubuntu 24.04, or RHEL 10. The container runs on older systems too. |
-| 2 cores, 4 GiB of memory, 50 GB of disk to try it | For a gateway, start with 4 to 8 cores and 8 to 16 GiB, and measure with your own files |
+| 2 cores, 4 GiB of memory, 50 GB of disk to try it | For a gateway, see [how big the server has to be](#how-big-the-server-has-to-be) |
 | A local disk | Not NFS or SMB: the database can be damaged there |
 | A name and a certificate | For the console, and for mail if you use it |
 | An antivirus engine | ClamAV or one that speaks ICAP. Better two |
@@ -56,6 +56,59 @@ openssl genpkey -algorithm ed25519 -out signing.pem
 ```
 
 Put a copy of both into the safe. Without the master key, nobody can read the stored files again.
+
+## How big the server has to be
+
+**In short:** for 300 people, start with 4 cores, 8 GiB of memory, and a disk for what you keep. If many scans and photos go through, more cores help most. Then measure with your own files.
+
+These figures are from 31 December 2026, from the version after 0.1.3, with made-up office files. The container was limited to **4 cores and 8 GiB of memory**, on an Apple M5 Max with an external SSD, while other work ran on the same machine. **There was no antivirus**, and its time comes on top of all of this. A core of an ordinary server is slower, so count on up to twice the time.
+
+**What one file costs:**
+
+| File | Time until it is checked |
+| :--- | :--- |
+| Text, PDF, Word, or Excel of usual size | 0.1 to 0.4 seconds |
+| A photo of 1 MB | 2.7 seconds |
+| A scanned page (A4) | 3 seconds |
+
+Pictures take long because Gantry reads the text in them, and that uses all cores. So 4 cores get through **about 23 scanned pages a minute**, however many come at once. Small text files get through at 1,500 to 2,000 a minute.
+
+**300 people on a Monday morning.** The busiest hour was taken to have 600 files sent, 120 decisions, 150 downloads and 60 uploads by partners, and 200 mails, with 60 pages open all the time. One file in seven was a photo or a scan.
+
+| How busy | Half of the files were ready after | 19 of 20 | The longest |
+| :--- | :--- | :--- | :--- |
+| As assumed | 0.1 s | 2.7 s | 2.7 s |
+| 5 times as busy | 0.2 s | 3.9 s | 4.4 s |
+| 10 times as busy | 0.4 s | 4.5 s | 6.8 s |
+| 20 times as busy | 28 s | 38 s | 39 s |
+
+Nothing was refused, and lists and decisions stayed below a quarter of a second in all of them. At 20 times, files came faster than they could be checked, and people waited in the queue. At 40 times, 0.1.3 said `Too many files are being looked at. Try again in a minute` to some. All 300 people signed in within a few seconds, and the longest waited 1.2 seconds.
+
+**One person with many scans slows everybody down.** While somebody's program sent 32 scans, 8 at a time, a small file of others took 8 seconds instead of 0.1, and 18 at most. The page **Send a file** sends one at a time, so this comes from programs only. Let them send two at a time.
+
+**Half a year.** 26 weeks with 800 files each were sent with a clock that was moved on by a week each time: 21,700 transfers, 5,000 links, and 28,000 entries in the audit log.
+
+| What | How long it took at the end |
+| :--- | :--- |
+| Start Gantry | 0.5 s |
+| Open the list of transfers | 0.01 s |
+| Search all transfers | 0.2 s |
+| Search the audit log | 0.02 s |
+| Report about one partner, all days | 0.3 s |
+| Report about everybody | 0.7 s |
+| Check the chain of the audit log | 0.1 s |
+| Make a backup of 550 MB, and check it | 0.7 s and 1.2 s |
+
+The database had 157 MB then, which is about 7 KB for each transfer. It does not get smaller, because the record stays.
+
+**How much disk:**
+
+- **Files:** what goes through in a day, times two if cleaning makes a copy, times the days that you keep them ([`GANTRY_TRANSFER_DAYS`](../reference/CONFIGURATION.md#--transfer-days--gantry_transfer_days)). Without that setting, the disk never stops filling.
+- **Database:** 7 KB for each transfer, for good.
+- **Backups** on another disk: the files once, because backups share what did not change, and the database for each backup that you keep.
+- **Room to spare:** Gantry warns below a tenth, or below 10 GiB on a large disk.
+
+An example: 300 people send 2,000 files of 2 MB on a day, and you keep them for 90 days. That is 2,000 × 2 MB × 2 × 65 working days = 520 GB, and 3.6 GB of database for each year.
 
 ## Variant 1: one server in a DMZ
 

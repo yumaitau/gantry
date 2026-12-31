@@ -484,8 +484,8 @@ export const PAGES: DocPage[] = [
             },
             {
               cells: [
-                '`Authentication service is busy; please retry shortly`',
-                'All password-hashing workers are busy (HTTP 429).',
+                '`Many people are signing in just now. Try again in a minute`',
+                'Many people signed in at the same moment, and your turn did not come within 10 seconds (HTTP 503).',
               ],
             },
             {

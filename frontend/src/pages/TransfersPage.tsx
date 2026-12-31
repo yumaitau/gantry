@@ -216,6 +216,8 @@ interface ShareUploadedFile {
   sha256: string;
   size_bytes: number;
   uploaded_at: string | null;
+  /** What became of it since, if the server knows */
+  state: string;
   gatekeeper_action: string;
   quarantine_id: string | null;
 }
@@ -489,6 +491,7 @@ function normalizeExternalShare(raw: unknown): ExternalShare {
       sha256: asString(fo.sha256, ''),
       size_bytes: asNumber(fo.size, asNumber(fo.size_bytes, 0)),
       uploaded_at: asNullableString(fo.uploaded_at),
+      state: asString(fo.state, ''),
       gatekeeper_action: asString(fo.gatekeeper_action, asString(fo.status, 'unknown')),
       quarantine_id: asNullableString(fo.quarantine_id),
     };
@@ -642,6 +645,17 @@ function getShareModeLabel(mode: ShareMode): string {
   }
 }
 
+/** What became of a file that a partner sent. */
+const UPLOAD_STATES: Record<string, string> = {
+  pending_review: 'Waits for a reviewer',
+  approved_released: 'Released',
+  rejected: 'Rejected',
+  remediated: 'Remediated',
+  expired: 'Expired',
+  taken_back: 'Taken back',
+  called_off: 'Called off',
+};
+
 function isTimestampExpired(iso: string | null): boolean {
   if (!iso) return false;
   const ts = Date.parse(iso);
@@ -728,6 +742,8 @@ function QuarantineQueueTab({
   onShare,
   onLoadOlder,
   firstFilter,
+  onSearch,
+  isMissing,
 }: {
   items: TransferQuarantineItem[];
   policies: TransferPolicy[];
@@ -740,6 +756,10 @@ function QuarantineQueueTab({
   /** Missing when there is nothing older. Resolves to how many were added. */
   onLoadOlder?: () => Promise<number>;
   firstFilter: QuarantineFilter;
+  /** Look for a text in all transfers, also in those that are not loaded. Resolves to whether there are more than it got. */
+  onSearch: (text: string) => Promise<boolean>;
+  /** The chosen transfer is not there, or this person may not see it. */
+  isMissing: boolean;
 }) {
   const { user } = useAuth();
   const toast = useToast();
@@ -762,6 +782,30 @@ function QuarantineQueueTab({
   const [isLooking, setIsLooking] = useState(false);
   /** The transfers whose file was shown to the end since the page was opened, and what was in it. */
   const [seen, setSeen] = useState<ReadonlyMap<string, SeenContent>>(new Map());
+
+  // The list has the newest only, so the server looks through all of them.
+  const hasOlder = Boolean(onLoadOlder);
+  const [search, setSearch] = useState<'looking' | 'done' | 'more' | 'failed' | null>(null);
+  useEffect(() => {
+    const text = searchTerm.trim();
+    setSearch(null);
+    if (text.length < 2 || !hasOlder) {
+      void onSearch('');
+      return;
+    }
+    let isOver = false;
+    const timer = window.setTimeout(() => {
+      setSearch('looking');
+      onSearch(text).then(
+        (hasMore) => !isOver && setSearch(hasMore ? 'more' : 'done'),
+        () => !isOver && setSearch('failed')
+      );
+    }, 400);
+    return () => {
+      isOver = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchTerm, hasOlder, onSearch]);
 
   const handleLoadOlder = async () => {
     if (!onLoadOlder) return;
@@ -809,6 +853,8 @@ function QuarantineQueueTab({
         item.mail?.subject?.toLowerCase().includes(q) ||
         item.mail?.from?.toLowerCase().includes(q) ||
         item.mail?.recipients.some((it) => it.toLowerCase().includes(q)) ||
+        item.sha256.toLowerCase().includes(q) ||
+        item.reason_details.some((r) => r.toLowerCase().includes(q)) ||
         item.reasons.some((r) => r.toLowerCase().includes(q))
       );
     });
@@ -824,6 +870,8 @@ function QuarantineQueueTab({
     if (exact) return exact;
     // An older one that a refresh took from the list.
     if (id && lastSelected.current?.id === id) return lastSelected.current;
+    // Another transfer in its place would look like the one that somebody asked for.
+    if (selectedId) return null;
     return filteredItems[0] ?? null;
   }, [items, filteredItems, selectedId, shownFor, view]);
   useEffect(() => {
@@ -1196,6 +1244,14 @@ function QuarantineQueueTab({
         </div>
       </div>
 
+      {(search === 'more' || search === 'failed') && (
+        <p role="status" className="text-xs text-[var(--verdict-suspicious)]">
+          {search === 'more'
+            ? 'There are more matches than this list shows. Look for something more exact.'
+            : 'Older transfers could not be looked through, so some matches may be missing. Try again.'}
+        </p>
+      )}
+
       {/* Main Split: Queue List + Separation of Duties Review Panel */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Queue List. On a narrow screen it scrolls by itself, so that the details are never far away. */}
@@ -1214,13 +1270,15 @@ function QuarantineQueueTab({
           ) : filteredItems.length === 0 ? (
             <div className="p-8 text-center space-y-1">
               <p className="text-xs font-medium text-[var(--color-ink)]">
-                {onLoadOlder
+                {search === 'looking' || (searchTerm.trim().length > 1 && hasOlder && search === null)
+                  ? 'Looking through older transfers…'
+                  : onLoadOlder && searchTerm.trim().length < 2
                   ? 'No match in the transfers loaded so far.'
                   : items.length > 0
                     ? 'No transfer matches.'
                     : 'Transfers show up here. Those that need a decision wait for a reviewer.'}
               </p>
-              {onLoadOlder && (
+              {onLoadOlder && searchTerm.trim().length < 2 && (
                 <p className="text-[11px] text-[var(--color-muted)]">Load older transfers to keep looking.</p>
               )}
               {hasApproverRole && (
@@ -1351,7 +1409,7 @@ function QuarantineQueueTab({
                 </p>
               ) : (
                 <p className="text-[11px] text-[var(--color-muted)]">
-                  Filters and counts cover the transfers loaded so far.
+                  The counts cover the transfers loaded so far. A search looks through all of them.
                 </p>
               )}
             </div>
@@ -1372,7 +1430,11 @@ function QuarantineQueueTab({
         >
           {!selectedItem ? (
             <div className="p-6 text-center text-xs text-[var(--color-muted)]">
-              Select a transfer to see it.
+              {!selectedId
+                ? 'Select a transfer to see it.'
+                : isMissing
+                  ? 'This transfer is not there any more, or it is marked above your clearance.'
+                  : 'Loading the transfer…'}
             </div>
           ) : (
             <div className="p-4 space-y-4">
@@ -1718,8 +1780,9 @@ function QuarantineQueueTab({
                   <div className="space-y-1.5 text-xs">
                     <div>
                       {statusOf(selectedItem).label}
-                      {selectedItem.reviewed_by && ` by ${selectedItem.reviewed_by}`}
-                      {selectedItem.reviewed_at && (
+                      {/* It ends by itself. Who decided before that is in the list below. */}
+                      {selectedItem.status !== 'expired' && selectedItem.reviewed_by && ` by ${selectedItem.reviewed_by}`}
+                      {selectedItem.status !== 'expired' && selectedItem.reviewed_at && (
                         <span className="text-[var(--color-muted)] tabular-nums">
                           , {formatTimestamp(selectedItem.reviewed_at)}
                         </span>
@@ -2593,7 +2656,7 @@ function DirectionalTransferTab({
                   <dd className="text-[var(--color-ink)] tabular-nums">
                     {outcome.dlp_matches === 0
                       ? 'None found'
-                      : `${outcome.dlp_matches} found${outcome.redacted ? ' and blacked out' : ''}`}
+                      : `${outcome.dlp_matches} found${!outcome.redacted ? '' : outcome.outcome === 'released' ? ' and blacked out' : ', and blacked out in the copy that a reviewer can release'}`}
                   </dd>
                 </div>
                 <div>
@@ -3061,7 +3124,10 @@ function ExternalSharesTab({
                 />
               </Field>
 
-              <Field label="How often it can be used">
+              <Field
+                label={mode === 'write_only' ? 'How many files they can send' : 'How often it can be used'}
+                hint={mode === 'write_only' ? 'Each file counts once' : undefined}
+              >
                 <input
                   type="number"
                   min={1}
@@ -3303,7 +3369,7 @@ function ExternalSharesTab({
                                 </span>
                               </div>
                               <span className="text-[var(--color-ink-2)]" title={uf.sha256}>
-                                {inWords(uf.gatekeeper_action)}
+                                {UPLOAD_STATES[uf.state] ?? inWords(uf.gatekeeper_action)}
                               </span>
                             </div>
                           ))}
@@ -3347,10 +3413,14 @@ function ExternalSharesTab({
 async function loadLinkedTransfer(id: string): Promise<unknown[]> {
   try {
     return [await apiRequest<unknown>(`/api/v4/transfer/quarantine/${encodeURIComponent(id)}`)];
-  } catch {
-    return [];
+  } catch (err) {
+    // A connection that broke off says nothing about the transfer.
+    if (err instanceof ApiError && (err.statusCode === 403 || err.statusCode === 404)) return [];
+    throw err;
   }
 }
+
+const searchPath = (text: string) => `/api/v4/transfer/quarantine?limit=500&q=${encodeURIComponent(text)}`;
 
 export function TransfersPage() {
   const { user } = useAuth();
@@ -3395,6 +3465,11 @@ export function TransfersPage() {
     FALLBACK_GATEKEEPER_PROFILES
   );
 
+  /** What a search and an opened report line are about. They are not among the newest, so each refresh asks for them again. */
+  const searchedFor = useRef('');
+  const opened = useRef<string | null>(null);
+  const [missingId, setMissingId] = useState<string | null>(null);
+
   const loadQuarantine = useCallback(async (reviewed?: unknown) => {
     setLoadingQuarantine(true);
     // It counts, even if the list cannot be loaded now.
@@ -3403,13 +3478,15 @@ export function TransfersPage() {
       // As many as were shown, so that a refresh does not take older ones away.
       const limit = Math.min(500, newestShown.current);
       // Everything still waiting is loaded, however long ago it arrived.
-      const [waiting, undelivered, recent, linked] = await Promise.all([
+      const [waiting, undelivered, recent, linked, found, open] = await Promise.all([
         apiRequest<unknown>('/api/v4/transfer/quarantine?status=pending_review&limit=500'),
         apiRequest<unknown>('/api/v4/transfer/quarantine?status=undelivered&limit=500'),
         apiRequest<unknown>(`/api/v4/transfer/quarantine?limit=${limit}`),
         linkedId ? loadLinkedTransfer(linkedId) : [],
+        searchedFor.current ? apiRequest<unknown>(searchPath(searchedFor.current)) : [],
+        opened.current ? loadLinkedTransfer(opened.current) : [],
       ]);
-      setQuarantineItems(mergeQuarantineItems([waiting, undelivered, recent, linked, reviewed ? [reviewed] : []]));
+      setQuarantineItems(mergeQuarantineItems([found, open, waiting, undelivered, recent, linked, reviewed ? [reviewed] : []]));
       const hasMore = asBoolean(asRecord(recent).has_more, false);
       setOlderFrom(hasMore ? extractRawList(recent).length : null);
       setLoadedAt(new Date().toISOString());
@@ -3421,6 +3498,34 @@ export function TransfersPage() {
       setLoadingQuarantine(false);
     }
   }, [linkedId]);
+
+  const searchQuarantine = useCallback(async (text: string) => {
+    searchedFor.current = text;
+    if (!text) return false;
+    const raw = await apiRequest<unknown>(searchPath(text));
+    setQuarantineItems((items) => mergeQuarantineItems([raw], items));
+    return asBoolean(asRecord(raw).has_more, false);
+  }, []);
+
+  // A report or a list of links can open one that is too old for the list.
+  const isLoaded = !selectedQuarantineId || quarantineItems.some((item) => item.id === selectedQuarantineId);
+  useEffect(() => {
+    if (isLoaded || !selectedQuarantineId) return;
+    let isOver = false;
+    opened.current = selectedQuarantineId;
+    loadLinkedTransfer(selectedQuarantineId).then(
+      (items) => {
+        if (isOver) return;
+        if (items.length === 0) return setMissingId(selectedQuarantineId);
+        setQuarantineItems((shown) => mergeQuarantineItems([items], shown));
+      },
+      // The next refresh asks again.
+      () => undefined
+    );
+    return () => {
+      isOver = true;
+    };
+  }, [isLoaded, selectedQuarantineId]);
 
   const loadOlderQuarantine = useCallback(async () => {
     const shown = new Set(quarantineItems.map((item) => item.id));
@@ -3611,6 +3716,8 @@ export function TransfersPage() {
               firstFilter={shownFirst}
               onRefresh={loadQuarantine}
               onLoadOlder={olderFrom === null ? undefined : loadOlderQuarantine}
+              onSearch={searchQuarantine}
+              isMissing={missingId === selectedQuarantineId}
               onShare={(file) => {
                 setFileToShare(file);
                 setActiveTab('shares');

@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::json;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 use crate::backup::{self, BackupManifest};
 use crate::notices::tell_administrators;
@@ -124,6 +124,34 @@ impl Backups {
 
     pub fn status(&self) -> BackupStatus {
         self.lock().clone()
+    }
+
+    /// People delete backups to make room, and make some by themselves. What counts is what is there. It stays as it was
+    /// if the folder cannot be read.
+    pub fn look_what_is_there(&self) {
+        let folder = &self.settings.folder;
+        let all = match folder.is_dir() {
+            true => match backup::all(folder) {
+                Ok(all) => all,
+                Err(_) => return,
+            },
+            false => Vec::new(),
+        };
+        let last = all
+            .last()
+            .map(|(directory, manifest)| LastBackup::new(directory, manifest));
+        let mut status = self.lock();
+        let name = |it: &Option<LastBackup>| it.as_ref().map(|it| it.name.clone());
+        if name(&status.last) != name(&last) {
+            if let Some(gone) = status
+                .last
+                .as_ref()
+                .filter(|it| !folder.join(&it.name).is_dir())
+            {
+                warn!(backup = %gone.name, "the newest backup is not there any more");
+            }
+            status.last = last;
+        }
     }
 
     fn is_due(&self, now: DateTime<Utc>) -> bool {
@@ -256,6 +284,8 @@ pub fn spawn_backups(state: AppState, mut shutdown: watch::Receiver<bool>) -> Jo
                 _ = shutdown.changed() => return,
                 _ = ticker.tick() => {}
             }
+            let there = backups.clone();
+            let _ = tokio::task::spawn_blocking(move || there.look_what_is_there()).await;
             if !backups.is_due(Utc::now()) {
                 continue;
             }

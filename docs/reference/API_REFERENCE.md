@@ -586,6 +586,7 @@ An answer to a `GET` of accounts, transfer policies, connectors, DLP and CDR pol
 | 229 | POST | `/api/v4/partners/stops` | Approver or admin | Stopped partners |
 | 230 | POST | `/api/v4/partners/stops/preview` | Approver or admin | Stopped partners |
 | 231 | POST | `/api/v4/partners/stops/{id}/end` | Admin | Stopped partners |
+| 232 | POST | `/api/v4/public/share/{token}/sent/{number}/withdraw` | None (share token; passphrase if set; only the browser that sent the file) | External shares |
 
 ---
 
@@ -663,7 +664,7 @@ curl -sS -H "Authorization: Bearer $GANTRY_APIKEY" "$GANTRY/api/v4/user/whoami"
 | 401 | `Too many failed login attempts; please wait before retrying` | Login throttle (below). Note: 401, not 429. |
 | 401 | `Too many failed MFA attempts; please wait before retrying` | MFA throttle (below). |
 | 401 | `Invalid MFA verification or recovery code` | Wrong, replayed or already-used code. |
-| 429 | `Authentication service is busy; please retry shortly` | More than 8 concurrent Argon2id verifications (`MAX_CONCURRENT_ARGON2_JOBS`). |
+| 503 | `Many people are signing in just now. Try again in a minute` | Eight passwords are checked at a time, and others wait for their turn. This answer comes after 10 seconds of waiting. |
 
 **Throttling** (`state.rs:175-247`). Attempts are counted *before* the password check, in fixed 5-minute windows, keyed by the peer IP (`local` when unavailable, for example under TLS where the peer address type differs):
 
@@ -911,7 +912,7 @@ On update, administrator-only fields sent by a non-administrator are silently ig
 - Password change:
   - 400 `current_password is required when changing your password`
   - 429 `Too many password verification attempts; please wait before retrying`
-  - 429 `Authentication service is busy; please retry shortly`
+  - 503 `Many people are signing in just now. Try again in a minute`, after 10 seconds of waiting for a turn
   - 401 `Current password is incorrect`
 - Concurrent changes:
   - 401 `User account is disabled`
@@ -5637,6 +5638,7 @@ curl -sS -X POST "$GANTRY/api/v4/transfer/submit" \
 | `status` | string | no | all | Exact match on `pending_review`, `approved_released`, `rejected`, `remediated` or `expired`. `undelivered` finds approved mails that have not arrived. Empty or `all` means no filter. |
 | `limit` | integer | no | `100` | Clamped to 1..500. Counts only items the caller may see. |
 | `offset` | integer | no | `0` | How many of the items the caller may see to skip. |
+| `q` | string | no | all | Only items with this text in the name of the file, the ID, the submitter, where it comes from or goes to, the SHA-256, the subject, sender, or recipients of a mail, or the reasons. Capital letters do not matter. It looks through all transfers. |
 
 **Response:** `api_response` = `{ "items": TransferQuarantineItem[], "total": number, "offset": number, "limit": number, "has_more": boolean }`. `total` is the number of items in this page. Items are returned unredacted. Each also has:
 
@@ -6040,7 +6042,8 @@ On the 10th failure the share is revoked and audit action `share.passphrase_lock
 
 **Headers:** `X-Share-Passphrase` (optional).
 
-**Response:** 200 with no-store headers. `api_response` = `{ "entity_name", "folder_label", "mode", "filename", "classification", "expires_at", "has_passphrase", "remaining_uses", "tries_left", "max_file_size" }`.
+**Response:** 200 with no-store headers. `api_response` = `{ "entity_name", "folder_label", "mode", "filename", "classification", "expires_at", "has_passphrase", "remaining_uses", "tries_left", "max_file_size", "sent" }`.
+- `sent` is what this browser has sent through the link, the oldest first: `{ number, filename, size, at, state, can_take_back, receipt }`. `state` is `checking`, `arrived`, `held`, `refused`, `taken_back`, or `ended` (it expired without a release). `held` can also mean that Gantry refused the file by itself. `receipt` is the ID of the transfer, or `null` if it arrived. Browsers are known by the cookie `gantry_link`. A link that is used up still answers a browser that has sent something.
 - `classification` is the marking that the file was released under. What it was before is never in it.
 - `tries_left` says how often this browser may take the file again without a new use, after its download broke off. It is 0 for all others.
 - `max_file_size` is the largest file that can be sent, in bytes.
@@ -6071,6 +6074,7 @@ The `X-Filename` / `X-File-Name` header takes precedence over body-supplied name
 |---|---|---|
 | `X-Share-Passphrase` | if the share has one | |
 | `X-Filename` / `X-File-Name` | no | Defaults to `external_upload.bin`. Sanitised. |
+| `X-Upload-Number` | no | Chosen by the client for each file: 8 to 64 letters, digits, or `-`. It counts only with the cookie `gantry_link` from an earlier `GET`. If the same browser sends the same number again, because an answer was lost, nothing is taken twice, and the answer is `{ share_id, filename, size, came_before: true, state }`. |
 | `Content-Type` | no | As above. |
 
 **JSON body** (`PublicShareUploadJsonBody`)
@@ -6139,6 +6143,15 @@ curl -sS -X POST "$GANTRY/api/v4/public/share/$TOKEN/upload" \
   -H "X-Share-Passphrase: correct horse battery staple" \
   -F "file=@invoice-2026-12.pdf"
 ```
+
+#### `POST /api/v4/public/share/{token}/sent/{number}/withdraw`
+**Auth:** none. The link has to work, the passphrase is needed if there is one, and the cookie `gantry_link` has to be that of the browser that sent the file.
+
+**Purpose:** Whoever sent a file through a link takes it back within 24 hours. A released one can no longer be downloaded (`withdraw`), and one that waits is called off (`call_off`). The transfer keeps its record, with `external:<partner>` as whoever did it. Whoever made the link, and everybody with an account who downloaded the file, gets a mail. The link gets the use back, at most as often as it has uses.
+
+**Response:** `api_response` = `{ remaining_uses, sent }`, as for the `GET`.
+
+**Errors:** 404 `This file was not sent from this browser`; 409 later than a day after the upload, while the file is being checked, and if it is not released and does not wait.
 
 #### `GET /api/v4/public/share/{token}/download`
 **Auth:** none. The checks are:
@@ -6510,12 +6523,12 @@ curl -sS -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
 
 | Name | Type | Required | Default | Notes |
 |---|---|---|---|---|
-| `partner` | string | no | everybody | A part of the name, in the target of the transfer or in the name of a link. Upper and lower case do not matter. |
+| `partner` | string | no | everybody | A part of the name, in the target of the transfer, in the name of a link, or in that of a connector. Several with semicolons between them: a name can have a comma in it. Upper and lower case do not matter. |
 | `from`, `to` | string | yes | — | RFC 3339 with a time zone. When the files were sent, decided about, shared, or downloaded. Inclusive. |
 | `format` | string | no | `json` | `json` or `csv` |
 | `sign` | bool | no | `false` | |
 
-**Response:** the same envelope as the monthly report: `{ format, content_type, total, above_clearance, payload, signature }`. `above_clearance` is how many transfers were left out because the caller is not cleared for them. The signature is over the exact bytes of `payload`: save it with `jq -j`, because `jq -r` adds a new line.
+**Response:** the same envelope as the monthly report: `{ format, content_type, total, above_clearance, records_since, other_names, payload, signature }`. `above_clearance` is how many transfers were left out because the caller is not cleared for them. With `format=csv&sign=true`, the table is followed by an empty line and by rows that say what was looked for, the period, who made the report and when, since when there are records, how many files were left out, and the other names. `other_names` has everybody else that files went to in these days, with the number of files: one of them can be the same partner under another name. `records_since` is when the records of this Gantry begin. All three are in the signed JSON too. In a line, `sent_by_name`, `links[].made_by_name`, and `decisions[].name` are the full names that belonged to the accounts then, or null. The signature is over the exact bytes of `payload`: save it with `jq -j`, because `jq -r` adds a new line.
 
 Audit action `transfer.report.partner`.
 
@@ -7533,8 +7546,9 @@ curl -fsS https://gantry.example/metrics
 | `seccomp_supported` | bool | |
 | `audit_write_failures` | integer | Audit log entries that could not be written since start-up |
 | `audit_log_works` | bool | Whether the newest entry could be written |
-| `certificates` | array | `{ used_for, not_after, days_left, is_ending }` for each TLS certificate that Gantry shows. `used_for` is `web`, `mail`, or `icap`. `is_ending` is true with less than 30 days left. |
-| `definitions` | object or null | `{ made_at, is_old }` for the definitions of ClamAV, as of the last hour. Null if it is not used, or did not say. |
+| `certificates` | array | `{ used_for, not_after, days_left, is_ending, refused }` for each TLS certificate that Gantry shows. `used_for` is `web`, `mail`, or `icap`. `is_ending` is true with less than 30 days left. `refused` says why new files that lie there cannot be used, or is null. |
+| `strict_without_address` | string[] | Engines that files are to wait for (`…_FAIL_CLOSED`), and whose address is not set. Files go without them. |
+| `definitions` | object or null | `{ made_at, is_old }` for the definitions of ClamAV, as of the last hour, or of the last minute while they are old. Null if it is not used, or did not say. |
 | `backups` | object or null | `null` without `GANTRY_BACKUP_DIR`. `{ every_hours, keep, is_running, last, checked_at, problem, failed_at }`, where `last` is `null` or `{ name, made_at, files, bytes }`, and `problem` says why the last try failed |
 | `metrics` | object | `{ active_submissions, external_queue_depth, live_subscribers, active_submission_channels }` |
 | `services_summary` | array | `{ name, stage, category, enabled, version, is_external, runs, errors, avg_ms }` |

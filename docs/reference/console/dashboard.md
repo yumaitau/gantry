@@ -27,6 +27,10 @@ Only for approvers and administrators, and only if there is something:
 
 Each leads to the list. The number next to **Transfers** in the menu is the first two together.
 
+### What an administrator has to see to
+
+Only for administrators, and only if there is something. The same lines stand at the top of **System → Status**: the disk is nearly full, a certificate runs out or a new one cannot be used, the definitions of the antivirus are old, an engine that files are to wait for has no address, a backup failed, entries are missing from the audit log, or no administrator has an email address. [What to do](../../admin/operating-procedures.md).
+
 ### Recent submissions (left column)
 
 Header **Recent submissions** with an **All submissions →** link to `/submissions`.

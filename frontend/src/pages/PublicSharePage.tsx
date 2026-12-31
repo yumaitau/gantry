@@ -4,15 +4,15 @@ import {
   AlertCircle,
   CheckCircle2,
   Download,
-  FileCheck2,
   Loader2,
   Moon,
   Sun,
-  Upload,
 } from 'lucide-react';
+import { SecretInput } from '../components/SecretInput';
+import { SendToLink } from '../components/SendToLink';
+import type { SentFile } from '../components/SendToLink';
 import { useTheme } from '../context/ThemeContext';
-import { bytesToSize, formatTimestamp, truncateHash } from '../lib/format';
-import { setLargestFile, whyTooLarge } from '../lib/largestFile';
+import { formatTimestamp } from '../lib/format';
 
 interface PublicShareMeta {
   entity_name: string;
@@ -27,23 +27,11 @@ interface PublicShareMeta {
   max_file_size: number;
   /** How often this browser may download the file again, because a download broke off. */
   tries_left?: number;
+  /** What was sent from this browser. Missing before the passphrase was checked. */
+  sent?: SentFile[];
 }
 
-interface PublicUploadReceipt {
-  share_id: string;
-  entity_name: string;
-  filename: string;
-  sha256: string;
-  clean_sha256: string | null;
-  size: number;
-  quarantine_id: string | null;
-  remaining_uses: number | null;
-  gatekeeper?: {
-    final_action?: string;
-    allowed?: boolean;
-    blocked_reasons?: string[];
-  };
-}
+const NO_CONNECTION = 'There is no connection at the moment. Look at your network, and open the link again.';
 
 const WHAT_THEY_CAN: Record<PublicShareMeta['mode'], string> = {
   write_only: 'You can send files',
@@ -67,11 +55,8 @@ export function PublicSharePage() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [passphrase, setPassphrase] = useState('');
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [uploading, setUploading] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [receipt, setReceipt] = useState<PublicUploadReceipt | null>(null);
   const [checking, setChecking] = useState(false);
   /** The name of the file that has arrived. The link may be used up after that, which is no problem any more. */
   const [arrived, setArrived] = useState<string | null>(null);
@@ -105,7 +90,7 @@ export function PublicSharePage() {
     try {
       setMeta(await askForShare(secret));
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Unable to reach Gantry server');
+      setLoadError(err instanceof TypeError ? NO_CONNECTION : (err as Error).message);
       setMeta(null);
     } finally {
       setLoading(false);
@@ -124,61 +109,11 @@ export function PublicSharePage() {
     try {
       setMeta(await askForShare(passphrase.trim()));
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Unable to reach Gantry server');
+      // Too many wrong ones end the link. Then the rest of the page is not true any more.
+      await askForShare('').catch(() => setMeta(null));
+      setActionError(err instanceof TypeError ? NO_CONNECTION : (err as Error).message);
     } finally {
       setChecking(false);
-    }
-  };
-
-  const handleUpload = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedFile) {
-      setActionError('Select a file to upload.');
-      return;
-    }
-    const fd = new FormData();
-    fd.append('file', selectedFile, selectedFile.name);
-    setLargestFile(meta?.max_file_size);
-    const problem = whyTooLarge(fd);
-    if (problem) {
-      setActionError(problem);
-      return;
-    }
-    setUploading(true);
-    setActionError(null);
-    setReceipt(null);
-    try {
-      const headers: Record<string, string> = {};
-      if (passphrase.trim()) {
-        headers['X-Share-Passphrase'] = passphrase.trim();
-      }
-      const res = await fetch(`/api/v4/public/share/${encodeURIComponent(token.trim())}/upload`, {
-        method: 'POST',
-        headers,
-        body: fd,
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok) {
-        const msg =
-          json && typeof json === 'object' && 'api_error_message' in json
-            ? String((json as Record<string, unknown>).api_error_message)
-            : `Upload rejected (HTTP ${res.status})`;
-        setActionError(msg);
-      } else {
-        const payload =
-          json && typeof json === 'object' && 'api_response' in json
-            ? (json as { api_response: PublicUploadReceipt }).api_response
-            : (json as PublicUploadReceipt);
-        setReceipt(payload);
-        setSelectedFile(null);
-        if (meta && payload.remaining_uses !== undefined) {
-          setMeta({ ...meta, remaining_uses: payload.remaining_uses });
-        }
-      }
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Upload failed');
-    } finally {
-      setUploading(false);
     }
   };
 
@@ -226,6 +161,7 @@ export function PublicSharePage() {
   const isUsedUp = meta?.remaining_uses === 0 && !(meta.tries_left ?? 0);
   const isLocked = Boolean(meta?.has_passphrase && meta.classification === undefined);
   const canUpload = !isLocked && (meta?.mode === 'write_only' || meta?.mode === 'read_write');
+  const askAgain = useCallback(() => askForShare(passphrase.trim()), [askForShare, passphrase]);
   const canDownload = !isLocked && (meta?.mode === 'read_only' || meta?.mode === 'read_write');
 
   return (
@@ -234,7 +170,7 @@ export function PublicSharePage() {
         type="button"
         onClick={toggleTheme}
         title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-        className="fixed top-4 right-4 inline-flex items-center justify-center w-8 h-8 rounded-[var(--radius-sm)] text-[var(--color-ink-2)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-3)] transition-colors cursor-pointer"
+        className="fixed top-4 right-4 inline-flex items-center justify-center w-11 h-11 rounded-[var(--radius-sm)] text-[var(--color-ink-2)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-3)] transition-colors cursor-pointer"
         aria-label="Toggle theme"
       >
         {theme === 'dark' ? (
@@ -244,7 +180,7 @@ export function PublicSharePage() {
         )}
       </button>
 
-      <div className="w-full max-w-[480px] space-y-6">
+      <div className="g-partner w-full max-w-[480px] space-y-6">
         <div className="flex items-center gap-2.5">
           <img
             src="/logo.png"
@@ -260,7 +196,7 @@ export function PublicSharePage() {
           <span className="text-xs text-[var(--color-muted)]">/ File exchange</span>
         </div>
 
-        <div className="g-surface p-6 space-y-5">
+        <div className="g-surface p-5 sm:p-6 space-y-5">
           {loading ? (
             <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs text-[var(--color-muted)]">
               <Loader2 className="w-4 h-4 animate-spin text-[var(--color-ink-2)]" />
@@ -271,7 +207,9 @@ export function PublicSharePage() {
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.75} />
               <div>
                 <div className="font-medium">Share link unavailable</div>
-                <p className="mt-0.5 opacity-90">{loadError || 'This link is invalid, expired, or revoked.'}</p>
+                <p className="mt-0.5 opacity-90">
+                  {loadError || actionError || 'This link is invalid, expired, or revoked.'}
+                </p>
               </div>
             </div>
           ) : (
@@ -297,9 +235,9 @@ export function PublicSharePage() {
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--color-muted)] tabular-nums pt-0.5">
                   <span>Expires {formatTimestamp(meta.expires_at)}</span>
                   <span>
-                    Uses remaining:{' '}
+                    {meta.mode === 'write_only' ? 'Files that you can still send: ' : 'Uses remaining: '}
                     <span className="text-[var(--color-ink-2)] font-medium">
-                      {meta.remaining_uses === null ? 'Unlimited' : meta.remaining_uses}
+                      {meta.remaining_uses === null ? (meta.mode === 'write_only' ? 'no limit' : 'Unlimited') : meta.remaining_uses}
                     </span>
                   </span>
                 </div>
@@ -314,13 +252,13 @@ export function PublicSharePage() {
                     >
                       Passphrase
                     </label>
-                    <input
+                    <SecretInput
                       id="share-passphrase"
-                      type="password"
+                      name="the passphrase"
+                      className="pr-12!"
                       value={passphrase}
                       onChange={(e) => setPassphrase(e.target.value)}
-                      className="g-input"
-                      placeholder="Enter passphrase provided by sender"
+                      placeholder="From whoever sent you the link"
                       readOnly={checking}
                       autoComplete="off"
                     />
@@ -381,78 +319,15 @@ export function PublicSharePage() {
               )}
 
               {canUpload && (
-                <form onSubmit={handleUpload} className="space-y-3.5">
-                  <div>
-                    <label
-                      htmlFor="share-file-input"
-                      className="block text-xs font-medium text-[var(--color-ink-2)] mb-1.5"
-                    >
-                      Choose file
-                    </label>
-                    <input
-                      id="share-file-input"
-                      type="file"
-                      onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
-                      className="block w-full text-xs text-[var(--color-ink-2)] file:mr-3 file:py-1.5 file:px-3 file:rounded-[var(--radius-sm)] file:border file:border-[var(--color-rule-strong)] file:bg-[var(--color-paper-2)] file:text-xs file:font-medium file:text-[var(--color-ink)] hover:file:bg-[var(--color-paper-3)] cursor-pointer"
-                    />
-                    {selectedFile && (
-                      <p className="mt-1.5 text-xs text-[var(--color-muted)] tabular-nums">
-                        <span className="font-mono text-[var(--color-ink-2)]">{selectedFile.name}</span>{' '}
-                        ({bytesToSize(selectedFile.size)})
-                      </p>
-                    )}
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={uploading || !selectedFile}
-                    className="g-btn-primary w-full"
-                  >
-                    {uploading ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Upload className="w-3.5 h-3.5" />
-                    )}
-                    <span>{uploading ? 'Uploading…' : 'Upload file'}</span>
-                  </button>
-                </form>
-              )}
-
-              {receipt && (
-                <div className="pt-4 border-t border-[var(--color-rule)] space-y-2 text-xs">
-                  <div className="flex items-center gap-2 font-medium text-[var(--color-ink)]">
-                    {receipt.quarantine_id ? (
-                      <FileCheck2 className="w-4 h-4 text-[var(--verdict-suspicious)]" />
-                    ) : (
-                      <CheckCircle2 className="w-4 h-4 text-[var(--verdict-safe)]" />
-                    )}
-                    <span>
-                      {receipt.quarantine_id
-                        ? 'Received — held for review'
-                        : 'Received and cleared'}
-                    </span>
-                  </div>
-                  <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-[var(--color-ink-2)] tabular-nums">
-                    <div>
-                      <dt className="text-[var(--color-muted)] inline">File: </dt>
-                      <dd className="inline font-mono">{receipt.filename}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-[var(--color-muted)] inline">Size: </dt>
-                      <dd className="inline font-mono">{bytesToSize(receipt.size)}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-[var(--color-muted)] inline">SHA-256: </dt>
-                      <dd className="inline font-mono">{truncateHash(receipt.sha256, 16)}</dd>
-                    </div>
-                    {receipt.quarantine_id && (
-                      <div>
-                        <dt className="text-[var(--color-muted)] inline">Receipt: </dt>
-                        <dd className="inline font-mono">{receipt.quarantine_id}</dd>
-                      </div>
-                    )}
-                  </dl>
-                </div>
+                <SendToLink
+                  token={token.trim()}
+                  passphrase={passphrase.trim()}
+                  remainingUses={meta.remaining_uses}
+                  maxFileSize={meta.max_file_size}
+                  sent={meta.sent ?? []}
+                  askAgain={askAgain}
+                  onNews={(news) => setMeta((was) => was && { ...was, ...news })}
+                />
               )}
             </>
           )}

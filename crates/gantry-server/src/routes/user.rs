@@ -273,11 +273,7 @@ pub async fn save_user(
                 }
                 let stored_hash = existing_snapshot.password_hash.clone();
                 let verified = {
-                    let _argon_permit = state.argon2_semaphore.try_acquire().map_err(|_| {
-                        ApiError::TooManyRequests(
-                            "Authentication service is busy; please retry shortly".to_string(),
-                        )
-                    })?;
+                    let _argon_permit = state.turn_for_password().await?;
                     tokio::task::spawn_blocking(move || {
                         verify_password(&supplied_current, &stored_hash)
                     })
@@ -312,11 +308,7 @@ pub async fn save_user(
 
             let pw_owned = pw.to_string();
             let hashed = {
-                let _argon_permit = state.argon2_semaphore.try_acquire().map_err(|_| {
-                    ApiError::TooManyRequests(
-                        "Authentication service is busy; please retry shortly".to_string(),
-                    )
-                })?;
+                let _argon_permit = state.turn_for_password().await?;
                 tokio::task::spawn_blocking(move || hash_password(&pw_owned))
                     .await
                     .map_err(|e| ApiError::Internal(format!("password hashing failed: {e}")))??
@@ -616,11 +608,7 @@ pub async fn save_user(
         .to_string();
     ensure_password_is_acceptable(&state, uname, &password)?;
     let password_hash = {
-        let _argon_permit = state.argon2_semaphore.try_acquire().map_err(|_| {
-            ApiError::TooManyRequests(
-                "Authentication service is busy; please retry shortly".to_string(),
-            )
-        })?;
+        let _argon_permit = state.turn_for_password().await?;
         tokio::task::spawn_blocking(move || hash_password(&password))
             .await
             .map_err(|e| ApiError::Internal(format!("password hashing failed: {e}")))??
@@ -853,6 +841,8 @@ pub async fn delete_user(
         let (state, admin) = (state.clone(), admin.clone());
         async move {
             let _admin_guard = ADMIN_CHANGE_LOCK.lock().await;
+            // Decisions stay with the name of the account. Whoever reads them later has to know who that was.
+            let name = state.db().get_user(&username)?.map(|user| user.name);
             let deleted = state.db().delete_user(&username)?;
             if !deleted {
                 return Err(ApiError::NotFound(format!("User '{username}' not found")));
@@ -862,7 +852,7 @@ pub async fn delete_user(
                 "user.delete",
                 &username,
                 "success",
-                json!({}),
+                json!({ "name": name }),
             );
             ok(json!({ "success": true }))
         }

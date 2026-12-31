@@ -198,6 +198,39 @@ A review of the recovery found twelve points before the release, and all are cor
 - **An administrator who weakens a rule and sets it back** leaves both changes in the audit log with the values, and the files that left meanwhile are in the report. Nothing raises an alarm. With [two administrators](reference/console/changes.md), nobody can do it alone.
 - **A backup from before** a link was ended, an account turned off, or a partner stopped brings those back. Gantry cannot know. [What to do again after a restore](BACKUP_AND_DR.md#restore).
 
+## The fifth round, after 0.1.3
+
+On 31 December, version `0.1.3` ran with made-up people and files again. This time it was about ordinary days, and a long time. What went wrong is corrected for the next version.
+
+**As its users:** the employee of a partner who sends three large files with a phone over a poor connection, one of them the wrong one; a deputy with only the guides, on a day when the certificate runs out, the disk is 90 % full, the antivirus is old, and the director wants a held file; and a records officer who has to tell a lawyer everything that went to one partner in a year. They were played by programs that use the pages as a person does.
+
+| What went wrong for them | Now |
+| :--- | :--- |
+| The connection broke after the last byte. The page said `Failed to fetch`, the file had arrived, and the link was used up | The page looks whether the file is there, and the same file is never taken twice |
+| A wrong file could not be taken back, and it had used up the link | Whoever sent it can take it back for a day, and send the right one |
+| The page forgot what had been sent | It lists the files of this browser, and what became of each |
+| The mail about a file from a partner named neither the partner nor the file, and nobody heard when it was rejected | It names both, and there is a mail about the rejection |
+| The report found 133 of 185 files, because the partner was written in three ways, and did not say so | It names everybody else that files went to |
+| A click on an old file in the report opened another one | It opens the right one |
+| The report had `peter`, and nobody knew any more who that was | It has the full names, also of people who left |
+| A backup that was deleted was still "the last good one" | Status looks at what is there |
+| A new certificate with the wrong key was refused, and only the server log said so | Status and a mail say why |
+| Nobody noticed that the address of the antivirus was mistyped | Overview, Status, and the log say it |
+| The first page said "No active alerts" on a day with four problems | It has them at the top |
+
+**300 people at the same time, and half a year in half an hour:** the [figures, and the computer that they are from](admin/deployment-guide.md#how-big-the-server-has-to-be). Two faults showed only there:
+
+| What went wrong | Now |
+| :--- | :--- |
+| Of 300 people who signed in within seconds, half were turned away: eight passwords are checked at a time, and nobody waited | They wait for their turn. All 300 got in, and the longest took 1.2 seconds |
+| With thousands of transfers, the clean-up of old files took too long | It is quick now. The same 26 weeks went through without a refusal, and files whose time was over were gone |
+
+What held: the lists stayed quick, no decision and no download was lost, the 185 files in the report were the right ones with the right people, a corrected file reached the partner within minutes, and nobody could approve their own.
+
+A review of these corrections by somebody who had not made them found twelve points, and all are corrected. They compared the old and the new rule for what may be deleted on 6,000 made-up databases: both chose the same 16,538 files.
+
+**Not explained:** in the fourth round, the test in Kubernetes failed once, because the tunnel of `kubectl port-forward` ran and never opened its port. The test threw away what the tunnel said. It keeps that now, and has not failed since.
+
 ## What is not tested
 
 - **Microsoft 365 and Exchange.** The [steps](EMAIL.md#microsoft-365) follow Microsoft's documentation, and nobody has tried them with a real tenant.
@@ -205,7 +238,7 @@ A review of the recovery found twelve points before the release, and all are cor
 - **Passkeys** with a physical security key or a phone. The tests use the virtual ones of the browser.
 - **Kubernetes of a cloud, and OpenShift.** Nobody tried whether the network policies of the chart stop what they should. That also depends on the network plugin of the cluster.
 - **Windows domains** with SMB folders, and Microsoft Defender as the engine under systemd.
-- **Many users at once, and weeks without a break.** Measure with your own files before you depend on it.
+- **Many users at once with a real antivirus, and real weeks without a break.** The [figures](admin/deployment-guide.md#how-big-the-server-has-to-be) are without an antivirus, from a fast computer, and half a year went by in half an hour.
 - **Real malware.** The samples are harmless. How much is recognised depends on your antivirus.
 - **A penetration test, a laboratory test of the cleaning, or an IRAP assessment.**
 

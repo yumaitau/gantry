@@ -195,6 +195,7 @@ pub async fn delete_submission(
     let deleted = state.engine.delete_submission(&sid, keep_evidence).await?;
     // Its alerts went with it, so this is all that is left to say what was there.
     let files: Vec<&str> = sub.files.iter().map(|f| f.sha256.as_str()).collect();
+    let names: Vec<&str> = sub.files.iter().map(|f| f.name.as_str()).take(50).collect();
     let _ = state.db().append_audit_log(
         &caller.user.username,
         "submission.delete",
@@ -206,6 +207,7 @@ pub async fn delete_submission(
             "max_score": sub.max_score,
             "verdict": sub.verdict,
             "file_count": files.len(),
+            "names": names,
             "sha256": files.iter().take(50).collect::<Vec<_>>(),
             "files_deleted": deleted.deleted_files.len(),
             "files_kept": deleted.kept_files.len(),

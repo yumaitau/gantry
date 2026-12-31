@@ -9,6 +9,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+What a fifth round found: a partner on a phone, a deputy with four problems on one day, a records officer who answers a lawyer, 300 people on a Monday morning, and half a year of files.
+
+**Who is affected in 0.1.3 and older, in short:**
+
+- **The report about a partner left out files that went to them under another spelling of the name,** and did not say so.
+
+### Upgrade notes
+
+- Nothing has to be changed. The first start adds a table and some indexes to the database, which takes seconds.
+- **Set `GANTRY_TRANSFER_DAYS`** if files of transfers need not stay for good. Without it, the disk fills up. It counts for new transfers only.
+- **More mails:** whoever made a link gets the name of the file, and hears when a reviewer rejects one. People who downloaded a file hear when it is taken back. All administrators and auditors hear of an urgent override.
+- **If only some paths are open to partners** in your proxy, `/api/v4/public/share/` needs `POST` for `…/sent/<number>/withdraw` as well.
+- The spreadsheet of the report, if it is signed, has some rows below the table that say what was looked for. If a program reads it, take the one without a signature.
+- The spreadsheet of the report has two more columns at the end, `sent_by_name` and `link_made_by_name`, and names in `decisions` look like `Peter Voss (peter)`.
+- Too many sign-ins at once are answered with 503 after 10 seconds of waiting, and not with 429 at once.
+- To go back to 0.1.3, install it. It works with the same data.
+
+### Added
+
+- **Partners see what they sent and what became of it,** also after they closed the page or used the link up. They can choose several files, see how much was sent, and are asked before they leave a page that is still sending.
+- **Partners can take back a wrong file themselves** for 24 hours, and send the right one instead. [Guide](docs/guides/06-partners-and-shares.md#the-partner-sent-the-wrong-file).
+- **`GANTRY_TRANSFER_DAYS`:** how long files of transfers stay if nobody said so. [Setting](docs/reference/CONFIGURATION.md#--transfer-days--gantry_transfer_days).
+- **The report about a partner** names everybody else that files went to, takes several names, has the full names of people, also of those who left, and says since when there are records. The spreadsheet has a signature of its own, and **Public key** saves the key.
+- **The search under Quarantine** looks through all transfers, not only through the newest 100.
+- **Overview shows administrators** what is wrong with the disk, certificates, the antivirus, and backups.
+
+### Changed
+
+- **Status says why a new certificate cannot be used,** and the administrators get a mail.
+- **Status and Overview check the settings of the antivirus engines,** and say if an address is missing.
+- The warning about old malware definitions goes within a minute after an update, and not within an hour.
+- **The mail after a release** says what to do then. Before, it could say to take the sensitive data out and to send the file again.
+- The list of the audit log says **Urgent override** and **Taken back**.
+- How big a server has to be, [with measured figures](docs/admin/deployment-guide.md#how-big-the-server-has-to-be).
+
+### Fixed
+
+- **With thousands of transfers,** the clean-up of old files is quick, and keeps nobody waiting.
+- **If the connection of a partner broke off after the last byte,** the page said `Failed to fetch`, although the file had arrived and the link was used up. The page now looks whether it is there, and the same file is never taken twice.
+- **A file that a partner chose while another one was sent** could not be sent.
+- **When more than eight people signed in at the same moment,** the others were turned away. Now they wait for their turn.
+- **A click on an old file in the report opened another one,** without a word.
+- **A backup that somebody deleted** was still the last good one under Status, and the next one waited for its day.
+- The report says that the policy let a file go, also if somebody took it back later.
+- **External shares** says what became of each file, and not what the check said when it came.
+- A transfer whose time was over said `Expired by` and the name of the reviewer who had approved it.
+- If Gantry stops while a file from a partner is being checked, the link gets its use back.
+
 ## [0.1.3] - 2026-12-31
 
 What a fourth round of using Gantry like its users found in 0.1.2. **Update if partners send you files through links, or if more than one administrator works with Gantry.** The same faults are in 0.1.0 and 0.1.1.

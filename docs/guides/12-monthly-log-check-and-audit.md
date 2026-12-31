@@ -53,13 +53,28 @@ Auditors and administrators. An auditor is the better choice, because nobody can
 An inspector asks: what did you give Harbour Supplies from October to December, who approved it, and can you show that nobody changed the record?
 
 1. **Open Clean & transfer → Transfers, and then the tab Report.**
-2. **Fill in Partner.** A part of the name is enough. Leave it empty for everybody. Set **Sent from** and **to**, and click **Show**. You get every file that was sent, decided about, shared, or downloaded in these days: a file from January is in the report for February if the partner took it then.
-3. **Read the lines.** Each has when it was sent and by whom, the file, its marking and the one that it was released under, who decided and why, and whether the partner took it. **Released** alone does not say that they have it: look under **Links**. A mail says whether it was **Delivered**. `The policy let it go. No person decided.` is also an answer. A line in red does not fit the audit log: tell your security officer.
-4. **Save it.** **Spreadsheet (CSV)** is for reading. **Signed report** gives two files: the report, and its signature. [How to check the signature](../LOG_CHECKS.md#the-report).
+2. **Fill in Partner.** A part of the name is enough, and you can enter several with semicolons between them, such as `Fairlight; FSY`. Leave it empty for everybody. Set **Sent from** and **to**, and click **Show**. You get every file that was sent, decided about, shared, or downloaded in these days: a file from January is in the report for February if the partner took it then.
+3. **Look at the other names.** People write the same partner in different ways: `Fairlight Shipyard`, `Fair Light Shipyard`, or just `FSY`. Above the table, Gantry lists **everybody else that files went to in these days**, with the number of files. These are **not in the report**. If one of them is the same partner, click it, and then **Show** again. Whoever gets the report has to know which names you looked for: the signed one says so, and lists the others too.
+4. **Look since when there are records.** If the period begins before this Gantry was set up, the page says from which day it knows anything. An empty report about the time before is no proof that nothing was sent.
+5. **Read the lines.** Each has when it was sent and by whom, the file, its marking and the one that it was released under, who decided and why, and whether the partner took it. **Released** alone does not say that they have it: look under **Links**. A mail says whether it was **Delivered**. `The policy let it go. No person decided.` is also an answer. People stand there with their full name and their account, also those who have left. For accounts that were deleted under version 0.1.3 or older, only the name of the account is known. A line in red does not fit the audit log: tell your security officer.
+6. **Save it.** **Spreadsheet (CSV)** is for working with. **Signed report** gives four files: the report as a spreadsheet (`….signed.csv`) and as data (`….json`), each with its signature. Both have the same files, and say below or above them which names and days you looked for, and which names are left out. A court or an auditor can read the spreadsheet. **Public key** gives the key to check them with. [How to check the signature](../LOG_CHECKS.md#the-report).
 
 ![The report about a partner: what went out, under which marking, who decided, and when it was downloaded](../assets/screenshots/16-partner-report.png)
 
-If sensitive data was found in a file, the report says so, also if the rules let the file go. In the spreadsheet, that is the last column, `sensitive_data`.
+If sensitive data was found in a file, the report says so, also if the rules let the file go. In the spreadsheet, that is the column `sensitive_data`.
+
+Some columns and words of the spreadsheet need an explanation:
+
+| Column or word | Meaning |
+| --- | --- |
+| `…_utc` | Times are in UTC. The page shows the time zone of your computer, so a file from 6 January, 00:12 in Sydney is from 5 January there. |
+| `left_as` | The name of the file when it left, if cleaning made another kind of file of it |
+| `sha256`, `sha256_of_copy` | The checksum of the file as it was sent, and of the cleaned copy that left. Compare what the partner has with the second one, if there is one. |
+| `misfits` | What does not fit the audit log. It should be empty. |
+| **Release has ended** | It was released, and its time is over. Nobody can download it any more. |
+| Several rows with the same `transfer_id` | One file with several links. Each link has its own row, so count the numbers in `transfer_id` and not the rows. |
+
+**Is this the file that we sent?** Take the SHA-256 of the file that somebody shows you (`shasum -a 256 <file>`, on Windows `certutil -hashfile <file> SHA256`), and look for it in the report, or type it under [Look back](10-look-back-and-hunt.md). That works for files that Gantry has deleted long ago, because the record stays.
 
 The report leaves out transfers above your clearance, and says how many. Mail and web traffic that nobody held is not in it. It is under [Look back](10-look-back-and-hunt.md).
 

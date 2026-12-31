@@ -57,13 +57,28 @@ pub(crate) fn reach_no_administrator(state: &AppState) -> StoreResult<bool> {
 
 /// The same for these people only.
 pub(crate) fn tell(state: &AppState, people: Vec<User>, event: &str, subject: &str, text: String) {
+    let marking = state.markings().unrestricted().to_string();
+    tell_marked(state, people, event, subject, text, &marking);
+}
+
+/// The same with the marking of what the mail is about. Only the mail has the subject, and not the webhook.
+pub(crate) fn tell_marked(
+    state: &AppState,
+    people: Vec<User>,
+    event: &str,
+    subject: &str,
+    text: String,
+    marking: &str,
+) {
+    let is_marked = marking != state.markings().unrestricted();
     let addresses = people.into_iter().filter_map(|user| user.email);
     let notice = Notice {
         subject: subject.to_string(),
         text,
-        classification: state.markings().unrestricted().to_string(),
+        classification: marking.to_string(),
         recipients: addresses.filter(|it| is_real(it)).collect(),
     };
-    let event = json!({ "event": event, "summary": subject, "timestamp": chrono::Utc::now() });
+    let summary = if is_marked { "About a file" } else { subject };
+    let event = json!({ "event": event, "summary": summary, "timestamp": chrono::Utc::now() });
     spawn_notices(vec![notice], event, state.callback_signing_secret.clone());
 }

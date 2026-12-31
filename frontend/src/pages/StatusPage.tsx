@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
@@ -6,6 +6,7 @@ import {
   Plus,
   RefreshCw,
 } from 'lucide-react';
+import { SystemProblems } from '../components/SystemProblems';
 import { useUrlValue } from '../hooks/useUrlValue';
 import { Tabs } from '../components/Tabs';
 import { systemApi } from '../api/client';
@@ -179,12 +180,6 @@ function EngineTable({
     </div>
   );
 }
-
-const CERTIFICATE_FOR = {
-  web: 'the web page and the API',
-  mail: 'the mail gateway',
-  icap: 'the web gateway (ICAP)',
-};
 
 export function StatusPage() {
   const [tab, setTab] = useUrlValue('tab', 'health');
@@ -536,80 +531,7 @@ export function StatusPage() {
         )}
       </div>
 
-      {!!status?.audit_write_failures && (
-        <p
-          role="alert"
-          className="g-surface px-4 py-2.5 text-xs text-[var(--verdict-critical)] border-[var(--verdict-critical)]"
-        >
-          {status.audit_log_works === false &&
-            "The audit log cannot be written to, so no files are released. Check that the server's disk is not full. "}
-          {status.audit_write_failures === 1
-            ? 'One entry is missing from the audit log. '
-            : `${status.audit_write_failures.toLocaleString()} entries are missing from the audit log. `}
-          The server log says what is missing.
-        </p>
-      )}
-
-      {status?.disk?.is_low && (
-        <p
-          role="alert"
-          className="g-surface px-4 py-2.5 text-xs text-[var(--verdict-critical)] border-[var(--verdict-critical)]"
-        >
-          {status.disk.is_full
-            ? `The disk is full, so Gantry takes no more files. Mail that has to be held waits with its sender. ${bytesToSize(status.disk.free_bytes)} are left. `
-            : `Only ${bytesToSize(status.disk.free_bytes)} are left on the disk. When it is full, Gantry takes no more files. `}
-          Make the disk larger, or delete old submissions and backups.
-        </p>
-      )}
-
-      {status?.certificates
-        ?.filter((it) => it.is_ending)
-        .map((it) => (
-          <p
-            key={it.used_for}
-            role="alert"
-            className="g-surface px-4 py-2.5 text-xs text-[var(--verdict-critical)] border-[var(--verdict-critical)]"
-          >
-            The TLS certificate for {CERTIFICATE_FOR[it.used_for]}{' '}
-            {it.days_left < 0 ? 'ran out on' : 'runs out on'} {formatTimestamp(it.not_after)}. Put the new certificate and its key
-            in the place of the old files: Gantry uses them within a minute.
-          </p>
-        ))}
-
-      {status?.definitions?.is_old && (
-        <p
-          role="alert"
-          className="g-surface px-4 py-2.5 text-xs text-[var(--verdict-critical)] border-[var(--verdict-critical)]"
-        >
-          The malware definitions of ClamAV are from {formatTimestamp(status.definitions.made_at)}. Newer malware is not
-          recognised. Check that freshclam still gets its updates.
-        </p>
-      )}
-
-      {status?.notices_reach_no_administrator && (
-        <p
-          role="alert"
-          className="g-surface px-4 py-2.5 text-xs text-[var(--verdict-critical)] border-[var(--verdict-critical)]"
-        >
-          Gantry sends mails about what goes wrong, but no administrator has an email address for them. Enter one under{' '}
-          <Link to="/users" className="underline">
-            Users
-          </Link>
-          .
-        </p>
-      )}
-
-      {status?.backups?.problem && (
-        <p
-          role="alert"
-          className="g-surface px-4 py-2.5 text-xs text-[var(--verdict-critical)] border-[var(--verdict-critical)] break-words"
-        >
-          {status.backups.last
-            ? `The newest good backup is from ${formatTimestamp(status.backups.last.made_at)}. `
-            : 'Gantry has no backup. '}
-          The last attempt failed {formatRelativeTime(status.backups.failed_at)}: {status.backups.problem}.
-        </p>
-      )}
+      <SystemProblems status={status} />
 
       <Tabs label="System status" tabs={tabs} selected={shown} onSelect={setTab} />
 

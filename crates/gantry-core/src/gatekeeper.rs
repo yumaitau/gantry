@@ -22,8 +22,8 @@ use gantry_services::threat_feeds::check_true_file_type;
 pub struct GatekeeperEvalOutput {
     pub decision: GatekeeperDecision,
     pub output_bytes: Option<Vec<u8>>,
-    /// The cleaned file, if the profile holds it for its threat score alone. It does not go out, but a
-    /// reviewer can release it, instead of the file that was sent.
+    /// The cleaned file, if the profile holds it for its threat score alone, or if sensitive data was blacked out in it.
+    /// It does not go out, but a reviewer can release it, instead of the file that was sent.
     pub held_bytes: Option<Vec<u8>>,
     pub dlp_report: Option<DlpReport>,
     pub cdr_report: Option<CdrAnalysisReport>,
@@ -74,7 +74,7 @@ pub fn evaluate_gatekeeper(
     );
 
     let mut cdr_result: Option<CdrResult> = if profile.cdr_enabled {
-        let input_ref = state.working_bytes.as_deref().unwrap_or(bytes);
+        let input_ref = state.to_clean().unwrap_or(bytes);
         Some(Ok(protect_bytes(
             input_ref,
             &state.ident.file_type,
@@ -147,7 +147,7 @@ where
     );
 
     let mut cdr_result = if profile.cdr_enabled {
-        let input_owned = state.working_bytes.as_deref().unwrap_or(bytes).to_vec();
+        let input_owned = state.to_clean().unwrap_or(bytes).to_vec();
         Some(
             cdr_runner(
                 input_owned,
@@ -291,9 +291,39 @@ struct GatekeeperEvalState {
     final_action: GatekeeperAction,
     working_bytes: Option<Vec<u8>>,
     sanitized: bool,
-    redacted: bool,
+    /// The file without its sensitive data, if that was blacked out.
+    without_data: Option<Vec<u8>>,
     dlp_report: Option<DlpReport>,
     dlp_matches: usize,
+}
+
+impl GatekeeperEvalState {
+    /// The file as it is to be cleaned. One that is held already still loses its sensitive data: a reviewer can release
+    /// the copy.
+    fn to_clean(&self) -> Option<&[u8]> {
+        let working = self.working_bytes.as_deref();
+        working.or(self.without_data.as_deref())
+    }
+
+    /// The file is held, and there is no copy without the sensitive data. Whoever decides must not take it for one that
+    /// has none.
+    fn note_that_the_data_is_still_there(&mut self) {
+        self.without_data = None;
+        let Some(stage) = self
+            .stages
+            .iter_mut()
+            .find(|it| it.stage == "proactive_dlp")
+        else {
+            return;
+        };
+        stage.status = "blocked".to_string();
+        stage.detail = format!(
+            "Sensitive data ({} found) is still in the file. There is no copy without it, because the file is held for \
+             another reason",
+            self.dlp_matches
+        );
+        self.blocked_reasons.push(stage.detail.clone());
+    }
 }
 
 fn fail_closed_action(profile: &GatekeeperProfile) -> GatekeeperAction {
@@ -371,7 +401,7 @@ fn evaluate_stages_1_to_3(
     let mut blocked_reasons = Vec::new();
     let mut final_action = GatekeeperAction::Allow;
     let mut working_bytes: Option<Vec<u8>> = Some(bytes.to_vec());
-    let mut redacted = false;
+    let mut without_data = None;
 
     // ------------------------------------------------------------------------
     // Stage 1: True File Type Verification
@@ -499,10 +529,10 @@ fn evaluate_stages_1_to_3(
                 detail: reason.to_string(),
             });
         } else if rep.redacted && maybe_redacted.is_some() {
-            redacted = true;
             if working_bytes.is_some() {
-                working_bytes = maybe_redacted;
+                working_bytes.clone_from(&maybe_redacted);
             }
+            without_data = maybe_redacted;
             final_action = escalate_action(final_action, GatekeeperAction::Sanitize);
             stages.push(GatekeeperStageOutcome {
                 stage: "proactive_dlp".to_string(),
@@ -573,7 +603,7 @@ fn evaluate_stages_1_to_3(
         final_action,
         working_bytes,
         sanitized: false,
-        redacted,
+        without_data,
         dlp_report,
         dlp_matches,
     }
@@ -693,6 +723,8 @@ fn finalize_stages_4_and_5(
                             true => state.working_bytes = Some(clean_bytes),
                             false => held_bytes = Some(clean_bytes),
                         }
+                    } else if state.working_bytes.is_none() {
+                        held_bytes.clone_from(&state.without_data);
                     }
                     state.stages.push(GatekeeperStageOutcome {
                         stage: "deep_cdr".to_string(),
@@ -722,7 +754,12 @@ fn finalize_stages_4_and_5(
                 status: "skipped".to_string(),
                 detail: "Not part of this profile".to_string(),
             });
+            held_bytes.clone_from(&state.without_data);
         }
+    }
+    if state.without_data.is_some() {
+        // The next stage can hold it as well.
+        held_bytes = held_bytes.or_else(|| state.working_bytes.clone());
     }
 
     // ------------------------------------------------------------------------
@@ -835,13 +872,20 @@ fn finalize_stages_4_and_5(
     let is_held_for_score_alone = state.final_action == GatekeeperAction::Quarantine
         && threat_score >= profile.max_threat_score
         && state.blocked_reasons.len() == 1;
+    // What is wrong with the file is still in `blocked_reasons`, so the same people as before have to decide.
+    let held_bytes = held_bytes
+        .filter(|_| !allowed && (is_held_for_score_alone || state.without_data.is_some()));
+    if !allowed && held_bytes.is_none() && state.without_data.is_some() {
+        state.note_that_the_data_is_still_there();
+    }
 
     let decision = GatekeeperDecision {
         profile_name: profile.name.clone(),
         final_action: state.final_action,
         allowed,
         sanitized: state.sanitized,
-        redacted: state.redacted,
+        redacted: state.without_data.is_some(),
+        copy_only_lacks_data: held_bytes.is_some() && !is_held_for_score_alone,
         blocked_reasons: std::mem::take(&mut state.blocked_reasons),
         true_type: state.true_type.clone(),
         threat_score,
@@ -857,7 +901,7 @@ fn finalize_stages_4_and_5(
         } else {
             None
         },
-        held_bytes: held_bytes.filter(|_| is_held_for_score_alone),
+        held_bytes,
         dlp_report: state.dlp_report.take(),
         cdr_report,
         sbom_report: sbom_rep,
@@ -1352,6 +1396,62 @@ mod tests {
         let twice = evaluate(GatekeeperAction::Quarantine, card);
         assert_eq!(twice.decision.blocked_reasons.len(), 2);
         assert!(twice.cleaned_bytes().is_none());
+    }
+
+    /// What a reviewer can release, and what the decision says about it, have to be the same.
+    #[test]
+    fn a_held_file_whose_data_was_blacked_out_has_a_copy_without_it() {
+        let card = "4111 1111 1111 1111";
+        let evaluate = |action, name: &str, file: String, change: fn(&mut GatekeeperProfile)| {
+            let mut profile = GatekeeperProfile::preset_zero_trust();
+            profile.on_threat_action = action;
+            change(&mut profile);
+            evaluate_gatekeeper(
+                file.as_bytes(),
+                name,
+                profile.max_threat_score,
+                "TLP:CLEAR",
+                &profile,
+                &CdrPolicy::preset_default(),
+                &DlpPolicy::preset_default(),
+            )
+        };
+        let page = format!("<p>Plan, card {card}</p><script>alert(1)</script>");
+        for action in [GatekeeperAction::Block, GatekeeperAction::Quarantine] {
+            for (name, file) in [
+                ("a.csv", format!("name,card\nKim,{card}\n")),
+                ("a.html", page.clone()),
+            ] {
+                for change in [
+                    |_: &mut GatekeeperProfile| (),
+                    |it: &mut GatekeeperProfile| it.cdr_enabled = false,
+                ] {
+                    let held = evaluate(action, name, file.clone(), change);
+                    assert!(!held.decision.allowed && held.output_bytes.is_none());
+                    assert!(held.decision.redacted, "{name}");
+                    let copy = String::from_utf8(held.held_bytes.unwrap()).unwrap();
+                    assert!(!copy.contains(card), "{name}: {copy}");
+                }
+            }
+        }
+        // No cleaning for this kind of file, so there is no copy, and nothing says that there is one.
+        let odd = evaluate(
+            GatekeeperAction::Block,
+            "a.bat",
+            format!("echo {card}\n"),
+            |it| {
+                it.block_on_type_mismatch = false;
+            },
+        );
+        assert!(!odd.decision.allowed);
+        assert_eq!(odd.decision.redacted, odd.held_bytes.is_some());
+        let stage = odd
+            .decision
+            .stages
+            .iter()
+            .find(|it| it.stage == "proactive_dlp");
+        let status = stage.unwrap().status.as_str();
+        assert_eq!(status == "redacted", odd.held_bytes.is_some(), "{stage:?}");
     }
 
     #[test]

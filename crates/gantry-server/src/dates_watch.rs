@@ -43,17 +43,20 @@ pub(crate) struct CertificateEnd {
     pub not_after: DateTime<Utc>,
     pub days_left: i64,
     pub is_ending: bool,
+    /// Why the new files that lie there cannot be used. The certificate from before stays until they can.
+    pub refused: Option<String>,
 }
 
 pub(crate) fn certificates(now: DateTime<Utc>) -> Vec<CertificateEnd> {
     let all = crate::tls::certificates().into_iter();
-    all.map(|(used_for, not_after)| {
+    all.map(|(used_for, not_after, refused)| {
         let days_left = (not_after - now).num_seconds().div_euclid(86_400);
         CertificateEnd {
             used_for,
             not_after,
             days_left,
             is_ending: days_left < DAYS_BEFORE[0],
+            refused,
         }
     })
     .collect()
@@ -110,6 +113,28 @@ fn look_at_certificates(state: &AppState, said: &mut Said, now: DateTime<Utc>) {
     }
 }
 
+/// Whoever put the new files there thinks that all is well, and the next start would fail.
+fn look_at_new_files(state: &AppState, told: &mut HashMap<&'static str, String>) {
+    for it in certificates(Utc::now()) {
+        let Some(why) = it.refused else {
+            told.remove(it.used_for);
+            continue;
+        };
+        if told.insert(it.used_for, why.clone()).as_ref() == Some(&why) {
+            continue;
+        }
+        let name = name_of(it.used_for);
+        let end = it.not_after.format("%-d %B %Y, %H:%M UTC");
+        let text = format!(
+            "There are new files for the TLS certificate for {name}, and Gantry cannot use them:\n\n{why}\n\nIt goes on with the \
+             certificate from before, which is valid until {end}. Do not restart Gantry until this is right: with these \
+             files, it does not start."
+        );
+        let subject = "A new certificate cannot be used";
+        tell(state, "certificate.refused", subject, text);
+    }
+}
+
 async fn look_at_definitions(state: &AppState, was_old: bool, now: DateTime<Utc>) -> bool {
     let most = state.definitions_days;
     let address = ScannerSettings::of(state).clamd_addr;
@@ -162,6 +187,10 @@ pub fn spawn_dates_watch(state: AppState, mut shutdown: watch::Receiver<bool>) {
         let mut ticker = tokio::time::interval(TICK);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let (mut said, mut is_old, mut ticks) = (Said::new(), false, 0u64);
+        let mut told = HashMap::new();
+        for engine in ScannerSettings::of(&state).strict_without_address() {
+            warn!(engine, "files must wait for this engine, but its address is not set, so they go without it");
+        }
         loop {
             tokio::select! {
                 _ = shutdown.changed() => return,
@@ -169,7 +198,9 @@ pub fn spawn_dates_watch(state: AppState, mut shutdown: watch::Receiver<bool>) {
             }
             crate::tls::renew_certificates();
             look_at_certificates(&state, &mut said, Utc::now());
-            if ticks.is_multiple_of(ONCE_IN) {
+            look_at_new_files(&state, &mut told);
+            // Whoever brings new definitions wants to see that they have arrived.
+            if ticks.is_multiple_of(ONCE_IN) || is_old {
                 is_old = look_at_definitions(&state, is_old, Utc::now()).await;
             }
             ticks += 1;

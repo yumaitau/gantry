@@ -591,10 +591,10 @@ async function main() {
       await browser.newContext({ viewport: { width: 640, height: 460 }, deviceScaleFactor: 2 })
     ).newPage();
     await partner.goto(link, { waitUntil: 'networkidle' });
-    await partner.getByLabel('Passphrase').waitFor();
+    await partner.getByLabel('Passphrase', { exact: true }).waitFor();
     await partner.screenshot({ path: path.join(OUT_DIR, '14-partner-passphrase.png') });
     console.log('Captured 14-partner-passphrase.png');
-    await partner.getByLabel('Passphrase').fill('four grey herons');
+    await partner.getByLabel('Passphrase', { exact: true }).fill('four grey herons');
     await partner.getByRole('button', { name: 'Continue' }).click();
     const download = partner.getByRole('button', { name: 'Download' });
     await download.waitFor();
@@ -623,6 +623,28 @@ async function main() {
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(OUT_DIR, '17-stop-a-partner.png') });
     console.log('Captured 17-stop-a-partner.png');
+
+    // 18 - What a partner sees who has sent two files, on a phone
+    const answer = await page.request.post(`${BASE_URL}/api/v4/shares`, {
+      headers: { 'X-XSRF-TOKEN': (await context.cookies()).find((it) => /xsrf/i.test(it.name))?.value ?? '' },
+      data: { entity_name: 'Harbour Supplies', folder_label: 'Contracts for 2027', mode: 'write_only', max_uses: 5 },
+    });
+    const { public_url: drop } = (await answer.json()).api_response;
+    const phone = await (
+      await browser.newContext({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, hasTouch: true })
+    ).newPage();
+    await phone.goto(new URL(drop, BASE_URL).href, { waitUntil: 'networkidle' });
+    const file = (name, content) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(content) });
+    await phone.getByLabel('Choose files').setInputFiles([
+      file('contract-2027.txt', 'The contract for the crane, as agreed.\n'),
+      file('crew-hours.csv', 'name,tax file number\nAlex Lee,123 456 782\n'),
+    ]);
+    await phone.getByRole('button', { name: 'Upload 2 files' }).click();
+    await phone.getByText('Received and cleared').waitFor();
+    await phone.getByText('Somebody has to look at it first').waitFor();
+    await phone.waitForTimeout(300);
+    await phone.screenshot({ path: path.join(OUT_DIR, '18-partner-sent-files.png'), fullPage: true });
+    console.log('Captured 18-partner-sent-files.png');
 
     await browser.close();
   } finally {

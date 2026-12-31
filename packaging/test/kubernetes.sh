@@ -20,6 +20,9 @@ finish() {
     k describe pod gantry-0 | tail -40 || true
     k logs gantry-0 --tail 40 || true
     k logs gantry-0 --previous --tail 40 2> /dev/null || true
+    # Once, it was running and its port never opened. Nobody knows why, because nothing kept what it said.
+    echo "--- port-forward"
+    cat "$work/forward.log" || true
   fi
   kill "${forward:-}" 2> /dev/null || true
   kind delete cluster --name "$cluster" > /dev/null 2>&1 || true
@@ -61,7 +64,7 @@ use() { # use <scheme> [option for curl]...: sign in through the Service
   scheme=$1
   shift
   # Not with k: then the shell around it would get the signal below, and not kubectl.
-  kubectl --context "kind-$cluster" -n gantry port-forward service/gantry 18443:8080 > /dev/null 2>&1 &
+  kubectl --context "kind-$cluster" -n gantry port-forward service/gantry 18443:8080 > "$work/forward.log" 2>&1 &
   forward=$!
   for _ in $(seq 20); do curl -fs "$@" "$scheme://localhost:18443/healthz" > /dev/null && break; sleep 1; done
   sh "$here/smoke.sh" "$scheme://localhost:18443" $password "$@"

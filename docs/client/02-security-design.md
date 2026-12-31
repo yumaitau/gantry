@@ -131,7 +131,7 @@ Everything is in one folder on this server. Gantry sends nothing of it to its ma
 |---|---|---|
 | Files sent for analysis, with results and extracted text | 30 days | **Days to keep it**, when somebody submits a file |
 | Alerts | 90 days | Fixed |
-| Transfers: the file as it came, and the cleaned copy | **Until somebody ends it,** if the sender gives no time. Files of rejected transfers are deleted soon after | `retention_days` of the transfer |
+| Transfers: the file as it came, and the cleaned copy | **Until somebody ends it,** if the sender gives no time and you set none. Files of rejected transfers are deleted soon after. The record stays | `GANTRY_TRANSFER_DAYS` for all, or `retention_days` of the transfer |
 | Mail that is delivered | Not kept. Names, hashes, sender, and recipients are | |
 | Mail that is held | 30 days to decide. After it is delivered or rejected, the message is deleted. The part that was held stays until the transfer expires, 30 days after it came or a few days after the approval | Fixed |
 | Files checked for a web proxy | Not kept | |

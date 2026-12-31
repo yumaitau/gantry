@@ -38,8 +38,9 @@ use gantry_services::signatures::{Trusted, TrustedSigner};
 use gantry_store::asked_from::{asked_from, origin};
 use gantry_store::look_back::KnownAsMalicious;
 use gantry_store::{
-    hash_password, verify_password, BlobStore, Datastore, IdempotencyRecord, OidcStateFull,
-    SecondFactor, SsoAccount, StoreError, UserMfaRecord,
+    hash_password, verify_password, AuditLogEntry, BlobStore, Datastore, IdempotencyRecord,
+    OidcStateFull, SecondFactor, ShareArrival, SsoAccount, StateOfTransfer, StoreError,
+    UserMfaRecord,
 };
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
@@ -1197,6 +1198,8 @@ fn ok_no_store<T: Serialize>(data: T) -> ApiResult<Response> {
     Ok(resp)
 }
 
+const WRONG_PASSPHRASE: &str = "The passphrase is wrong. After 10 wrong ones in all, the link ends";
+
 async fn verify_share_passphrase(
     state: &AppState,
     share: &ExternalShare,
@@ -1218,9 +1221,7 @@ async fn verify_share_passphrase(
         .to_string();
 
     let Some(hash) = share.passphrase_hash.clone() else {
-        return Err(ApiError::Unauthorized(
-            "Invalid share passphrase".to_string(),
-        ));
+        return Err(ApiError::Unauthorized(WRONG_PASSPHRASE.to_string()));
     };
 
     // Atomically pre-reserve an attempt slot BEFORE Argon2id verification so concurrent
@@ -1274,9 +1275,7 @@ async fn verify_share_passphrase(
                 "Share link has been revoked after repeated failed passphrase attempts".to_string(),
             ));
         }
-        return Err(ApiError::Unauthorized(
-            "Invalid share passphrase".to_string(),
-        ));
+        return Err(ApiError::Unauthorized(WRONG_PASSPHRASE.to_string()));
     }
     state.clear_login_failures(&rate_key);
     Ok(())
@@ -2128,7 +2127,7 @@ async fn check_and_send(
     let remediation_steps = remediation_steps_for_reasons(&reasons);
 
     let now = Utc::now();
-    let expires_at = retention_days.map(|d| now + Duration::days(i64::from(d.clamp(1, 3650))));
+    let expires_at = state.db().end_of_transfer(retention_days, now);
     let item_status = if content_report.block_recommended {
         QuarantineStatus::Rejected
     } else if released {
@@ -2371,6 +2370,10 @@ pub struct QuarantineListQuery {
     /// How many of the items the caller may see to skip.
     #[serde(default)]
     pub offset: Option<usize>,
+    /// Only those that have this text in the name of the file, the sender, where they come from or go to, the mail, or the
+    /// reasons.
+    #[serde(default)]
+    pub q: Option<String>,
 }
 
 /// Request payload for `POST /api/v4/transfer/quarantine/{id}/review`.
@@ -2391,8 +2394,22 @@ pub async fn list_quarantine(
 ) -> ApiResult<ApiJson<Value>> {
     let offset = q.offset.unwrap_or(0);
     let limit = q.limit.unwrap_or(100).clamp(1, 500);
-    let (items, has_more) =
-        visible_quarantine_items(&state, &caller, q.status.as_deref(), offset, limit)?;
+    let (items, has_more) = match q.q.as_deref().map(str::trim).filter(|it| !it.is_empty()) {
+        None => visible_quarantine_items(&state, &caller, q.status.as_deref(), offset, limit)?,
+        // It reads all of them.
+        Some(text) => {
+            let (state, caller, text) = (state.clone(), caller.clone(), text.to_lowercase());
+            let status = q.status.clone();
+            let search = move || {
+                let status = status.as_deref();
+                find_quarantine_items(&state, &caller, status, offset, limit, |it| {
+                    has_text(it, &text)
+                })
+            };
+            let found = tokio::task::spawn_blocking(search).await;
+            found.map_err(|e| ApiError::Internal(format!("The search failed: {e}")))??
+        }
+    };
     let total = items.len();
     let mut known = HashMap::new();
     let items: Vec<Value> = items
@@ -2419,6 +2436,39 @@ pub(crate) fn visible_quarantine_items(
     offset: usize,
     limit: usize,
 ) -> ApiResult<(Vec<TransferQuarantineItem>, bool)> {
+    find_quarantine_items(state, caller, status, offset, limit, |_| true)
+}
+
+/// Whether what people see of a transfer in the list has this text, in small letters.
+fn has_text(item: &TransferQuarantineItem, text: &str) -> bool {
+    let has = |it: &str| it.to_lowercase().contains(text);
+    let mail = item.mail.as_ref();
+    [
+        &item.filename,
+        &item.id,
+        &item.submitter,
+        &item.source_domain,
+        &item.target_domain,
+        &item.sha256,
+    ]
+    .into_iter()
+    .any(|it| has(it))
+        || mail.is_some_and(|it| {
+            it.subject.as_deref().is_some_and(has)
+                || it.from.as_deref().is_some_and(has)
+                || it.recipients.iter().any(|it| has(it))
+        })
+        || item.reason_details.iter().any(|it| has(it))
+}
+
+fn find_quarantine_items(
+    state: &AppState,
+    caller: &CallerAuth,
+    status: Option<&str>,
+    offset: usize,
+    limit: usize,
+    is_wanted: impl Fn(&TransferQuarantineItem) -> bool,
+) -> ApiResult<(Vec<TransferQuarantineItem>, bool)> {
     let sees_all = caller_can_approve(caller) || caller_can_audit(caller);
     let submitter = (!sees_all).then_some(caller.user.username.as_str());
 
@@ -2431,7 +2481,7 @@ pub(crate) fn visible_quarantine_items(
             .quarantine_page(status, submitter, position.as_ref(), 500)?;
         let shown = page
             .into_iter()
-            .filter(|item| can_see_transfer(state, caller, item));
+            .filter(|item| is_wanted(item) && can_see_transfer(state, caller, item));
         for item in shown {
             if to_skip > 0 {
                 to_skip -= 1;
@@ -2763,6 +2813,55 @@ async fn withdraw_release(
     }
     // Whoever sent a file can also call it off before anybody has decided. Reviewers have a decision for that.
     let is_own = is_theirs(&item.submitter) || item.sponsor.as_deref().is_some_and(is_theirs);
+    let who = Taker {
+        account: &user.username,
+        name: &user.name,
+        is_own,
+        is_outside: false,
+    };
+    let (taken, links) = take_back(state, &who, item, justification).await?;
+    item = taken;
+    let left = who_has_it(state, &item)?;
+    let mut answer = for_reviewers(state, &item, &mut HashMap::new());
+    answer["had_left"] = json!(left.len());
+    // Whoever sent it may not know all of these people and partners.
+    if caller_can_approve(caller) || caller_can_audit(caller) {
+        answer["had_left_to"] = json!(left);
+    }
+    answer["links_ended"] = json!(links);
+    // Others had shared the same file before, and that is their decision.
+    let copy = item.clean_sha256.as_deref().filter(|it| *it != item.sha256);
+    let mut links_left: BTreeSet<String> = BTreeSet::new();
+    for sha256 in [Some(item.sha256.as_str()), copy].into_iter().flatten() {
+        let shares = state.db().shares_of_file(sha256)?.into_iter();
+        let works = shares.filter(|it| validate_share_access(state, it, 0).is_ok());
+        links_left.extend(works.map(|it| it.id));
+    }
+    answer["links_left"] = json!(links_left.len());
+    ok(answer)
+}
+
+/// Who takes a file back.
+struct Taker<'a> {
+    /// The name of the account, or `external:` and the name of the partner.
+    account: &'a str,
+    name: &'a str,
+    /// Whether they sent it, or it came through their link.
+    is_own: bool,
+    /// A partner. What people inside shared for other reasons is none of their business.
+    is_outside: bool,
+}
+
+/// Take a release back, or call a transfer off that waits, and tell those whom it concerns. Returns the transfer as it is
+/// then, and how many links ended with it.
+async fn take_back(
+    state: &AppState,
+    who: &Taker<'_>,
+    mut item: TransferQuarantineItem,
+    justification: &str,
+) -> ApiResult<(TransferQuarantineItem, usize)> {
+    let is_theirs = |name: &str| name.eq_ignore_ascii_case(who.account);
+    let is_own = who.is_own;
     let was = item.status;
     let is_waiting = was == QuarantineStatus::PendingReview && item.mail.is_none();
     if was != QuarantineStatus::ApprovedReleased && !(is_own && is_waiting) {
@@ -2807,7 +2906,7 @@ async fn withdraw_release(
     item.status = QuarantineStatus::Rejected;
     item.updated_at = now.max(before + chrono::Duration::microseconds(1));
     item.approvals.push(ApprovalDecision {
-        reviewer: user.username.clone(),
+        reviewer: who.account.to_string(),
         action: action.to_string(),
         justification: justification.to_string(),
         urgent_override: false,
@@ -2824,7 +2923,7 @@ async fn withdraw_release(
         was,
         before,
         &item,
-        (&user.username, "transfer.review", detail),
+        (who.account, "transfer.review", detail),
     )?;
     if !done {
         return Err(ApiError::Conflict(
@@ -2832,11 +2931,11 @@ async fn withdraw_release(
         ));
     }
     // Without an approval, others may share the same file for reasons of their own.
-    let links = end_links(state, user, &item, had_approval)?;
+    let links = end_links(state, who, &item, had_approval && !who.is_outside)?;
     if !is_theirs(&item.submitter) {
         let text = format!(
             "{} has taken back a file that you had sent. Nobody can get it from Gantry any more. Open Transfers to see why: {}",
-            user.name, item.id
+            who.name, item.id
         );
         tell_the_owner(
             state,
@@ -2846,32 +2945,55 @@ async fn withdraw_release(
             text,
         );
     }
+    let sponsor = item.sponsor.as_deref().filter(|it| !is_theirs(it));
+    if let Some(sponsor) = sponsor.filter(|_| item.submitter.starts_with("external:")) {
+        let text = format!(
+            "{} has taken back a file that came through your link: {}\n\nThe reason: {justification}. Nobody can get it \
+             from Gantry any more. If you have a copy, delete it. {}",
+            who.name, item.filename, item.id
+        );
+        let subject = format!("Taken back: {}", item.filename);
+        tell_about_a_file(state, sponsor, "transfer.taken_back", &subject, text, &item);
+    }
     // Only now, so that a download that was under way is in it. One that comes later is refused.
-    let left = who_has_it(state, &item)?;
+    // Partners and folders can have the same name as an account, so only entries of accounts count.
+    let entries = (state.db())
+        .audit_logs_about(&item.id, &["transfer.download", "transfer.receipt.issue"])?;
+    let took = |it: &&AuditLogEntry| {
+        it.outcome == "success" && (it.action == "transfer.download" || it.detail["bundle"] == true)
+    };
+    let people: BTreeSet<&str> = entries
+        .iter()
+        .filter(took)
+        .map(|it| it.actor.as_str())
+        .collect();
+    let others = |name: &&str| !is_theirs(name) && !name.eq_ignore_ascii_case(&item.submitter);
+    let others = others_than(sponsor, people.into_iter().filter(others));
+    for person in others {
+        let text = format!(
+            "{} has taken back a file that you downloaded: {}\n\nThe reason: {justification}. Delete your copy, and tell \
+             those whom you gave it to. {}",
+            who.name, item.filename, item.id
+        );
+        let subject = format!("Delete your copy: {}", item.filename);
+        tell_about_a_file(state, person, "transfer.taken_back", &subject, text, &item);
+    }
     let event = gantry_core::SinkEvent::from_transfer(
         "transfer_review",
         &item,
-        &user.username,
+        who.account,
         [("review_action".to_string(), action.to_string())].into(),
     );
     state.engine.sinks().enqueue_event(&event);
-    let mut answer = for_reviewers(state, &item, &mut HashMap::new());
-    answer["had_left"] = json!(left.len());
-    // Whoever sent it may not know all of these people and partners.
-    if caller_can_approve(caller) || caller_can_audit(caller) {
-        answer["had_left_to"] = json!(left);
-    }
-    answer["links_ended"] = json!(links.len());
-    // Others had shared the same file before, and that is their decision.
-    let copy = item.clean_sha256.as_deref().filter(|it| *it != item.sha256);
-    let mut links_left: BTreeSet<String> = BTreeSet::new();
-    for sha256 in [Some(item.sha256.as_str()), copy].into_iter().flatten() {
-        let shares = state.db().shares_of_file(sha256)?.into_iter();
-        let works = shares.filter(|it| validate_share_access(state, it, 0).is_ok());
-        links_left.extend(works.map(|it| it.id));
-    }
-    answer["links_left"] = json!(links_left.len());
-    ok(answer)
+    Ok((item, links.len()))
+}
+
+/// Without the one who has heard of it already.
+fn others_than<'a>(
+    known: Option<&'a str>,
+    people: impl Iterator<Item = &'a str> + 'a,
+) -> impl Iterator<Item = &'a str> + 'a {
+    people.filter(move |it| known.is_none_or(|known| !known.eq_ignore_ascii_case(it)))
 }
 
 const LINKS_ENDED: &str = "transfer.links_ended";
@@ -2882,11 +3004,11 @@ const OLD_LINK_ENDED: &str =
 /// End the links that rest on a transfer, note which those were, and tell the people who made them.
 fn end_links(
     state: &AppState,
-    user: &User,
+    who: &Taker,
     item: &TransferQuarantineItem,
     also_same_file: bool,
 ) -> ApiResult<Vec<ExternalShare>> {
-    let why = format!("with the transfer {}, by {}", item.id, user.username);
+    let why = format!("with the transfer {}, by {}", item.id, who.account);
     let links = state
         .db()
         .revoke_shares_of(&item.id, also_same_file, &why)?;
@@ -2906,7 +3028,7 @@ fn end_links(
         .collect();
     if !ended.is_empty() {
         state.db().append_audit_log(
-            &user.username,
+            who.account,
             LINKS_ENDED,
             &item.id,
             "success",
@@ -2916,13 +3038,13 @@ fn end_links(
     let owners: BTreeSet<&str> = links.iter().map(|it| it.created_by.as_str()).collect();
     for owner in owners
         .into_iter()
-        .filter(|it| !it.eq_ignore_ascii_case(&user.username))
+        .filter(|it| !it.eq_ignore_ascii_case(who.account))
     {
         let count = links.iter().filter(|it| it.created_by == owner).count();
         let text = format!(
             "{} has ended {count} of your links for partners, because the file may not go out any more. Open Transfers to \
              see why: {}",
-            user.name, item.id
+            who.name, item.id
         );
         tell_the_owner(
             state,
@@ -3023,11 +3145,54 @@ fn refused_to_approvers(
     }
     // Council H1 + C2: Refuse approving raw unsanitized artifacts OR content-policy hazards (marking mismatch, MIP
     // mismatch, dirty words, blocked caveats, invalid structured data) that CDR does not remove.
-    let is_raw_hazard = sanitized_artifact_sha(item).is_none()
+    // A copy that only lacks the sensitive data has everything else in it that the file is held for.
+    let has_no_clean_copy = item.gatekeeper_summary["copy_only_lacks_data"] == true
+        || sanitized_artifact_sha(item).is_none();
+    let is_raw_hazard = has_no_clean_copy
         && (quarantine_item_has_active_hazard(item) || dir_policy.require_cdr_before_release);
     (is_raw_hazard || quarantine_item_has_content_policy_hazard(item)).then_some(
         "Something was found that cleaning does not take away. Only an administrator can release it, with Urgent override, if the policy allows that",
     )
+}
+
+/// What whoever sent a file has to do after a decision about it. Why it was held matters only if it does not go.
+fn what_to_do_after(item: &TransferQuarantineItem, is_from_partner: bool) -> Vec<String> {
+    let step = match item.status {
+        QuarantineStatus::ApprovedReleased if is_from_partner => "Nothing has to be done. You can download it now.",
+        QuarantineStatus::ApprovedReleased if item.mail.is_some() => "Nothing has to be done. The mail goes to its recipients.",
+        QuarantineStatus::ApprovedReleased if item.submitter.starts_with("connector:") => "Nothing has to be done.",
+        QuarantineStatus::ApprovedReleased => {
+            "It may go now. If a partner is to download it, they need a link: ask a reviewer for one. The transfer in Gantry \
+             says whether there is one already."
+        }
+        QuarantineStatus::PendingReview => "Somebody else has to approve it as well. You need to do nothing.",
+        _ if is_from_partner => {
+            "Tell the partner what has to change. Their page says only that the file was not accepted, and not why."
+        }
+        _ => return remediation_steps_for_reasons(&item.reasons),
+    };
+    vec![step.to_string()]
+}
+
+/// An urgent override goes against what the policy says, so others than whoever used it have to hear of it.
+fn tell_about_override(
+    state: &AppState,
+    by: &User,
+    item: &TransferQuarantineItem,
+) -> ApiResult<()> {
+    let mut others = state.db().list_users()?;
+    others.retain(|it| {
+        let has_to_know = it.is_admin || caller_has_explicit_role(it, "auditor");
+        has_to_know && it.is_active && !it.username.eq_ignore_ascii_case(&by.username)
+    });
+    let text = format!(
+        "{} released a transfer with an urgent override, so although its checks or its policy say that it must not go. Look at \
+         it, and at the reason: {}\n\nIf it should not have gone, open it under Transfers and take it back.",
+        by.name, item.id
+    );
+    let subject = "A file was released with an urgent override";
+    crate::notices::tell(state, others, "transfer.urgent_override", subject, text);
+    Ok(())
 }
 
 /// `POST /api/v4/transfer/quarantine/{id}/review` — Approve, reject, or remediate a quarantined
@@ -3330,7 +3495,13 @@ pub async fn review_quarantine(
         item.status,
         QuarantineStatus::Rejected | QuarantineStatus::Remediated
     ) {
-        end_links(&state, user, &item, true)?;
+        let who = Taker {
+            account: &user.username,
+            name: &user.name,
+            is_own: false,
+            is_outside: false,
+        };
+        end_links(&state, &who, &item, true)?;
     }
     if item.status == QuarantineStatus::ApprovedReleased {
         deliver_approved_connector_item(&state, &item).await;
@@ -3361,13 +3532,26 @@ pub async fn review_quarantine(
         );
     }
 
-    let submitter_email = state
-        .db()
-        .get_user(&item.submitter)
-        .ok()
-        .flatten()
-        .filter(|u| u.is_active)
-        .and_then(|u| u.email);
+    // Partners have no account. Whoever made the link for them has to tell them.
+    let is_from_partner = item.submitter.starts_with("external:");
+    let sponsor = item.sponsor.as_deref().filter(|_| is_from_partner);
+    let whom = state.db().get_user(sponsor.unwrap_or(&item.submitter));
+    let whom = whom.ok().flatten().filter(|it| it.is_active);
+    // Whoever sent a file knows its name. Whoever made a link for somebody else may not be cleared for it.
+    let may_know = whom
+        .as_ref()
+        .is_some_and(|it| sponsor.is_none() || is_cleared_for(&state, it, &item));
+    if let Some(sponsor) = sponsor.filter(|_| !may_know) {
+        tell_about_a_file(
+            &state,
+            sponsor,
+            "transfer.reviewed",
+            "",
+            String::new(),
+            &item,
+        );
+    }
+    let submitter_email = whom.filter(|_| may_know).and_then(|it| it.email);
     let review_event = match item.status {
         QuarantineStatus::ApprovedReleased => TransferNotificationEvent::Released,
         QuarantineStatus::Rejected => TransferNotificationEvent::Rejected,
@@ -3399,12 +3583,15 @@ pub async fn review_quarantine(
                 .iter()
                 .map(|r| r.as_str().to_string())
                 .collect(),
-            remediation_steps: remediation_steps_for_reasons(&item.reasons),
+            remediation_steps: what_to_do_after(&item, is_from_partner),
             timestamp: now,
         },
         submitter_email,
         state.callback_signing_secret.clone(),
     );
+    if item.status == QuarantineStatus::ApprovedReleased && req.urgent_override {
+        tell_about_override(&state, user, &item)?;
+    }
 
     ok(for_reviewers(&state, &item, &mut HashMap::new()))
 }
@@ -3744,10 +3931,11 @@ pub async fn list_shares(
         offset,
         limit,
     )?;
-    let items: Vec<Value> = items
+    let mut items: Vec<Value> = items
         .iter()
         .map(|it| for_its_owner(&state, it))
         .collect::<ApiResult<_>>()?;
+    note_what_became_of_uploads(&state, &mut items)?;
     let total = items.len();
     ok(json!({
         "items": items,
@@ -3756,6 +3944,35 @@ pub async fn list_shares(
         "limit": limit,
         "total_matching": total_matching,
     }))
+}
+
+/// What the check said when a file came is not what became of it: somebody can have decided about it since.
+fn note_what_became_of_uploads(state: &AppState, shares: &mut [Value]) -> ApiResult<()> {
+    let files = |share: &Value| {
+        share["uploaded_files"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    };
+    let id_of = |file: &Value| file["quarantine_id"].as_str().map(str::to_string);
+    let ids: Vec<String> = shares
+        .iter()
+        .flat_map(files)
+        .filter_map(|it| id_of(&it))
+        .collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let states = state.db().states_of_transfers(&ids)?;
+    for share in shares {
+        for file in share["uploaded_files"].as_array_mut().into_iter().flatten() {
+            let known = id_of(file).and_then(|id| states.get(&id));
+            file["state"] = json!(known.map(|it| match it.last_decision.as_deref() {
+                Some("withdraw") if it.status == "rejected" => "taken_back",
+                Some("call_off") if it.status == "rejected" => "called_off",
+                _ => it.status.as_str(),
+            }));
+        }
+    }
+    Ok(())
 }
 
 /// The marking that a partner sees: the one that the file was released under. The one that it had before, who changed it,
@@ -4639,7 +4856,9 @@ pub async fn public_share_info(
 
     let browser = LinkBrowser::of(&headers);
     let tries_left = state.db().tries_left(&share.id, &browser.hash())?;
-    let_in_by_link(&state, &share, tries_left)?;
+    let sent = state.db().arrivals(&share.id, &browser.hash())?;
+    // A link that is used up still says what became of the files, to the browser that sent them.
+    let_in_by_link(&state, &share, tries_left.max(u32::from(!sent.is_empty())))?;
 
     let remaining_uses = share
         .max_uses
@@ -4680,10 +4899,126 @@ pub async fn public_share_info(
         answer["folder_label"] = json!(share.folder_label);
         answer["filename"] = json!(share.filename);
         answer["classification"] = json!(marking_outside(&state, &share)?);
+        answer["sent"] = json!(for_whoever_sent(&state, &sent)?);
     }
     let mut reply = ok_no_store(answer)?;
     browser.remember(&state, &headers, &mut reply)?;
     Ok(reply)
+}
+
+/// How long whoever sent a file through a link can take it back by themselves. Later, people may count on it.
+const HOURS_TO_TAKE_BACK: i64 = 24;
+
+/// What became of files, for the browser that sent them. Why one is held or refused is for the people inside.
+fn for_whoever_sent(state: &AppState, sent: &[ShareArrival]) -> ApiResult<Vec<Value>> {
+    let ids = sent.iter().filter_map(|it| it.transfer_id.as_deref());
+    let states = state.db().states_of_transfers(&ids.collect::<Vec<_>>())?;
+    let now = Utc::now();
+    let shown = sent.iter().map(|it| {
+        let known = it.transfer_id.as_ref().map(|id| states.get(id));
+        let (became, is_open) = match known {
+            None => ("checking", false),
+            _ if it.is_taken_back => ("taken_back", false),
+            // Its record was deleted.
+            Some(None) => ("ended", false),
+            Some(Some(state)) => what_became(state),
+        };
+        let is_new = now < it.at + Duration::hours(HOURS_TO_TAKE_BACK);
+        json!({
+            "number": it.number, "filename": it.filename, "size": it.size, "at": it.at, "state": became,
+            "can_take_back": is_open && is_new,
+            // Whoever asks about it needs that. Of one that passed, nobody does.
+            "receipt": it.transfer_id.as_ref().filter(|_| became != "arrived"),
+        })
+    });
+    Ok(shown.collect())
+}
+
+/// The state of a transfer in the words of somebody who sent the file, and whether they can still take it back.
+fn what_became(state: &StateOfTransfer) -> (&'static str, bool) {
+    match (state.status.as_str(), state.last_decision.as_deref()) {
+        ("pending_review", _) => ("held", true),
+        ("approved_released", _) => ("arrived", true),
+        ("rejected", Some("withdraw" | "call_off")) => ("taken_back", false),
+        // Gantry refused it by itself. The answer must not help anybody to find out what gets through.
+        ("rejected", None) => ("held", true),
+        ("rejected" | "remediated", _) => ("refused", false),
+        // Its time is over. It may never have been cleared.
+        _ if state.was_released => ("arrived", false),
+        _ => ("ended", false),
+    }
+}
+
+/// The number that the page chose for an upload, if it did.
+fn number_of_upload(headers: &HeaderMap) -> Option<String> {
+    let number = headers.get("x-upload-number")?.to_str().ok()?.trim();
+    let is_usual = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    ((8..=64).contains(&number.len()) && number.chars().all(is_usual)).then(|| number.to_string())
+}
+
+/// `POST /api/v4/public/share/{token}/sent/{number}/withdraw`: whoever sent a file through a link takes it back, because
+/// it was the wrong one. Only the browser that sent it can, and only for a day.
+pub async fn public_share_withdraw(
+    State(state): State<AppState>,
+    Path((token, number)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let token_hash = sha256_hex(token.trim().as_bytes());
+    let share = state
+        .db()
+        .get_external_share_by_token_hash(&token_hash)?
+        .ok_or_else(|| ApiError::NotFound("Share link not found or invalid".to_string()))?;
+    let browser = LinkBrowser::of(&headers).hash();
+    let sent = state.db().arrivals(&share.id, &browser)?;
+    let_in_by_link(&state, &share, u32::from(!sent.is_empty()))?;
+    verify_share_passphrase(&state, &share, &headers).await?;
+    let missing = || ApiError::NotFound("This file was not sent from this browser".to_string());
+    let arrival = sent.into_iter().find(|it| it.number == number);
+    let arrival = arrival.ok_or_else(missing)?;
+    if Utc::now() >= arrival.at + Duration::hours(HOURS_TO_TAKE_BACK) {
+        return Err(ApiError::Conflict(
+            "It was sent more than a day ago. Ask whoever gave you the link to take it back"
+                .to_string(),
+        ));
+    }
+    let Some(id) = &arrival.transfer_id else {
+        return Err(ApiError::Conflict(
+            "The file is still being checked. Try again in a minute".to_string(),
+        ));
+    };
+    let item = state.db().get_quarantine_item(id)?.ok_or_else(missing)?;
+    if arrival.is_taken_back {
+        return Err(ApiError::Conflict("It was taken back already".to_string()));
+    }
+    if item.status == QuarantineStatus::Rejected && item.approvals.is_empty() {
+        // Gantry has refused it, so there is nothing to take back. Whoever sent it must not see a difference.
+        state.db().append_audit_log(
+            &item.submitter,
+            "share.upload_called_off",
+            &item.id,
+            "success",
+            json!({ "share": share.id, "filename": item.filename, "was_refused_before": true }),
+        )?;
+    } else {
+        let who = Taker {
+            account: &item.submitter.clone(),
+            name: &share.entity_name,
+            is_own: true,
+            is_outside: true,
+        };
+        take_back(&state, &who, item, "It was the wrong file").await?;
+    }
+    state
+        .db()
+        .give_use_back_for(&share.id, &browser, &arrival.number)?;
+    let share = state.db().get_external_share_by_id(&share.id)?;
+    let share = share.ok_or_else(missing)?;
+    let sent = state.db().arrivals(&share.id, &browser)?;
+    let limit = share.max_uses;
+    ok_no_store(json!({
+        "remaining_uses": limit.map(|limit| limit.saturating_sub(share.use_count)),
+        "sent": for_whoever_sent(&state, &sent)?,
+    }))
 }
 
 /// `POST /api/v4/public/share/{token}/upload` — Public tokenized dropbox upload with Gatekeeper
@@ -4700,6 +5035,18 @@ pub async fn public_share_upload(
         .get_external_share_by_token_hash(&token_hash)?
         .ok_or_else(|| ApiError::NotFound("Share link not found or invalid".to_string()))?;
 
+    let browser = LinkBrowser::of(&headers);
+    let number = number_of_upload(&headers).filter(|_| !browser.is_new);
+    let browser = browser.hash();
+    if let Some(number) = &number {
+        // It came before, and only the answer was lost. The link may be used up by that.
+        let sent = state.db().arrivals(&share.id, &browser)?;
+        if let Some(before) = sent.iter().find(|it| it.number == *number) {
+            let_in_by_link(&state, &share, 1)?;
+            verify_share_passphrase(&state, &share, &headers).await?;
+            return came_before(&state, &share, before);
+        }
+    }
     let_in_by_link(&state, &share, 0)?;
     if !matches!(share.mode, ShareMode::WriteOnly | ShareMode::ReadWrite) {
         return Err(ApiError::Forbidden(
@@ -4724,20 +5071,50 @@ pub async fn public_share_upload(
                 "Share link is revoked, expired, or usage limit has been reached".to_string(),
             )
         })?;
-    let share_use = ShareUse {
+    let mut share_use = ShareUse {
         db: Arc::clone(state.db()),
         share_id: Some(share.id.clone()),
+        arrival: None,
     };
+    if let Some(number) = number {
+        let name = filename.as_deref().unwrap_or("external_upload.bin");
+        let arrival = ShareArrival {
+            number,
+            filename: sanitize_metadata_filename(name, "external_upload.bin"),
+            size: bytes.len() as u64,
+            at: Utc::now(),
+            transfer_id: None,
+            is_taken_back: false,
+        };
+        if !state.db().note_arrival(&share.id, &browser, &arrival)? {
+            // Twice at the same moment. This one gives its use back.
+            return came_before(&state, &share, &arrival);
+        }
+        share_use.arrival = Some((browser, arrival.number));
+    }
 
     // In a task of its own, so that a sender who stops waiting for a slow scan still gets the file
     // across.
     tokio::spawn(asked_from(origin(), async move {
-        let reply = receive_share_upload(state, share, filename, bytes).await?;
-        share_use.spend();
+        let (reply, transfer_id) = receive_share_upload(state, share, filename, bytes).await?;
+        share_use.spend(&transfer_id);
         Ok(reply)
     }))
     .await
     .map_err(|e| ApiError::Internal(format!("Share upload task failed: {e}")))?
+}
+
+/// The answer to an upload that is here already.
+fn came_before(
+    state: &AppState,
+    share: &ExternalShare,
+    before: &ShareArrival,
+) -> ApiResult<Response> {
+    let sent = for_whoever_sent(state, std::slice::from_ref(before))?;
+    ok_no_store(json!({
+        "share_id": share.id, "filename": before.filename, "size": before.size, "came_before": true,
+        "state": sent[0]["state"],
+    }))
 }
 
 /// One use of a share link, given back if the upload it was for fails. A link often has only one,
@@ -4745,16 +5122,34 @@ pub async fn public_share_upload(
 struct ShareUse {
     db: Arc<gantry_store::Datastore>,
     share_id: Option<String>,
+    /// The browser and the number of the upload.
+    arrival: Option<(String, String)>,
 }
 
 impl ShareUse {
-    fn spend(mut self) {
+    fn spend(mut self, transfer_id: &str) {
+        self.note(Some(transfer_id));
         self.share_id = None;
+    }
+
+    fn note(&self, transfer_id: Option<&str>) {
+        let (Some(share_id), Some((browser, number))) = (&self.share_id, &self.arrival) else {
+            return;
+        };
+        let noted = self
+            .db
+            .finish_arrival(share_id, browser, number, transfer_id);
+        if let Err(err) = noted {
+            tracing::warn!(%share_id, error = %err, "whoever sent a file does not see what became of it");
+        }
     }
 }
 
 impl Drop for ShareUse {
     fn drop(&mut self) {
+        if self.share_id.is_some() {
+            self.note(None);
+        }
         if let Some(share_id) = self.share_id.take() {
             if let Err(err) = self.db.return_external_share_use(&share_id) {
                 tracing::warn!(%share_id, error = %err, "failed giving back the use of a share link");
@@ -4978,9 +5373,7 @@ pub(crate) async fn take_upload(
             );
         }
         // Nobody could get a file that was kept, so its days begin now.
-        let expires_at = share
-            .retention_days
-            .map(|d| now + Duration::days(i64::from(d.clamp(1, 3650))));
+        let expires_at = state.db().end_of_transfer(share.retention_days, now);
         let mut summary = gatekeeper_summary_json(&gk_eval, &scan, was_decrypted);
         summary[LINK_TITLE] = json!(share.folder_label);
         if let Some(kept) = kept {
@@ -5059,7 +5452,7 @@ async fn receive_share_upload(
     share: ExternalShare,
     filename: Option<String>,
     bytes: Vec<u8>,
-) -> ApiResult<Response> {
+) -> ApiResult<(Response, String)> {
     let size = bytes.len() as u64;
     let taken = take_upload(&state, &share, filename.as_deref(), bytes, None).await?;
     let said = taken.in_short();
@@ -5124,18 +5517,24 @@ async fn receive_share_upload(
         Some(_) => "It is held, and a reviewer has to look at it. You made the link, so that has to be somebody else.",
         None => "It passed the checks, and is released. You can download it.",
     };
+    let link = match share.folder_label.trim() {
+        "" => "your link".to_string(),
+        title => format!("your link \"{title}\""),
+    };
     let text = format!(
-        "Somebody sent a file through a link that you made. {news} You find it under Transfers: {}",
-        q_item.id
+        "{} sent a file through {link}: {}\n\n{news} You find it under Transfers: {}\n\nIf it is not the file that you \
+         expected, take it back there, and ask them for the right one.",
+        share.entity_name, q_item.filename, q_item.id
     );
-    tell_the_owner(
+    tell_about_a_file(
         &state,
         &share.created_by,
         "share.received",
-        "A file came through your link",
+        &format!("File from {}: {}", share.entity_name, q_item.filename),
         text,
+        &q_item,
     );
-    ok_no_store(json!({
+    let reply = ok_no_store(json!({
         "share_id": share.id,
         "filename": q_item.filename,
         "sha256": q_item.sha256,
@@ -5144,7 +5543,8 @@ async fn receive_share_upload(
         "verdict": verdict_label,
         "quarantine_id": quarantine_id,
         "remaining_uses": remaining_uses,
-    }))
+    }))?;
+    Ok((reply, q_item.id))
 }
 
 const UNTIL_ANOTHER_CHECK_ENDS: std::time::Duration = std::time::Duration::from_secs(20);
@@ -5435,6 +5835,38 @@ pub(crate) fn tell_the_owner(
             crate::notices::tell(state, owner, event, subject, text);
         }
         Err(err) => tracing::warn!(error = %err, "could not tell the owner of a link"),
+    }
+}
+
+/// Mail somebody about a file by its name. The mail has the marking of the file, as those about own transfers do. Whoever
+/// is not cleared for the file hears only that there is something.
+fn tell_about_a_file(
+    state: &AppState,
+    who: &str,
+    event: &str,
+    subject: &str,
+    text: String,
+    item: &TransferQuarantineItem,
+) {
+    match state.db().get_user(who) {
+        Ok(who) => {
+            let Some(who) = who.filter(|it| it.is_active) else {
+                return;
+            };
+            if !is_cleared_for(state, &who, item) {
+                let text = format!(
+                    "There is news about a file that came through your link, or that you downloaded. It is marked higher than \
+                     you are cleared for, so this mail does not name it. Ask a reviewer about {}",
+                    item.id
+                );
+                let subject = "News about a file that you may not see";
+                return crate::notices::tell(state, vec![who], event, subject, text);
+            }
+            let found = item.highest_detected_marking.as_deref();
+            let marking = effective_source_classification(state, &item.classification, found);
+            crate::notices::tell_marked(state, vec![who], event, subject, text, &marking);
+        }
+        Err(err) => tracing::warn!(error = %err, "could not tell somebody about a file"),
     }
 }
 
@@ -6638,9 +7070,7 @@ async fn sweep_connector_locked(
                 decrypt_failed_reason,
                 &content_report,
             );
-            let expires_at = conn
-                .retention_days
-                .map(|d| now + Duration::days(i64::from(d.clamp(1, 3650))));
+            let expires_at = state.db().end_of_transfer(conn.retention_days, now);
             let q_id = format!("tx-{}", &Uuid::new_v4().simple().to_string()[..16]);
             let q_filename = format!("{q_id}_{safe_name}");
             let q_subdir_clean = conn.quarantine_subdir.trim().trim_matches('/');
@@ -9166,7 +9596,7 @@ pub async fn ingest_diode_bundle(
         urgent_justification: None,
         callback_url: None,
         retention_purpose: None,
-        expires_at: None,
+        expires_at: state.db().end_of_transfer(None, now),
         created_at: now,
         updated_at: now,
         required_approvals: dir_policy

@@ -615,11 +615,13 @@ export interface SystemStatusResponse {
   /** The disk with the data. Administrators only. */
   disk?: { free_bytes: number; total_bytes: number; is_low: boolean; is_full: boolean } | null;
   /** Until when the TLS certificates are valid. Administrators only. */
-  certificates?: Array<{ used_for: 'web' | 'mail' | 'icap'; not_after: string; days_left: number; is_ending: boolean }>;
+  certificates?: Array<{ used_for: 'web' | 'mail' | 'icap'; not_after: string; days_left: number; is_ending: boolean; refused: string | null }>;
   /** Of ClamAV, if it is used and says so. Administrators only. */
   definitions?: { made_at: string; is_old: boolean } | null;
   /** Mails are set up, and no administrator has an address for them. Administrators only. */
   notices_reach_no_administrator?: boolean;
+  /** Engines that files are to wait for, and whose address is not set. Administrators only. */
+  strict_without_address?: string[];
   /** Backups that Gantry makes by itself, if it does. Administrators only. */
   backups?: {
     every_hours: number;

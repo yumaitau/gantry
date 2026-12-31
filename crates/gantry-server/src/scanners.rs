@@ -26,6 +26,27 @@ pub(crate) struct ScannerSettings {
 }
 
 impl ScannerSettings {
+    /// Engines that must answer before a file goes, although nobody has said where they are. Files go without them, and
+    /// whoever set the switch believes that they do not.
+    pub(crate) fn strict_without_address(&self) -> Vec<&'static str> {
+        let all = [
+            (
+                "ClamAV",
+                self.clamd_fail_closed && self.clamd_addr.is_none(),
+            ),
+            (
+                "MetaDefender Core",
+                self.core_fail_closed && self.core_url.is_none(),
+            ),
+            (
+                "ICAP antivirus",
+                self.icap_fail_closed && self.icap_endpoints.is_none(),
+            ),
+        ];
+        let missing = all.into_iter().filter(|(_, is_missing)| *is_missing);
+        missing.map(|(name, _)| name).collect()
+    }
+
     pub fn of(state: &AppState) -> Self {
         let page = |service: &str, key: &str| -> Option<Value> {
             let spec = state.engine.registry().get_spec(service).ok()??;

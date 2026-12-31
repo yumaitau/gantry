@@ -12,7 +12,8 @@ Access rules enforced by the server (`crates/gantry-server/src/routes/transfers.
 - The link must not be revoked, expired or used up, and the user who created it must still be active.
 - For a download of a released transfer, that release must still be valid.
 - If the share has a passphrase, uploads and downloads need it in the `X-Share-Passphrase` header. After **10 wrong passphrases the link is revoked automatically**.
-- Each successful upload or download uses up one use, if the share has a use limit.
+- Each file that arrives and each download uses up one use, if the share has a use limit. A file that whoever sent it takes back gives its use back, as often as the link has uses.
+- A cookie (`gantry_link`, `HttpOnly`, `SameSite=Strict`, 30 days, only for `/api/v4/public/share`) lets Gantry know the browser again. Only that browser sees what it sent, can take it back, and can repeat a download that broke off.
 
 ## Layout
 
@@ -25,22 +26,23 @@ Access rules enforced by the server (`crates/gantry-server/src/routes/transfers.
      - heading: the entity name, and next to it what the link is for (`You can send files`, `You can download a file`, or `You can send and download files`);
      - `Folder: <label>` if a folder label is set;
      - `Marking: <marking>` that the file was released under, or `For files up to <marking>` if they can only send;
-     - `Expires <timestamp>` and `Uses remaining: <n>` (or `Unlimited`);
+     - `Expires <timestamp>`, and `Files that you can still send: <n>` (or `no limit`) or `Uses remaining: <n>` (or `Unlimited`);
      - for a share with a passphrase, first only **Passphrase needed**, the **Passphrase** field, and **Continue**. The rest comes after the right one;
      - error box (after a failed action);
      - **Available file** block with the file name and a **Download** button (read-only and read-write shares);
-     - **Choose file** and **Upload file** (write-only and read-write shares);
-     - receipt (after a successful upload).
+     - **Choose files** and **Upload file** (write-only and read-write shares);
+     - **What you sent from this browser**, if there is something.
 
 ## Controls reference
 
 | Control | Type | Values / default | Validation and errors | Effect / API call |
 | --- | --- | --- | --- | --- |
 | Theme toggle | button | light | — | Switches theme for this browser. |
-| **Passphrase** | password | Empty. Placeholder `Enter passphrase provided by sender` | **Continue** is disabled while it is blank. Wrong: `Invalid share passphrase`. Locked out: `Too many passphrase attempts; please wait before retrying`. After 10 failures: `Share link has been revoked after repeated failed passphrase attempts`. | **Continue** sends it, trimmed, in the `X-Share-Passphrase` header of `GET /api/v4/public/share/<token>`. The page then shows the details, and sends it with each upload and download. It is forgotten when the page is closed or loaded again. |
+| **Passphrase** | password | Empty. Placeholder `From whoever sent you the link`. A button shows what was typed | **Continue** is disabled while it is blank. Wrong: `The passphrase is wrong. After 10 wrong ones in all, the link ends`. Locked out: `Too many passphrase attempts; please wait before retrying`. After 10 failures: `Share link has been revoked after repeated failed passphrase attempts`. | **Continue** sends it, trimmed, in the `X-Share-Passphrase` header of `GET /api/v4/public/share/<token>`. The page then shows the details, and sends it with each upload and download. It is forgotten when the page is closed or loaded again. |
 | **Download** | button | Shows **Downloading…** while running | Server message in the error box, else `Download failed (HTTP <status>)`. See the server messages table. | `GET /api/v4/public/share/<token>/download`. The browser saves the file; then the share details are reloaded. |
-| **Choose file** | file input (one file) | none | No file: "Select a file to upload." (the button is also disabled until a file is chosen) | Shows `<name> (<size>)`. |
-| **Upload file** | submit | Shows **Uploading…** while running; disabled with no file | Server message in the error box, else `Upload rejected (HTTP <status>)`. See below. | `POST /api/v4/public/share/<token>/upload` (multipart, `file` part). |
+| **Choose files** | file input (several) | none | Empty: `“<name>” is empty.` Too large: `“<name>” is too large. This server takes files of up to 100 MB.` More than the link takes: `This link takes only <n> more files`, and **Upload** is disabled | Adds them to a list. **×** takes one out again. |
+| **Upload file**, **Upload <n> files** | submit | Shows **Uploading…** while running; disabled with no file | Server message in the error box. If the connection breaks off, the page asks every 3 seconds, for up to a minute, whether the file has arrived. | One `POST /api/v4/public/share/<token>/upload` after another (multipart, `file` part), each with a number of its own in `X-Upload-Number`. The page shows how much was sent, and then that the file is being checked. Before that, leaving the page asks first. |
+| **Wrong file? Take it back** | button, then **Take it back** or **Keep it** | For 24 hours, while the file is released or waits | Server message in the error box | `POST /api/v4/public/share/<token>/sent/<number>/withdraw` |
 
 ### Server messages
 
@@ -53,25 +55,32 @@ Access rules enforced by the server (`crates/gantry-server/src/routes/transfers.
 | `Share link is no longer active` | The creator's account is disabled or deleted. |
 | `Underlying transfer release is no longer valid` / `Underlying transfer release has expired or been revoked` | Download share tied to a quarantine release that is no longer approved. |
 | `This share link requires a valid X-Share-Passphrase header` | Passphrase missing (normally caught by the page). |
-| `Invalid share passphrase` | Wrong passphrase. |
+| `The passphrase is wrong. After 10 wrong ones in all, the link ends` | Wrong passphrase. |
+| `This file was not sent from this browser` | Taking back a file from another browser. |
+| `It was sent more than a day ago. Ask whoever gave you the link to take it back` | Taking back later than 24 hours after the upload. |
 | `This share link does not permit uploads` / `This share link does not permit downloads` | Mode mismatch (normally not reachable from the page). |
 | `Share link has no file attached for download` | Read share with no file. |
 | `Share link is revoked, expired, or usage limit has been reached` | Lost a race for the last use. |
 | `Multipart share upload requires a \`bin\` or \`file\` part` | No file sent. |
 
-### Receipt after upload
+### What you sent from this browser
 
-| Field | Content |
-| --- | --- |
-| Heading | **Received — held for review** if the server put the file in quarantine; otherwise **Received and cleared**. |
-| **File:** | Stored file name |
-| **Size:** | Size |
-| **SHA-256:** | First 16 characters of the original file's SHA-256 |
-| **Receipt:** | Quarantine ID, e.g. `tx-…` (only when held) |
+Name, size, and time of each file, the newest first, and what became of it:
 
-Uploads are screened before being accepted: Gatekeeper profile, directional transfer policy, content markings, and decryption where applicable. The file is held in quarantine for internal review if any check blocks it, needs human approval, cannot be scanned or decrypted, or has content reasons to hold it. A file whose content recommends blocking is put in quarantine with status `Rejected`; the page still shows **Received — held for review** (`transfers.rs:3404-3460`). The uploader never receives the cleaned file.
+| Text | `state` in the API | When |
+| --- | --- | --- |
+| **Arrived, and is being checked. You can close this page.** | `checking` | The checks are not finished. The page asks again every 3 seconds. |
+| **Received and cleared** | `arrived` | Released |
+| **Received. Somebody has to look at it first.** | `held` | Waits for a reviewer, or Gantry refused it by itself. The page asks again every 30 seconds. |
+| **Not accepted. Ask whoever gave you the link what has to change.** | `refused` | A reviewer rejected it. |
+| **Taken back** | `taken_back` | Whoever sent it, or somebody inside, took it back. |
+| **Its time is over, and it was deleted. …** | `ended` | It expired and was never released, or its record is gone. One that was released and is over stays **Received and cleared**. |
 
-**Uses remaining** is updated after an upload from the server's response, and after a download by reloading the share.
+`If you ask about it, give this number: tx-…` stands with files that are held or were rejected.
+
+Uploads are screened before being accepted: Gatekeeper profile, directional transfer policy, content markings, and decryption where applicable. The file is held in quarantine for internal review if any check blocks it, needs human approval, cannot be scanned or decrypted, or has content reasons to hold it. A file whose content recommends blocking is put in quarantine with status `Rejected`; the page still shows **Received. Somebody has to look at it first.**, because the answer must not help anybody to find out what gets through. The uploader never receives the cleaned file.
+
+The number of uses is asked for again after each upload and download.
 
 ## User flows
 
@@ -85,12 +94,12 @@ Uploads are screened before being accepted: Gatekeeper profile, directional tran
 
 1. Open the link.
 2. If **Passphrase needed** is shown, enter the passphrase the sender gave you, and click **Continue**.
-3. Click **Choose file** and choose one.
-4. Click **Upload file**.
-   - Success: a receipt. **Received and cleared** means the file passed the checks; **Received — held for review** means it is waiting for internal review, and the **Receipt** ID identifies it. Give that ID to your contact if asked.
-   - Wrong passphrase: `Invalid share passphrase`. The link is revoked after 10 wrong attempts.
+3. Click **Choose files**, and choose one or several. On a phone, you can click it again to add more.
+4. Click **Upload file**, and leave the page open until all files are in the list under **What you sent from this browser**.
+   - **Received and cleared:** the file passed the checks. **Received. Somebody has to look at it first:** give the number next to it to your contact if you ask about it.
+   - The connection broke off: stay on the page. It looks whether the file has arrived. If it has not, it says so, and you click **Upload file** again.
    - Link used up or expired: the matching message.
-5. To send another file, choose it and upload again (if uses remain).
+5. Wrong file? Click **Wrong file? Take it back**, confirm, and send the right one. This works for 24 hours, in the same browser.
 
 ### Download a shared file (read-only or read-write)
 
@@ -107,7 +116,7 @@ Until a correct passphrase is sent, the server hides the share's identifying det
 
 1. The page loads the share details **without** the passphrase, and shows **Passphrase needed**, when the link expires, and how many uses remain.
 2. Enter the passphrase, and click **Continue**. This does not use the link up.
-   - Wrong: `Invalid share passphrase`. After 10 wrong ones, the link ends, and whoever made it gets a mail.
+   - Wrong: `The passphrase is wrong. After 10 wrong ones in all, the link ends`. After 10 wrong ones, the link ends, and whoever made it gets a mail.
 
    ![The page asks for the passphrase](../../assets/screenshots/14-partner-passphrase.png)
 

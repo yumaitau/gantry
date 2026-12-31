@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::RwLock;
@@ -33,6 +33,30 @@ use crate::error::{StoreError, StoreResult};
 use crate::query::{
     compile_ast, compile_sort, parse_query, FieldDef, FieldType, QueryAst, SqlValue, TableSchema,
 };
+
+/// A file that somebody sent through a link, as their browser knows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShareArrival {
+    /// Chosen by the page.
+    pub number: String,
+    pub filename: String,
+    pub size: u64,
+    pub at: DateTime<Utc>,
+    /// Missing while the file is being checked.
+    pub transfer_id: Option<String>,
+    /// Whoever sent it has taken it back, also if there was nothing left to take back.
+    pub is_taken_back: bool,
+}
+
+/// What became of a transfer, as far as whoever sent the file may know.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateOfTransfer {
+    pub status: String,
+    /// What was decided last.
+    pub last_decision: Option<String>,
+    /// Whether it was released at some time, by a person or by the rules.
+    pub was_released: bool,
+}
 
 /// Where a page of quarantined transfers ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1189,6 +1213,7 @@ pub struct Datastore {
     /// The newest audit entry could not be written.
     audit_broken: AtomicBool,
     rejected_days: AtomicU32,
+    transfer_days: AtomicU32,
     shares_days: AtomicU32,
     /// Whether there can still be uploads without a transfer, from before version 0.1.3.
     has_kept_uploads: AtomicBool,
@@ -1256,6 +1281,7 @@ impl Datastore {
             audit_write_failures: AtomicU64::new(0),
             audit_broken: AtomicBool::new(false),
             rejected_days: AtomicU32::new(DEFAULT_REJECTED_DAYS),
+            transfer_days: AtomicU32::new(0),
             shares_days: AtomicU32::new(30),
             has_kept_uploads: AtomicBool::new(true),
         };
@@ -1367,6 +1393,7 @@ impl Datastore {
             audit_write_failures: AtomicU64::new(0),
             audit_broken: AtomicBool::new(false),
             rejected_days: AtomicU32::new(DEFAULT_REJECTED_DAYS),
+            transfer_days: AtomicU32::new(0),
             shares_days: AtomicU32::new(30),
             has_kept_uploads: AtomicBool::new(true),
         };
@@ -1479,6 +1506,7 @@ impl Datastore {
             audit_write_failures: AtomicU64::new(0),
             audit_broken: AtomicBool::new(false),
             rejected_days: AtomicU32::new(DEFAULT_REJECTED_DAYS),
+            transfer_days: AtomicU32::new(0),
             shares_days: AtomicU32::new(30),
             has_kept_uploads: AtomicBool::new(true),
         })
@@ -6031,6 +6059,16 @@ impl Datastore {
         why: &str,
     ) -> StoreResult<Vec<ExternalShare>> {
         let mut conn = self.conn()?;
+        // Most transfers have no links. Thousands can end at once, and nobody can write while one of them has its turn.
+        let has_any: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM external_shares WHERE revoked = 0 AND expires_at > ?2
+                 AND COALESCE(json_extract(data, '$.quarantine_id'), ?1) = ?1)",
+            params![quarantine_id, fmt_dt(Utc::now())],
+            |r| r.get(0),
+        )?;
+        if !has_any {
+            return Ok(Vec::new());
+        }
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let q_raw: Option<String> = tx
             .query_row(
@@ -6064,7 +6102,8 @@ impl Datastore {
             let approved_elsewhere: bool = tx.query_row(
                 "SELECT EXISTS(
                      SELECT 1 FROM transfer_quarantine
-                     WHERE status = 'approved_released' AND id <> ?1
+                     -- With the plus, SQLite looks for the checksum, and not through everything that was ever released.
+                     WHERE +status = 'approved_released' AND id <> ?1
                        AND (json_extract(data, '$.sha256') = ?2
                             OR json_extract(data, '$.clean_sha256') = ?2)
                  )",
@@ -6077,9 +6116,13 @@ impl Datastore {
         }
 
         let active_shares: Vec<(String, String)> = {
-            let mut stmt = tx.prepare("SELECT id, data FROM external_shares WHERE revoked = 0")?;
-            let mapped =
-                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            // One that has expired works for nobody, and there are more of those every day.
+            let mut stmt = tx.prepare(
+                "SELECT id, data FROM external_shares WHERE revoked = 0 AND expires_at > ?1",
+            )?;
+            let mapped = stmt.query_map([fmt_dt(Utc::now())], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
             mapped.collect::<Result<Vec<_>, _>>()?
         };
 
@@ -6255,6 +6298,143 @@ impl Datastore {
             params![share_id, browser],
         )?;
         Ok(())
+    }
+
+    /// Remember that all of a file has come from this browser. `false` if it had come before.
+    pub fn note_arrival(
+        &self,
+        share_id: &str,
+        browser: &str,
+        arrival: &ShareArrival,
+    ) -> StoreResult<bool> {
+        let changed = self.conn()?.execute(
+            "INSERT OR IGNORE INTO share_arrivals (share_id, browser, number, filename, size, at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                share_id,
+                browser,
+                arrival.number,
+                arrival.filename,
+                arrival.size as i64,
+                fmt_dt(arrival.at)
+            ],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// The transfer that was made of it, or `None` if it was not taken after all.
+    pub fn finish_arrival(
+        &self,
+        share_id: &str,
+        browser: &str,
+        number: &str,
+        transfer_id: Option<&str>,
+    ) -> StoreResult<()> {
+        let conn = self.conn()?;
+        let key = params![share_id, browser, number, transfer_id];
+        match transfer_id {
+            Some(_) => conn.execute(
+                "UPDATE share_arrivals SET transfer_id = ?4 WHERE share_id = ?1 AND browser = ?2 AND number = ?3",
+                key,
+            )?,
+            None => conn.execute(
+                "DELETE FROM share_arrivals
+                 WHERE share_id = ?1 AND browser = ?2 AND number = ?3 AND transfer_id IS ?4",
+                key,
+            )?,
+        };
+        Ok(())
+    }
+
+    /// What this browser has sent through a link, the oldest first.
+    pub fn arrivals(&self, share_id: &str, browser: &str) -> StoreResult<Vec<ShareArrival>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT number, filename, size, at, transfer_id, is_taken_back FROM share_arrivals
+             WHERE share_id = ?1 AND browser = ?2 ORDER BY at, number",
+        )?;
+        let mut rows = stmt.query(params![share_id, browser])?;
+        let mut all = Vec::new();
+        while let Some(r) = rows.next()? {
+            all.push(ShareArrival {
+                number: r.get(0)?,
+                filename: r.get(1)?,
+                size: r.get::<_, i64>(2)? as u64,
+                at: parse_dt(&r.get::<_, String>(3)?)?,
+                transfer_id: r.get(4)?,
+                is_taken_back: r.get(5)?,
+            });
+        }
+        Ok(all)
+    }
+
+    /// Whoever sent a file has taken it back, so they may send another one instead. Not more often than the link has
+    /// uses: else a link for one file would take any number of them. Returns whether there is a use more.
+    pub fn give_use_back_for(
+        &self,
+        share_id: &str,
+        browser: &str,
+        number: &str,
+    ) -> StoreResult<bool> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let changed = tx.execute(
+            "UPDATE share_arrivals SET is_taken_back = 1
+             WHERE share_id = ?1 AND browser = ?2 AND number = ?3 AND is_taken_back = 0",
+            params![share_id, browser, number],
+        )?;
+        let given = changed == 1
+            && tx.execute(
+                "UPDATE external_shares
+                 SET data = json_set(data, '$.use_count', max(0, (data ->> '$.use_count') - 1))
+                 WHERE id = ?1 AND (data ->> '$.max_uses') >=
+                     (SELECT COUNT(*) FROM share_arrivals WHERE share_id = ?1 AND is_taken_back = 1)",
+                [share_id],
+            )? == 1;
+        tx.commit()?;
+        Ok(given)
+    }
+
+    /// Files that were being checked when Gantry stopped. Nothing came of them, so the links get their uses back.
+    pub fn forget_unfinished_arrivals(&self) -> StoreResult<usize> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute(
+            "UPDATE external_shares
+             SET data = json_set(data, '$.use_count', max(0, (data ->> '$.use_count') -
+                 (SELECT COUNT(*) FROM share_arrivals WHERE share_id = id AND transfer_id IS NULL)))
+             WHERE id IN (SELECT share_id FROM share_arrivals WHERE transfer_id IS NULL)",
+            [],
+        )?;
+        let gone = tx.execute("DELETE FROM share_arrivals WHERE transfer_id IS NULL", [])?;
+        tx.commit()?;
+        Ok(gone)
+    }
+
+    /// The status of transfers and what was decided last about them.
+    pub fn states_of_transfers(
+        &self,
+        ids: &[&str],
+    ) -> StoreResult<HashMap<String, StateOfTransfer>> {
+        let conn = self.conn()?;
+        // The rules let a file go if there is no reason to hold it. An approval alone can be one of two.
+        let mut stmt = conn.prepare(
+            "SELECT id, status, data ->> '$.approvals[#-1].action',
+                 COALESCE(json_array_length(data, '$.reasons'), 0) = 0 OR (
+                     SELECT COUNT(DISTINCT LOWER(value ->> '$.reviewer')) FROM json_each(data, '$.approvals')
+                     WHERE value ->> '$.action' = 'approve'
+                 ) >= MAX(1, COALESCE(data ->> '$.required_approvals', 1))
+             FROM transfer_quarantine WHERE id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let rows = stmt.query_map([serde_json::to_string(ids)?], |r| {
+            let state = StateOfTransfer {
+                status: r.get(1)?,
+                last_decision: r.get(2)?,
+                was_released: r.get(3)?,
+            };
+            Ok((r.get(0)?, state))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Undo one [`Self::reserve_external_share_use`].
@@ -7553,6 +7733,18 @@ impl Datastore {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// When the records of this Gantry begin. Nobody can say from them what happened before.
+    pub fn first_record(&self) -> StoreResult<Option<DateTime<Utc>>> {
+        let first: Option<String> = self.conn()?.query_row(
+            "SELECT MIN(at) FROM (SELECT MIN(ts) AS at FROM audit_log
+                 UNION ALL SELECT MIN(created_at) FROM transfer_quarantine)",
+            [],
+            |r| r.get(0),
+        )?;
+        let first = first.and_then(|it| DateTime::parse_from_rfc3339(&it).ok());
+        Ok(first.map(|it| it.with_timezone(&Utc)))
+    }
+
     /// Whether a file with this name came through a channel of a diode and was accepted, by the audit log.
     pub fn is_accepted_from_diode(
         &self,
@@ -8698,19 +8890,28 @@ impl Datastore {
         if !self.has_kept_uploads.load(Ordering::Relaxed) {
             return Ok(false);
         }
-        let query = "SELECT EXISTS(
-            SELECT 1 FROM audit_log WHERE action = 'share.external_upload' AND outcome = 'accepted'
-                AND detail_json ->> '$.sha256' = ?1 AND detail_json ->> '$.transfer' IS NULL
-                AND id NOT IN (SELECT detail_json ->> '$.entry' FROM audit_log
-                    WHERE action = 'share.upload_recovered' AND detail_json ->> '$.entry' IS NOT NULL)
-        )";
+        let query = format!(
+            "SELECT EXISTS(SELECT 1 FROM audit_log WHERE {IS_KEPT_UPLOAD} AND detail_json ->> '$.sha256' = ?1)"
+        );
         let sha256 = sha256.trim().to_ascii_lowercase();
-        Ok(conn.query_row(query, [sha256], |r| r.get(0))?)
+        Ok(conn.query_row(&query, [sha256], |r| r.get(0))?)
     }
 
     /// For how many days the file of a rejected transfer stays, so that somebody can put it back for review.
     pub fn keep_rejected_for(&self, days: u32) {
         self.rejected_days.store(days, Ordering::Relaxed);
+    }
+
+    /// For how many days the file of a transfer stays if nobody says how long. `0`: for good.
+    pub fn keep_transfers_for(&self, days: u32) {
+        self.transfer_days.store(days, Ordering::Relaxed);
+    }
+
+    /// When a transfer ends that comes now. `days` is what whoever sent it wants, or what its link or folder says.
+    pub fn end_of_transfer(&self, days: Option<u32>, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        let usual = Some(self.transfer_days.load(Ordering::Relaxed)).filter(|days| *days > 0);
+        let days = days.map(|days| days.clamp(1, 3650)).or(usual)?;
+        Some(now + ChronoDuration::days(i64::from(days)))
     }
 
     /// For how many days links that are over stay on record. Never less than 30.
@@ -8727,6 +8928,86 @@ impl Datastore {
         fmt_dt(now - ChronoDuration::days(i64::from(self.rejected_days())))
     }
 
+    /// Files of transfers and links that are over, and `ended`, without those that something else still needs.
+    ///
+    /// There are more of them every day, so this goes through each table once, and does not keep others from writing. A
+    /// search for each file by itself took minutes after a few months, and all that time nobody could send anything.
+    fn files_nobody_needs(
+        &self,
+        ended: Vec<String>,
+        now: DateTime<Utc>,
+    ) -> StoreResult<Vec<String>> {
+        let mut conn = self.conn()?;
+        // All of it at one point in time. Whoever deletes a file looks again right before.
+        let tx = conn.transaction()?;
+        let (now_s, rejected_since) = (fmt_dt(now), self.rejected_since(now));
+        let mut over: BTreeSet<String> = BTreeSet::new();
+        let mut needed: HashSet<String> = HashSet::new();
+        let key = |sha256: String| sha256.trim().to_ascii_lowercase();
+        over.extend(ended.into_iter().map(key));
+        {
+            let mut stmt = tx.prepare(&format!(
+                "SELECT {IS_NEEDED}, {MAIL_IS_NEEDED}, json_extract(data, '$.sha256'),
+                     json_extract(data, '$.clean_sha256'), json_extract(data, '$.mail.message_sha256')
+                 FROM transfer_quarantine"
+            ))?;
+            let mut rows = stmt.query(params![&now_s, &rejected_since])?;
+            while let Some(row) = rows.next()? {
+                let (is_needed, is_mail_needed): (bool, bool) = (row.get(0)?, row.get(1)?);
+                for (column, is_needed) in [
+                    (2, is_needed),
+                    (3, is_needed),
+                    (4, is_needed && is_mail_needed),
+                ] {
+                    let Some(sha256) = row.get::<_, Option<String>>(column)? else {
+                        continue;
+                    };
+                    match is_needed {
+                        true => needed.insert(key(sha256)),
+                        false => over.insert(key(sha256)),
+                    };
+                }
+            }
+        }
+        {
+            let mut stmt = tx.prepare(
+                "SELECT revoked = 0 AND expires_at > ?1, json_extract(data, '$.file_sha256') FROM external_shares",
+            )?;
+            let mut rows = stmt.query(params![&now_s])?;
+            while let Some(row) = rows.next()? {
+                let Some(sha256) = row.get::<_, Option<String>>(1)? else {
+                    continue;
+                };
+                match row.get(0)? {
+                    true => needed.insert(key(sha256)),
+                    false => over.insert(key(sha256)),
+                };
+            }
+        }
+        if self.has_kept_uploads.load(Ordering::Relaxed) {
+            let mut stmt = tx.prepare(&format!(
+                "SELECT detail_json ->> '$.sha256' FROM audit_log WHERE {IS_KEPT_UPLOAD}"
+            ))?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                needed.extend(row.get::<_, Option<String>>(0)?.map(key));
+            }
+        }
+        let mut has_record = tx.prepare(
+            "SELECT EXISTS (SELECT 1 FROM files WHERE sha256 = ?1 AND (expiry_ts IS NULL OR expiry_ts > ?2))",
+        )?;
+        let mut nobody = Vec::new();
+        for sha256 in over {
+            if sha256.is_empty() || needed.contains(&sha256) {
+                continue;
+            }
+            if !has_record.query_row(params![&sha256, &now_s], |r| r.get::<_, bool>(0))? {
+                nobody.push(sha256);
+            }
+        }
+        Ok(nobody)
+    }
+
     /// Delete all expired records (`expiry_ts <= now`) across submissions, files, results,
     /// alerts, badlist, safelist, sessions, idempotency keys, OIDC states, and long-expired/
     /// revoked external shares (> 30 days).
@@ -8739,7 +9020,6 @@ impl Datastore {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let now_s = fmt_dt(now);
-        let rejected_since = self.rejected_since(now);
 
         // Collect expired submission IDs so we also clean up submission_files & ontologies.
         let expired_sids: Vec<String> = {
@@ -8758,72 +9038,14 @@ impl Datastore {
             params![&now_s],
         )? as u64;
 
-        // Collect candidate blob hashes from expired files, expired/rejected quarantine items,
-        // and expired/revoked external shares before pruning DB rows.
-        let mut candidate_shas: BTreeSet<String> = BTreeSet::new();
-        {
+        // Their files may not be needed any more. What else may have ended is looked for below.
+        let mut ended_files: Vec<String> = {
             let mut stmt = tx.prepare(
                 "SELECT sha256 FROM files WHERE expiry_ts IS NOT NULL AND expiry_ts <= ?1",
             )?;
-            let rows = stmt.query_map(params![&now_s], |r| r.get::<_, String>(0))?;
-            for r in rows {
-                let s = r?.trim().to_ascii_lowercase();
-                if !s.is_empty() {
-                    candidate_shas.insert(s);
-                }
-            }
-        }
-        {
-            let mut stmt = tx.prepare(
-                "SELECT json_extract(data, '$.sha256'), json_extract(data, '$.clean_sha256')
-                 FROM transfer_quarantine
-                 WHERE status IN ('rejected', 'remediated', 'expired')
-                    OR (expires_at IS NOT NULL AND expires_at <= ?1)
-                 UNION ALL
-                 SELECT json_extract(data, '$.mail.message_sha256'), NULL
-                 FROM transfer_quarantine
-                 WHERE status IN ('rejected', 'remediated', 'expired')
-                    OR (expires_at IS NOT NULL AND expires_at <= ?1)
-                    OR json_extract(data, '$.mail.delivery.state') IN ('delivered', 'held_again')",
-            )?;
-            let rows = stmt.query_map(params![&now_s], |r| {
-                Ok((
-                    r.get::<_, Option<String>>(0)?,
-                    r.get::<_, Option<String>>(1)?,
-                ))
-            })?;
-            for r in rows {
-                let (sha_opt, clean_opt) = r?;
-                if let Some(s) = sha_opt {
-                    let norm = s.trim().to_ascii_lowercase();
-                    if !norm.is_empty() {
-                        candidate_shas.insert(norm);
-                    }
-                }
-                if let Some(s) = clean_opt {
-                    let norm = s.trim().to_ascii_lowercase();
-                    if !norm.is_empty() {
-                        candidate_shas.insert(norm);
-                    }
-                }
-            }
-        }
-        {
-            let mut stmt = tx.prepare(
-                "SELECT json_extract(data, '$.file_sha256')
-                 FROM external_shares
-                 WHERE revoked = 1 OR expires_at <= ?1",
-            )?;
-            let rows = stmt.query_map(params![&now_s], |r| r.get::<_, Option<String>>(0))?;
-            for r in rows {
-                if let Some(s) = r? {
-                    let norm = s.trim().to_ascii_lowercase();
-                    if !norm.is_empty() {
-                        candidate_shas.insert(norm);
-                    }
-                }
-            }
-        }
+            let rows = stmt.query_map(params![&now_s], |r| r.get(0))?;
+            rows.collect::<Result<_, _>>()?
+        };
 
         let files = tx.execute(
             "DELETE FROM files WHERE expiry_ts IS NOT NULL AND expiry_ts <= ?1",
@@ -8867,6 +9089,17 @@ impl Datastore {
         // Whoever has to show what a partner got needs the links as long as the record of what went out.
         let days = self.shares_days.load(Ordering::Relaxed).max(30);
         let share_purge_cutoff = fmt_dt(now - ChronoDuration::days(i64::from(days)));
+        // If Gantry was off for long, nothing else knows of the files of these links any more.
+        {
+            let mut stmt = tx.prepare(
+                "SELECT json_extract(data, '$.file_sha256') FROM external_shares
+                 WHERE json_extract(data, '$.file_sha256') IS NOT NULL AND (expires_at <= ?1
+                     OR (revoked = 1 AND COALESCE(json_extract(data, '$.revoked_at'), created_at) <= ?1))",
+            )?;
+            for sha256 in stmt.query_map([&share_purge_cutoff], |r| r.get(0))? {
+                ended_files.push(sha256?);
+            }
+        }
         tx.execute(
             "DELETE FROM external_shares
              WHERE expires_at <= ?1
@@ -8877,18 +9110,14 @@ impl Datastore {
             "DELETE FROM share_retries WHERE share_id NOT IN (SELECT id FROM external_shares)",
             [],
         )?;
-
-        // Only return blobs that have NO remaining active reference across files,
-        // transfer_quarantine, and external_shares.
-        let mut expired_file_sha256s = Vec::new();
-        for sha in candidate_shas {
-            let is_used = is_blob_referenced_on_conn(&tx, &sha, &now_s, &rejected_since)?;
-            if !is_used && !self.is_kept_upload(&tx, &sha)? {
-                expired_file_sha256s.push(sha);
-            }
-        }
+        tx.execute(
+            "DELETE FROM share_arrivals WHERE share_id NOT IN (SELECT id FROM external_shares)",
+            [],
+        )?;
 
         tx.commit()?;
+        drop(conn);
+        let expired_file_sha256s = self.files_nobody_needs(ended_files, now)?;
 
         Ok(ExpiryReport {
             submissions,
@@ -9328,6 +9557,22 @@ fn is_blob_referenced_on_conn(
     Ok(has_record || is_blob_handed_over_on_conn(conn, &sha_lower, now_s, rejected_since)?)
 }
 
+/// Whether a transfer still needs its files: it is open, or somebody rejected it a short time ago and can still put it back
+/// for review. `?1` is now, and `?2` when that time began.
+const IS_NEEDED: &str = "((status NOT IN ('rejected', 'remediated', 'expired') AND (expires_at IS NULL OR expires_at > ?1))
+    OR (status IN ('rejected', 'remediated') AND updated_at > ?2 AND COALESCE(json_array_length(data, '$.approvals'), 0) > 0))";
+
+/// The message of a mail is needed until it has arrived.
+const MAIL_IS_NEEDED: &str =
+    "(COALESCE(json_extract(data, '$.mail.delivery.state'), 'waiting') IN ('waiting', 'failed'))";
+
+/// Entries of the audit log about files that a version before 0.1.3 let pass without a transfer, and that are not recovered
+/// yet.
+const IS_KEPT_UPLOAD: &str = "action = 'share.external_upload' AND outcome = 'accepted'
+    AND detail_json ->> '$.transfer' IS NULL
+    AND id NOT IN (SELECT detail_json ->> '$.entry' FROM audit_log
+        WHERE action = 'share.upload_recovered' AND detail_json ->> '$.entry' IS NOT NULL)";
+
 /// Whether a transfer or an external share that is still open uses this file, or a transfer that somebody rejected
 /// after `rejected_since`, and can still put back for review.
 fn is_blob_handed_over_on_conn(
@@ -9336,35 +9581,25 @@ fn is_blob_handed_over_on_conn(
     now_s: &str,
     rejected_since: &str,
 ) -> StoreResult<bool> {
-    let handed_over: bool = conn.query_row(
-        "SELECT (
-            EXISTS (
-                SELECT 1 FROM transfer_quarantine
-                WHERE (
-                      (status NOT IN ('rejected', 'remediated', 'expired') AND (expires_at IS NULL OR expires_at > ?2))
-                      OR (status IN ('rejected', 'remediated') AND updated_at > ?3
-                          AND json_array_length(data, '$.approvals') > 0)
-                  )
-                  AND (
-                      LOWER(COALESCE(json_extract(data, '$.sha256'), '')) = ?1
-                      OR LOWER(COALESCE(json_extract(data, '$.clean_sha256'), '')) = ?1
-                      OR (
-                          LOWER(COALESCE(json_extract(data, '$.mail.message_sha256'), '')) = ?1
-                          AND COALESCE(json_extract(data, '$.mail.delivery.state'), 'waiting')
-                              IN ('waiting', 'failed')
-                      )
-                  )
-            )
-            OR EXISTS (
-                SELECT 1 FROM external_shares
-                WHERE revoked = 0
-                  AND expires_at > ?2
-                  AND LOWER(COALESCE(json_extract(data, '$.file_sha256'), '')) = ?1
-            )
-        )",
-        params![sha_lower, now_s, rejected_since],
-        |r| r.get(0),
-    )?;
+    // Each of these has an index. Checksums are written in small letters, but one from elsewhere may not be.
+    let is_it = |field: &str| format!("json_extract(data, '$.{field}') IN (?3, UPPER(?3))");
+    let transfer = |field: &str, and: &str| {
+        let it = is_it(field);
+        format!("EXISTS (SELECT 1 FROM transfer_quarantine WHERE {it} AND {IS_NEEDED} {and})")
+    };
+    let query = format!(
+        "SELECT {} OR {} OR {} OR EXISTS (
+             SELECT 1 FROM external_shares WHERE {} AND revoked = 0 AND expires_at > ?1
+         )",
+        transfer("sha256", ""),
+        transfer("clean_sha256", ""),
+        transfer("mail.message_sha256", &format!("AND {MAIL_IS_NEEDED}")),
+        is_it("file_sha256"),
+    );
+    let handed_over: bool =
+        conn.query_row(&query, params![now_s, rejected_since, sha_lower], |r| {
+            r.get(0)
+        })?;
     Ok(handed_over)
 }
 
@@ -10337,6 +10572,7 @@ CREATE INDEX IF NOT EXISTS idx_quarantine_status ON transfer_quarantine(status);
 CREATE INDEX IF NOT EXISTS idx_quarantine_created ON transfer_quarantine(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_quarantine_sha256 ON transfer_quarantine(json_extract(data, '$.sha256'));
 CREATE INDEX IF NOT EXISTS idx_quarantine_clean_sha256 ON transfer_quarantine(json_extract(data, '$.clean_sha256'));
+CREATE INDEX IF NOT EXISTS idx_quarantine_message_sha256 ON transfer_quarantine(json_extract(data, '$.mail.message_sha256'));
 
 -- Transfers that the reviewers got a mail about, and when those had changed last by then.
 CREATE TABLE IF NOT EXISTS reviewers_told (
@@ -10352,6 +10588,20 @@ CREATE TABLE IF NOT EXISTS share_retries (
     PRIMARY KEY (share_id, browser)
 );
 
+-- What a browser sent through a link, so that whoever sent it sees what became of it. `number` is chosen by the page, so
+-- that a file whose answer was lost is not taken twice. Without a transfer, the file is still being checked.
+CREATE TABLE IF NOT EXISTS share_arrivals (
+    share_id TEXT NOT NULL,
+    browser TEXT NOT NULL,
+    number TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    at TEXT NOT NULL,
+    transfer_id TEXT,
+    is_taken_back INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (share_id, browser, number)
+);
+
 CREATE TABLE IF NOT EXISTS external_shares (
     id TEXT PRIMARY KEY,
     token_hash TEXT UNIQUE NOT NULL,
@@ -10363,6 +10613,8 @@ CREATE TABLE IF NOT EXISTS external_shares (
     data TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_shares_token_hash ON external_shares(token_hash);
+CREATE INDEX IF NOT EXISTS idx_shares_file_sha256 ON external_shares(json_extract(data, '$.file_sha256'));
+CREATE INDEX IF NOT EXISTS idx_shares_original_sha256 ON external_shares(json_extract(data, '$.original_sha256'));
 CREATE INDEX IF NOT EXISTS idx_shares_created_by_active ON external_shares(created_by, revoked, expires_at);
 CREATE INDEX IF NOT EXISTS idx_shares_active_created ON external_shares(revoked, expires_at, created_at DESC);
 

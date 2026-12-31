@@ -471,7 +471,7 @@ External shares let external partners upload or collect sanitized files through 
    - **They can**: `send files` (`write_only`, inbound dropbox — recommended for untrusted intake), `download a file` (`read_only`, outbound collection of a specific `file_sha256`), or `do both` (`read_write`)
    - **Gatekeeper profile**: e.g. `zero-trust` or `kiosk`
    - **Passphrase (optional)**: Strongly recommended for all external shares (brute-force locked after 10 failed attempts; API clients supply it via `X-Share-Passphrase`)
-   - **Limits**: **Hours until it expires** / `expires_in_hours` (form default `24`h; API default `72`h; `1`–`8760`h), **How often it can be used** / `max_uses` (form default `1`), **Days to keep files** / `retention_days`, and **Why they are kept** / `retention_purpose`
+   - **Limits**: **Hours until it expires** / `expires_in_hours` (form default `24`h; API default `72`h; `1`–`8760`h), **How many files they can send** or **How often it can be used** / `max_uses` (form default `1`), **Days to keep files** / `retention_days`, and **Why they are kept** / `retention_purpose`
 3. Click **Create share**. Copy the generated `/share/:token` link and deliver the passphrase out-of-band. Every uploaded file runs through the configured Gatekeeper profile before landing in quarantine or release, and every file for download before the link is made.
 
 ### 4. Setting Up Transfer Connectors (**Watched folders** tab)

@@ -35,7 +35,7 @@ Four profiles come with Gantry:
 | Profile | What it is for | Score | Wrong type | Sensitive data | Cleaned with | Vulnerabilities | Locked | Threats |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `default` | Everyday files. Threats are blocked, and locked archives are held. | 500 | Warn | By policy `default` (only reported where an older version made the profile) | `default` | Allow | Hold | Block |
-| `zero-trust` | Uploads from the web. Sensitive data is blacked out, and anything doubtful is blocked. | 300 | Block | Redact (`strict`) | `strict`, watermark | Block critical | Block | Block |
+| `zero-trust` | Uploads from the web. Sensitive data is blacked out in the copy that leaves, and anything doubtful is blocked. | 300 | Block | Redact (`strict`) | `strict`, watermark | Block critical | Block | Block |
 | `email-gateway` | Attachments of emails. Threats and locked archives are held, and sensitive data is blocked. | 500 | Block | Block (`default`) | `default` | Block high | Hold | Hold |
 | `kiosk` | Files from USB sticks and other media. The strictest one. | 100 | Block | Block (`strict`) | `strict`, watermark | Block high | Block | Block |
 

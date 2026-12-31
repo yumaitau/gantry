@@ -275,7 +275,7 @@ export const PAGES: DocPage[] = [
             {
               cells: [
                 '`zero-trust`',
-                'Uploads from the web. Sensitive data is blacked out, and anything doubtful is blocked.',
+                'Uploads from the web. Sensitive data is blacked out in the copy that leaves, and anything doubtful is blocked.',
                 '300',
                 'Block',
                 'Redact (`strict`)',

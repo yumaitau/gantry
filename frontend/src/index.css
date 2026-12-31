@@ -291,6 +291,18 @@
     border-radius: var(--radius-md);
   }
 
+  /* The page of a partner, who often has a phone. An iPhone zooms into fields with smaller letters. */
+  .g-partner .g-btn-primary,
+  .g-partner .g-btn-secondary {
+    height: 2.75rem;
+    padding: 0 1rem;
+    font-size: 0.9375rem;
+  }
+  .g-partner .g-input {
+    height: 2.75rem;
+    font-size: 1rem;
+  }
+
   /* Inputs — crisp white/paper-2 wells with hairline border (Stripe/Tailscale style) */
   .g-input {
     width: 100%;

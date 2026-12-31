@@ -904,6 +904,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
         state = state.with_smtp_gateway(bind, config, smtp_metrics);
     }
     state.db().keep_rejected_for(cfg.rejected_days);
+    state.db().keep_transfers_for(cfg.transfer_days);
     state.db().keep_shares_for(cfg.look_back_days);
     let app = build_router(state.clone());
 
@@ -984,6 +985,11 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     gantry_server::disk_watch::spawn_disk_watch(state.clone(), shutdown_tx.subscribe());
     gantry_server::dates_watch::spawn_dates_watch(state.clone(), shutdown_tx.subscribe());
     gantry_server::held_mail::spawn_deliveries(state.clone(), shutdown_tx.subscribe());
+    match state.db().forget_unfinished_arrivals() {
+        Ok(0) => {}
+        Ok(files) => info!(files, "files from partners were still being checked when Gantry stopped, so they have to send them again"),
+        Err(err) => warn!(error = %err, "links did not get their uses back"),
+    }
     gantry_server::kept_uploads::spawn(state.clone());
     gantry_server::many_files::spawn_watch(state.clone(), shutdown_tx.subscribe());
     gantry_server::waiting::spawn_notices_to_reviewers(state.clone(), shutdown_tx.subscribe());

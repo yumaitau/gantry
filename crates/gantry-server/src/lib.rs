@@ -358,6 +358,7 @@ fn build_cors_layer(allowed_origins: &[String]) -> CorsLayer {
                 HeaderName::from_static("idempotency-key"),
                 stale_forms::SEEN,
                 HeaderName::from_static("x-share-passphrase"),
+                HeaderName::from_static("x-upload-number"),
             ])
             .allow_credentials(true)
     }
