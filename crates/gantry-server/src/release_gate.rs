@@ -112,7 +112,9 @@ const STAGES: &[(&str, &[&str])] = &[
     ("malware_scan", &["pass", "warn"]),
     ("proactive_dlp", &["pass", "warn", "redacted", "skipped"]),
     ("deep_cdr", &["pass", "sanitized", "skipped"]),
-    ("vuln_sbom", &["pass"]),
+    // Gatekeeper denies failed required checks and blocking advisories. A readable
+    // manifest without a fixed version can still be allowed with partial coverage.
+    ("vuln_sbom", &["pass", "partial"]),
 ];
 
 /// The endings of a stage that say that nobody knows what is in the file.
@@ -143,11 +145,10 @@ fn lets_it_go(gatekeeper: &GatekeeperEvalOutput, rules: &Rules) -> bool {
             .peekable();
         stages.peek().is_some()
             && stages.all(|it| {
-                // Only advisory checks may leave gaps. Required checks still need their usual outcomes.
                 fine.contains(&it.status.as_str())
                     || match (*name, it.status.as_str()) {
                         ("proactive_dlp", "partial") => !rules.policy.require_dlp_clean,
-                        ("vuln_sbom", "partial" | "unreadable" | "skipped" | "failed") => {
+                        ("vuln_sbom", "unreadable" | "skipped" | "failed") => {
                             rules.profile.cve_gate == CveSeverityGate::None
                         }
                         _ => false,

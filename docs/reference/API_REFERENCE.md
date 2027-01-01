@@ -4287,6 +4287,7 @@ Returns the decision and any releasable output.
 | Field | Type | Notes |
 |---|---|---|
 | `decision` | object | [GatekeeperDecision](#gatekeeper-decision-object) |
+| `dlp_requested` | bool | Whether the profile used for this evaluation requested a DLP check. Later profile edits do not change this result. |
 | `dlp` | object \| null | [DLP report](#dlp-report-object). `null` when `dlp_mode` is `off`. |
 | `cdr` | object \| null | Plain `CdrAnalysisReport` **without** the protect-endpoint aliases. `null` when CDR is disabled or failed. |
 | `sbom` | object | [SBOM report](#sbom-report-object) |

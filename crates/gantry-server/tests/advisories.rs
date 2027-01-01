@@ -72,6 +72,62 @@ async fn evaluate(server: &Server, who: &str, profile: &str, content: &str) -> V
     stage.unwrap_or_else(|| panic!("{reply}")).clone()
 }
 
+/// A High threshold still permits a readable manifest with no pinned versions.
+/// Damaged inventory and a known critical dependency must still hold the transfer.
+async fn check_package_transfers(server: &Server, admin: &str) {
+    let mut profile = gantry_models::GatekeeperProfile::preset_default();
+    profile.name = "packages".into();
+    profile.is_builtin = false;
+    profile.cdr_enabled = false;
+    profile.cve_gate = gantry_models::CveSeverityGate::High;
+    let db = server.engine.db();
+    db.put_gatekeeper_profile(&profile).unwrap();
+    let mut policy = gantry_models::DirectionalPolicy::preset_external_exchange();
+    policy.name = "packages".into();
+    policy.require_cdr_before_release = false;
+    db.put_directional_policy(&policy).unwrap();
+
+    for (file, content, allowed) in [
+        (
+            "package.json",
+            r#"{"dependencies":{"app":"workspace:*"}}"#,
+            true,
+        ),
+        ("package.json", "{", false),
+        ("package-lock.json", LOCK_FILE, false),
+    ] {
+        let path = format!("/api/v4/transfer/submit?filename={file}&profile=packages&policy=packages&classification=TLP:CLEAR&target_classification=TLP:CLEAR&target_domain=Harbour&retention_purpose=Agreed");
+        let request = Request::post(path)
+            .header(header::COOKIE, admin)
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .body(Body::from(content))
+            .unwrap();
+        let response = server.app.clone().oneshot(request).await.unwrap();
+        assert!(
+            response.status().is_success(),
+            "{file}: {}",
+            response.status()
+        );
+        let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        let result = &body["api_response"];
+        let gate = &result["gatekeeper"];
+        let stage = gate["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|stage| stage["stage"] == "vuln_sbom")
+            .unwrap();
+        assert_eq!(stage["status"] == "partial", allowed, "{file}: {stage}");
+        assert_eq!(gate["allowed"], allowed, "{file}: {stage}");
+        assert_eq!(
+            result["released"], allowed,
+            "{file}: {}",
+            result["transfer"]["reason_details"]
+        );
+    }
+}
+
 #[tokio::test]
 async fn imported_advisories_are_used_everywhere_and_damaged_ones_hold_files() {
     let server = Server::new();
@@ -122,6 +178,8 @@ async fn imported_advisories_are_used_everywhere_and_damaged_ones_hold_files() {
         stage["detail"].as_str().unwrap().contains("GHSA-made-up"),
         "{stage}"
     );
+
+    check_package_transfers(&server, &admin).await;
 
     // Old data stays in use, and says so.
     let (status, _) = call(
