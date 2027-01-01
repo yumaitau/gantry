@@ -55,7 +55,7 @@ The picture shows the web gateway. The part **Mail gateway** is below it when th
 When somebody says "my mail did not arrive", start here.
 
 6. **Ask for the number.** The sender normally got a notice from their own mail server. It has an ID that starts with `tx-`, and a short reason.
-7. **Open Clean & transfer → Transfers.** On the tab **Quarantine**, type the ID, the subject, or the address of the sender, into the field above the list. If you do not find it, click **Load older transfers**.
+7. **Open Clean & transfer → Transfers.** On the tab **Quarantine**, choose **Pending review** or **Mail not delivered** if helpful, and type the ID, the subject, or the address of the sender into the field above the list. Search runs on the server across all matching transfers you are cleared to see (even for a single character), and offers **Load more matches** when more than 500 match.
 8. **Read Why it is held.** Gantry keeps the part that was the problem, such as one attachment. If the whole mail was the problem, the name is `message.eml`.
 9. **Look at the content.** Click **Look at the content**, as in [Guide 05](05-review-held-files.md).
 10. **Decide what is right:**

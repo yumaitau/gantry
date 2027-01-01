@@ -69,7 +69,7 @@ The visitor follows the screen: **Start**, their name and organisation, **Choose
 18. **Give them an empty drive** of your organisation. The station refuses a drive that has files on it.
 19. **Look at the end of the visit.** The screen says **Done. Use only the clean drive**. Let them click **Print the receipt**, or take a photo of it. Then click **Finish and clear the screen**.
 20. **If files are held back,** a reviewer looks at them under **Transfers**. The visitor cannot fetch them at the station later. A reviewer opens the transfer, downloads the released file, and passes it on.
-21. **Find a visit again.** In **Drives**, under **Earlier imports**, type the number of the receipt. It starts with `di-`.
+21. **Find a visit again.** In **Drives**, under **Earlier imports**, type the receipt number (starting with `di-`), visitor name, organisation, host, or station name. Search checks all imports you may see on the server and shows how many were searched; pressing Enter on a full `di-` receipt number opens it directly.
 
 ## What good looks like
 

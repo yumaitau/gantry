@@ -330,3 +330,436 @@ async fn one_refused_copy_does_not_keep_the_others_from_their_list() {
     let (status, _) = call(&server, &ada, "post", &list, copies(&[("bad.txt", &bad)])).await;
     assert_eq!(status, 403, "there is nothing to sign");
 }
+
+fn person_with(server: &Server, name: &str, roles: &[&str], clearance: &str) -> String {
+    let user: gantry_models::User = serde_json::from_value(json!({
+        "username": name,
+        "name": name,
+        "classification": clearance,
+        "roles": roles,
+        "is_admin": false,
+        "is_active": true,
+        "password_hash": "CANARY-password-hash",
+        "email": format!("{name}@example.test"),
+        "created": chrono::Utc::now(),
+        "settings": { "classification": clearance },
+    }))
+    .unwrap();
+    server.engine.db().put_user(&user).unwrap();
+    let session = server.engine.db().create_session(name, 3600).unwrap();
+    format!("gantry_session={}", session.token)
+}
+
+#[tokio::test]
+async fn older_imports_beyond_200_are_found_with_visibility_applied_before_counts_and_paging() {
+    use chrono::{Duration, Utc};
+    use gantry_models::{DriveImport, Visitor};
+
+    let server = Server::new();
+    let boss = server.person("boss", true);
+    let clear_approver = person_with(&server, "pat", &["user", "approver"], "TLP:CLEAR");
+    let clear_auditor = person_with(&server, "sam", &["user", "auditor"], "TLP:CLEAR");
+    let cy = person_with(&server, "cy", &["user"], "TLP:CLEAR");
+    let db = server.engine.db();
+
+    let base = Utc::now() - Duration::hours(24);
+    let make = |idx: i64,
+                id: &str,
+                username: &str,
+                label: &str,
+                reason: &str,
+                class: &str,
+                target_class: &str,
+                visitor: Option<Visitor>| DriveImport {
+        id: id.to_string(),
+        label: label.to_string(),
+        reason: reason.to_string(),
+        username: username.to_string(),
+        policy_name: "external-exchange".to_string(),
+        profile_name: "default".to_string(),
+        source_domain: "Camera".to_string(),
+        target_domain: "Office".to_string(),
+        classification: class.to_string(),
+        target_classification: target_class.to_string(),
+        started_at: base + Duration::seconds(idx),
+        copied_at: None,
+        visitor,
+    };
+
+    let oldest_id = "di-0000000000000000";
+    db.add_drive_import(&make(
+        0,
+        oldest_id,
+        "ada",
+        "Older Camera Receipt",
+        "Harbour inspection photos",
+        "TLP:CLEAR",
+        "TLP:CLEAR",
+        Some(Visitor {
+            name: "Ülrike Vance".to_string(),
+            organisation: "Harbour Works".to_string(),
+            host: "Bob Lee".to_string(),
+            station: "North Gate".to_string(),
+        }),
+    ))
+    .unwrap();
+    // Both source and target classifications must be cleared.
+    db.add_drive_import(&make(
+        1,
+        "di-0000000000000001",
+        "ada",
+        "Higher Target Camera",
+        "Upgraded marking",
+        "TLP:CLEAR",
+        "TLP:RED",
+        None,
+    ))
+    .unwrap();
+    db.add_drive_import(&make(
+        2,
+        "di-0000000000000002",
+        "ada",
+        "Higher Source Camera",
+        "Downgraded marking",
+        "TLP:RED",
+        "TLP:CLEAR",
+        None,
+    ))
+    .unwrap();
+    let cy_old_id = "di-0000000000000003";
+    db.add_drive_import(&make(
+        3,
+        cy_old_id,
+        "cy",
+        "Cy Older Drive",
+        "Field logs",
+        "TLP:CLEAR",
+        "TLP:CLEAR",
+        None,
+    ))
+    .unwrap();
+
+    // 205 newer high-classification imports push the older CLEAR rows past the legacy 200 cap.
+    for n in 4..209 {
+        db.add_drive_import(&make(
+            n,
+            &format!("di-{n:016x}"),
+            "boss",
+            &format!("Classified Drive {n}"),
+            "Restricted bundle",
+            "TLP:RED",
+            "TLP:RED",
+            None,
+        ))
+        .unwrap();
+    }
+    // Six newest CLEAR rows, including two with an identical timestamp to test deterministic paging.
+    for (offset, (id, owner, label, ts_idx)) in [
+        ("di-0000000000000209", "ada", "Recent Ada 1", 209),
+        ("di-000000000000020a", "cy", "Recent Cy 1", 210),
+        ("di-000000000000020b", "ada", "Recent Ada Tie A", 211),
+        ("di-000000000000020c", "cy", "Recent Cy Tie B", 211),
+        ("di-000000000000020d", "ada", "Recent Ada 2", 212),
+        ("di-000000000000020e", "cy", "Recent Cy 2", 213),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let _ = offset;
+        db.add_drive_import(&make(
+            ts_idx,
+            id,
+            owner,
+            label,
+            "Daily transfer",
+            "TLP:CLEAR",
+            "TLP:CLEAR",
+            None,
+        ))
+        .unwrap();
+    }
+
+    // Existing API clients calling GET /api/v4/drive with no query params still get a JSON array,
+    // and clearance filtering now happens before the 200-row cap.
+    let legacy_approver = done(&server, &clear_approver, "get", "drive", Value::Null).await;
+    let legacy_ids: Vec<&str> = legacy_approver
+        .as_array()
+        .expect("legacy GET /api/v4/drive must remain an array")
+        .iter()
+        .map(|row| row["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(legacy_ids.len(), 8, "all 8 CLEAR imports must be returned");
+    assert!(legacy_ids.contains(&oldest_id));
+    assert!(legacy_ids.contains(&cy_old_id));
+    assert!(!legacy_ids.contains(&"di-0000000000000001"));
+    assert!(!legacy_ids.contains(&"di-0000000000000002"));
+
+    // Server search finds receipts older than 200 rows and counts only visible imports in `searched`.
+    // Multi-word search works across fields (`Older` in label + `Camera` in source_domain matches both #0 and #3).
+    let found_cross_field = done(
+        &server,
+        &clear_approver,
+        "get",
+        "drive?q=Older+Camera",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(found_cross_field["total"], 2);
+    assert_eq!(found_cross_field["searched"], 8);
+    assert_eq!(found_cross_field["has_more"], false);
+
+    let found_old = done(
+        &server,
+        &clear_approver,
+        "get",
+        "drive?q=Older+Receipt",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(found_old["total"], 1);
+    assert_eq!(found_old["searched"], 8);
+    assert_eq!(found_old["has_more"], false);
+    assert_eq!(found_old["items"][0]["id"], oldest_id);
+
+    // Unicode + multi-word visitor/station match works across fields.
+    let found_visitor = done(
+        &server,
+        &clear_auditor,
+        "get",
+        "drive?q=%C3%BClrike+north+gate",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(found_visitor["total"], 1);
+    assert_eq!(found_visitor["searched"], 8);
+    assert_eq!(found_visitor["items"][0]["id"], oldest_id);
+
+    // Hidden rows (higher source or target classification) never match and never inflate counts.
+    let hidden_class = done(
+        &server,
+        &clear_approver,
+        "get",
+        "drive?q=Higher",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(hidden_class["items"], json!([]));
+    assert_eq!(hidden_class["total"], 0);
+    assert_eq!(hidden_class["searched"], 8);
+    assert_eq!(hidden_class["has_more"], false);
+
+    // Regular user sees only own imports; other users' imports are hidden from matches and counts.
+    let cy_older = done(&server, &cy, "get", "drive?q=Older", Value::Null).await;
+    assert_eq!(cy_older["total"], 1);
+    assert_eq!(cy_older["searched"], 4);
+    assert_eq!(cy_older["items"][0]["id"], cy_old_id);
+    let cy_other = done(&server, &cy, "get", "drive?q=Harbour", Value::Null).await;
+    assert_eq!(cy_other["items"], json!([]));
+    assert_eq!(cy_other["total"], 0);
+    assert_eq!(cy_other["searched"], 4);
+
+    // Admin with RED clearance searches all 215 imports and still finds #0 beyond 200.
+    let admin_old = done(
+        &server,
+        &boss,
+        "get",
+        &format!("drive?q={oldest_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(admin_old["total"], 1);
+    assert_eq!(admin_old["searched"], 215);
+    assert_eq!(admin_old["items"][0]["id"], oldest_id);
+
+    // Paging across boundaries and identical timestamps never duplicates or drops rows.
+    let p1 = done(
+        &server,
+        &clear_approver,
+        "get",
+        "drive?limit=3&offset=0",
+        Value::Null,
+    )
+    .await;
+    let p2 = done(
+        &server,
+        &clear_approver,
+        "get",
+        "drive?limit=3&offset=3",
+        Value::Null,
+    )
+    .await;
+    let p3 = done(
+        &server,
+        &clear_approver,
+        "get",
+        "drive?limit=3&offset=6",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(
+        (
+            p1["total"].as_u64(),
+            p1["searched"].as_u64(),
+            p1["has_more"].as_bool()
+        ),
+        (Some(8), Some(8), Some(true))
+    );
+    assert_eq!(
+        (
+            p2["total"].as_u64(),
+            p2["searched"].as_u64(),
+            p2["has_more"].as_bool()
+        ),
+        (Some(8), Some(8), Some(true))
+    );
+    assert_eq!(
+        (
+            p3["total"].as_u64(),
+            p3["searched"].as_u64(),
+            p3["has_more"].as_bool()
+        ),
+        (Some(8), Some(8), Some(false))
+    );
+    let mut paged_ids = Vec::new();
+    for page in [&p1, &p2, &p3] {
+        for row in page["items"].as_array().unwrap() {
+            paged_ids.push(row["id"].as_str().unwrap().to_string());
+        }
+    }
+    assert_eq!(paged_ids.len(), 8);
+    assert_eq!(
+        paged_ids
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        8
+    );
+    assert_eq!(paged_ids.last().map(String::as_str), Some(oldest_id));
+
+    // Exact and past-end offsets return empty items with accurate totals.
+    let at_end = done(
+        &server,
+        &clear_approver,
+        "get",
+        "drive?limit=3&offset=8",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(at_end["items"], json!([]));
+    assert_eq!(at_end["total"], 8);
+    assert_eq!(at_end["searched"], 8);
+    assert_eq!(at_end["has_more"], false);
+
+    // Limit clamping and validation.
+    let clamped_low = done(
+        &server,
+        &clear_approver,
+        "get",
+        "drive?limit=0",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(clamped_low["limit"], 1);
+    assert_eq!(clamped_low["items"].as_array().unwrap().len(), 1);
+    let clamped_high = done(&server, &boss, "get", "drive?limit=999", Value::Null).await;
+    assert_eq!(clamped_high["limit"], 200);
+    assert_eq!(clamped_high["items"].as_array().unwrap().len(), 200);
+    assert_eq!(clamped_high["has_more"], true);
+
+    let (status, _) = call(&server, &boss, "get", "drive?unknown=1", Value::Null).await;
+    assert_eq!(status, 400);
+    let long_q = "a".repeat(501);
+    let (status, _) = call(
+        &server,
+        &boss,
+        "get",
+        &format!("drive?q={long_q}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, 400);
+    let (status, _) = call(&server, &boss, "get", "drive?q=bad%0Aline", Value::Null).await;
+    assert_eq!(status, 400);
+
+    // A station session cannot list or search earlier imports.
+    let created = done(
+        &server,
+        &boss,
+        "post",
+        "station",
+        json!({
+            "name": "South Gate",
+            "policy": "external-exchange",
+            "classification": "TLP:CLEAR",
+            "target_classification": "TLP:CLEAR",
+        }),
+    )
+    .await;
+    let code = created["code"].as_str().unwrap();
+    let req = axum::http::Request::builder()
+        .method("POST")
+        .uri("/api/v4/station/open")
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(json!({ "code": code }).to_string()))
+        .unwrap();
+    let resp = tower::ServiceExt::oneshot(server.app.clone(), req)
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+    let station_cookie = resp
+        .headers()
+        .get(axum::http::header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let (status, _) = call(
+        &server,
+        &station_cookie,
+        "get",
+        "drive?q=Older",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, 403);
+
+    // A corrupt stored timestamp must also fail with 500 (never 400 or silently None).
+    let conn = rusqlite::Connection::open(server.database()).unwrap();
+    conn.execute(
+        "UPDATE drive_imports SET copied_at = 'not-a-timestamp' WHERE id = ?1",
+        [cy_old_id],
+    )
+    .unwrap();
+    let (status, _) = call(&server, &cy, "get", "drive?q=Cy", Value::Null).await;
+    assert_eq!(
+        status, 500,
+        "unreadable copied_at timestamp must fail with 500"
+    );
+    conn.execute(
+        "UPDATE drive_imports SET copied_at = NULL WHERE id = ?1",
+        [cy_old_id],
+    )
+    .unwrap();
+
+    // A corrupt stored import row must fail explicitly instead of silently returning 0 matches.
+    conn.execute(
+        "UPDATE drive_imports SET data = '{not-json' WHERE id = ?1",
+        [oldest_id],
+    )
+    .unwrap();
+    let (status, _) = call(
+        &server,
+        &clear_approver,
+        "get",
+        "drive?q=Older+Camera",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(
+        status, 500,
+        "unreadable import row must fail, never look empty"
+    );
+}

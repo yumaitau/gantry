@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode, RefObject } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, ChevronRight, Loader2, Usb } from 'lucide-react';
 import { apiRequest } from '../api/client';
-import type { DriveFile, DriveFileState, DriveImport, DriveImportAndFiles } from '../api/types';
+import type { DriveFile, DriveFileState, DriveImport, DriveImportAndFiles, DriveImportPage } from '../api/types';
 import { Field, FormError } from '../components/Field';
 import { Stations } from '../components/Stations';
 import { Tabs } from '../components/Tabs';
@@ -19,6 +19,8 @@ import { readTransferPolicy } from '../lib/transferPolicy';
 import type { TransferPolicy } from '../lib/transferPolicy';
 
 const PAGE_SIZE = 100;
+const IMPORTS_PAGE_SIZE = 50;
+const TYPING_MS = 300;
 
 const count = (n: number) => n.toLocaleString();
 const files = (n: number) => `${count(n)} ${n === 1 ? 'file' : 'files'}`;
@@ -40,41 +42,31 @@ export function DrivesPage() {
   const [search, setSearch] = useSearchParams();
   const showsStations = Boolean(user?.is_admin) && search.get('tab') === 'stations';
   const id = search.get('id');
-  const [imports, setImports] = useState<DriveImport[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
   const title = useRef<HTMLHeadingElement>(null);
   const isWorking = work !== null;
-
-  const load = useCallback(async () => {
-    try {
-      setImports(await apiRequest<DriveImport[]>('/api/v4/drive'));
-      setError(null);
-    } catch (err) {
-      setError(messageOf(err, 'The imports could not be loaded'));
-    }
-  }, []);
 
   useEffect(() => {
     if (id) void open(id);
   }, [id, open]);
-  // Somebody may have released files while this page was in the background.
+  // Refresh when returning to the window, or when a drive check/copy finishes.
+  const wasWorking = useRef(false);
+  useEffect(() => {
+    if (wasWorking.current && !isWorking) {
+      title.current?.focus();
+      setRefreshTick((n) => n + 1);
+    }
+    wasWorking.current = isWorking;
+  }, [isWorking]);
   useEffect(() => {
     if (isWorking) return;
-    void load();
     const refresh = () => {
-      void load();
+      setRefreshTick((n) => n + 1);
       if (id) void open(id);
     };
     window.addEventListener('focus', refresh);
     return () => window.removeEventListener('focus', refresh);
-  }, [id, isWorking, load, open]);
-
-  // The buttons that were pressed are gone once the work is over.
-  const wasWorking = useRef(false);
-  useEffect(() => {
-    if (wasWorking.current && !isWorking) title.current?.focus();
-    wasWorking.current = isWorking;
-  }, [isWorking]);
+  }, [id, isWorking, open]);
 
   const shown = current?.id === id ? current : null;
   const trouble = problem?.id === id ? problem.text : null;
@@ -133,19 +125,8 @@ export function DrivesPage() {
         />
       )}
 
-      {error && (
-        <div
-          role="alert"
-          className="g-surface p-4 flex items-center justify-between gap-3 text-xs text-[var(--verdict-critical)]"
-        >
-          <span className="min-w-0 [overflow-wrap:anywhere]">{error}</span>
-          <button type="button" onClick={() => void load()} className="g-btn-secondary h-8">
-            Try again
-          </button>
-        </div>
-      )}
-      {!showsStations && imports && imports.length > 0 && (
-        <Earlier imports={imports} current={id} onOpen={(which) => setSearch({ id: which })} />
+      {!showsStations && (
+        <Earlier current={id} refreshTick={refreshTick} onOpen={(which) => setSearch({ id: which })} />
       )}
     </div>
   );
@@ -601,29 +582,163 @@ function Files({ drive }: { drive: DriveImportAndFiles }) {
   );
 }
 
+function normalizeImportPage(raw: unknown): DriveImportPage {
+  if (Array.isArray(raw)) {
+    const items = raw as DriveImport[];
+    return { items, total: items.length, searched: items.length, offset: 0, limit: items.length, has_more: false };
+  }
+  if (typeof raw !== 'object' || raw === null || !Array.isArray((raw as Partial<DriveImportPage>).items)) {
+    throw new Error('The server returned an unexpected response for drive imports');
+  }
+  const page = raw as Partial<DriveImportPage>;
+  const items = page.items as DriveImport[];
+  const total = typeof page.total === 'number' ? page.total : items.length;
+  const searched = typeof page.searched === 'number' ? page.searched : total;
+  const offset = typeof page.offset === 'number' ? page.offset : 0;
+  const limit = typeof page.limit === 'number' ? page.limit : IMPORTS_PAGE_SIZE;
+  const has_more = typeof page.has_more === 'boolean' ? page.has_more : offset + items.length < total;
+  return { items, total, searched, offset, limit, has_more };
+}
+
 function Earlier({
-  imports,
   current,
+  refreshTick,
   onOpen,
 }: {
-  imports: DriveImport[];
   current: string | null;
+  refreshTick: number;
   onOpen: (id: string) => void;
 }) {
   const { user } = useAuth();
-  const [wanted, setWanted] = useState('');
-  const words = wanted.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = imports.filter(({ id, label, reason, username, visitor }) => {
-    const all = [id, label, reason, username, visitor?.station, visitor?.host].join(' ').toLowerCase();
-    return words.every((word) => all.includes(word));
-  });
-  // Scanners type the number of a receipt and press Enter. The import may be too old for this list.
+  const [typed, setTyped] = useState('');
+  const [query, setQuery] = useState('');
+  const [items, setItems] = useState<DriveImport[]>([]);
+  const [nextOffset, setNextOffset] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [searched, setSearched] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [olderError, setOlderError] = useState<string | null>(null);
+  const requestSeq = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const shownCountRef = useRef(IMPORTS_PAGE_SIZE);
+  shownCountRef.current = Math.max(IMPORTS_PAGE_SIZE, items.length);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(typed.trim()), TYPING_MS);
+    return () => window.clearTimeout(timer);
+  }, [typed]);
+
+  const fetchPage = useCallback(async (q: string, offset: number, append: boolean, pageLimit = IMPORTS_PAGE_SIZE) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const seq = ++requestSeq.current;
+    if (append) {
+      setLoadingOlder(true);
+      setOlderError(null);
+    } else {
+      setLoading(true);
+      setLoadingOlder(false);
+      setError(null);
+      setOlderError(null);
+    }
+    const params = new URLSearchParams({
+      limit: String(Math.min(200, Math.max(1, pageLimit))),
+      offset: String(offset),
+    });
+    if (q) params.set('q', q);
+    try {
+      const raw = await apiRequest<DriveImportPage | DriveImport[]>(`/api/v4/drive?${params.toString()}`, {
+        signal: controller.signal,
+      });
+      if (seq !== requestSeq.current) return;
+      const page = normalizeImportPage(raw);
+      setItems((prev) => {
+        if (!append) return page.items;
+        const known = new Set(prev.map((row) => row.id));
+        const added = page.items.filter((row) => !known.has(row.id));
+        return [...prev, ...added];
+      });
+      setNextOffset(page.offset + page.items.length);
+      setTotal(page.total);
+      setSearched(page.searched);
+      setHasMore(page.has_more);
+      setLoaded(true);
+      setError(null);
+    } catch (err) {
+      if (seq !== requestSeq.current || controller.signal.aborted) return;
+      if (append) {
+        setOlderError(messageOf(err, 'Older imports could not be loaded'));
+      } else {
+        setItems([]);
+        setNextOffset(0);
+        setHasMore(false);
+        setError(messageOf(err, 'The imports could not be loaded'));
+        setLoaded(true);
+      }
+    } finally {
+      if (seq === requestSeq.current) {
+        setLoading(false);
+        setLoadingOlder(false);
+      }
+    }
+  }, []);
+
+  const prevQuery = useRef(query);
+  useEffect(() => {
+    const queryChanged = prevQuery.current !== query;
+    prevQuery.current = query;
+    const limit = queryChanged ? IMPORTS_PAGE_SIZE : Math.min(200, shownCountRef.current);
+    void fetchPage(query, 0, false, limit);
+  }, [query, refreshTick, fetchPage]);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  // Scanners type the receipt number and press Enter. Open an exact receipt ID immediately.
   const find = (e: FormEvent) => {
     e.preventDefault();
-    const [first, second] = shown;
-    if (/^di-[0-9a-f]{16}$/.test(words.join(' '))) onOpen(words[0]);
-    else if (words.length > 0 && first && !second) onOpen(first.id);
+    const text = typed.trim();
+    if (/^di-[0-9a-f]{16}$/i.test(text)) {
+      onOpen(text.toLowerCase());
+      return;
+    }
+    if (text && text === query && !loading && !error && total === 1 && items.length === 1) {
+      onOpen(items[0].id);
+      return;
+    }
+    if (text === query) {
+      void fetchPage(text, 0, false);
+    } else {
+      setQuery(text);
+    }
   };
+
+  if (loaded && !error && !loading && searched === 0 && !query && !typed.trim()) {
+    return null;
+  }
+
+  const importsWord = (n: number) => `${count(n)} ${n === 1 ? 'import' : 'imports'}`;
+  const matchesWord = (n: number) => `${count(n)} ${n === 1 ? 'match' : 'matches'}`;
+  const scopeSummary = error
+    ? null
+    : loading
+      ? query
+        ? 'Searching imports…'
+        : 'Loading imports…'
+      : query
+        ? total === 0
+          ? `0 matches across ${importsWord(searched)} you may see`
+          : hasMore
+            ? `Showing ${count(items.length)} of ${matchesWord(total)} across ${importsWord(searched)} you may see`
+            : `${matchesWord(total)} across ${importsWord(searched)} you may see`
+        : hasMore
+          ? `Showing ${count(items.length)} of ${importsWord(total)} you may see`
+          : `All ${importsWord(total)} you may see`;
+
   const inShort = ({ counts }: DriveImport) =>
     [
       files(counts.files),
@@ -633,54 +748,107 @@ function Earlier({
     ]
       .filter(Boolean)
       .join(', ');
+
   return (
     <section className="g-surface overflow-hidden" aria-labelledby="earlier">
-      <div className="g-panel-header">
-        <h2 id="earlier" className="text-[13px] font-semibold text-[var(--color-ink)]">
-          Earlier imports
-        </h2>
+      <div className="g-panel-header flex-wrap gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
+          <h2 id="earlier" className="text-[13px] font-semibold text-[var(--color-ink)]">
+            Earlier imports
+          </h2>
+          {scopeSummary && (
+            <span role="status" className="text-[11px] tabular-nums text-[var(--color-muted)]">
+              {scopeSummary}
+            </span>
+          )}
+        </div>
         <form role="search" onSubmit={find}>
           <input
             type="search"
             aria-label="Find an import"
             placeholder="Name, place, or receipt number"
-            value={wanted}
-            onChange={(e) => setWanted(e.target.value)}
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
             className="g-input h-8 w-64 max-w-full text-xs"
           />
         </form>
       </div>
-      {shown.length === 0 && (
+      {error && (
+        <div
+          role="alert"
+          className="p-4 flex items-center justify-between gap-3 text-xs text-[var(--verdict-critical)]"
+        >
+          <span className="min-w-0 [overflow-wrap:anywhere]">{error}</span>
+          <button type="button" onClick={() => void fetchPage(query, 0, false)} className="g-btn-secondary h-8 shrink-0">
+            Try again
+          </button>
+        </div>
+      )}
+      {!error && loading && items.length === 0 && (
+        <div role="status" className="p-6 flex items-center justify-center gap-2 text-xs text-[var(--color-muted)]">
+          <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} aria-hidden />
+          <span>{query ? 'Searching imports…' : 'Loading imports…'}</span>
+        </div>
+      )}
+      {!error && !loading && items.length === 0 && (
         <p role="status" className="p-6 text-center text-xs text-[var(--color-muted)]">
-          No import in this list matches. To open an older one, enter its whole number, which starts with di-.
+          {query
+            ? `No import matches "${query}" across ${importsWord(searched)} you may see.`
+            : 'No earlier imports yet.'}
         </p>
       )}
-      <ul className="divide-y divide-[var(--color-rule)]">
-        {shown.map((drive) => (
-          <li key={drive.id}>
+      {items.length > 0 && (
+        <ul className="divide-y divide-[var(--color-rule)]">
+          {items.map((drive) => (
+            <li key={drive.id}>
+              <button
+                type="button"
+                onClick={() => onOpen(drive.id)}
+                aria-current={drive.id === current ? 'true' : undefined}
+                className="w-full px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer g-row-hover aria-[current]:bg-[var(--color-paper-inset)]"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block text-xs font-medium text-[var(--color-ink)] [overflow-wrap:anywhere]">
+                    {drive.label}
+                  </span>
+                  <span className="block text-[11px] text-[var(--color-muted)]">
+                    {formatRelativeTime(drive.started_at)}
+                    {drive.visitor
+                      ? `, at ${drive.visitor.station}`
+                      : drive.username !== user?.username && `, by ${drive.username}`}
+                  </span>
+                </span>
+                <span className="text-xs text-right text-[var(--color-muted)] tabular-nums">{inShort(drive)}</span>
+                <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[var(--color-muted)]" strokeWidth={1.75} aria-hidden />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!error && !loading && (hasMore || olderError || items.length > IMPORTS_PAGE_SIZE) && (
+        <div className="p-3 border-t border-[var(--color-rule)] text-center space-y-1.5 text-[11px]">
+          {olderError && (
+            <p role="alert" className="text-[var(--verdict-critical)]">
+              {olderError}
+            </p>
+          )}
+          {hasMore ? (
             <button
               type="button"
-              onClick={() => onOpen(drive.id)}
-              aria-current={drive.id === current ? 'true' : undefined}
-              className="w-full px-4 py-2.5 flex items-center gap-3 text-left cursor-pointer g-row-hover aria-[current]:bg-[var(--color-paper-inset)]"
+              onClick={() => void fetchPage(query, nextOffset, true)}
+              disabled={loading || loadingOlder}
+              className="g-btn-secondary h-8 px-3 text-xs"
             >
-              <span className="min-w-0 flex-1">
-                <span className="block text-xs font-medium text-[var(--color-ink)] [overflow-wrap:anywhere]">
-                  {drive.label}
-                </span>
-                <span className="block text-[11px] text-[var(--color-muted)]">
-                  {formatRelativeTime(drive.started_at)}
-                  {drive.visitor
-                    ? `, at ${drive.visitor.station}`
-                    : drive.username !== user?.username && `, by ${drive.username}`}
-                </span>
-              </span>
-              <span className="text-xs text-right text-[var(--color-muted)] tabular-nums">{inShort(drive)}</span>
-              <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[var(--color-muted)]" strokeWidth={1.75} aria-hidden />
+              {loadingOlder && <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.75} aria-hidden />}
+              {loadingOlder ? 'Loading older imports…' : 'Load older imports'}
             </button>
-          </li>
-        ))}
-      </ul>
+          ) : (
+            <p className="text-[var(--color-muted)]">
+              All {count(total)} {query ? 'matching ' : ''}imports are shown
+            </p>
+          )}
+        </div>
+      )}
     </section>
   );
 }

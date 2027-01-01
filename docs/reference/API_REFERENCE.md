@@ -5635,7 +5635,7 @@ curl -sS -X POST "$GANTRY/api/v4/transfer/submit" \
 #### `GET /api/v4/transfer/quarantine`
 **Auth:** `CallerAuth` (an API key needs `R`). Each item is returned only if:
 - the caller is cleared for `classification`, `target_classification` and `highest_detected_marking` (if set), **and**
-- the caller is an effective admin, holds role `"approver"` or `"auditor"`, or is the item's `submitter`.
+- the caller is an effective admin, holds role `"approver"` or `"auditor"`, or is the item's `submitter` or `sponsor`.
 
 **Purpose:** Lists transfer records (released and held), newest first.
 
@@ -5646,7 +5646,7 @@ curl -sS -X POST "$GANTRY/api/v4/transfer/submit" \
 | `status` | string | no | all | Exact match on `pending_review`, `approved_released`, `rejected`, `remediated` or `expired`. `undelivered` finds approved mails that have not arrived. Empty or `all` means no filter. |
 | `limit` | integer | no | `100` | Clamped to 1..500. Counts only items the caller may see. |
 | `offset` | integer | no | `0` | How many of the items the caller may see to skip. |
-| `q` | string | no | all | Only items with this text in the name of the file, the ID, the submitter, where it comes from or goes to, the SHA-256, the subject, sender, or recipients of a mail, or the reasons. Capital letters do not matter. It looks through all transfers. |
+| `q` | string | no | all | Only items with this text (1 or more characters) in the name of the file, the ID, the submitter, the sponsor, where it comes from or goes to, the SHA-256, the subject, sender, or recipients of a mail, or the hold reason codes and details. Capital letters do not matter. It looks through all transfers visible to the caller, combining with `status` and paging via `offset`. |
 
 **Response:** `api_response` = `{ "items": TransferQuarantineItem[], "total": number, "offset": number, "limit": number, "has_more": boolean }`. `total` is the number of items in this page. Items are returned unredacted. Each also has:
 
@@ -6946,7 +6946,26 @@ A `DriveFile` has `path`, `size`, `transfer_id` (or `null`), `why`, `copy_to` (w
 **Errors:** `400` for a missing or too long text; `403` for a marking above the caller's clearance; `404` for a policy or profile that does not exist.
 
 #### `GET /api/v4/drive`
-**Auth:** `CallerAuth`. **Response:** the newest 200 imports.
+**Auth:** `CallerAuth` (an API key needs `R`; stations are refused with `403`).
+
+Visibility is applied before counting and paging:
+- non-approver, non-auditor accounts see only their own imports;
+- approvers, auditors, and effective administrators see imports of all accounts within their clearance;
+- every caller must be cleared for **both** `classification` and `target_classification`.
+
+**Query parameters** (unknown fields are rejected with `400`):
+
+| Name | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `q` | string | no | *(all)* | Whitespace-separated terms (one line, up to 500 characters, no control characters). Case-insensitive match across `id`, `label`, `reason`, `username`, `source_domain`, `target_domain`, and `visitor` (`name`, `organisation`, `station`, `host`). Every word must match at least one field. |
+| `limit` | integer | no | `50` (when paged) | Clamped to `1..=200`. |
+| `offset` | integer | no | `0` | Visible matching imports to skip. |
+
+**Response:**
+- **With no query parameters** (preserved for existing API clients): a JSON array of up to 200 visible `DriveImport` objects, newest first by `(started_at, id)`.
+- **When any of `q`, `limit`, or `offset` is passed:** `{ "items": DriveImport[], "total": number, "searched": number, "offset": number, "limit": number, "has_more": boolean }`. `total` is the number of visible imports matching `q`. `searched` is the total number of visible imports searched before applying `q`. Neither count includes hidden imports above the caller's clearance or owned by others.
+
+**Errors:** `400` for unknown query parameters or `q` longer than 500 characters / containing control characters; `403` for a station session; `500` if a stored import row cannot be read or parsed (unreadable records fail explicitly and are never omitted as zero matches).
 
 #### `GET /api/v4/drive/{id}`
 **Auth:** `CallerAuth`. **Response:** the `DriveImport` with `files`, sorted by path.

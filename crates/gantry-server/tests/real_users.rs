@@ -215,13 +215,74 @@ async fn an_old_transfer_is_found_without_loading_all_newer_ones() {
             .collect();
         (names, found["has_more"].as_bool().unwrap())
     };
-    for text in ["%C3%9CBERLINGEN", "OLD.t", "maya"] {
+    for text in ["%C3%9CBERLINGEN", "OLD.t", "maya", "%C3%BC"] {
         assert_eq!(find(&tom, text).await, (vec!["old.txt".to_string()], false));
     }
     assert_eq!(
         find(&tom, "pilots").await,
         (vec!["n2.txt".into(), "n1.txt".into()], true)
     );
+    // Paging through search results with offset finds the remaining match past limit.
+    let (_, page2) = call(
+        &server,
+        &tom,
+        "get",
+        "/api/v4/transfer/quarantine?limit=2&offset=2&q=pilots",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(
+        page2["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|it| it["filename"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["n0.txt"]
+    );
+    assert_eq!(page2["has_more"], false);
+    // Sponsor, hold reason code, and status+q filtering work on the server.
+    let mut sponsored = server
+        .engine
+        .db()
+        .list_quarantine_items(None, 10)
+        .unwrap()
+        .into_iter()
+        .find(|it| it.filename == "old.txt")
+        .unwrap();
+    sponsored.sponsor = Some("sponsor-dana".to_string());
+    sponsored.status = gantry_models::QuarantineStatus::PendingReview;
+    sponsored
+        .reasons
+        .push(gantry_models::QuarantineReason::ManualHold);
+    server.engine.db().put_quarantine_item(&sponsored).unwrap();
+    let (_, by_sponsor) = call(
+        &server,
+        &tom,
+        "get",
+        "/api/v4/transfer/quarantine?status=pending_review&q=sponsor-dana",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(by_sponsor["items"][0]["filename"], "old.txt");
+    let (_, by_reason) = call(
+        &server,
+        &tom,
+        "get",
+        "/api/v4/transfer/quarantine?status=pending_review&q=manual_hold",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(by_reason["items"][0]["filename"], "old.txt");
+    let (_, wrong_status) = call(
+        &server,
+        &tom,
+        "get",
+        "/api/v4/transfer/quarantine?status=approved_released&q=sponsor-dana",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(wrong_status["items"], json!([]));
     // Nobody finds what they may not see.
     assert_eq!(find(&maya, "pilots").await, (vec![], false));
 }

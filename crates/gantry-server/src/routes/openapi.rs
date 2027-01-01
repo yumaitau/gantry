@@ -257,12 +257,14 @@ fn gatekeeper_and_transfer_paths() -> Value {
         "/api/v4/transfer/quarantine": {
             "get": {
                 "tags": ["Cross-Domain Transfers & Shares"],
-                "summary": "List quarantined transfers awaiting human review or released",
+                "summary": "List or search quarantined transfers awaiting human review or released",
                 "parameters": [
-                    { "name": "status", "in": "query", "required": false, "schema": { "type": "string", "enum": ["pending_review", "approved_released", "rejected", "remediated", "expired"] } },
-                    { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer" } }
+                    { "name": "status", "in": "query", "required": false, "schema": { "type": "string", "enum": ["all", "pending_review", "approved_released", "undelivered", "rejected", "remediated", "expired"] } },
+                    { "name": "q", "in": "query", "required": false, "schema": { "type": "string" }, "description": "Case-insensitive search across filename, ID, submitter, sponsor, domains, SHA-256, mail fields, and hold reason codes/details" },
+                    { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "default": 100, "minimum": 1, "maximum": 500 } },
+                    { "name": "offset", "in": "query", "required": false, "schema": { "type": "integer", "default": 0, "minimum": 0 } }
                 ],
-                "responses": { "200": { "description": "List of TransferQuarantineItem records" } }
+                "responses": { "200": { "description": "Paged object { items, total, offset, limit, has_more } of visible TransferQuarantineItem records" } }
             }
         },
         "/api/v4/transfer/quarantine/{id}": {
@@ -276,8 +278,13 @@ fn gatekeeper_and_transfer_paths() -> Value {
         "/api/v4/drive": {
             "get": {
                 "tags": ["Cross-Domain Transfers & Shares"],
-                "summary": "List imports from USB drives, cards, and discs",
-                "responses": { "200": { "description": "The newest imports, with what became of their files" } }
+                "summary": "List or search imports from USB drives, cards, and discs",
+                "parameters": [
+                    { "name": "q", "in": "query", "schema": { "type": "string", "maxLength": 500 }, "description": "Case-insensitive words matched across receipt ID, label, reason, user, domains, and visitor fields" },
+                    { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 50, "minimum": 1, "maximum": 200 }, "description": "Page size (clamped to 1..=200)" },
+                    { "name": "offset", "in": "query", "schema": { "type": "integer", "default": 0, "minimum": 0 }, "description": "Visible matching imports to skip" }
+                ],
+                "responses": { "200": { "description": "With no query parameters, up to 200 visible imports as an array. With q, limit, or offset, a paged object { items, total, searched, offset, limit, has_more }." } }
             },
             "post": {
                 "tags": ["Cross-Domain Transfers & Shares"],

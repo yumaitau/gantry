@@ -26,7 +26,9 @@ use crate::state::AppState;
 /// Files in one request, and in one import.
 const MOST_AT_ONCE: usize = 500;
 const MOST_FILES: usize = 50_000;
+const DEFAULT_IMPORTS_PAGE: usize = 50;
 const MOST_IMPORTS: usize = 200;
+const SCAN_CHUNK: usize = 500;
 /// In a request that names all files of an import.
 pub const MOST_BYTES: usize = 64 << 20;
 const LONGEST_TEXT: usize = 500;
@@ -183,22 +185,185 @@ fn own_import(state: &AppState, caller: &CallerAuth, id: &str) -> ApiResult<Driv
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct NoSettings {}
+pub struct ListImportsQuery {
+    /// Whitespace-separated terms matched case-insensitively across receipt metadata.
+    #[serde(default)]
+    pub q: Option<String>,
+    /// Page size when paging/searching (default 50, clamped to 1..=200).
+    #[serde(default)]
+    pub limit: Option<usize>,
+    /// Visible matching imports to skip before returning a page.
+    #[serde(default)]
+    pub offset: Option<usize>,
+}
 
-/// `GET /api/v4/drive`: the newest imports.
+#[derive(Debug, Serialize)]
+pub struct ImportPage {
+    pub items: Vec<ImportInShort>,
+    /// Total visible imports matching `q`.
+    pub total: usize,
+    /// Total visible imports searched (before applying `q`).
+    pub searched: usize,
+    pub offset: usize,
+    pub limit: usize,
+    pub has_more: bool,
+}
+
+fn matches_words(import: &DriveImport, words: &[String]) -> bool {
+    if words.is_empty() {
+        return true;
+    }
+    let visitor = import.visitor.as_ref();
+    let fields = [
+        import.id.as_str(),
+        import.label.as_str(),
+        import.reason.as_str(),
+        import.username.as_str(),
+        import.source_domain.as_str(),
+        import.target_domain.as_str(),
+        visitor.map_or("", |v| v.name.as_str()),
+        visitor.map_or("", |v| v.organisation.as_str()),
+        visitor.map_or("", |v| v.station.as_str()),
+        visitor.map_or("", |v| v.host.as_str()),
+    ];
+    let lowered: Vec<String> = fields
+        .into_iter()
+        .filter(|field| !field.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    words
+        .iter()
+        .all(|word| lowered.iter().any(|field| field.contains(word)))
+}
+
+fn is_cleared_for_import(state: &AppState, caller: &CallerAuth, import: &DriveImport) -> bool {
+    [&import.classification, &import.target_classification]
+        .iter()
+        .all(|marking| state.ensure_accessible(&caller.user, marking).is_ok())
+}
+
+fn find_visible_imports(
+    state: &AppState,
+    caller: &CallerAuth,
+    words: &[String],
+    offset: usize,
+    limit: usize,
+) -> ApiResult<ImportPage> {
+    let station = stations::station_of(state, caller)?;
+    let sees_all = caller_can_approve(caller) || caller_can_audit(caller);
+    let mut searched = 0usize;
+    let mut total = 0usize;
+    let mut page = Vec::new();
+
+    if let Some(station) = station {
+        if let Some(visit) = stations::visit_now(state, &station)? {
+            if is_cleared_for_import(state, caller, &visit) {
+                searched = 1;
+                if matches_words(&visit, words) {
+                    if offset == 0 && limit > 0 {
+                        page.push(visit);
+                    }
+                    total = 1;
+                }
+            }
+        }
+    } else {
+        let username = (!sees_all).then_some(caller.user.username.as_str());
+        let mut position = None;
+        loop {
+            let (chunk, next) =
+                state
+                    .db()
+                    .drive_imports_page(username, position.as_ref(), SCAN_CHUNK)?;
+            for import in chunk {
+                let allowed_owner = sees_all || is_own(caller, &import);
+                if !allowed_owner || !is_cleared_for_import(state, caller, &import) {
+                    continue;
+                }
+                searched += 1;
+                if matches_words(&import, words) {
+                    if total >= offset && page.len() < limit {
+                        page.push(import);
+                    }
+                    total += 1;
+                }
+            }
+            if next.is_none() {
+                break;
+            }
+            position = next;
+        }
+    }
+
+    let ids: Vec<&str> = page.iter().map(|it| it.id.as_str()).collect();
+    let mut counts = state.db().drive_import_counts(&ids)?;
+    let items: Vec<ImportInShort> = page
+        .into_iter()
+        .map(|import| {
+            let counts = counts.remove(&import.id).unwrap_or_default();
+            ImportInShort { import, counts }
+        })
+        .collect();
+    let has_more = offset.saturating_add(items.len()) < total;
+    Ok(ImportPage {
+        items,
+        total,
+        searched,
+        offset,
+        limit,
+        has_more,
+    })
+}
+
+/// `GET /api/v4/drive`: list or search imports the caller may see.
+///
+/// With no query parameters, returns the legacy JSON array of up to 200 visible imports (with
+/// ownership, clearances and station restrictions applied before the cap). With `q`, `limit`, or
+/// `offset`, returns a paged object `{ items, total, searched, offset, limit, has_more }`.
 pub async fn list_imports(
     State(state): State<AppState>,
     caller: CallerAuth,
-    Query(NoSettings {}): Query<NoSettings>,
-) -> ApiResult<ApiJson<Vec<ImportInShort>>> {
-    let sees_all = caller_can_approve(&caller) || caller_can_audit(&caller);
-    let username = (!sees_all).then_some(caller.user.username.as_str());
-    let imports = state.db().drive_imports(username, MOST_IMPORTS)?;
-    let imports = imports
-        .into_iter()
-        .filter(|(import, _)| can_see(&state, &caller, import))
-        .map(|(import, counts)| ImportInShort { import, counts });
-    ok(imports.collect())
+    Query(query): Query<ListImportsQuery>,
+) -> ApiResult<ApiJson<serde_json::Value>> {
+    let is_paged = query.q.is_some() || query.limit.is_some() || query.offset.is_some();
+    let words: Vec<String> = match query.q.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.chars().count() > LONGEST_TEXT || trimmed.contains(char::is_control) {
+                return Err(ApiError::BadRequest(format!(
+                    "`q` must be one line of up to {LONGEST_TEXT} characters"
+                )));
+            }
+            trimmed.split_whitespace().map(str::to_lowercase).collect()
+        }
+        None => Vec::new(),
+    };
+    let offset = if is_paged {
+        query.offset.unwrap_or(0)
+    } else {
+        0
+    };
+    let limit = if is_paged {
+        query
+            .limit
+            .unwrap_or(DEFAULT_IMPORTS_PAGE)
+            .clamp(1, MOST_IMPORTS)
+    } else {
+        MOST_IMPORTS
+    };
+
+    let (state, caller) = (state.clone(), caller.clone());
+    let found = tokio::task::spawn_blocking(move || {
+        find_visible_imports(&state, &caller, &words, offset, limit)
+    })
+    .await
+    .map_err(|e| ApiError::Internal(format!("The import search failed: {e}")))??;
+
+    if is_paged {
+        ok(serde_json::to_value(found)?)
+    } else {
+        ok(serde_json::to_value(found.items)?)
+    }
 }
 
 /// `GET /api/v4/drive/{id}`: an import with all its files.

@@ -81,7 +81,7 @@ export const PAGES: DocPage[] = [
           },
           {
             title: 'Try it with two drives',
-            body: 'Do this before the first visitor comes. Visitors get a receipt with a number. Type it in the search field of Drives to find their check.',
+            body: 'Do this before the first visitor comes. Visitors get a receipt with a number. Type the receipt number, visitor name, organisation, host, or station in the search field under Earlier imports on Drives — search runs on the server across every import you may see, shows how many were searched, and opens a full `di-` receipt number immediately on Enter.',
           },
         ],
       },

@@ -722,6 +722,68 @@ async function main() {
     await storage.screenshot({ path: path.join(OUT_DIR, '20-storage.png'), fullPage: true });
     console.log('Captured 20-storage.png');
 
+    // 29 - Drives Earlier imports server search with totals and paging
+    const drives = await context.newPage();
+    await drives.setViewportSize({ width: 1280, height: 680 });
+    const driveRows = [
+      {
+        id: 'di-47e275f92cae4d4b',
+        label: 'Drive of Jo Vance, Harbour Works',
+        reason: 'Quarterly pump station inspection photos',
+        username: 'station:main-gate',
+        policy_name: 'external-exchange',
+        profile_name: 'default',
+        source_domain: 'Visitors',
+        target_domain: 'Site',
+        classification: 'TLP:CLEAR',
+        target_classification: 'TLP:GREEN',
+        started_at: new Date(Date.now() - 45 * 86_400_000).toISOString(),
+        copied_at: new Date(Date.now() - 45 * 86_400_000 + 120_000).toISOString(),
+        visitor: { name: 'Jo Vance', organisation: 'Harbour Works', host: 'Bob Lee', station: 'Main gate' },
+        counts: { files: 12, released: 11, held: 1, rejected: 0, left_out: 0, not_checked: 0, gone: 0, copied: 11 },
+      },
+      {
+        id: 'di-19a804c2b5d17e03',
+        label: 'Field camera 3 — Berth 4',
+        reason: 'Crane inspection records',
+        username: 'admin',
+        policy_name: 'external-exchange',
+        profile_name: 'default',
+        source_domain: 'Camera',
+        target_domain: 'Office',
+        classification: 'TLP:CLEAR',
+        target_classification: 'TLP:CLEAR',
+        started_at: new Date(Date.now() - 92 * 86_400_000).toISOString(),
+        copied_at: new Date(Date.now() - 92 * 86_400_000 + 90_000).toISOString(),
+        counts: { files: 8, released: 8, held: 0, rejected: 0, left_out: 0, not_checked: 0, gone: 0, copied: 8 },
+      },
+    ];
+    await drives.route('**/api/v4/drive?*', (route) => {
+      const q = (new URL(route.request().url()).searchParams.get('q') ?? '').trim().toLowerCase();
+      const matched = q
+        ? driveRows.filter((r) => JSON.stringify(r).toLowerCase().includes(q))
+        : driveRows;
+      return route.fulfill({
+        json: {
+          api_status_code: 200,
+          api_response: {
+            items: matched,
+            total: matched.length,
+            searched: 248,
+            offset: 0,
+            limit: 50,
+            has_more: !q,
+          },
+        },
+      });
+    });
+    await drives.goto(`${BASE_URL}/drives`, { waitUntil: 'networkidle' });
+    await drives.getByRole('searchbox', { name: 'Find an import' }).fill('Harbour Works');
+    await drives.getByText('1 match across 248 imports you may see').waitFor();
+    const earlier = drives.locator('section[aria-labelledby="earlier"]');
+    await earlier.screenshot({ path: path.join(OUT_DIR, '29-drives-search.png') });
+    console.log('Captured 29-drives-search.png');
+
     await browser.close();
   } finally {
     srv.kill('SIGTERM');

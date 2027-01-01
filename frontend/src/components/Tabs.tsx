@@ -10,7 +10,7 @@ export function Tabs<Id extends string>({
 }: {
   /** What the tabs are of, for screen readers. */
   label: string;
-  tabs: readonly { id: Id; label: string; count?: number }[];
+  tabs: readonly { id: Id; label: string; count?: number | string }[];
   selected: Id;
   onSelect: (id: Id) => void;
   className?: string;

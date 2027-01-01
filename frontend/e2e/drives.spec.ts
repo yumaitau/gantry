@@ -262,3 +262,133 @@ test('nobody copies to a drive with unchecked files by accident, and work goes o
   await expect(page.getByRole('alert')).toContainText('b.txt: Another file with this name is on the drive already');
   expect((await otherDrive(page))['b.txt']).toBe('something else');
 });
+
+test('older imports beyond 200 are searched on the server with paging, totals, errors, and stale-request protection', async ({
+  page,
+}) => {
+  const allImports = Array.from({ length: 250 }, (_, n) => ({
+    id: `di-${n.toString(16).padStart(16, '0')}`,
+    label: n === 249 ? 'Older Archive Receipt 249' : n === 248 ? 'Fast Match 248' : n === 247 ? 'Slow Match 247' : `Daily Drive ${n}`,
+    reason: 'Field records',
+    username: ADMIN_USER,
+    policy_name: 'external-exchange',
+    profile_name: 'default',
+    source_domain: 'Camera',
+    target_domain: 'Office',
+    classification: 'TLP:CLEAR',
+    target_classification: 'TLP:CLEAR',
+    started_at: new Date(Date.UTC(2026, 0, 1) - n * 60_000).toISOString(),
+    copied_at: null,
+    counts: { files: 2, released: 2, held: 0, rejected: 0, left_out: 0, not_checked: 0, gone: 0, copied: 2 },
+  }));
+
+  let releaseSlow!: () => void;
+  const slowGate = new Promise<void>((resolve) => {
+    releaseSlow = resolve;
+  });
+  let slowStarted = false;
+
+  await page.route('**/api/v4/drive?*', async (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    const q = (query.get('q') ?? '').trim().toLowerCase();
+    const limit = Number(query.get('limit') ?? 50);
+    const offset = Number(query.get('offset') ?? 0);
+
+    if (q === 'broken') {
+      await route.fulfill({
+        status: 500,
+        json: { api_status_code: 500, api_error_message: 'Database read failed' },
+      });
+      return;
+    }
+    if (q === 'slow') {
+      slowStarted = true;
+      await slowGate;
+    }
+
+    const words = q.split(/\s+/).filter(Boolean);
+    const matched = allImports.filter((imp) => {
+      const hay = [imp.id, imp.label, imp.reason, imp.username].join(' ').toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+    const items = matched.slice(offset, offset + limit);
+    await route.fulfill({
+      json: {
+        api_status_code: 200,
+        api_response: {
+          items,
+          total: matched.length,
+          searched: allImports.length,
+          offset,
+          limit,
+          has_more: offset + items.length < matched.length,
+        },
+      },
+    });
+  });
+
+  await page.route('**/api/v4/drive/di-000000000000003c', async (route) => {
+    await route.fulfill({
+      json: {
+        api_status_code: 200,
+        api_response: { ...allImports[60], files: [] },
+      },
+    });
+  });
+
+  await page.route('**/api/v4/drive/di-00000000000000f9', async (route) => {
+    await route.fulfill({
+      json: {
+        api_status_code: 200,
+        api_response: { ...allImports[249], files: [] },
+      },
+    });
+  });
+
+  await page.goto('/login');
+  await page.locator('#login-username').fill(ADMIN_USER);
+  await page.locator('#login-password').fill(ADMIN_PASS);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page).not.toHaveURL(/\/login$/);
+  await page.goto('/drives');
+
+  await expect(page.getByText('Showing 50 of 250 imports you may see')).toBeVisible();
+  await page.getByRole('button', { name: 'Load older imports' }).click();
+  await expect(page.getByText('Showing 100 of 250 imports you may see')).toBeVisible();
+
+  // Opening an import from page 2 keeps the loaded list at 100 instead of collapsing to 50.
+  await page.getByRole('button', { name: /Daily Drive 60/ }).click();
+  await expect(page.getByRole('heading', { name: 'Daily Drive 60' })).toBeVisible();
+  await expect(page.getByText('Showing 100 of 250 imports you may see')).toBeVisible();
+
+  const find = page.getByRole('searchbox', { name: 'Find an import' });
+  await find.fill('Archive Receipt 249');
+  await expect(page.getByText('1 match across 250 imports you may see')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Older Archive Receipt 249/ })).toBeVisible();
+
+  // Empty search explicitly reports the visible count searched.
+  await find.fill('no-such-drive');
+  await expect(page.getByText('0 matches across 250 imports you may see')).toBeVisible();
+  await expect(page.getByText('No import matches "no-such-drive" across 250 imports you may see.')).toBeVisible();
+
+  // Failed search surfaces an error alert and never looks like 0 matches.
+  await find.fill('broken');
+  await expect(page.getByRole('alert')).toContainText('Database read failed');
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+  await expect(page.getByText('0 matches')).toHaveCount(0);
+
+  // Stale response from a slow earlier search never overwrites a newer query.
+  await find.fill('slow');
+  await expect.poll(() => slowStarted).toBe(true);
+  await find.fill('fast');
+  await expect(page.getByRole('button', { name: /Fast Match 248/ })).toBeVisible();
+  releaseSlow();
+  await page.waitForTimeout(200);
+  await expect(page.getByRole('button', { name: /Fast Match 248/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Slow Match 247/ })).toHaveCount(0);
+
+  // Exact scanner Enter lookup opens an older receipt directly.
+  await find.fill('di-00000000000000f9');
+  await find.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Older Archive Receipt 249' })).toBeVisible();
+});

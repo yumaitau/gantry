@@ -93,7 +93,7 @@ Make a transfer policy for stations alone. Then it can hold more for a reviewer 
 
 Gantry does not know who somebody at a station is, and takes the name that they type. A reviewer could send a file there, and release it with their own account. If that matters, choose a policy that needs two approvals, or have somebody at the station who looks at a pass.
 
-At the end there is a receipt to print or to photograph, with a number and a QR code of it. If files are held back, a reviewer looks at them under **Transfers**. Nobody at the station can fetch them afterwards: open the transfer and pass the file on. To find the whole visit, type the number, the visitor, or the station in the search field next to **Earlier imports** under **Drives**, or scan the QR code there.
+At the end there is a receipt to print or to photograph, with a number and a QR code of it. If files are held back, a reviewer looks at them under **Transfers**. Nobody at the station can fetch them afterwards: open the transfer and pass the file on. To find the whole visit, type the number, the visitor, their organisation, the host, or the station in the search field next to **Earlier imports** under **Drives**, or scan the QR code there. Search runs on the server across every import you are cleared to see (however old) and reports how many imports were searched, with **Load older imports** to page through results. Pressing Enter on a full `di-` receipt number opens that import directly.
 
 After three minutes without a touch, the station forgets who was there and starts again. While somebody fetches a clean drive, it waits for ten.
 

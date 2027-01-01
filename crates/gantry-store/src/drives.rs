@@ -1,11 +1,20 @@
 //! Imports from drives, and the files that were on them.
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 use gantry_models::{DriveCounts, DriveFile, DriveFileState, DriveImport};
 use rusqlite::{params, OptionalExtension, Row};
 
 use crate::datastore::{fmt_dt, parse_dt, Datastore};
-use crate::error::StoreResult;
+use crate::error::{StoreError, StoreResult};
+
+/// Position of a drive import in descending `(started_at, id)` order for keyset pagination.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DriveImportPosition {
+    pub started_at: String,
+    pub id: String,
+}
 
 pub(crate) const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS drive_imports (
@@ -16,6 +25,7 @@ CREATE TABLE IF NOT EXISTS drive_imports (
     data TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_drive_imports_started ON drive_imports(started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_drive_imports_started_id ON drive_imports(started_at DESC, id DESC);
 CREATE TABLE IF NOT EXISTS drive_files (
     import_id TEXT NOT NULL REFERENCES drive_imports(id) ON DELETE CASCADE,
     path TEXT NOT NULL,
@@ -55,12 +65,17 @@ fn time(row: &Row, column: &str) -> rusqlite::Result<Option<DateTime<Utc>>> {
     Ok(at.and_then(|at| parse_dt(&at).ok()))
 }
 
-fn import(row: &Row) -> rusqlite::Result<Option<DriveImport>> {
-    let data: String = row.get("data")?;
-    let mut import: Option<DriveImport> = serde_json::from_str(&data).ok();
-    if let Some(import) = &mut import {
-        import.copied_at = time(row, "copied_at")?;
-    }
+fn raw_import(row: &Row) -> rusqlite::Result<(String, Option<String>)> {
+    Ok((row.get("data")?, row.get("copied_at")?))
+}
+
+fn parse_import((data, copied_at): (String, Option<String>)) -> StoreResult<DriveImport> {
+    let mut import: DriveImport = serde_json::from_str(&data)?;
+    import.copied_at = copied_at
+        .as_deref()
+        .map(parse_dt)
+        .transpose()
+        .map_err(|_| StoreError::Damaged("unreadable drive import timestamp".to_string()))?;
     Ok(import)
 }
 
@@ -81,8 +96,8 @@ impl Datastore {
     pub fn get_drive_import(&self, id: &str) -> StoreResult<Option<DriveImport>> {
         let conn = self.conn()?;
         let sql = "SELECT data, copied_at FROM drive_imports WHERE id = ?1";
-        let found = conn.query_row(sql, [id], import).optional()?;
-        Ok(found.flatten())
+        let found = conn.query_row(sql, [id], raw_import).optional()?;
+        found.map(parse_import).transpose()
     }
 
     /// The import whose list of files has this transfer.
@@ -90,10 +105,8 @@ impl Datastore {
         let conn = self.conn()?;
         let sql = "SELECT id, data, copied_at FROM drive_imports
              WHERE id = (SELECT import_id FROM drive_files WHERE transfer_id = ?1 LIMIT 1)";
-        Ok(conn
-            .query_row(sql, [transfer], import)
-            .optional()?
-            .flatten())
+        let found = conn.query_row(sql, [transfer], raw_import).optional()?;
+        found.map(parse_import).transpose()
     }
 
     /// The import that `username` had begun last by then. At a station, that is the visit of the time.
@@ -104,9 +117,78 @@ impl Datastore {
     ) -> StoreResult<Option<DriveImport>> {
         let conn = self.conn()?;
         let sql = "SELECT id, data, copied_at FROM drive_imports
-             WHERE username = ?1 AND started_at <= ?2 ORDER BY started_at DESC LIMIT 1";
-        let found = conn.query_row(sql, params![username, fmt_dt(at)], import);
-        Ok(found.optional()?.flatten())
+             WHERE username = ?1 AND started_at <= ?2 ORDER BY started_at DESC, id DESC LIMIT 1";
+        let found = conn
+            .query_row(sql, params![username, fmt_dt(at)], raw_import)
+            .optional()?;
+        found.map(parse_import).transpose()
+    }
+
+    /// One page of imports, newest first by `(started_at, id)`, starting after `position`.
+    /// Also returns the position of the next page, or `None` at the end.
+    pub fn drive_imports_page(
+        &self,
+        username: Option<&str>,
+        position: Option<&DriveImportPosition>,
+        limit: usize,
+    ) -> StoreResult<(Vec<DriveImport>, Option<DriveImportPosition>)> {
+        let conn = self.conn()?;
+        let limit = limit.max(1);
+        let mut statement = conn.prepare(
+            "SELECT started_at, id, data, copied_at FROM drive_imports
+             WHERE (?1 IS NULL OR username = ?1)
+               AND (?2 IS NULL OR (started_at, id) < (?2, ?3))
+             ORDER BY started_at DESC, id DESC LIMIT ?4",
+        )?;
+        let rows = statement.query_map(
+            params![
+                username,
+                position.map(|p| &p.started_at),
+                position.map(|p| &p.id),
+                limit as i64
+            ],
+            |row| {
+                Ok((
+                    DriveImportPosition {
+                        started_at: row.get("started_at")?,
+                        id: row.get("id")?,
+                    },
+                    raw_import(row)?,
+                ))
+            },
+        )?;
+        let mut imports = Vec::new();
+        let mut last = None;
+        for row in rows {
+            let (pos, raw) = row?;
+            imports.push(parse_import(raw)?);
+            last = Some(pos);
+        }
+        let next = last.filter(|_| imports.len() == limit);
+        Ok((imports, next))
+    }
+
+    /// File state counts for a set of import IDs.
+    pub fn drive_import_counts(&self, ids: &[&str]) -> StoreResult<HashMap<String, DriveCounts>> {
+        let conn = self.conn()?;
+        let mut count = conn.prepare(&format!(
+            "SELECT {STATE} AS state, f.copied_at IS NOT NULL AS is_copied, COUNT(*) AS files
+             FROM drive_files f LEFT JOIN transfer_quarantine t ON t.id = f.transfer_id
+             WHERE f.import_id = ?1 GROUP BY 1, 2"
+        ))?;
+        let mut all = HashMap::with_capacity(ids.len());
+        for &id in ids {
+            let mut counts = DriveCounts::default();
+            let mut rows = count.query([id])?;
+            while let Some(row) = rows.next()? {
+                let name: String = row.get("state")?;
+                let files = row.get::<_, i64>("files")?.max(0) as usize;
+                counts.add(state(&name), row.get("is_copied")?, files);
+            }
+            drop(rows);
+            all.insert(id.to_string(), counts);
+        }
+        Ok(all)
     }
 
     /// The newest imports, of everybody or of `username`, with what became of their files.
@@ -115,31 +197,16 @@ impl Datastore {
         username: Option<&str>,
         most: usize,
     ) -> StoreResult<Vec<(DriveImport, DriveCounts)>> {
-        let conn = self.conn()?;
-        let mut statement = conn.prepare(
-            "SELECT id, data, copied_at FROM drive_imports
-             WHERE ?1 IS NULL OR username = ?1 ORDER BY started_at DESC LIMIT ?2",
-        )?;
-        let imports = statement.query_map(params![username, most as i64], import)?;
-        let imports: Vec<Option<DriveImport>> = imports.collect::<Result<_, _>>()?;
-        let mut count = conn.prepare(&format!(
-            "SELECT {STATE} AS state, f.copied_at IS NOT NULL AS is_copied, COUNT(*) AS files
-             FROM drive_files f LEFT JOIN transfer_quarantine t ON t.id = f.transfer_id
-             WHERE f.import_id = ?1 GROUP BY 1, 2"
-        ))?;
-        let mut all = Vec::new();
-        for import in imports.into_iter().flatten() {
-            let mut counts = DriveCounts::default();
-            let mut rows = count.query([&import.id])?;
-            while let Some(row) = rows.next()? {
-                let name: String = row.get("state")?;
-                let files = row.get::<_, i64>("files")?.max(0) as usize;
-                counts.add(state(&name), row.get("is_copied")?, files);
-            }
-            drop(rows);
-            all.push((import, counts));
-        }
-        Ok(all)
+        let (imports, _) = self.drive_imports_page(username, None, most)?;
+        let ids: Vec<&str> = imports.iter().map(|it| it.id.as_str()).collect();
+        let mut counts = self.drive_import_counts(&ids)?;
+        Ok(imports
+            .into_iter()
+            .map(|import| {
+                let c = counts.remove(&import.id).unwrap_or_default();
+                (import, c)
+            })
+            .collect())
     }
 
     pub fn drive_files(&self, import: &str) -> StoreResult<Vec<DriveFile>> {

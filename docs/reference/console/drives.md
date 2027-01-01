@@ -35,7 +35,11 @@ The page needs the File System Access API of Chrome and Edge, and a secure addre
 
 The page refuses the drive that the files came from, also if the computer gives the other drive the same letter. If the other drive has files that are on no list, it asks first.
 
-The search field next to **Earlier imports** looks for a name, a place, a reason, or a number in the newest 200 imports. A whole number, such as the one on the receipt of a visitor, opens its import with Enter, however old it is. A scanner that types what it reads does the same.
+The search field next to **Earlier imports** searches on the server across every import that the signed-in person may see, ordered newest first, and pages results 50 at a time (**Load older imports**). It matches words (case-insensitive) across the receipt ID, label, reason, username, domains, and visitor fields (name, organisation, station, and host). The header always shows how many matching imports are displayed and how many visible imports were searched (for example, `Showing 50 of 250 imports you may see` or `1 match across 250 imports you may see`). Imports belonging to other users (for non-reviewers) or marked above the caller's clearance on either source or target marking are excluded before counting and paging, so hidden records never change the totals. If the search fails, the page shows an error alert with **Try again** instead of reporting zero matches.
+
+A whole receipt number (starting with `di-` followed by 16 hex digits), such as the one on a visitor's receipt, opens its import immediately when you press Enter, however old it is. A barcode or QR scanner that types what it reads and presses Enter works the same way.
+
+![Earlier imports server search with totals and paging](../../assets/screenshots/29-drives-search.png)
 
 ## Stations
 

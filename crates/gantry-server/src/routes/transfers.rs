@@ -2435,11 +2435,13 @@ fn has_text(item: &TransferQuarantineItem, text: &str) -> bool {
     ]
     .into_iter()
     .any(|it| has(it))
+        || item.sponsor.as_deref().is_some_and(has)
         || mail.is_some_and(|it| {
             it.subject.as_deref().is_some_and(has)
                 || it.from.as_deref().is_some_and(has)
                 || it.recipients.iter().any(|it| has(it))
         })
+        || item.reasons.iter().any(|it| has(it.as_str()))
         || item.reason_details.iter().any(|it| has(it))
 }
 

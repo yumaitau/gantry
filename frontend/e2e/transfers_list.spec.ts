@@ -64,3 +64,89 @@ test('reviewers can reject a transfer that nobody can approve', async ({ page })
   await expect(page.getByText('Urgent override')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Reject', exact: true })).toBeEnabled();
 });
+
+test('short searches, status-scoped server search, and 500-row caps are surfaced accurately', async ({ page }) => {
+  const seenQueries: string[] = [];
+  let failOnce = true;
+  const pending502 = Array.from({ length: 502 }, (_, n) => ({
+    id: `tx-p-${n}`,
+    filename: n === 501 ? 'z-older-held.txt' : `held-${n}.txt`,
+    status: 'pending_review',
+    submitter: 'somebody',
+    sponsor: n === 501 ? 'sponsor-dana' : null,
+    classification: 'TLP:CLEAR',
+    target_classification: 'TLP:CLEAR',
+    created_at: new Date(Date.UTC(2026, 0, 1) - n * 60_000).toISOString(),
+  }));
+
+  await page.route('**/api/v4/transfer/quarantine?*', async (route) => {
+    const url = new URL(route.request().url());
+    const query = url.searchParams;
+    const status = query.get('status');
+    const q = (query.get('q') ?? '').trim().toLowerCase();
+    const offset = Number(query.get('offset') ?? 0);
+    const limit = Number(query.get('limit') ?? 100);
+    if (q) seenQueries.push(`${status ?? 'all'}:${q}:${offset}`);
+
+    if (q === 'flaky' && failOnce) {
+      failOnce = false;
+      await route.fulfill({
+        status: 500,
+        json: { api_status_code: 500, api_error_message: 'Temporary search error' },
+      });
+      return;
+    }
+
+    const matched = pending502.filter((item) => {
+      if (status === 'undelivered') return false;
+      if (status && status !== 'all' && item.status !== status) return false;
+      if (
+        q &&
+        !item.filename.toLowerCase().includes(q) &&
+        !(item.sponsor ?? '').toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+    const pageLimit = q ? 2 : limit;
+    const items = matched.slice(offset, offset + pageLimit);
+    const has_more = offset + items.length < matched.length;
+    await route.fulfill({ json: { api_status_code: 200, api_response: { items, has_more } } });
+  });
+
+  await page.goto('/login');
+  await page.locator('#login-username').fill(ADMIN_USER);
+  await page.locator('#login-password').fill(ADMIN_PASS);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page).not.toHaveURL(/\/login$/);
+  await page.goto('/transfers');
+
+  // 500-row pending cap is shown clearly on both the tab badge and filter pill.
+  await expect(page.getByRole('tab', { name: 'Quarantine 500+' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pending review 500+' })).toBeVisible();
+  await expect(page.getByText('More than 500 transfers wait for review')).toBeVisible();
+
+  // Scope to Pending review and enter a 1-character search ('z') for item #501.
+  await page.getByRole('button', { name: 'Pending review 500+' }).click();
+  const filter = page.getByLabel('Filter transfers');
+  await filter.fill('z');
+  await expect(page.getByText('z-older-held.txt').first()).toBeVisible();
+  expect(seenQueries).toContain('pending_review:z:0');
+
+  // Sponsor search matches in both server and client filters.
+  await filter.fill('sponsor-dana');
+  await expect(page.getByText('z-older-held.txt').first()).toBeVisible();
+
+  // Failed search surfaces a Try again button and recovers.
+  await filter.fill('flaky');
+  await expect(page.getByText('Older transfers could not be looked through')).toBeVisible();
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText('Searched all pending transfers you may see.')).toBeVisible();
+
+  // Multi-page search results offer Load more matches.
+  await filter.fill('held');
+  await expect(page.getByRole('button', { name: 'Load more matches' })).toBeVisible();
+  await page.getByRole('button', { name: 'Load more matches' }).click();
+  await expect.poll(() => seenQueries.includes('pending_review:held:2')).toBe(true);
+});

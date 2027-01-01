@@ -752,6 +752,8 @@ function QuarantineQueueTab({
   onRefresh,
   onShare,
   onLoadOlder,
+  hasMoreWaiting,
+  hasMoreUndelivered,
   firstFilter,
   onSearch,
   isMissing,
@@ -766,9 +768,13 @@ function QuarantineQueueTab({
   onShare: (file: FileToShare) => void;
   /** Missing when there is nothing older. Resolves to how many were added. */
   onLoadOlder?: () => Promise<number>;
+  /** True when more than 500 pending transfers exist on the server. */
+  hasMoreWaiting: boolean;
+  /** True when more than 500 undelivered mails exist on the server. */
+  hasMoreUndelivered: boolean;
   firstFilter: QuarantineFilter;
-  /** Look for a text in all transfers, also in those that are not loaded. Resolves to whether there are more than it got. */
-  onSearch: (text: string) => Promise<boolean>;
+  /** Look for text across transfers on the server, optionally scoped to `status` and paged via `offset`. */
+  onSearch: (text: string, status: QuarantineFilter, offset?: number) => Promise<{ hasMore: boolean; fetched: number }>;
   /** The chosen transfer is not there, or this person may not see it. */
   isMissing: boolean;
 }) {
@@ -794,29 +800,70 @@ function QuarantineQueueTab({
   /** The transfers whose file was shown to the end since the page was opened, and what was in it. */
   const [seen, setSeen] = useState<ReadonlyMap<string, SeenContent>>(new Map());
 
-  // The list has the newest only, so the server looks through all of them.
-  const hasOlder = Boolean(onLoadOlder);
+  // The list has the newest only, so the server looks through all of them (including 1-char queries).
+  const hasOlder = Boolean(onLoadOlder) || hasMoreWaiting || hasMoreUndelivered;
   const [search, setSearch] = useState<'looking' | 'done' | 'more' | 'failed' | null>(null);
+  const [searchOffset, setSearchOffset] = useState(0);
+  const [failedAtOffset, setFailedAtOffset] = useState(0);
+  const [loadingMoreMatches, setLoadingMoreMatches] = useState(false);
+  const searchRun = useRef(0);
+
+  const runServerSearch = useCallback(
+    (text: string, status: QuarantineFilter, offset: number, run: number) => {
+      if (offset === 0) {
+        setSearch('looking');
+      } else {
+        setLoadingMoreMatches(true);
+      }
+      onSearch(text, status, offset).then(
+        ({ hasMore, fetched }) => {
+          if (run !== searchRun.current) return;
+          setSearchOffset(offset + fetched);
+          setSearch(hasMore ? 'more' : 'done');
+        },
+        () => {
+          if (run !== searchRun.current) return;
+          setFailedAtOffset(offset);
+          setSearch('failed');
+        }
+      ).finally(() => {
+        if (run === searchRun.current) setLoadingMoreMatches(false);
+      });
+    },
+    [onSearch]
+  );
+
   useEffect(() => {
     const text = searchTerm.trim();
+    const run = ++searchRun.current;
     setSearch(null);
-    if (text.length < 2 || !hasOlder) {
-      void onSearch('');
+    setSearchOffset(0);
+    setFailedAtOffset(0);
+    setLoadingMoreMatches(false);
+    if (!text || !hasOlder) {
+      void onSearch('', statusFilter, 0);
       return;
     }
-    let isOver = false;
     const timer = window.setTimeout(() => {
-      setSearch('looking');
-      onSearch(text).then(
-        (hasMore) => !isOver && setSearch(hasMore ? 'more' : 'done'),
-        () => !isOver && setSearch('failed')
-      );
-    }, 400);
+      if (run !== searchRun.current) return;
+      runServerSearch(text, statusFilter, 0, run);
+    }, 350);
     return () => {
-      isOver = true;
       window.clearTimeout(timer);
     };
-  }, [searchTerm, hasOlder, onSearch]);
+  }, [searchTerm, statusFilter, hasOlder, onSearch, runServerSearch]);
+
+  const handleLoadMoreMatches = () => {
+    const text = searchTerm.trim();
+    if (!text || loadingMoreMatches) return;
+    runServerSearch(text, statusFilter, searchOffset, searchRun.current);
+  };
+
+  const handleRetrySearch = () => {
+    const text = searchTerm.trim();
+    if (!text || loadingMoreMatches) return;
+    runServerSearch(text, statusFilter, failedAtOffset, searchRun.current);
+  };
 
   const handleLoadOlder = async () => {
     if (!onLoadOlder) return;
@@ -859,6 +906,7 @@ function QuarantineQueueTab({
         item.filename.toLowerCase().includes(q) ||
         item.id.toLowerCase().includes(q) ||
         item.submitter.toLowerCase().includes(q) ||
+        item.sponsor?.toLowerCase().includes(q) ||
         item.source_domain.toLowerCase().includes(q) ||
         item.target_domain.toLowerCase().includes(q) ||
         item.mail?.subject?.toLowerCase().includes(q) ||
@@ -1197,12 +1245,20 @@ function QuarantineQueueTab({
     { id: 'expired', label: 'Expired' },
   ];
 
-  const statusButton = ({ id, label }: (typeof filterButtons)[number]) => (
-    <button key={id} type="button" aria-pressed={statusFilter === id} onClick={() => setStatusFilter(id)}>
-      {label}
-      {counts[id] > 0 && <span className="g-tab-count">{counts[id]}</span>}
-    </button>
-  );
+  const statusButton = ({ id, label }: (typeof filterButtons)[number]) => {
+    const capped = (id === 'pending_review' && hasMoreWaiting) || (id === 'undelivered' && hasMoreUndelivered);
+    return (
+      <button key={id} type="button" aria-pressed={statusFilter === id} onClick={() => setStatusFilter(id)}>
+        {label}
+        {counts[id] > 0 && (
+          <span className="g-tab-count">
+            {counts[id]}
+            {capped ? '+' : ''}
+          </span>
+        )}
+      </button>
+    );
+  };
   // Keep undelivered mail visible even with Filter closed.
   const frequent = filterButtons.filter(({ id }) => ['all', 'pending_review', 'undelivered'].includes(id));
   const extra = filterButtons.filter((option) => !frequent.includes(option));
@@ -1250,12 +1306,61 @@ function QuarantineQueueTab({
         </button>
       </FilterBar>
 
-      {(search === 'more' || search === 'failed') && (
+      {(hasMoreWaiting && (statusFilter === 'all' || statusFilter === 'pending_review')) && (
         <p role="status" className="text-xs text-[var(--verdict-suspicious)]">
-          {search === 'more'
-            ? 'There are more matches than this list shows. Look for something more exact.'
-            : 'Older transfers could not be looked through, so some matches may be missing. Try again.'}
+          More than 500 transfers wait for review; only the newest 500 are loaded initially. Search or load older transfers to find earlier ones.
         </p>
+      )}
+      {(hasMoreUndelivered && (statusFilter === 'all' || statusFilter === 'undelivered')) && (
+        <p role="status" className="text-xs text-[var(--verdict-suspicious)]">
+          More than 500 approved mails have not been delivered yet; only the newest 500 are loaded initially. Search or load older transfers to find earlier ones.
+        </p>
+      )}
+      {search === 'done' && searchTerm.trim().length > 0 && (
+        <p role="status" className="text-[11px] text-[var(--color-muted)]">
+          Searched all{' '}
+          {
+            {
+              all: 'transfers',
+              pending_review: 'pending transfers',
+              approved_released: 'released transfers',
+              undelivered: 'undelivered mails',
+              rejected: 'rejected transfers',
+              remediated: 'remediated transfers',
+              expired: 'expired transfers',
+            }[statusFilter]
+          }{' '}
+          you may see.
+        </p>
+      )}
+      {(search === 'more' || search === 'failed') && (
+        <div role="status" className="flex flex-wrap items-center gap-3 text-xs text-[var(--verdict-suspicious)]">
+          <span>
+            {search === 'more'
+              ? `Showing the first ${searchOffset.toLocaleString()} matches across transfers you may see. More matches exist.`
+              : 'Older transfers could not be looked through, so some matches may be missing. Try again.'}
+          </span>
+          {search === 'more' && (
+            <button
+              type="button"
+              onClick={handleLoadMoreMatches}
+              disabled={loadingMoreMatches}
+              className="g-btn-secondary h-7 px-2.5 text-xs"
+            >
+              {loadingMoreMatches ? 'Loading more matches…' : 'Load more matches'}
+            </button>
+          )}
+          {search === 'failed' && (
+            <button
+              type="button"
+              onClick={handleRetrySearch}
+              disabled={loadingMoreMatches}
+              className="g-btn-secondary h-7 px-2.5 text-xs"
+            >
+              Try again
+            </button>
+          )}
+        </div>
       )}
 
       {/* Main Split: Queue List + Separation of Duties Review Panel */}
@@ -1276,17 +1381,12 @@ function QuarantineQueueTab({
           ) : filteredItems.length === 0 ? (
             <div className="p-8 text-center space-y-1">
               <p className="text-xs font-medium text-[var(--color-ink)]">
-                {search === 'looking' || (searchTerm.trim().length > 1 && hasOlder && search === null)
+                {search === 'looking' || (searchTerm.trim().length > 0 && hasOlder && search === null)
                   ? 'Looking through older transfers…'
-                  : onLoadOlder && searchTerm.trim().length < 2
-                  ? 'No match in the transfers loaded so far.'
-                  : items.length > 0
+                  : items.length > 0 || search === 'done'
                     ? 'No transfer matches.'
                     : 'Transfers show up here. Those that need a decision wait for a reviewer.'}
               </p>
-              {onLoadOlder && searchTerm.trim().length < 2 && (
-                <p className="text-[11px] text-[var(--color-muted)]">Load older transfers to keep looking.</p>
-              )}
               {hasApproverRole && (
                 <p className="text-[11px] text-[var(--color-muted)]">
                   You see transfers up to your clearance, {user?.classification}. What is marked higher waits for somebody
@@ -3430,7 +3530,12 @@ async function loadLinkedTransfer(id: string): Promise<unknown[]> {
   }
 }
 
-const searchPath = (text: string) => `/api/v4/transfer/quarantine?limit=500&q=${encodeURIComponent(text)}`;
+const searchPath = (text: string, status: QuarantineFilter = 'all', offset = 0) => {
+  const params = new URLSearchParams({ limit: '500', q: text });
+  if (status !== 'all') params.set('status', status);
+  if (offset > 0) params.set('offset', String(offset));
+  return `/api/v4/transfer/quarantine?${params.toString()}`;
+};
 
 export function TransfersPage() {
   const { user } = useAuth();
@@ -3458,6 +3563,8 @@ export function TransfersPage() {
   const [loadingQuarantine, setLoadingQuarantine] = useState(false);
   /** Where the next older page starts, or null when everything is shown. */
   const [olderFrom, setOlderFrom] = useState<number | null>(null);
+  const [hasMoreWaiting, setHasMoreWaiting] = useState(false);
+  const [hasMoreUndelivered, setHasMoreUndelivered] = useState(false);
   /** How many of the newest transfers are shown, whatever their status. */
   const newestShown = useRef(100);
 
@@ -3476,45 +3583,85 @@ export function TransfersPage() {
   );
 
   /** What a search and an opened report line are about. They are not among the newest, so each refresh asks for them again. */
-  const searchedFor = useRef('');
+  const searchedFor = useRef<{ text: string; status: QuarantineFilter; offsets: number[] }>({
+    text: '',
+    status: 'all',
+    offsets: [],
+  });
+  const searchSeq = useRef(0);
+  const loadSeq = useRef(0);
   const opened = useRef<string | null>(null);
   const [missingId, setMissingId] = useState<string | null>(null);
 
   const loadQuarantine = useCallback(async (reviewed?: unknown) => {
+    const myLoadSeq = ++loadSeq.current;
+    const startedSearchSeq = searchSeq.current;
     setLoadingQuarantine(true);
     // It counts, even if the list cannot be loaded now.
     if (reviewed) setQuarantineItems((items) => mergeQuarantineItems([[reviewed]], items));
     try {
       // As many as were shown, so that a refresh does not take older ones away.
       const limit = Math.min(500, newestShown.current);
-      // Everything still waiting is loaded, however long ago it arrived.
-      const [waiting, undelivered, recent, linked, found, open] = await Promise.all([
+      const activeSearch = { ...searchedFor.current, offsets: [...searchedFor.current.offsets] };
+      const fetchSearchPages = async () => {
+        if (!activeSearch.text) return [] as unknown[];
+        const offsets = activeSearch.offsets.length > 0 ? activeSearch.offsets : [0];
+        return Promise.all(
+          offsets.map((offset) => apiRequest<unknown>(searchPath(activeSearch.text, activeSearch.status, offset)))
+        );
+      };
+      // Everything still waiting is loaded, however long ago it arrived (up to 500 per request; overflow is flagged).
+      const [waiting, undelivered, recent, linked, foundPages, open] = await Promise.all([
         apiRequest<unknown>('/api/v4/transfer/quarantine?status=pending_review&limit=500'),
         apiRequest<unknown>('/api/v4/transfer/quarantine?status=undelivered&limit=500'),
         apiRequest<unknown>(`/api/v4/transfer/quarantine?limit=${limit}`),
         linkedId ? loadLinkedTransfer(linkedId) : [],
-        searchedFor.current ? apiRequest<unknown>(searchPath(searchedFor.current)) : [],
+        fetchSearchPages(),
         opened.current ? loadLinkedTransfer(opened.current) : [],
       ]);
-      setQuarantineItems(mergeQuarantineItems([found, open, waiting, undelivered, recent, linked, reviewed ? [reviewed] : []]));
+      if (myLoadSeq !== loadSeq.current) return;
+      const fresh = [...foundPages, open, waiting, undelivered, recent, linked, reviewed ? [reviewed] : []];
+      // If a newer search completed while this refresh was in flight, preserve those search hits rather than wiping them.
+      if (searchSeq.current !== startedSearchSeq) {
+        setQuarantineItems((prev) => mergeQuarantineItems(fresh, prev));
+      } else {
+        setQuarantineItems(mergeQuarantineItems(fresh));
+      }
+      setHasMoreWaiting(asBoolean(asRecord(waiting).has_more, false));
+      setHasMoreUndelivered(asBoolean(asRecord(undelivered).has_more, false));
       const hasMore = asBoolean(asRecord(recent).has_more, false);
       setOlderFrom(hasMore ? extractRawList(recent).length : null);
       setLoadedAt(new Date().toISOString());
       setLoadError(null);
       window.dispatchEvent(new Event(TRANSFERS_CHANGED_EVENT));
     } catch (err) {
+      if (myLoadSeq !== loadSeq.current) return;
       setLoadError(err instanceof Error ? err.message : 'Failed loading quarantine queue');
     } finally {
-      setLoadingQuarantine(false);
+      if (myLoadSeq === loadSeq.current) setLoadingQuarantine(false);
     }
   }, [linkedId]);
 
-  const searchQuarantine = useCallback(async (text: string) => {
-    searchedFor.current = text;
-    if (!text) return false;
-    const raw = await apiRequest<unknown>(searchPath(text));
+  const searchQuarantine = useCallback(async (text: string, status: QuarantineFilter, offset = 0) => {
+    const seq = ++searchSeq.current;
+    if (!text) {
+      searchedFor.current = { text: '', status, offsets: [] };
+      return { hasMore: false, fetched: 0 };
+    }
+    const prevOffsets =
+      offset > 0 && searchedFor.current.text === text && searchedFor.current.status === status
+        ? searchedFor.current.offsets
+        : [];
+    searchedFor.current = {
+      text,
+      status,
+      offsets: prevOffsets.includes(offset) ? prevOffsets : [...prevOffsets, offset],
+    };
+    const raw = await apiRequest<unknown>(searchPath(text, status, offset));
+    if (seq !== searchSeq.current) return { hasMore: false, fetched: 0 };
+    const page = extractRawList(raw);
     setQuarantineItems((items) => mergeQuarantineItems([raw], items));
-    return asBoolean(asRecord(raw).has_more, false);
+    return { hasMore: asBoolean(asRecord(raw).has_more, false), fetched: page.length };
   }, []);
 
   // A report or a list of links can open one that is too old for the list.
@@ -3652,6 +3799,8 @@ export function TransfersPage() {
   }, [isAuditor]);
   useEffect(loadCheckDue, [loadCheckDue]);
 
+  const waitingCapped = hasMoreWaiting && olderFrom !== null;
+  const undeliveredCapped = hasMoreUndelivered && olderFrom !== null;
   const pendingReviewCount = useMemo(
     () => quarantineItems.filter((item) => item.status === 'pending_review').length,
     [quarantineItems]
@@ -3662,8 +3811,15 @@ export function TransfersPage() {
     setActiveTab('quarantine');
   };
 
-  const tabs: Array<{ id: string; label: string; count?: number }> = [
-    { id: 'quarantine', label: 'Quarantine', count: pendingReviewCount || undefined },
+  const quarantineBadge: number | string | undefined =
+    pendingReviewCount === 0
+      ? undefined
+      : waitingCapped
+        ? `${pendingReviewCount}+`
+        : pendingReviewCount;
+
+  const tabs: Array<{ id: string; label: string; count?: number | string }> = [
+    { id: 'quarantine', label: 'Quarantine', count: quarantineBadge },
     { id: 'send', label: 'Send a file' },
     { id: 'policies', label: 'Policies' },
     { id: 'shares', label: 'External shares' },
@@ -3726,6 +3882,8 @@ export function TransfersPage() {
               firstFilter={shownFirst}
               onRefresh={loadQuarantine}
               onLoadOlder={olderFrom === null ? undefined : loadOlderQuarantine}
+              hasMoreWaiting={waitingCapped}
+              hasMoreUndelivered={undeliveredCapped}
               onSearch={searchQuarantine}
               isMissing={missingId === selectedQuarantineId}
               onShare={(file) => {

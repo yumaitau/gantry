@@ -108,7 +108,9 @@ test('a visitor without an account checks a drive at a station', async ({ page, 
   await page.goto('/drives');
   const find = page.getByRole('searchbox', { name: 'Find an import' });
   await find.fill(`${visitor} nowhere`);
-  await expect(page.getByText('No import in this list matches.')).toBeVisible();
+  await expect(
+    page.getByText(new RegExp(`No import matches "${visitor} nowhere" across \\d+ imports? you may see\\.`))
+  ).toBeVisible();
   await find.fill(visitor);
   await expect(page.getByRole('button', { name: new RegExp(visitor) })).toHaveCount(1);
   // As a scanner types the code on the receipt.
