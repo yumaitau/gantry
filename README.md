@@ -70,6 +70,7 @@ Found a weakness? [Tell us in private](SECURITY.md).
 - [**Kubernetes**](docs/KUBERNETES.md) — The Helm chart: installation, keys, network rules, updates, backups, and what to do if it does not start.
 - [**Linux Service & Installation Without a Network**](docs/LINUX_AND_OFFLINE.md) — Gantry as a service with systemd, and how to bring it into a network without internet and check it there.
 - [**Enterprise & Government Readiness Audit**](docs/ENTERPRISE_READINESS_AUDIT.md): What is missing and what is in place for government and enterprise use, checked against the code.
+- [Gateway checks for an assessor](docs/GATEWAY_CHECKS.md) and [pilot procurement checklist](docs/PILOT_CHECKLIST.md)
 - [**30-Day Pilot Pack**](docs/PILOT_PACK.md): Scripted clean install (`scripts/pilot-install.sh`), automated acceptance checks, weekly evaluation plan, and go/no-go success measures.
 - [**Hardening Guide & Operator Runbook**](docs/HARDENING_AND_RUNBOOK.md): Production hardening settings, upgrades, backups, cryptographic key rotation, and Microsoft Sentinel SIEM setup.
 - [**SAML & Active Directory via OIDC Broker**](docs/SSO_SAML_AD_BROKER.md): Step-by-step broker configuration for Microsoft Entra ID, Keycloak (LDAPS and SAML 2.0), and AD FS.

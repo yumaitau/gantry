@@ -2,6 +2,28 @@
 
 People sign PDF files and mails so that others can tell who wrote them, and that nobody changed them on the way. Cleaning writes a file again, and no signature survives that. So Gantry checks signatures **before** it cleans a file, and keeps what it found: in the transfer, in its signed receipt, and in the audit log. The Information Security Manual asks gateways for that check (ISM-0677).
 
+## Before accepting a signed lodgement
+
+**Keep the signed original in your records system before submission.** If the signature must remain verifiable, send a working copy for inspection. A trusted signature never exempts a file from cleaning, malware checks, classification or review. There is no policy to pass through an original just because it has a valid signature.
+
+| Signature rule | Signed PDF | S/MIME mail |
+| --- | --- | --- |
+| Trusted signature optional | A valid signature is recorded. An unknown signer or a signature covering only an earlier revision does not by itself hold the file. | A valid signature is recorded. A signer outside the trust list or a signed part alone does not by itself hold the mail. |
+| Trusted signature required | A trusted signature must cover the whole PDF. Otherwise expect a hold with `signature_missing` if there is no qualifying signature. | A trusted signature must cover the message and match its single sender address. A signed attachment alone does not qualify. Expect `signature_missing` without a qualifying signature. |
+| Broken signature under either rule | Gantry holds the transfer with `signature_broken`. | Gantry holds the message. The SMTP gateway rejects delivery and records the hold. |
+
+When a PDF is rebuilt, the recipient gets a reading copy without the original signature. The SMTP gateway checks the received message before removing its S/MIME signature and inspecting the parts. If it forwards the message, the recipient cannot validate the sender's signature on that copy.
+
+### Review a transfer
+
+1. In **Transfers**, find the submission by its transfer ID. Check the signer, coverage, trust, reasons and policy. Compare the input SHA-256 with the digest from your records system. Stop on a mismatch.
+2. Gantry stores the submitted bytes in its local file store under the input hash, subject to retention. A reconstructed copy has its own hash. An approver can approve the permitted output subject to clearance, other checks and the required approvals. **There is no switch to choose the original instead of an available cleaned copy.** If no replacement exists, an unchanged file may leave only when the release checks permit it. After decryption the candidate is the inspected plaintext.
+3. A missing required signature or a broken signature prevents ordinary approval, even with a cleaned copy. Ask for a fresh signed submission. An administrator may record an urgent override only where policy permits it. This does not restore a signature or select the original over a cleaned copy.
+4. Match the audit event `transfer.submit` to the transfer ID. Its `sha256`, `signatures`, `reasons` and `clean_sha256` connect the input check to the proposed output. For forwarded SMTP mail, look for `smtp.gateway.forward` and its `signatures` instead.
+5. After release, verify the [receipt](#what-receivers-get). Match `input_sha256` and `source_signatures` to the arrival record and `output_sha256` to the bytes delivered. Check `cdr_applied`, `approvers` and `urgent_override`. The receipt records Gantry's findings about the input. It cannot replace the signed original. Save the receipt while the released file is still available.
+
+To rehearse with synthetic files, use the [PDF transfer tests](../crates/gantry-server/tests/signatures.rs) and the [SMTP test](../crates/gantry-server/src/smtp_gateway.rs) named `signed_mail_is_delivered_without_its_signature_unless_that_does_not_fit`. They cover a trusted submission, an altered document or message, a missing required signature, the PDF receipt and the forwarded mail.
+
 ## What Gantry finds out
 
 Under **Transfers**, each transfer lists the signatures of the file and of the files in it, such as the attachments of a mail or the files in an archive.
@@ -36,7 +58,7 @@ In the API, these are the fields `trusted_signers` (PEM text) and `require_signa
 
 ## Signed mails
 
-A mail that was signed with S/MIME gets through as an ordinary mail: with the same text and attachments, cleaned, and without the signature (`smime.p7s`), which would not fit any more. That is so in transfers and in the [mail gateway](ADMIN_GUIDE.md). Some programs put the whole mail into the signature (`smime.p7m`). Gantry opens these too.
+When Gantry rebuilds S/MIME mail or forwards it through the [mail gateway](ADMIN_GUIDE.md), the delivered message lacks the original signature (`smime.p7s`). An unchanged file transferred without cleaning can retain its signature if the policy allows original bytes. Some programs put the whole mail into the signature (`smime.p7m`). Gantry opens these too.
 
 Mails that are encrypted with S/MIME cannot be opened, and are held.
 
@@ -51,7 +73,7 @@ Gantry passes over MD5 and SHA-1, because two different files can be made with t
 
 ## What receivers get
 
-They cannot check the signature themselves, because the cleaned file has none. They can check the receipt of Gantry: `GET /api/v4/transfer/quarantine/{id}/receipt` has `source_signatures`, and Gantry signs the whole receipt.
+Recipients of a rebuilt copy cannot verify the sender's signature on it. Fetch Gantry's signed receipt with `GET /api/v4/transfer/quarantine/{id}/receipt`. Submit the returned receipt under the `receipt` field to `POST /api/v4/transfer/receipt/verify` and require `valid` to be true. The `manifest.source_signatures` field is omitted when empty.
 
 Cleaning changes files, so a list of checksums does not match the cleaned files any more. Receivers can compare those with `output_sha256` in the receipt.
 

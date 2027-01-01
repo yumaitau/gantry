@@ -2,6 +2,30 @@
 
 This document describes why Gantry runs as a single server today, what you can do now to achieve a tested recovery-time target, and the engineering design required to support multi-node high availability (HA) in a future release.
 
+## First decision for the operator
+
+**Proposal only. Keep one active server.** Agree on the longest tolerable outage and the oldest acceptable restored data before funding changes. Test recovery on a second, clean host first. A successful local restore does not demonstrate failover.
+
+1. Assign a recovery lead and a separate person who can retrieve the escrowed keys. Schedule verified backups to a separate failure domain. Record the capture time of the last usable backup and the last accepted transfer. Keep the standby isolated from inbound traffic, scheduled jobs and outbound delivery.
+2. In a rehearsal start the outage clock, isolate the old server from traffic, storage and outbound systems, and confirm it cannot resume writes. If fencing cannot be confirmed, stop. Verify backup integrity and restore the same version on the clean host using [Backup and disaster recovery](BACKUP_AND_DR.md). Restore the corresponding keys through the approved process.
+3. With external delivery still isolated, verify readiness, audit continuity, signing identity, sign-in, a restored transfer and its bytes. Reconcile pending approvals, queued work, external deliveries and diode sequence numbers against the receiving systems. Hold ambiguous work for review. Never replay a delivery solely because its acknowledgement is missing.
+4. Switch a test client to the restored server, exercise a new approved transfer and a hold, then record elapsed time and the gap between the last accepted and last restored records. Record backup age separately. The [local drill](../scripts/backup-restore-drill.sh) times restore and boot. Its total excludes isolation, routing and the final user checks. Leave the clean-host figures blank until measured.
+5. If verification fails, keep traffic stopped. Return to the old host only after isolating the standby and reconciling any writes. After accepting writes on the replacement, take a fresh backup there and restore the former host as a new standby. Never start both on the same data.
+
+## First engineering proposal for review
+
+Introduce a transactional metadata interface with the existing SQLite implementation first. Exercise a second implementation in an isolated test environment only after design approval. The first milestone is a repeatable store contract and recovery test with one serving node. It does not enable multiple replicas.
+
+| State | Required change before a second writer |
+| --- | --- |
+| Metadata, audit and diode counters | Commit decisions, unique sequence allocation, audit head and delivery intent together. Reject conflicting updates and preserve classification checks. |
+| Files | Store immutable content by hash. Make a verified blob available before marking a job ready. Protect referenced content from concurrent expiry. |
+| Queue and periodic jobs | Persist work IDs, leases and attempt numbers. Require a current lease to complete a job. Deduplicate deliveries, record uncertain outcomes and elect one scheduler. |
+| Events | Commit event IDs with the change. Let each subscriber resume from a cursor and recheck access before reading data. |
+| Sign-in and limits | Share session revocations, one-use login state, replay protection and throttling in atomic records. Reject operations if their state cannot be checked. |
+
+Require tests for a crash during a scan, simultaneous approvals, an expired lease, a missed event, loss of storage and an interrupted migration. The checks must show no double release, an intact audit chain, no repeated sequence number and no access after revocation. Test return to the previous store from a verified backup before changing the deployment model.
+
 ## Current Architecture (v0.1.x): Single Server
 
 Gantry is currently a single-server stateful appliance. You cannot point two Gantry processes at the same data directory or run active-active replicas behind a load balancer.
@@ -58,7 +82,7 @@ flowchart TD
   - Identical schema migrations and `access_lvl` classification filtering.
   - Serialised `audit_log` hash-chain appends using `SELECT ... FOR UPDATE` on a single-row `audit_chain_head` table inside the same transaction.
   - Transactional `diode_channels` sequence increments and atomic TOTP replay-step updates (`user_mfa`).
-  - Shared `oidc_states`, `sessions`, `idempotency_keys`, and `siem_dlq` tables (already persisted in SQL, so they become multi-node automatically).
+  - Shared one-use sign-in state, `sessions`, `idempotency_keys`, and `siem_dlq` tables (already persisted in SQL, so they become multi-node automatically).
 
 ### Phase 2: Shared `BlobStore` Implementation
 

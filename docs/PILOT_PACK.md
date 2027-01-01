@@ -12,6 +12,10 @@ A self-contained guide for evaluating Gantry over 30 days on a single server, pr
 
 ## Part 1: Scripted Clean Install and Baseline Verification
 
+Before starting, agree on the [gateway checks](GATEWAY_CHECKS.md) and use the [pilot procurement checklist](PILOT_CHECKLIST.md) to record build, assurance and recovery evidence.
+
+Choose a worked route for an [upload portal](PORTAL_PILOT.md) or [separate client installations](PROVIDER_OPERATIONS.md).
+
 Every step below uses only the checked-in scripts and documentation.
 
 ### Option A: Automated Local Pilot Install (`scripts/pilot-install.sh`)
