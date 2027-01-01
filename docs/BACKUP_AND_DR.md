@@ -142,11 +142,13 @@ Files that arrive in between are then copied without being needed. In the opposi
 
 | Deployment Tier | Backup | Copy off the machine | Keys & Config | Target RPO | Target RTO |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Standard Single-Node** | `--backup` every hour | Every night | On creation & rotation (separate vault) | 1 hour | < 15 min |
-| **Enterprise / Regulated** | `--backup` every 15 min, or file system snapshots | Every hour | HSM / KMS / offline break-glass escrow | 1–15 min | < 10 min |
+| **Standard Single-Node** | `--backup` every 45 min | After each backup | On creation & rotation (separate vault) | 1 hour | < 15 min |
+| **Enterprise / Regulated** | `--backup` every 10 min | After each backup | HSM / KMS / offline break-glass escrow | 15 min | < 10 min |
 | **Air-Gapped / High-Assurance** | `--backup` before every transfer cycle | Write-once or removable media | Dual-custody offline escrow | Per transfer cycle | < 30 min |
 
 These are targets to plan with, not guarantees. How long a restore takes depends on how many files are stored and your disk speed: measure it on your own hardware when you test a restore.
+
+For loss of the whole machine, count the time between captures **plus** the time to copy and verify the backup elsewhere. Schedule captures often enough to leave room for both steps. Alert when the newest verified offsite copy approaches the agreed recovery point objective (RPO). The built-in daily backup alone cannot meet an hourly target.
 
 ### Repeatable Restore-Time Drill (`scripts/backup-restore-drill.sh`)
 
@@ -160,9 +162,39 @@ Baseline measurement on 1 January 2027 (Apple Silicon Mac Studio, local SSD, deb
 | Backup verification (`--verify-backup` + `SHA256SUMS`) | 51 ms |
 | Data restore into empty directory (`--restore`) | 55 ms |
 | Key install, `--verify-audit-log`, and server ready (`/readyz`) | 580 ms |
-| **Total measured baseline RTO** | **635 ms** |
+| **Restore through readiness only** | **635 ms** |
 
 For a larger 550 MB store (21,700 transfers, 157 MB SQLite database), backup took 0.7 s and verification took 1.2 s (see [Deployment Guide](admin/deployment-guide.md#how-big-the-server-has-to-be)). Always re-run the drill on your own target disk with representative archive sizes before committing to a production RTO.
+
+### Promote a warm standby
+
+Gantry runs on **one active server**. Keep a second host ready with the same build, configuration and scanner data, its own empty data directory and Gantry stopped. Keep Helm at one replica. Promotion is manual.
+
+1. **Prepare.** Agree with the service owner on maximum outage (RTO) and data loss (RPO). Schedule encrypted copies outside the primary failure domain. Record capture times, backup manifest digests, signing identity, accepted transfer IDs and times, revocations and receiver acknowledgements independently of the primary. Assign a recovery lead and a separate key custodian.
+2. **Start the clock at loss of service.** Block traffic, storage access, jobs, deliveries and automatic restart on the old server. Confirm independently that it cannot write or send. A timeout alone proves nothing. If isolation is uncertain, leave the standby stopped.
+3. **Choose a recovery point.** Check the capture time against the outage time and compare the manifest with the independent record. Run `--verify-backup` on the standby. If no verified copy meets the agreed limit, stop and escalate to the service owner. [Restore](#4-check-and-restore) the newest suitable copy and install the corresponding keys. Keep clients, scheduled work and external destinations isolated throughout validation.
+4. **Reconcile before routing.** Check the audit chain, signer, restored bytes and receipts. Reapply access changes since capture and prove revoked access fails. Check held files stay unavailable. Compare missing IDs, incomplete scans, approvals, deliveries and channel sequences with independent records. Hold uncertain work for review. A missing acknowledgement alone is insufficient reason to resend.
+5. **Test the route.** Switch a test client, sign in, retrieve a newly approved file, verify its receipt and confirm a new held file cannot be downloaded. Stop the clock. Record elapsed time, backup age, missing IDs and the interval between the last recovered and last accepted transfer. Obtain sign-off on any loss before reopening normal traffic and delivery.
+6. **If checks fail, keep traffic stopped.** Isolate the replacement before considering a return to the old server. Once the replacement has accepted writes, treat it as authoritative. Reconcile outstanding work and rebuild the old host as a standby from a fresh verified backup. Never combine two diverged databases.
+
+### Local two-VM drill
+
+On 2 January 2027, two disposable Linux arm64 VMs on **one physical machine** ran the same Gantry build (`491b368`) on separate virtual disks. Each service had loopback access only. The standby had the binary, backup copies and separately staged test keys before the outage. The encrypted store contained synthetic text files. The selected backup was 1,135,752 bytes.
+
+To repeat the exercise, release one file and take a backup. Wait 16 seconds, submit one file for review, release another and take a second backup. Copy both to the standby. Then release a fourth file and disable a test account. Record the changes outside the server. Pause the primary process to simulate a timeout. Confirm the standby stays offline until the primary is fenced. In this run the operator script removed the primary container and verified it was gone. Apply the procedure above using a **15-second test limit** for backup age.
+
+| Milestone | Elapsed from simulated outage |
+| --- | ---: |
+| Primary timed out, promotion refused | 1.240 s |
+| Primary confirmed isolated | 1.304 s |
+| Restore and isolated checks complete | 1.701 s |
+| Fresh client sign-in, release and hold checks complete | **1.977 s** |
+
+Both backups passed integrity checks in 13 ms combined. The drill rejected the 16.882-second-old copy and selected the 0.832-second-old copy. Restore took 8 ms and startup to readiness took 72 ms. These durations are included in the elapsed times above.
+
+**Three of four accepted transfers returned.** Both restored releases matched their original bytes and signed receipts. The held download returned HTTP 403. The fourth transfer returned HTTP 404. Its acceptance came **0.492 seconds** after the last recovered acceptance. The restored account was active again. The drill reapplied the revocation and confirmed sign-in failed before the client test.
+
+This single local run measures a scripted recovery with pre-staged data. It gives no production recovery guarantee. Before agreeing to client targets, repeat on independent hosts with representative volumes, real key retrieval, operator response, routing, Entra sign-in and MFA, scanners and an isolated receiving system. Check delivery exactly once against the receiver's records. The local client used the API directly. The drill used local accounts with antivirus and the sandbox disabled. It did not test external delivery.
 
 > **Retention Tip:** Gantry's built-in expiry housekeeping automatically purges expired submissions and orphaned filestore blobs according to your retention window. Align backup retention with your agency's legal/audit retention policy (for example, 30 daily + 12 monthly encrypted backups).
 
