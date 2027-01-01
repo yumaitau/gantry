@@ -75,7 +75,7 @@ Send them these lines:
 | Message | Meaning |
 | --- | --- |
 | **Arrived, and is being checked** | Gantry has all of it. They can close the page. |
-| **Received and cleared** | The file passed the checks. |
+| **Received and cleared** | The recipient can receive the file under their policy. Optional checks may be incomplete. |
 | **Received. Somebody has to look at it first** | One of your reviewers has to look at it, or Gantry refused it. The partner sees the same words for both. |
 | **Not accepted** | A reviewer rejected it. The partner does not read why: you get a mail with the reason, and tell them. |
 | **Taken back** | They took it back, or one of you did. |
@@ -106,7 +106,7 @@ Before the right passphrase, the page says only that a passphrase is needed, whe
 You get a mail for each file. It names the partner, the title of the link, and the file, so you see at once if it is not the one that you expected. If a reviewer rejects one, you get another mail with the reason.
 
 15. **Open Transfers → External shares.** Each share lists **Files they sent**, and what became of each: released, waits for a reviewer, rejected, or taken back.
-16. **Get the file.** Click its name in the list. If it is released, click **Download**. You can do that for files that came through your own links, and so can approvers and administrators. All files that partners send are under **Quarantine** too, also those that passed the checks at once.
+16. **Get the file.** Click its name in the list. If it is released, click **Download**. You can do that for files that came through your own links, and so can approvers and administrators. All files that partners send are under **Quarantine** too, including files released automatically.
 17. **Do not try to approve it yourself.** You made the link, so somebody else has to decide.
 
 ### End a share

@@ -319,6 +319,8 @@ export const PAGES: DocPage[] = [
         heading: 'Try a file',
         paragraphs: [
           'Partial means only part of the file was checked. Zero matches cover only that part. Obtain a complete copy and check it again. Required checks still apply.',
+          'A requested search marked Skipped leaves a gap. Choose an enabled policy and check again. An inspection limit can block a file with zero sensitive matches. Check the stage for the reason and any findings in the cleaned copy.',
+          'After upgrade, required package checks can hold a damaged manifest even inside an archive. Regenerate it and check again. ICAP uploads requiring DLP also need the default search policy enabled.',
           'For optional package checks, retry Skipped when workers are free. For Failed, check worker health. For Unreadable, check the archive and advisory data. An incomplete inventory carries `gantry:package_check` set to `incomplete` in the CycloneDX metadata.',
           'If sensitive data was found and the file may leave with it, the result says so. **Download clean output** or **Download redacted output** has the file as it would leave. The table below says what each check did: **File type**, **Threat score**, **Sensitive data**, **Cleaning**, and **Vulnerabilities**.',
         ],

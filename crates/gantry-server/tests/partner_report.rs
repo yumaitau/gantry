@@ -721,3 +721,26 @@ async fn the_report_has_the_other_links_to_a_file_too() {
     let links = report["lines"][0]["links"].as_array().unwrap();
     assert_eq!(links.len(), 2, "{report}");
 }
+
+#[tokio::test]
+async fn a_link_without_a_transfer_has_no_record_of_either_check() {
+    let server = Server::new();
+    let who = person(&server, "olivia", &["auditor"]);
+    let link = json!({ "entity_name":"Harbour", "sha256":"ab".repeat(32), "filename":"notice.txt", "classification":"TLP:CLEAR" });
+    server
+        .engine
+        .db()
+        .append_audit_log("tom", "share.create", "shr-alone", "success", link)
+        .unwrap();
+    for format in ["json", "csv"] {
+        let path = format!("/api/v4/transfer/report?{PERIOD}&format={format}");
+        let (code, answer) = call(&server, &who, "get", &path, Value::Null).await;
+        assert_eq!(code, 200);
+        let payload = answer["payload"].as_str().unwrap();
+        assert_eq!(
+            payload.to_lowercase().matches("not recorded").count(),
+            2,
+            "{payload}"
+        );
+    }
+}

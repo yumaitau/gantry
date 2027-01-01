@@ -790,9 +790,11 @@ function GatekeeperProfilesTab({
     return map;
   }, [evalResult]);
 
+  const evaluatedProfile = profiles.find((profile) => profile.name === evalResult?.decision.profile_name);
   const hasGaps = evalResult?.decision.stages.some((it) =>
     ['partial', 'unreadable', 'failed', 'incomplete', 'error', 'busy'].includes(it.status) ||
-    (it.stage === 'vuln_sbom' && it.status === 'skipped')
+    (it.status === 'skipped' && (it.stage === 'vuln_sbom' ||
+      (it.stage === 'proactive_dlp' && evaluatedProfile?.dlp_mode !== 'off')))
   );
   const verdictMeta = evalResult ? getGatekeeperVerdictMeta(evalResult.decision.final_action, Boolean(hasGaps)) : null;
 
@@ -2025,7 +2027,7 @@ function ProactiveDlpTab({
                               {finding.masked_match}
                             </td>
                             <td className="px-3 py-2.5 text-right tabular-nums font-medium text-[var(--color-ink)] whitespace-nowrap">
-                              {finding.count}
+                              {finding.rule_id === 'DLP-INSPECTION-LIMIT' ? '—' : finding.count}
                             </td>
                           </tr>
                         ))}

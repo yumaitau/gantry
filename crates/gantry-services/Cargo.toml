@@ -37,6 +37,8 @@ cfb.workspace = true
 uuid.workspace = true
 lopdf.workspace = true
 quick-xml.workspace = true
+serde_yaml_ng.workspace = true
+toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
 image.workspace = true
 tiff.workspace = true
 half.workspace = true

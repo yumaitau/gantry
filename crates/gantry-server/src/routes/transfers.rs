@@ -483,6 +483,10 @@ fn quarantine_item_cdr_ok(item: &TransferQuarantineItem) -> bool {
 }
 
 fn quarantine_item_dlp_blocked(item: &TransferQuarantineItem) -> bool {
+    // A held mail records the stages of one MIME part, not clearance for the whole message.
+    if item.gatekeeper_summary["source"] == "smtp_gateway" {
+        return true;
+    }
     if item.reasons.contains(&QuarantineReason::DlpViolation) {
         return true;
     }

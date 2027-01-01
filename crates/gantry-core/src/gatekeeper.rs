@@ -132,24 +132,49 @@ fn note_data_in_copy(
                 matches!(it.action_taken, DlpAction::Block | DlpAction::Redact)
             };
             let is_refused = found.blocked || found.findings.iter().any(is_refused);
+            let problem = found.inspection_problem().map(str::to_owned);
             // If not all of the file itself could be searched, that has been judged already.
             let was_partial = done.dlp_report.as_ref().is_some_and(|it| it.truncated);
             let (count, is_partial) = (found.total_matches, found.truncated && !was_partial);
             // What is only reported counts as well: a transfer policy can ask for files that have none.
             if count > done.decision.dlp_matches && !done.decision.redacted {
                 done.decision.dlp_matches = count;
+                if !is_refused && !is_partial {
+                    if let Some(stage) = done
+                        .decision
+                        .stages
+                        .iter_mut()
+                        .find(|it| it.stage == "proactive_dlp")
+                    {
+                        if stage.status == "pass" || stage.status == "warn" {
+                            stage.status = "warn".into();
+                            stage.detail = format!(
+                                "{count} found in the cleaned copy, which is only reported"
+                            );
+                        } else {
+                            stage
+                                .detail
+                                .push_str(&format!(". {count} found in the cleaned copy"));
+                        }
+                    }
+                }
                 found.truncated |= was_partial;
                 done.dlp_report = Some(found);
+            } else if let Some(report) = &mut done.dlp_report {
+                // A failed search can block a copy without adding a match.
+                report.truncated |= found.truncated;
+                report.blocked |= found.blocked;
             }
             if !is_refused && !is_partial {
                 return;
             }
-            let why = match is_refused {
-                true => format!(
+            let why = match (is_refused, problem) {
+                (_, Some(why)) => format!("Sensitive data search of the cleaned copy was incomplete: {why}"),
+                (true, None) => format!(
                     "Sensitive data that policy '{}' does not let out is in the cleaned copy: {count} found",
                     dlp_policy.name
                 ),
-                false => "Not all of the cleaned copy could be searched for sensitive data".to_string(),
+                (false, None) => "Not all of the cleaned copy could be searched for sensitive data".to_string(),
             };
             (if is_refused { "blocked" } else { "incomplete" }, why)
         }
@@ -319,7 +344,7 @@ impl Packages {
         } = self;
         if let Some(reason) = problem
             .as_ref()
-            .filter(|_| !report.truncated || report.warnings.is_empty())
+            .filter(|why| !report.warnings.contains(why))
         {
             report.warnings.push(reason.clone());
         }
@@ -329,9 +354,13 @@ impl Packages {
                 (!report.components.is_empty() && !unread.is_empty()).then(|| unread.join(" "))
             })
             .or_else(|| {
-                report
-                    .truncated
-                    .then(|| "it is too large, or it lists too many".to_string())
+                report.truncated.then(|| {
+                    report
+                        .warnings
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| "it is too large, or it lists too many".to_string())
+                })
             });
         if problem.is_some() {
             report.note_incomplete();
@@ -623,10 +652,10 @@ fn evaluate_stages_1_to_3(
             .iter()
             .any(|f| f.action_taken == DlpAction::Redact);
         if rep.blocked || (profile.dlp_mode == DlpGateMode::Block && rep.total_matches > 0) {
-            let reason = format!(
-                "Sensitive data that policy '{1}' does not allow: {0} found",
-                rep.total_matches, effective_dlp.name
-            );
+            let reason = match rep.inspection_problem() {
+                Some(why) => format!("Policy '{}' blocked the file because the sensitive data search was incomplete: {why}. Matches in the part checked: {}", effective_dlp.name, rep.total_matches),
+                None => format!("Sensitive data that policy '{1}' does not allow: {0} found", rep.total_matches, effective_dlp.name),
+            };
             blocked_reasons.push(reason.clone());
             final_action = escalate_action(final_action, GatekeeperAction::Block);
             working_bytes = None;
@@ -1132,20 +1161,7 @@ fn inspect_sbom_archive_integrity(bytes: &[u8], file_type: &str, filename: &str)
     if is_tar_like_archive(bytes, file_type, filename) {
         return inspect_tar_integrity(bytes);
     }
-    let ft = file_type.to_ascii_lowercase();
-    let lower = filename.to_ascii_lowercase();
-    if ft.starts_with("archive/")
-        || lower.ends_with(".rar")
-        || lower.ends_with(".7z")
-        || lower.ends_with(".xz")
-        || lower.ends_with(".bz2")
-        || lower.ends_with(".zst")
-    {
-        return Some(format!(
-            "archive format '{file_type}' is not supported by SBOM vulnerability inspection"
-        ));
-    }
-    None
+    gantry_services::sbom_vuln::unsupported_archive_reason(file_type, filename)
 }
 
 fn inspect_zip_integrity(bytes: &[u8]) -> Option<String> {
@@ -1621,6 +1637,110 @@ mod tests {
             .find(|s| s.stage == "deep_cdr")
             .expect("deep_cdr stage");
         assert_eq!(cdr_stage.status, "unsupported");
+    }
+
+    #[test]
+    fn unreadable_manifests_keep_their_status_alone_and_inside_an_archive() {
+        use std::io::{Cursor, Write};
+        let broken = br#"{"packages":{"node_modules/a":{"version":"1"#;
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, data) in [
+            ("package-lock.json", broken.as_slice()),
+            ("requirements.txt", b"sample==1.2\n"),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(data).unwrap();
+        }
+        let archive = zip.finish().unwrap().into_inner();
+        for gate in [CveSeverityGate::None, CveSeverityGate::High] {
+            let mut profile = GatekeeperProfile::preset_default();
+            profile.cdr_enabled = false;
+            profile.verify_true_type = false;
+            profile.dlp_mode = DlpGateMode::Off;
+            profile.cve_gate = gate;
+            for (name, data) in [
+                ("package-lock.json", broken.as_slice()),
+                ("files.zip", archive.as_slice()),
+            ] {
+                let out = evaluate_gatekeeper(
+                    data,
+                    name,
+                    0,
+                    "TLP:CLEAR",
+                    &profile,
+                    &CdrPolicy::preset_default(),
+                    &DlpPolicy::preset_default(),
+                );
+                let report = out.sbom_report.unwrap();
+                assert!(report.truncated, "{name}");
+                assert!(report
+                    .cyclonedx_json
+                    .to_string()
+                    .contains("gantry:package_check"));
+                assert_eq!(report.components.len(), usize::from(name == "files.zip"));
+                let stage = out.decision.stages.last().unwrap();
+                assert!(stage.detail.contains("manifest"), "{}", stage.detail);
+                assert_eq!(out.decision.allowed, gate == CveSeverityGate::None);
+                assert_eq!(out.output_bytes.is_some(), out.decision.allowed);
+                assert_eq!(stage.status == "partial", out.decision.allowed);
+            }
+        }
+    }
+
+    #[test]
+    fn a_report_only_match_in_the_copy_is_in_the_stage_too() {
+        let mut profile = GatekeeperProfile::preset_default();
+        profile.cdr_enabled = false;
+        profile.dlp_mode = DlpGateMode::Detect;
+        let policy = DlpPolicy::preset_default();
+        let mut done = evaluate_gatekeeper(
+            b"hello",
+            "a.txt",
+            0,
+            "TLP:CLEAR",
+            &profile,
+            &CdrPolicy::preset_default(),
+            &policy,
+        );
+        let mut found = done.dlp_report.clone().unwrap();
+        found.total_matches = 2;
+        note_data_in_copy(&mut done, Ok(found), &profile, &policy);
+        assert!(done.decision.allowed);
+        assert_eq!(done.decision.dlp_matches, 2);
+        let stage = done
+            .decision
+            .stages
+            .iter()
+            .find(|it| it.stage == "proactive_dlp")
+            .unwrap();
+        assert_eq!(stage.status, "warn");
+        assert!(stage.detail.contains('2') && stage.detail.contains("copy"));
+    }
+
+    #[test]
+    fn a_refused_copy_stays_blocked_even_with_no_matches() {
+        let mut profile = GatekeeperProfile::preset_default();
+        profile.cdr_enabled = false;
+        profile.dlp_mode = DlpGateMode::Detect;
+        let policy = DlpPolicy::preset_default();
+        let mut done = evaluate_gatekeeper(
+            b"hello",
+            "a.txt",
+            0,
+            "TLP:CLEAR",
+            &profile,
+            &CdrPolicy::preset_default(),
+            &policy,
+        );
+        let mut found = done.dlp_report.clone().unwrap();
+        found.blocked = true;
+        found.truncated = true;
+        note_data_in_copy(&mut done, Ok(found), &profile, &policy);
+        assert!(!done.decision.allowed && done.output_bytes.is_none());
+        let report = done.dlp_report.unwrap();
+        assert!(report.blocked && report.truncated);
+        assert_eq!(done.decision.dlp_matches, 0);
     }
 
     #[test]

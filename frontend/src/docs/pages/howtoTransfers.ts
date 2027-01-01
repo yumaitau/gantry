@@ -723,7 +723,7 @@ export const PAGES: DocPage[] = [
         id: 'files-they-sent',
         heading: 'Files they sent',
         paragraphs: [
-          'Each file that came through a link is a transfer, also if it passed the checks at once. A click on its name opens it. Whoever made the link can download it, and somebody else has to approve it if it is held. The link goes on when a reviewer rejects one of the files.',
+          'Each file that came through a link is a transfer, even if the policy released it immediately. A click on its name opens it. Whoever made the link can download it, and somebody else has to approve it if it is held. The link goes on when a reviewer rejects one of the files.',
         ],
       },
       {
@@ -943,13 +943,13 @@ export const PAGES: DocPage[] = [
         id: 'receipt',
         heading: 'What you sent from this browser',
         paragraphs: [
-          'Uploads are screened by the share’s Gatekeeper profile, the `external-exchange` transfer policy, content markings and decryption where applicable. A file is held for internal review if any check blocks it, needs human approval, cannot be scanned or decrypted, or has content reasons to hold it. A file whose content recommends blocking is stored as `Rejected`, but the page still says that somebody has to look at it: the answer must not help anybody to find out what gets through. The uploader never receives the cleaned file.',
+          'Uploads are screened by the share’s Gatekeeper profile, the `external-exchange` transfer policy, content markings and decryption where applicable. A file is held for internal review when a required check blocks it or cannot finish, a reviewer must decide, decryption fails or the content requires a hold. Internal reviewers can see any limits on optional checks under **Transfers**. A file whose content recommends blocking is stored as `Rejected`, but the page still says that somebody has to look at it: the answer must not help anybody to find out what gets through. The uploader never receives the cleaned file.',
         ],
         table: {
           headers: ['Text', 'Meaning'],
           rows: [
             { cells: ['Arrived, and is being checked', 'The checks are not finished. The page can be closed.'] },
-            { cells: ['Received and cleared', 'The file passed the checks.'] },
+            { cells: ['Received and cleared', 'The recipient can receive the file under their policy. Optional checks may be incomplete.'] },
             { cells: ['Received. Somebody has to look at it first', 'It waits for a reviewer, or Gantry refused it. The number next to it, such as `tx-…`, is for questions.'] },
             { cells: ['Not accepted', 'A reviewer rejected it. Whoever made the link gets a mail with the reason.'] },
             { cells: ['Taken back', 'Whoever sent it, or somebody inside, took it back.'] },

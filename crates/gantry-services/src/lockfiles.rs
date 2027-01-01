@@ -45,16 +45,53 @@ impl Lockfile {
     }
 
     /// The packages in the file, up to `limit`, each once.
-    pub(crate) fn packages(self, text: &str, limit: usize) -> Vec<Package> {
+    pub(crate) fn packages(self, text: &str, limit: usize, incomplete: &mut bool) -> Vec<Package> {
+        let meaningful = || {
+            text.lines()
+                .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        };
+        *incomplete |= match self {
+            Self::PythonToml => !valid_toml(text),
+            Self::PythonMetadata => python_metadata(text)
+                .is_none_or(|(_, name, version)| name.is_empty() || version.is_empty()),
+            Self::Pnpm => !valid_pnpm(text),
+            Self::NuGetConfig => !valid_xml(text, "packages"),
+            Self::Yarn => !valid_yarn(text),
+            Self::Bundler => {
+                let mut gems = false;
+                let mut seen = false;
+                let broken = meaningful().any(|line| {
+                    if !line.starts_with(' ') {
+                        gems = line.trim_end() == "GEM";
+                        seen |= matches!(line.trim(), "GEM" | "PATH" | "GIT" | "DEPENDENCIES");
+                    }
+                    gems && line.strip_prefix("    ").is_some_and(|s| {
+                        !s.starts_with(' ')
+                            && !s
+                                .trim_end()
+                                .strip_suffix(')')
+                                .is_some_and(|v| v.contains(" (") && !v.ends_with(" ("))
+                    })
+                });
+                broken || !seen
+            }
+            Self::Gradle => meaningful().any(|line| {
+                !line.starts_with("empty=")
+                    && !line.split_once('=').is_some_and(|(key, _)| {
+                        key.split(':').filter(|s| !s.is_empty()).count() == 3
+                    })
+            }),
+            Self::Pipfile | Self::NuGetLock | Self::DotNetDeps => false,
+        };
         let packages: Box<dyn Iterator<Item = Package> + '_> = match self {
             Self::PythonToml => Box::new(python_toml(text)),
-            Self::Pipfile => Box::new(pipfile(text).into_iter()),
+            Self::Pipfile => Box::new(pipfile(text, incomplete).into_iter()),
             Self::PythonMetadata => Box::new(python_metadata(text).into_iter()),
             Self::Yarn => Box::new(yarn(text)),
             Self::Pnpm => Box::new(pnpm(text)),
             Self::Bundler => Box::new(bundler(text)),
-            Self::NuGetLock => Box::new(nuget_lock(text).into_iter()),
-            Self::DotNetDeps => Box::new(dotnet_deps(text).into_iter()),
+            Self::NuGetLock => Box::new(nuget_lock(text, incomplete).into_iter()),
+            Self::DotNetDeps => Box::new(dotnet_deps(text, incomplete).into_iter()),
             Self::NuGetConfig => Box::new(nuget_config(text)),
             Self::Gradle => Box::new(gradle(text)),
         };
@@ -65,6 +102,124 @@ impl Lockfile {
             .take(limit)
             .collect()
     }
+}
+
+/// Keep usable sections, but never interpret a decoding error as an empty inventory.
+pub(crate) fn json_manifest(
+    text: &str,
+    fields: &[&str],
+    arrays: bool,
+    incomplete: &mut bool,
+) -> Value {
+    let Ok(doc) = serde_json::from_str::<Value>(text) else {
+        *incomplete = true;
+        return Value::Null;
+    };
+    *incomplete |= !doc.is_object()
+        || fields.iter().filter_map(|key| doc.get(key)).any(|section| {
+            if arrays {
+                section
+                    .as_array()
+                    .is_none_or(|items| items.iter().any(|entry| !entry.is_object()))
+            } else {
+                !section.is_object()
+            }
+        });
+    doc
+}
+
+pub(crate) fn valid_toml(text: &str) -> bool {
+    let Ok(doc) = toml_edit::Document::parse(text) else {
+        return false;
+    };
+    let root = doc.as_table();
+    let Some(packages) = root.get("package") else {
+        return root.contains_key("version") || root.contains_key("metadata");
+    };
+    if packages.as_array().is_some_and(|a| a.is_empty()) {
+        return true;
+    }
+    packages.as_array_of_tables().is_some_and(|tables| {
+        tables.iter().all(|table| {
+            ["name", "version"].iter().all(|key| {
+                table
+                    .get(key)
+                    .and_then(toml_edit::Item::as_str)
+                    .is_some_and(|s| !s.is_empty())
+            })
+        })
+    })
+}
+
+fn valid_pnpm(text: &str) -> bool {
+    // Ignore values that are irrelevant to the version list.
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Lock {
+        lockfile_version: Option<serde::de::IgnoredAny>,
+        packages: Option<std::collections::BTreeMap<String, serde::de::IgnoredAny>>,
+        snapshots: Option<std::collections::BTreeMap<String, serde::de::IgnoredAny>>,
+    }
+    serde_yaml_ng::from_str::<Lock>(text).is_ok_and(|lock| {
+        lock.lockfile_version.is_some() || lock.packages.is_some() || lock.snapshots.is_some()
+    })
+}
+
+pub(crate) fn valid_xml(text: &str, root: &str) -> bool {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_str(text);
+    let (mut depth, mut seen) = (0usize, false);
+    loop {
+        match reader.read_event() {
+            Ok(event @ (Event::Start(_) | Event::Empty(_))) => {
+                let (tag, open) = match event {
+                    Event::Start(tag) => (tag, true),
+                    Event::Empty(tag) => (tag, false),
+                    _ => unreachable!(),
+                };
+                if depth == 0 {
+                    if seen || tag.local_name().as_ref() != root {
+                        return false;
+                    }
+                    seen = true;
+                }
+                if tag.attributes().any(|a| a.is_err()) {
+                    return false;
+                }
+                depth += usize::from(open);
+            }
+            Ok(Event::End(_)) if depth > 0 => depth -= 1,
+            Ok(Event::Text(t)) if depth == 0 && !t.as_ref().trim().is_empty() => return false,
+            Ok(Event::Eof) => return seen && depth == 0,
+            Err(_) | Ok(Event::End(_)) => return false,
+            _ => {}
+        }
+    }
+}
+
+fn valid_yarn(text: &str) -> bool {
+    let mut needs_version = false;
+    for line in text
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+    {
+        if !line.starts_with(' ') {
+            if needs_version || !line.trim_end().ends_with(':') {
+                return false;
+            }
+            needs_version = line.trim() != "__metadata:";
+            if needs_version && !line.contains('@') {
+                return false;
+            }
+        } else if let Some(rest) = line.strip_prefix("  version") {
+            let v = rest.trim_start_matches([':', ' ']).trim_end();
+            if unquoted(v).is_empty() || v.starts_with(['"', '\'']) && !v.ends_with(&v[..1]) {
+                return false;
+            }
+            needs_version = false;
+        }
+    }
+    !needs_version
 }
 
 fn unquoted(text: &str) -> &str {
@@ -85,17 +240,22 @@ fn python_toml(text: &str) -> impl Iterator<Item = Package> + '_ {
     })
 }
 
-fn pipfile(text: &str) -> Vec<Package> {
-    let Ok(lock) = serde_json::from_str::<Value>(text) else {
-        return Vec::new();
-    };
+fn pipfile(text: &str, incomplete: &mut bool) -> Vec<Package> {
+    let lock = json_manifest(text, &["default", "develop"], false, incomplete);
     ["default", "develop"]
         .into_iter()
         .filter_map(|section| lock.get(section)?.as_object())
         .flatten()
         .filter_map(|(name, package)| {
-            let version = package.get("version")?.as_str()?;
+            let Some(version) = package.get("version").and_then(Value::as_str) else {
+                // Local projects and VCS references need not have a version field.
+                *incomplete |= !["path", "file", "git", "hg", "svn", "bzr"]
+                    .iter()
+                    .any(|key| package.get(key).is_some_and(Value::is_string));
+                return None;
+            };
             let version = version.trim_start_matches('=').to_string();
+            *incomplete |= name.is_empty() || version.trim().is_empty();
             Some(("pypi", name.clone(), version))
         })
         .collect()
@@ -190,30 +350,43 @@ fn bundler(text: &str) -> impl Iterator<Item = Package> + '_ {
     })
 }
 
-fn nuget_lock(text: &str) -> Vec<Package> {
-    let lock = serde_json::from_str::<Value>(text).unwrap_or_default();
+fn nuget_lock(text: &str, incomplete: &mut bool) -> Vec<Package> {
+    let lock = json_manifest(text, &["dependencies"], false, incomplete);
     let frameworks = lock.get("dependencies").and_then(Value::as_object);
+    *incomplete |= frameworks.is_some_and(|map| map.values().any(|v| !v.is_object()));
     frameworks
         .into_iter()
         .flat_map(|frameworks| frameworks.values())
         .filter_map(Value::as_object)
         .flatten()
         .filter_map(|(name, package)| {
-            let version = package.get("resolved")?.as_str()?;
+            let Some(version) = package.get("resolved").and_then(Value::as_str) else {
+                *incomplete |= package["type"] != "Project";
+                return None;
+            };
+            *incomplete |= name.is_empty() || version.trim().is_empty();
             Some(("nuget", name.clone(), version.to_string()))
         })
         .collect()
 }
 
-fn dotnet_deps(text: &str) -> Vec<Package> {
-    let deps = serde_json::from_str::<Value>(text).unwrap_or_default();
+fn dotnet_deps(text: &str, incomplete: &mut bool) -> Vec<Package> {
+    let deps = json_manifest(text, &["libraries"], false, incomplete);
     let libraries = deps.get("libraries").and_then(Value::as_object);
     libraries
         .into_iter()
         .flatten()
-        .filter(|(_, library)| library.get("type").and_then(Value::as_str) == Some("package"))
-        .filter_map(|(key, _)| {
-            let (name, version) = key.split_once('/')?;
+        .filter_map(|(key, library)| {
+            let kind = library.get("type").and_then(Value::as_str);
+            *incomplete |= kind.is_none();
+            if kind != Some("package") {
+                return None;
+            }
+            let Some((name, version)) = key.split_once('/') else {
+                *incomplete = true;
+                return None;
+            };
+            *incomplete |= name.is_empty() || version.trim().is_empty();
             Some(("nuget", name.to_string(), version.to_string()))
         })
         .collect()
@@ -310,13 +483,15 @@ mod tests {
         ];
         for (path, text, expected) in cases {
             let file = Lockfile::from_path(path).unwrap();
-            let found = file.packages(text, 100);
+            let mut incomplete = false;
+            let found = file.packages(text, 100, &mut incomplete);
+            assert!(!incomplete, "{path}");
             let found: Vec<_> = found
                 .iter()
                 .map(|(e, n, v)| (*e, n.as_str(), v.as_str()))
                 .collect();
             assert_eq!(&found, expected, "{path}");
-            assert_eq!(file.packages(text, 1).len(), 1);
+            assert_eq!(file.packages(text, 1, &mut false).len(), 1);
         }
         assert_eq!(Lockfile::from_path("docs/metadata"), None);
     }
@@ -354,7 +529,9 @@ mod tests {
                 "packages.config",
                 "gradle.lockfile",
             ] {
-                let packages = Lockfile::from_path(name).unwrap().packages(text, 10);
+                let packages = Lockfile::from_path(name)
+                    .unwrap()
+                    .packages(text, 10, &mut false);
                 assert!(packages.len() < 2, "{name}: {packages:?}");
             }
         }

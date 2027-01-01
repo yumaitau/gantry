@@ -281,7 +281,7 @@ The share ends with the release at the latest, and at once if the release is tak
 
 ### Files they sent
 
-Each file that came through the link is a transfer, also if it passed the checks at once. A click on its name opens it. Whoever made the link can see and download it, and cannot approve it.
+Each file that came through the link is a transfer, even if the policy released it immediately. A click on its name opens it. Whoever made the link can see and download it, and cannot approve it.
 
 ### Stopped partners
 
@@ -341,7 +341,7 @@ SFTP and SMB servers, S3, Azure Blob, and SharePoint are set up through the [API
 
 ## Report
 
-The file details and the partner report keep [inspection limits](gatekeeper.md#read-the-checks-before-relying-on-a-result) even when the policy allowed the transfer. In the signed JSON and CSV, read `sensitive_data` and `package_check` for exceptions. The CSV adds `package_check` at the end. A blank field means there is no recorded exception. Earlier records may lack this information.
+The file details and the partner report keep [inspection limits](gatekeeper.md#read-the-checks-before-relying-on-a-result) even when the policy allowed the transfer. In the signed JSON and CSV, read `sensitive_data` and `package_check` for exceptions. The CSV adds `package_check` at the end. **Not recorded** means the share has no linked transfer and no check results in the report. A blank field can mean a pass or an older record with no details. Check the transfer before relying on the result.
 
 For auditors and administrators. **Partner** and the two dates give all files that went out to somebody in that time: when, by whom, the markings, who decided and why, the links, and when the partner downloaded them. **Partner** takes several names with semicolons between them. Names that files also went to in these days, and that are not in the report, stand above the table: click one to look for it as well. **Spreadsheet (CSV)** and **Signed report** save it, and **Public key** saves the key to check the signature with. [Guide 12](../../guides/12-monthly-log-check-and-audit.md#show-what-went-to-a-partner) goes through it.
 

@@ -1449,6 +1449,8 @@ impl UploadRules {
                 found.blocked || found.truncated || !found.findings.is_empty(),
                 None,
             ),
+            // An optional search that was explicitly switched off was never a condition of upload.
+            Err(_) if !self.dlp.enabled && !policy.require_dlp_clean => (true, None),
             Err(why) => (true, Some(why)),
         };
         let source = match report.highest_detected_marking {
@@ -3105,6 +3107,32 @@ mod tests {
     use ed25519_dalek::pkcs8::spki::der::pem::LineEnding;
     use ed25519_dalek::pkcs8::EncodePrivateKey;
     use ed25519_dalek::SigningKey;
+
+    #[tokio::test]
+    async fn a_disabled_policy_cannot_clear_an_upload_that_requires_dlp() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = crate::smtp_gateway::tests::test_engine(dir.path());
+        let mut rules = super::UploadRules {
+            policy: super::DirectionalPolicy::preset_external_exchange(),
+            dlp: super::DlpPolicy::preset_default(),
+            target_classification: "TLP:CLEAR".into(),
+            origin: serde_json::Value::Null,
+        };
+        rules.policy.require_dlp_clean = true;
+        rules.dlp.enabled = false;
+        let metrics = super::IcapMetrics::default();
+        let why = rules
+            .violation(&engine, &metrics, "a.txt", b"Hello")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(why.contains("turned off"), "{why}");
+        let entries = engine
+            .db()
+            .list_audit_logs(1, 0, Some("icap.upload"))
+            .unwrap();
+        assert!(entries.0[0].detail.to_string().contains("turned off"));
+    }
 
     /// Self-signed Ed25519 test certificate for the fixed seed `[7u8; 32]` (CN=gantry-icaps-test).
     const TEST_CERT_PEM: &str = "-----BEGIN CERTIFICATE-----

@@ -71,6 +71,8 @@ Below are the address, the CDR policy, and how many requests came in, were clean
 
 Only there if the gateway runs (`--smtp-bind`). It says where mail goes, whether it arrives and leaves encrypted, and how many messages were delivered unchanged, delivered with something removed, held, and turned away since the last start. **Last problem** says why the newest mail did not arrive, if it was not held. Only administrators see that.
 
+If a forwarded message has `outcome=incomplete`, open the `smtp.gateway.forward` audit entry and read `checks` for each affected part. Repair the policy or file and run the check again before relying on the message. Check `sanitised` separately to see whether the gateway changed it. A required hold still stops delivery.
+
 ### Results go to
 
 On upgrade, include `submission_failed` in event filters for failed analyses. These events carry verdict `error`, CEF message ID `SUBMISSION_FAILED` and Elastic `event.outcome` of `failure`. The score is not a verdict. Marking and score filters still apply, so a destination with a positive minimum score can miss a failure with score zero. Completed analyses continue to use `submission_completed`, including those with service errors. Check the saved submission for the service count. Existing deliveries are not rewritten.

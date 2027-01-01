@@ -428,8 +428,8 @@ fn lines(
                 sha256: link.sha256.clone(),
                 links: vec![link],
                 sha256_of_copy: None,
-                sensitive_data: None,
-                package_check: None,
+                sensitive_data: Some("Not recorded".into()),
+                package_check: Some("Not recorded".into()),
                 misfits: Vec::new(),
             });
         }

@@ -78,7 +78,7 @@ Name, size, and time of each file, the newest first, and what became of it:
 
 `If you ask about it, give this number: tx-…` stands with files that are held or were rejected.
 
-Uploads are screened before being accepted: Gatekeeper profile, directional transfer policy, content markings, and decryption where applicable. The file is held in quarantine for internal review if any check blocks it, needs human approval, cannot be scanned or decrypted, or has content reasons to hold it. A file whose content recommends blocking is put in quarantine with status `Rejected`; the page still shows **Received. Somebody has to look at it first.**, because the answer must not help anybody to find out what gets through. The uploader never receives the cleaned file.
+Uploads are screened before being accepted: Gatekeeper profile, directional transfer policy, content markings, and decryption where applicable. The file is held in quarantine for internal review when a required check blocks it or cannot finish, a reviewer must decide, decryption fails or the content requires a hold. Internal reviewers can see any limits on optional checks under **Transfers**. A file whose content recommends blocking is put in quarantine with status `Rejected`; the page still shows **Received. Somebody has to look at it first.**, because the answer must not help anybody to find out what gets through. The uploader never receives the cleaned file.
 
 The number of uses is asked for again after each upload and download.
 
@@ -96,7 +96,7 @@ The number of uses is asked for again after each upload and download.
 2. If **Passphrase needed** is shown, enter the passphrase the sender gave you, and click **Continue**.
 3. Click **Choose files**, and choose one or several. On a phone, you can click it again to add more.
 4. Click **Upload file**, and leave the page open until all files are in the list under **What you sent from this browser**.
-   - **Received and cleared:** the file passed the checks. **Received. Somebody has to look at it first:** give the number next to it to your contact if you ask about it.
+   - **Received and cleared:** the recipient can receive the file under their policy. Optional checks may be incomplete. **Received. Somebody has to look at it first:** give the number next to it to your contact if you ask about it.
    - The connection broke off: stay on the page. It looks whether the file has arrived. If it has not, it says so, and you click **Upload file** again.
    - Link used up or expired: the matching message.
 5. Wrong file? Click **Wrong file? Take it back**, confirm, and send the right one. This works for 24 hours, in the same browser.

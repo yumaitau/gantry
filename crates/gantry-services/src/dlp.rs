@@ -296,6 +296,18 @@ impl DlpPolicy {
                 .any(|r| r.action == DlpAction::Redact)
     }
 
+    /// A caller asking for an inspection needs a result, even if a policy was switched off.
+    pub fn require_enabled(&self) -> Result<(), String> {
+        if self.enabled {
+            Ok(())
+        } else {
+            Err(format!(
+                "DLP policy '{}' is turned off. Choose an enabled policy to search this file.",
+                self.name
+            ))
+        }
+    }
+
     /// Whether any built-in category or custom rule enforces blocking or redaction (fail-closed mode).
     fn is_enforcing(&self) -> bool {
         matches!(self.secrets_action, DlpAction::Block | DlpAction::Redact)
@@ -343,6 +355,14 @@ pub struct DlpFinding {
     pub count: usize,
 }
 
+impl DlpFinding {
+    fn is_inspection_limit(&self) -> bool {
+        self.rule_id == "DLP-INSPECTION-LIMIT"
+            && self.rule_name == "DLP Inspection Limit / Fail-Closed Block"
+            && self.action_taken == DlpAction::Block
+    }
+}
+
 /// Complete report produced by scanning or redacting a payload under a [`DlpPolicy`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DlpReport {
@@ -357,6 +377,14 @@ pub struct DlpReport {
 }
 
 impl DlpReport {
+    /// The marker remains in findings for the block decision and existing integrations.
+    pub fn inspection_problem(&self) -> Option<&str> {
+        self.findings
+            .iter()
+            .find(|it| it.is_inspection_limit())
+            .map(|it| it.masked_match.as_str())
+    }
+
     fn empty(policy_name: &str) -> Self {
         Self {
             policy_name: policy_name.to_string(),
@@ -1635,6 +1663,17 @@ fn apply_redactions(text: &str, matches: &[SpanMatch], marker: &str) -> (String,
 // Finding Aggregator
 // ============================================================================
 
+#[cfg(test)]
+#[test]
+fn inspection_failures_are_reasons_not_matches() {
+    let mut found = FindingCollector::new("default");
+    found.record_inspection_failure("attachment", "could not read attachment", true);
+    let report = found.into_report();
+    assert!(report.blocked && report.truncated);
+    assert_eq!(report.total_matches, 0);
+    assert_eq!(report.findings[0].masked_match, "could not read attachment");
+}
+
 struct FindingCollector {
     policy_name: String,
     blocked: bool,
@@ -1788,7 +1827,11 @@ impl FindingCollector {
                 .then_with(|| a.masked_match.cmp(&b.masked_match))
         });
 
-        let total_matches: usize = findings.iter().map(|f| f.count).sum();
+        let total_matches: usize = findings
+            .iter()
+            .filter(|f| !f.is_inspection_limit())
+            .map(|f| f.count)
+            .sum();
         let highest_severity = findings.iter().map(|f| f.severity).max();
 
         DlpReport {
@@ -3719,7 +3762,9 @@ pub fn scan_bytes_dlp(
     policy: &DlpPolicy,
 ) -> DlpReport {
     if !policy.enabled || bytes.is_empty() {
-        return DlpReport::empty(&policy.name);
+        let mut report = DlpReport::empty(&policy.name);
+        report.truncated = !policy.enabled;
+        return report;
     }
 
     let _timer = picture_text::FileTimer::start();
@@ -3956,7 +4001,8 @@ pub fn redact_bytes_dlp(
     policy: &DlpPolicy,
 ) -> (DlpReport, Option<Vec<u8>>) {
     if !policy.enabled || bytes.is_empty() {
-        return (DlpReport::empty(&policy.name), Some(bytes.to_vec()));
+        let report = scan_bytes_dlp(bytes, file_type, filename, policy);
+        return (report, policy.enabled.then(|| bytes.to_vec()));
     }
 
     let _timer = picture_text::FileTimer::start();
@@ -4532,6 +4578,11 @@ impl ProactiveDlpService {
         } else {
             DlpPolicy::preset_default()
         };
+        if let Err(why) = policy.require_enabled() {
+            let mut out = ResultBuilder::new();
+            out.add_section(SectionBuilder::new("Sensitive data search skipped").text(why));
+            return Ok(out.build());
+        }
         let (report, redacted_opt) = if policy.has_any_redact_action() {
             redact_bytes_dlp(
                 &req.file_bytes,
@@ -4638,6 +4689,11 @@ fn build_dlp_service_output(
         ));
     }
 
+    if let Some(why) = report.inspection_problem() {
+        out.add_section(
+            SectionBuilder::new("Sensitive data inspection blocked").text(why.to_string()),
+        );
+    }
     let status_label = if report.blocked {
         "BLOCKED"
     } else if report.redacted {

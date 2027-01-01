@@ -110,3 +110,50 @@ async fn stix_requires_a_finished_analysis() {
         assert!(!body.contains("indicator_types"));
     }
 }
+
+async fn mcp(server: &Server, who: &str, name: &str, arguments: Value) -> Value {
+    let request = serde_json::json!({"jsonrpc":"2.0","method":"tools/call","id":1,"params":{"name":name,"arguments":arguments}});
+    let (code, reply) = server.call(who, "post", "/api/v4/mcp", &request).await;
+    assert_eq!(code, 200, "{reply}");
+    serde_json::from_str::<Value>(&reply).unwrap()["result"].clone()
+}
+
+#[tokio::test]
+async fn mcp_reports_a_disabled_policy() {
+    let server = Server::new();
+    let who = server.person("ada", true);
+    let mut policy = gantry_services::dlp::DlpPolicy::preset_default();
+    policy.enabled = false;
+    server
+        .engine
+        .db()
+        .put_dlp_policy_json("default", true, &serde_json::json!(policy))
+        .unwrap();
+    let result = mcp(
+        &server,
+        &who,
+        "scan_dlp",
+        serde_json::json!({"content":"hello"}),
+    )
+    .await;
+    assert_eq!(result["isError"], true, "{result}");
+    assert!(result["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("turned off"));
+}
+
+#[tokio::test]
+async fn mcp_keeps_the_package_check_problem_in_the_inventory() {
+    let server = Server::new();
+    let who = server.person("ada", true);
+    let done = submit(&server, &[("sample.txt", b"test")], false).await;
+    let args = serde_json::json!({"sha256":done.files[0].sha256,"filename":"example.tar"});
+    let result = mcp(&server, &who, "assess_sbom", args).await;
+    assert_eq!(result["isError"], false, "{result}");
+    let report = result["content"][0]["text"].as_str().unwrap();
+    assert!(
+        report.contains("shorter than 512-byte header") && report.contains("gantry:package_check"),
+        "{report}"
+    );
+}

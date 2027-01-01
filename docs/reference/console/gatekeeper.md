@@ -131,6 +131,12 @@ The result says how much was found, and whether the policy blocks the file. The 
 
 ![Partial search with zero matches in the part checked](../../assets/screenshots/21-partial-search.png)
 
+A block caused by an inspection limit still stops the file. The reason appears separately from the number of sensitive matches. Zero matches can therefore accompany a block. Check the original and any cleaned copy. A report-only match found in the cleaned copy appears in the stage detail and follows the transfer policy.
+
+If the profile requests a search but the policy is disabled, **Skipped** leaves a gap. Open **Sensitive data**, select an enabled policy and check again. A profile that deliberately leaves the search off does not request the check.
+
+![Allowed result with a skipped sensitive data search](../../assets/screenshots/25-skipped-policy.png)
+
 ## Vulnerabilities
 
 1. Choose **Upload file**, for a lock file, an archive, or a Windows program, or **Paste manifest**. If you paste, the **Filename** says which kind it is, such as `package-lock.json`.
@@ -141,6 +147,14 @@ The result says how much was found, and whether the policy blocks the file. The 
 Gantry reads the lock files of npm, Yarn, pnpm, Python (pip, Poetry, uv, PDM, Pipenv), Cargo, Go, Maven, Composer, Bundler, NuGet, and Gradle. It checks them against advisories that it has with it, and needs no connection to the internet. If it does not know the format, the lists are empty.
 
 A partial package list can help identify known risks. An empty list cannot establish that an unrecognised format contains no packages. When the inventory or advisory check is incomplete, the CycloneDX download carries `gantry:package_check` with value `incomplete` in `metadata.properties`. Check the warnings in Gantry for the reason.
+
+### Upgrading inspection policies
+
+Expect more holds when a profile requires a vulnerability check. If a supported manifest cannot be read in full, including one inside a ZIP or TAR, Gantry keeps any packages it could identify and marks the inventory incomplete. **None** reports the gap. A threshold such as **High** holds or blocks the file even with no known vulnerabilities. Regenerate the manifest with its package manager, rebuild the archive and check again. Unpack unsupported formats such as RAR and 7z in an approved environment and submit the supported files.
+
+Line-oriented formats are checked for recognisable records and incomplete entries. This is a best-effort inventory of supported version declarations. A syntactically valid file can still omit dependencies. No inventory proves that software is safe.
+
+ICAP uploads requiring a sensitive data check can also stop after upgrade if the default DLP policy is disabled. Enable it, confirm the rules and retry. Check the audit log for the refusal reason. Old reports and prior deliveries are unchanged.
 
 ![Package check after an interrupted archive upload](../../assets/screenshots/22-package-check.png)
 

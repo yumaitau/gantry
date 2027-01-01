@@ -126,6 +126,9 @@ pub(crate) async fn text_of(
             "Sensitive data is always blacked out here, and this DLP policy leaves some of it in";
         return Err(ApiError::Forbidden(why.to_string()));
     }
+    if let Some(search) = &policy {
+        search.require_enabled().map_err(ApiError::BadRequest)?;
+    }
     let highest = wanted
         .highest
         .as_deref()

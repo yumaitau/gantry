@@ -113,3 +113,23 @@ test('partial checks stay visible with zero findings and in the downloaded inven
   await expect(outcome.getByText('Partial check', { exact: true })).toHaveCount(2);
   await expect(outcome.getByText('None found')).toHaveCount(0);
 });
+
+test('a requested but skipped policy leaves a gap in an allowed result', async ({ page }) => {
+  await page.route('**/api/v4/gatekeeper/evaluate?*', async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const result = json.api_response;
+    const dlp = result.decision.stages.find((it: { stage: string }) => it.stage === 'proactive_dlp');
+    Object.assign(dlp, { status: 'skipped', detail: "DLP policy 'default' is turned off" });
+    await route.fulfill({ response, json });
+  });
+  await page.goto('/gatekeeper');
+  await page.getByRole('button', { name: 'Upload file' }).click();
+  await page.locator('input[type=file]').first().setInputFiles({ name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('Lunch at noon.') });
+  await page.getByRole('button', { name: 'Check file' }).click();
+  await expect(page.getByText(/allows this file with gaps/)).toBeVisible();
+  await expect(page.getByText(/Download clean output/)).toHaveCount(0);
+  if (process.env.GANTRY_SHOT_DIR) {
+    await page.getByText(/allows this file with gaps/).locator('xpath=ancestor::section[1]').screenshot({ path: process.env.GANTRY_SHOT_DIR + '/25-skipped-policy.png' });
+  }
+});

@@ -1338,6 +1338,29 @@ pub(crate) struct Arrived<'a> {
     pub approved: &'a [HeldPart],
 }
 
+/// Keep limits on what was checked separate from the reasons that hold a message.
+fn record_inspection_gaps(
+    checks: &mut Vec<Value>,
+    name: &str,
+    profile: &GatekeeperProfile,
+    eval: &GatekeeperEvalOutput,
+) {
+    for stage in &eval.decision.stages {
+        let requested = match stage.stage.as_str() {
+            "proactive_dlp" => profile.dlp_mode != DlpGateMode::Off,
+            "vuln_sbom" => true,
+            _ => false,
+        };
+        if matches!(
+            stage.status.as_str(),
+            "partial" | "unreadable" | "failed" | "incomplete" | "error" | "busy"
+        ) || (requested && stage.status == "skipped")
+        {
+            checks.push(json!({"filename": name, "stage": stage.stage, "status": stage.status, "detail": stage.detail}));
+        }
+    }
+}
+
 pub(crate) async fn process_and_relay_message(
     engine: &GantryEngine,
     config: &SmtpGatewayConfig,
@@ -1350,6 +1373,7 @@ pub(crate) async fn process_and_relay_message(
         message: raw_msg,
         approved,
     } = *arrived;
+    let mut checks = Vec::new();
     let whole = HeldPart {
         sha256: hex::encode(Sha256::digest(raw_msg)),
         name: "message.eml".to_string(),
@@ -1435,6 +1459,8 @@ pub(crate) async fn process_and_relay_message(
         let summary = for_the_sender(&reasons);
         let qid = quarantine_smtp_message(
             storage,
+            &checks,
+            &[],
             arrived,
             HeldPart {
                 problems: content_problems(&eml_report),
@@ -1473,6 +1499,8 @@ pub(crate) async fn process_and_relay_message(
         let summary = for_the_sender(&reasons);
         let qid = quarantine_smtp_message(
             storage,
+            &checks,
+            &[],
             arrived,
             HeldPart {
                 problems,
@@ -1505,6 +1533,8 @@ pub(crate) async fn process_and_relay_message(
         let summary = for_the_sender(&reasons);
         let qid = quarantine_smtp_message(
             storage,
+            &checks,
+            &[],
             arrived,
             HeldPart {
                 problems: content_problems(&signatures),
@@ -1549,6 +1579,8 @@ pub(crate) async fn process_and_relay_message(
             let summary = format!("Message could not be parsed as valid MIME: {err}");
             let qid = quarantine_smtp_message(
                 storage,
+                &checks,
+                &[],
                 arrived,
                 HeldPart {
                     problems: vec![UNREADABLE.to_string()],
@@ -1585,6 +1617,9 @@ pub(crate) async fn process_and_relay_message(
         let looked = checks::dlp(text, "text/plain", "", &policy, false, None).await;
         let (found, _) =
             looked.map_err(|why| anyhow::anyhow!("the subject was not looked at: {why}"))?;
+        if found.truncated {
+            checks.push(json!({"filename":"message headers","stage":"proactive_dlp","status":"partial","detail":"Only part of the subject and filenames could be searched"}));
+        }
         let is_refused =
             |it: &&DlpFinding| matches!(it.action_taken, DlpAction::Block | DlpAction::Redact);
         let problems: Vec<String> = (found.findings.iter().filter(is_refused))
@@ -1593,12 +1628,15 @@ pub(crate) async fn process_and_relay_message(
         let blocks = !problems.is_empty();
         if blocks && !problems.iter().all(|it| for_whole.contains(it.as_str())) {
             let summary = for_the_sender(&[QuarantineReason::DlpViolation]);
-            let detail = format!(
-                "The subject or the name of a file holds sensitive data that policy '{}' does not allow: {} found",
-                dlp_policy.name, found.total_matches
-            );
+            let detail = match found.inspection_problem() {
+                Some(why) => format!("Sensitive data search of the subject or filename was incomplete: {why}"),
+                None => format!("The subject or the name of a file holds sensitive data that policy '{}' does not allow: {} found",
+                dlp_policy.name, found.total_matches),
+            };
             let qid = quarantine_smtp_message(
                 storage,
+                &checks,
+                &[],
                 arrived,
                 HeldPart {
                     problems,
@@ -1719,6 +1757,7 @@ pub(crate) async fn process_and_relay_message(
             )
         };
         let (mut gk_eval, mut att_report) = look(leaf_profile.clone()).await?;
+        record_inspection_gaps(&mut checks, &att_name, &leaf_profile, &gk_eval);
         let scan_of_file = scan.clone();
         let request = scan_request(&att_name, eff_bytes.clone(), &message_cls);
         let threshold = profile.max_threat_score;
@@ -1808,7 +1847,8 @@ pub(crate) async fn process_and_relay_message(
                 if has_failed(&gk_eval, "watermark") {
                     leaf_profile.cdr_watermark = false;
                 }
-                (gk_eval, att_report) = look(leaf_profile).await?;
+                (gk_eval, att_report) = look(leaf_profile.clone()).await?;
+                record_inspection_gaps(&mut checks, &att_name, &leaf_profile, &gk_eval);
                 for problem in content_problems(&att_report)
                     .into_iter()
                     .chain(gatekeeper_problems(&gk_eval))
@@ -1884,6 +1924,8 @@ pub(crate) async fn process_and_relay_message(
             let summary = for_the_sender(&reasons);
             let qid = quarantine_smtp_message(
                 storage,
+                &checks,
+                &gk_eval.decision.stages,
                 arrived,
                 part,
                 &att_bytes,
@@ -1934,9 +1976,15 @@ pub(crate) async fn process_and_relay_message(
         .map_err(|e| anyhow::anyhow!("failed rebuilding sanitised message: {e}"))?;
     // A page in another alphabet is written again in UTF-8, also if nothing else changes.
     any_sanitised |= body != raw_msg;
+    let outcome = if !checks.is_empty() {
+        "incomplete"
+    } else if any_sanitised {
+        "sanitised"
+    } else {
+        "clean"
+    };
     let mut rebuilt_msg = format!(
-        "{trace}X-Gantry-Gateway: scanned; outcome={}; attachments={attachments_scanned}\r\n",
-        if any_sanitised { "sanitised" } else { "clean" }
+        "{trace}X-Gantry-Gateway: scanned; outcome={outcome}; attachments={attachments_scanned}\r\n"
     )
     .into_bytes();
     rebuilt_msg.extend_from_slice(&body);
@@ -1978,6 +2026,8 @@ pub(crate) async fn process_and_relay_message(
         report.signatures.clone_from(&signatures.signatures);
         let qid = quarantine_smtp_message(
             storage,
+            &checks,
+            &[],
             arrived,
             HeldPart {
                 problems: vec![MALWARE.to_string()],
@@ -2053,15 +2103,16 @@ pub(crate) async fn process_and_relay_message(
         &format!("smtp:{sender}"),
         "smtp.gateway.forward",
         &recipients.join(","),
-        match (approved.is_empty(), any_sanitised) {
-            (false, _) => "approved",
-            (true, true) => "sanitised",
-            (true, false) => "clean",
+        if approved.is_empty() {
+            outcome
+        } else {
+            "approved"
         },
         json!({
             "message_id": header_of(received, "message-id"),
             "sender": sender,
             "recipients": recipients,
+            "checks": checks,
             "attachments_scanned": attachments_scanned,
             "sanitised": any_sanitised,
             "signatures": signatures.signatures,
@@ -2086,6 +2137,8 @@ pub(crate) async fn process_and_relay_message(
 #[allow(clippy::too_many_arguments)]
 async fn quarantine_smtp_message(
     storage: &Storage,
+    checks: &[Value],
+    stages: &[gantry_models::GatekeeperStageOutcome],
     arrived: &Arrived<'_>,
     part: HeldPart,
     bytes: &[u8],
@@ -2171,6 +2224,8 @@ async fn quarantine_smtp_message(
         earlier_decisions: Vec::new(),
         gatekeeper_summary: json!({
             "source": "smtp_gateway",
+            "stages": stages,
+            "checks": checks,
             "malware_evidence": malware_evidence,
         }),
         quarantine_file_rel: None,
@@ -3482,6 +3537,61 @@ pub(crate) mod tests {
         engine.db().put_badlist(&listed(&one.unwrap())).unwrap();
         let reply = send_raw_smtp(&addr, "a@b.example", "c@agency.gov.au", &mail).await;
         assert!(reply.starts_with("550 5.7.1"), "{reply}");
+    }
+
+    #[tokio::test]
+    async fn forwarded_and_held_mail_keep_incomplete_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = test_engine(dir.path());
+        let (upstream, delivered) = start_mock_upstream_exchange().await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let config = SmtpGatewayConfig {
+            upstream: Some(MailServer::plain(upstream)),
+            target_classification: "OFFICIAL".to_string(),
+            cdr_sandbox: false,
+            ..Default::default()
+        };
+        tokio::spawn(serve_smtp_gateway(
+            listener,
+            engine.clone(),
+            Arc::new(SmtpGatewayMetrics::new()),
+            config,
+            std::future::pending(),
+        ));
+        let attachment = STANDARD.encode("{\"dependencies\":");
+        let eml = mixed_email(&format!(
+            "--OUT\r\nContent-Type: application/json; name=\"package.json\"\r\n\
+             Content-Disposition: attachment; filename=\"package.json\"\r\n\
+             Content-Transfer-Encoding: base64\r\n\r\n{attachment}"
+        ));
+        let send = || send_raw_smtp(&addr, "a@external.example", "b@agency.gov.au", &eml);
+        let mut profile = GatekeeperProfile::preset_email_gateway();
+        profile.cdr_enabled = false;
+        let mut policy = DirectionalPolicy::preset_external_exchange();
+        policy.require_cdr_before_release = false;
+        engine.db().put_directional_policy(&policy).unwrap();
+        profile.cve_gate = CveSeverityGate::None;
+        engine.db().put_gatekeeper_profile(&profile).unwrap();
+        let reply = send().await;
+        assert!(reply.starts_with("250 "), "{reply}");
+        assert!(delivered.lock().await[0].contains("outcome=incomplete"));
+        let logs = engine
+            .db()
+            .list_audit_logs(1, 0, Some("smtp.gateway.forward"))
+            .unwrap()
+            .0;
+        assert_eq!(logs[0].outcome, "incomplete");
+        assert!(logs[0].detail["checks"].to_string().contains("vuln_sbom"));
+
+        profile.cve_gate = CveSeverityGate::High;
+        engine.db().put_gatekeeper_profile(&profile).unwrap();
+        let reply = send().await;
+        assert!(reply.starts_with("550 "), "{reply}");
+        let held = engine.db().list_quarantine_items(None, 1).unwrap();
+        assert!(held[0].gatekeeper_summary["stages"]
+            .to_string()
+            .contains("vuln_sbom"));
     }
 
     #[tokio::test]

@@ -5211,7 +5211,7 @@ Read `status` and `detail` before interpreting `dlp_matches` or `cve_count`. Rep
 **Fields:**
 - `policy_name`
 - `blocked`, `redacted` (bool)
-- `total_matches`
+- `total_matches` counts sensitive matches. The `DLP-INSPECTION-LIMIT` finding explains an inspection failure in `masked_match` and is excluded from this total. Always honour `blocked` and `truncated`, even at zero.
 - `findings[]`: `{ rule_id, rule_name, category, severity, action_taken, location, masked_match, count }`
 - `highest_severity`: `low` | `medium` | `high` | `critical` | `null`
 - `truncated` (bool)
@@ -6514,7 +6514,7 @@ curl -sS -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
 - `policy_name`, `profile_name`
 - `reasons`: snake_case `QuarantineReason` values: `high_to_low_release`, `threat_score_exceeded`, `dlp_violation`, `cdr_disallowed`, `encrypted_archive`, `unsupported_file_type`, `type_mismatch`, `cve_gate_blocked`, `directional_blocked`, `manual_hold`, `marking_mismatch`, `mip_label_mismatch`, `rms_protected`, `dirty_word_match`, `caveat_blocked`, `kind_not_allowed`, `signature_broken`, `signature_missing`, `checksum_mismatch`, `not_checked`, `structured_data_invalid`
 - `reason_details`
-- `remediation_steps`: deduplicated fixed strings per reason from `gantry_core::remediation_steps_for_reasons`. If there are no reasons: `"No remediation required; transfer passed all automated checks."`
+- `remediation_steps`: deduplicated fixed strings per reason from `gantry_core::remediation_steps_for_reasons`. Without a hold reason, this reads `"Review the recorded checks under Transfers."` A release can include gaps in optional checks.
 - `required_approvals` (clamped 1..=10)
 - `approvals_collected` (distinct approvers)
 - `approvals`: `[{reviewer, action, justification, urgent_override, decided_at}]`
@@ -6539,7 +6539,7 @@ curl -sS -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
 
 **Response:** the same envelope as the monthly report: `{ format, content_type, total, above_clearance, records_since, other_names, payload, signature }`. `above_clearance` is how many transfers were left out because the caller is not cleared for them. With `format=csv&sign=true`, the table is followed by an empty line and by rows that say what was looked for, the period, who made the report and when, since when there are records, how many files were left out, and the other names. `other_names` has everybody else that files went to in these days, with the number of files: one of them can be the same partner under another name. `records_since` is when the records of this Gantry begin. All three are in the signed JSON too. In a line, `sent_by_name`, `links[].made_by_name`, and `decisions[].name` are the full names that belonged to the accounts then, or null. The signature is over the exact bytes of `payload`: save it with `jq -j`, because `jq -r` adds a new line.
 
-The signed lines include `sensitive_data` and `package_check` for reported exceptions, including partial searches. CSV appends `package_check` as the last column. Older reports can omit it. A missing note gives no assurance of completeness.
+The signed lines include `sensitive_data` and `package_check` for reported exceptions, including partial searches. CSV appends `package_check` as the last column. Older reports can omit it. For a link without a transfer, both fields read `Not recorded`. A missing note gives no assurance of completeness.
 
 Audit action `transfer.report.partner`.
 
@@ -8594,7 +8594,7 @@ No arguments. **Returns:** all profiles unchanged. There is no classification or
 
 A restricted file writes an audit entry `mcp.scan_dlp.restricted`.
 
-**Returns:** the DLP report from `scan_bytes_dlp`.
+**Returns:** the same masked DLP report as the standalone search. A disabled policy returns a tool error. Choose an enabled policy and retry.
 
 **Errors:**
 - `Provide either 'sha256' or 'content'`
@@ -8624,7 +8624,7 @@ A restricted file writes an audit entry `mcp.scan_dlp.restricted`.
 | `sha256` | string | Yes | none |
 | `filename` | string | No | `<sha>.bin` |
 
-The extra offline vulnerability database is loaded with `OfflineVulnDb::load_from_env_bundle()`. A restricted file writes an audit entry `mcp.assess_sbom.restricted`.
+The same package assessment as the REST route applies. Read `warnings`, `truncated` and the CycloneDX `gantry:package_check` property before using the inventory. An unreadable manifest can leave a partial inventory with no matches. A restricted file writes an audit entry `mcp.assess_sbom.restricted`.
 
 **Returns:** the SBOM and vulnerability report.
 
@@ -9287,9 +9287,11 @@ After the end of the message:
 1. **Policies.** The transfer policy is `GANTRY_SMTP_POLICY`; the Gatekeeper profile is `email-gateway`, which names the CDR and DLP policies. If one of them does not exist, the reply is `451`.
 2. **Headers and text.** They are checked for protective markings, Purview labels, dirty words, and caveats. A marking higher than `GANTRY_SMTP_CLASSIFICATION` (default: the lowest level), or anything else that the policy holds, holds the **whole message**.
 3. **Parts.** Invalid MIME holds the message. Gantry checks the parts it can extract within the configured limits, including text and HTML. It tries applicable passwords, checks markings, runs a local malware scan and applies Gatekeeper and CDR. A hold on a part stops delivery of the message with `550`. A temporary error can instead return `451`.
-4. **Rebuild.** Gantry replaces changed parts. Even with unchanged parts, it can remove a nonstandard multipart preamble or epilogue, or convert text to UTF-8. It adds `Received` and `X-Gantry-Gateway: scanned; outcome=<sanitised|clean>; attachments=<n>` headers.
+4. **Rebuild.** Gantry replaces changed parts. Even with unchanged parts, it can remove a nonstandard multipart preamble or epilogue, or convert text to UTF-8. It adds `Received` and `X-Gantry-Gateway: scanned; outcome=<sanitised|clean|incomplete>; attachments=<n>` headers.
 5. **Delivery.** To the mail server in `GANTRY_SMTP_UPSTREAM`. With `GANTRY_SMTP_UPSTREAM_TLS`, only after STARTTLS and with a certificate for its host name from a trusted authority.
 6. **Audit log.** `smtp.gateway.forward` with the sender, the recipients, the mail server, whether the connection to it was encrypted, and the result of the malware scan. Gantry checks audit log health before attempting delivery and records the forwarding result after the upstream server accepts the message.
+
+An optional check that could not finish gives the header outcome `incomplete`, even when the gateway rebuilt the message. The forwarding audit entry uses `incomplete` for automatic delivery and keeps `approved` for reviewed mail. Its `checks` array records the affected parts, stages, statuses and reasons. `sanitised` records whether the message changed. For held mail, `gatekeeper_summary.stages` records the part that stopped delivery when available, and `checks` lists gaps seen so far. Earlier records may lack both. A part cannot establish clearance for the entire message.
 
 #### Held messages
 

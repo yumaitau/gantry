@@ -87,7 +87,7 @@ fn non_empty(opt: Option<String>) -> Option<String> {
     opt.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
-fn policy_has_enforce_action(policy: &DlpPolicy) -> bool {
+pub(super) fn policy_has_enforce_action(policy: &DlpPolicy) -> bool {
     let is_enforce = |a: DlpAction| matches!(a, DlpAction::Redact | DlpAction::Block);
     is_enforce(policy.secrets_action)
         || is_enforce(policy.financial_action)
@@ -694,12 +694,7 @@ pub async fn scan_dlp(
     let final_filename = file.name.unwrap_or_else(|| "upload.txt".to_string());
     let mut policy =
         policies::dlp_policy(state.db(), settings.policy.as_deref().unwrap_or("default"))?;
-    if !policy.enabled {
-        return Err(ApiError::BadRequest(format!(
-            "DLP policy '{}' is turned off. Choose an enabled policy to search this file.",
-            policy.name
-        )));
-    }
+    policy.require_enabled().map_err(ApiError::BadRequest)?;
     let redact_requested = settings.redact.unwrap_or(false);
 
     if redact_requested {

@@ -455,6 +455,7 @@ pub async fn dlp(
     is_redacted: bool,
     seconds_for_pictures: Option<u64>,
 ) -> Result<(DlpReport, Option<Vec<u8>>), NotAnswered> {
+    policy.require_enabled().map_err(NotAnswered::Stopped)?;
     let question = Question::Dlp {
         name: usual_name(name),
         file_type: file_type.to_string(),

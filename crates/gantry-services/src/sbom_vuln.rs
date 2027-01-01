@@ -378,49 +378,71 @@ fn classify_manifest_path(path: &str) -> Option<ManifestKind> {
     }
 }
 
-fn parse_manifest(
-    kind: ManifestKind,
-    bytes: &[u8],
-    source_path: &str,
-    limit: usize,
-    truncated: &mut bool,
-) -> Vec<SbomComponent> {
-    if bytes.len() > MAX_MANIFEST_ENTRY_BYTES {
-        *truncated = true;
-    }
+fn read_manifest(state: &mut ExtractionState, kind: ManifestKind, bytes: &[u8], source_path: &str) {
+    let limit = state.remaining_component_capacity();
     let capped = &bytes[..bytes.len().min(MAX_MANIFEST_ENTRY_BYTES)];
     let text = String::from_utf8_lossy(capped);
+    let mut incomplete = matches!(text, std::borrow::Cow::Owned(_));
+    let lines = || {
+        text.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    };
     let mut parsed = match kind {
-        ManifestKind::CargoLock => parse_cargo_lock(&text, source_path, limit.saturating_add(1)),
+        ManifestKind::CargoLock => {
+            incomplete |= !crate::lockfiles::valid_toml(&text);
+            parse_cargo_lock(&text, source_path, limit.saturating_add(1))
+        }
         ManifestKind::PackageLockJson => {
-            parse_package_lock_json(&text, source_path, limit.saturating_add(1))
+            parse_package_lock_json(&text, source_path, limit.saturating_add(1), &mut incomplete)
         }
         ManifestKind::PackageJson => {
-            parse_package_json(&text, source_path, limit.saturating_add(1))
+            parse_package_json(&text, source_path, limit.saturating_add(1), &mut incomplete)
         }
         ManifestKind::RequirementsTxt => {
-            parse_requirements_txt(&text, source_path, limit.saturating_add(1))
+            parse_requirements_txt(&text, source_path, limit.saturating_add(1), &mut incomplete)
         }
-        ManifestKind::GoMod => parse_go_mod(&text, source_path, limit.saturating_add(1)),
-        ManifestKind::PomXml => parse_pom_xml(&text, source_path, limit.saturating_add(1)),
-        ManifestKind::PomProperties => parse_pom_properties(&text, source_path),
-        ManifestKind::ManifestMf => parse_manifest_mf(&text, source_path),
+        ManifestKind::GoMod => {
+            parse_go_mod(&text, source_path, limit.saturating_add(1), &mut incomplete)
+        }
+        ManifestKind::PomXml => {
+            incomplete |= !crate::lockfiles::valid_xml(&text, "project");
+            parse_pom_xml(&text, source_path, limit.saturating_add(1))
+        }
+        ManifestKind::PomProperties => {
+            let packages = parse_pom_properties(&text, source_path);
+            incomplete |= packages.is_empty();
+            packages
+        }
+        ManifestKind::ManifestMf => {
+            incomplete |= lines().next().is_none()
+                || text
+                    .lines()
+                    .any(|l| !l.trim().is_empty() && !l.starts_with(' ') && !l.contains(':'));
+            parse_manifest_mf(&text, source_path)
+        }
         ManifestKind::ComposerLock => {
-            parse_composer_lock(&text, source_path, limit.saturating_add(1))
+            parse_composer_lock(&text, source_path, limit.saturating_add(1), &mut incomplete)
         }
         ManifestKind::Other(file) => file
-            .packages(&text, limit.saturating_add(1))
+            .packages(&text, limit.saturating_add(1), &mut incomplete)
             .into_iter()
             .map(|(ecosystem, name, version)| {
                 make_component(ecosystem, name, version, source_path, None)
             })
             .collect(),
     };
-    if parsed.len() > limit {
-        *truncated = true;
+    if bytes.len() > capped.len() || parsed.len() > limit {
+        state.mark_truncated(format!(
+            "The manifest '{source_path}' is too large or lists too many packages"
+        ));
         parsed.truncate(limit);
+    } else if incomplete {
+        state.mark_truncated(format!(
+            "The manifest '{source_path}' could not be read in full"
+        ));
     }
-    parsed
+    state.components.extend(parsed);
 }
 
 fn strip_toml_quotes(val: &str) -> Option<String> {
@@ -497,13 +519,23 @@ fn collect_npm_v1_deps(
     depth: usize,
     limit: usize,
     out: &mut Vec<SbomComponent>,
+    incomplete: &mut bool,
 ) {
     if depth > 16 || out.len() >= limit {
+        *incomplete = true;
         return;
     }
     for (name, entry) in deps {
         if out.len() >= limit {
             break;
+        }
+        if name.trim().is_empty()
+            || entry
+                .get("version")
+                .and_then(Value::as_str)
+                .is_none_or(|v| v.trim().is_empty())
+        {
+            *incomplete = true;
         }
         if let Some(obj) = entry.as_object() {
             if let Some(ver) = obj.get("version").and_then(Value::as_str) {
@@ -513,18 +545,26 @@ fn collect_npm_v1_deps(
                 }
             }
             if out.len() < limit {
-                if let Some(nested) = obj.get("dependencies").and_then(Value::as_object) {
-                    collect_npm_v1_deps(nested, source_path, depth + 1, limit, out);
+                match obj.get("dependencies") {
+                    Some(Value::Object(nested)) => {
+                        collect_npm_v1_deps(nested, source_path, depth + 1, limit, out, incomplete)
+                    }
+                    Some(_) => *incomplete = true,
+                    None => {}
                 }
             }
         }
     }
 }
 
-fn parse_package_lock_json(text: &str, source_path: &str, limit: usize) -> Vec<SbomComponent> {
-    let Ok(val) = serde_json::from_str::<Value>(text) else {
-        return Vec::new();
-    };
+fn parse_package_lock_json(
+    text: &str,
+    source_path: &str,
+    limit: usize,
+    incomplete: &mut bool,
+) -> Vec<SbomComponent> {
+    let val =
+        crate::lockfiles::json_manifest(text, &["packages", "dependencies"], false, incomplete);
     let Some(root) = val.as_object() else {
         return Vec::new();
     };
@@ -536,15 +576,18 @@ fn parse_package_lock_json(text: &str, source_path: &str, limit: usize) -> Vec<S
             if out.len() >= limit {
                 break;
             }
+            let Some(obj) = entry.as_object() else {
+                *incomplete = true;
+                continue;
+            };
             if pkg_path.is_empty() {
                 continue;
             }
-            let Some(obj) = entry.as_object() else {
-                continue;
-            };
             let Some(ver) = obj.get("version").and_then(Value::as_str) else {
+                *incomplete |= obj.get("link") != Some(&Value::Bool(true));
                 continue;
             };
+            *incomplete |= ver.trim().is_empty();
             let derived_name = obj
                 .get("name")
                 .and_then(Value::as_str)
@@ -567,7 +610,7 @@ fn parse_package_lock_json(text: &str, source_path: &str, limit: usize) -> Vec<S
     // lockfileVersion 1 (or fallback alongside v2): "dependencies" tree
     if out.len() < limit {
         if let Some(deps) = root.get("dependencies").and_then(Value::as_object) {
-            collect_npm_v1_deps(deps, source_path, 0, limit, &mut out);
+            collect_npm_v1_deps(deps, source_path, 0, limit, &mut out, incomplete);
         }
     }
 
@@ -606,10 +649,18 @@ fn clean_npm_spec_version(raw: &str) -> Option<String> {
     }
 }
 
-fn parse_package_json(text: &str, source_path: &str, limit: usize) -> Vec<SbomComponent> {
-    let Ok(val) = serde_json::from_str::<Value>(text) else {
-        return Vec::new();
-    };
+fn parse_package_json(
+    text: &str,
+    source_path: &str,
+    limit: usize,
+    incomplete: &mut bool,
+) -> Vec<SbomComponent> {
+    let val = crate::lockfiles::json_manifest(
+        text,
+        &["dependencies", "devDependencies", "optionalDependencies"],
+        false,
+        incomplete,
+    );
     let Some(root) = val.as_object() else {
         return Vec::new();
     };
@@ -624,10 +675,10 @@ fn parse_package_json(text: &str, source_path: &str, limit: usize) -> Vec<SbomCo
                 if out.len() >= limit {
                     break;
                 }
-                if let Some(raw_ver) = ver_val.as_str() {
-                    if let Some(ver) = clean_npm_spec_version(raw_ver) {
-                        out.push(make_component("npm", name, ver, source_path, None));
-                    }
+                if let Some(ver) = ver_val.as_str().and_then(clean_npm_spec_version) {
+                    out.push(make_component("npm", name, ver, source_path, None));
+                } else {
+                    *incomplete = true;
                 }
             }
         }
@@ -635,7 +686,12 @@ fn parse_package_json(text: &str, source_path: &str, limit: usize) -> Vec<SbomCo
     out
 }
 
-fn parse_requirements_txt(text: &str, source_path: &str, limit: usize) -> Vec<SbomComponent> {
+fn parse_requirements_txt(
+    text: &str,
+    source_path: &str,
+    limit: usize,
+    incomplete: &mut bool,
+) -> Vec<SbomComponent> {
     let mut out = Vec::new();
     for raw_line in text.lines() {
         if out.len() >= limit {
@@ -652,6 +708,8 @@ fn parse_requirements_txt(text: &str, source_path: &str, limit: usize) -> Vec<Sb
         } else if let Some(pair) = spec.split_once("==") {
             pair
         } else {
+            // No installed version to compare against advisories.
+            *incomplete = true;
             continue;
         };
 
@@ -673,14 +731,22 @@ fn parse_requirements_txt(text: &str, source_path: &str, limit: usize) -> Vec<Sb
 
         if !pkg.is_empty() && !ver.is_empty() && !ver.contains('*') {
             out.push(make_component("pypi", pkg, ver, source_path, None));
+        } else {
+            *incomplete = true;
         }
     }
     out
 }
 
-fn parse_go_mod(text: &str, source_path: &str, limit: usize) -> Vec<SbomComponent> {
+fn parse_go_mod(
+    text: &str,
+    source_path: &str,
+    limit: usize,
+    incomplete: &mut bool,
+) -> Vec<SbomComponent> {
     let mut out = Vec::new();
     let mut in_require_block = false;
+    let mut recognised = false;
 
     for raw_line in text.lines() {
         if out.len() >= limit {
@@ -689,6 +755,10 @@ fn parse_go_mod(text: &str, source_path: &str, limit: usize) -> Vec<SbomComponen
         let line = raw_line.split("//").next().unwrap_or("").trim();
         if line.is_empty() {
             continue;
+        }
+        recognised |= line.starts_with("module ") || line.starts_with("require");
+        if line == "require" || line == "module" {
+            *incomplete = true;
         }
         if in_require_block {
             if line == ")" {
@@ -703,7 +773,11 @@ fn parse_go_mod(text: &str, source_path: &str, limit: usize) -> Vec<SbomComponen
                     .unwrap_or(ver_raw);
                 if !module.is_empty() && !ver.is_empty() {
                     out.push(make_component("golang", module, ver, source_path, None));
+                } else {
+                    *incomplete = true;
                 }
+            } else {
+                *incomplete = true;
             }
             continue;
         }
@@ -726,10 +800,15 @@ fn parse_go_mod(text: &str, source_path: &str, limit: usize) -> Vec<SbomComponen
                     .unwrap_or(ver_raw);
                 if !module.is_empty() && !ver.is_empty() {
                     out.push(make_component("golang", module, ver, source_path, None));
+                } else {
+                    *incomplete = true;
                 }
+            } else {
+                *incomplete = true;
             }
         }
     }
+    *incomplete |= in_require_block || !recognised;
     out
 }
 
@@ -1032,10 +1111,14 @@ fn parse_manifest_mf(text: &str, source_path: &str) -> Vec<SbomComponent> {
     }
 }
 
-fn parse_composer_lock(text: &str, source_path: &str, limit: usize) -> Vec<SbomComponent> {
-    let Ok(val) = serde_json::from_str::<Value>(text) else {
-        return Vec::new();
-    };
+fn parse_composer_lock(
+    text: &str,
+    source_path: &str,
+    limit: usize,
+    incomplete: &mut bool,
+) -> Vec<SbomComponent> {
+    let val =
+        crate::lockfiles::json_manifest(text, &["packages", "packages-dev"], true, incomplete);
     let Some(root) = val.as_object() else {
         return Vec::new();
     };
@@ -1054,9 +1137,11 @@ fn parse_composer_lock(text: &str, source_path: &str, limit: usize) -> Vec<SbomC
                     continue;
                 };
                 let Some(name) = obj.get("name").and_then(Value::as_str) else {
+                    *incomplete = true;
                     continue;
                 };
                 let Some(ver_raw) = obj.get("version").and_then(Value::as_str) else {
+                    *incomplete = true;
                     continue;
                 };
                 let ver = ver_raw
@@ -1066,6 +1151,8 @@ fn parse_composer_lock(text: &str, source_path: &str, limit: usize) -> Vec<SbomC
                     .unwrap_or(ver_raw.trim());
                 if !name.trim().is_empty() && !ver.is_empty() {
                     out.push(make_component("composer", name, ver, source_path, None));
+                } else {
+                    *incomplete = true;
                 }
             }
         }
@@ -1282,16 +1369,7 @@ fn extract_from_zip(bytes: &[u8], container_name: &str, state: &mut ExtractionSt
         }
 
         let src = format_embedded_source_path(container_name, &entry_name);
-        let cap = state.remaining_component_capacity();
-        let mut manifest_truncated = false;
-        let parsed = parse_manifest(kind, &data, &src, cap, &mut manifest_truncated);
-        state.components.extend(parsed);
-        if manifest_truncated {
-            state.mark_truncated(format!(
-                "Component cap ({MAX_COMPONENTS}) reached while parsing '{entry_name}'"
-            ));
-            break;
-        }
+        read_manifest(state, kind, &data, &src);
     }
 
     if invalid_utf8_names > 0 {
@@ -1383,16 +1461,7 @@ fn extract_from_tar(bytes: &[u8], container_name: &str, state: &mut ExtractionSt
         }
 
         let src = format_embedded_source_path(container_name, &entry_name);
-        let cap = state.remaining_component_capacity();
-        let mut manifest_truncated = false;
-        let parsed = parse_manifest(kind, &data, &src, cap, &mut manifest_truncated);
-        state.components.extend(parsed);
-        if manifest_truncated {
-            state.mark_truncated(format!(
-                "Component cap ({MAX_COMPONENTS}) reached while parsing '{entry_name}'"
-            ));
-            break;
-        }
+        read_manifest(state, kind, &data, &src);
     }
 }
 
@@ -1623,6 +1692,29 @@ fn extract_from_pe(bytes: &[u8], filename: &str) -> Vec<SbomComponent> {
     }
 }
 
+/// Called after checks for the archive formats we can open.
+pub fn unsupported_archive_reason(file_type: &str, filename: &str) -> Option<String> {
+    let ft = file_type.to_ascii_lowercase();
+    let lower = filename.to_ascii_lowercase();
+    if ft.starts_with("archive/")
+        || lower.ends_with(".rar")
+        || lower.ends_with(".7z")
+        || lower.ends_with(".xz")
+        || lower.ends_with(".bz2")
+        || lower.ends_with(".zst")
+    {
+        let format = if ft.starts_with("archive/") {
+            file_type
+        } else {
+            lower.rsplit('.').next().unwrap_or(file_type)
+        };
+        return Some(format!(
+            "archive format '{format}' is not supported by SBOM vulnerability inspection"
+        ));
+    }
+    None
+}
+
 fn extract_components_with_status(
     bytes: &[u8],
     file_type: &str,
@@ -1637,15 +1729,7 @@ fn extract_components_with_status(
         } else {
             filename.to_string()
         };
-        let mut manifest_truncated = false;
-        let parsed = parse_manifest(kind, bytes, &src, MAX_COMPONENTS, &mut manifest_truncated);
-        state.components.extend(parsed);
-        if manifest_truncated {
-            state.mark_truncated(format!(
-                "Manifest '{src}' exceeded size ({} MiB) or component ({MAX_COMPONENTS}) limit",
-                MAX_MANIFEST_ENTRY_BYTES / (1024 * 1024)
-            ));
-        }
+        read_manifest(&mut state, kind, bytes, &src);
     } else if is_zip_like(bytes, file_type, filename) {
         // 2a. ZIP / JAR / WAR / WHL / APK container
         extract_from_zip(bytes, filename, &mut state);
@@ -1680,6 +1764,8 @@ fn extract_components_with_status(
     {
         // 3. PE binary `VS_VERSION_INFO`
         state.components.extend(extract_from_pe(bytes, filename));
+    } else if let Some(reason) = unsupported_archive_reason(file_type, filename) {
+        state.mark_truncated(reason);
     } else {
         // Content sniff fallback for XML POMs submitted under generic filenames
         let ft = file_type.to_ascii_lowercase();
@@ -1693,14 +1779,7 @@ fn extract_components_with_status(
                 } else {
                     filename.to_string()
                 };
-                let mut parsed = parse_pom_xml(&text, &src, MAX_COMPONENTS.saturating_add(1));
-                if parsed.len() > MAX_COMPONENTS {
-                    parsed.truncate(MAX_COMPONENTS);
-                    state.mark_truncated(format!(
-                        "POM '{src}' exceeded component limit ({MAX_COMPONENTS})"
-                    ));
-                }
-                state.components.extend(parsed);
+                read_manifest(&mut state, ManifestKind::PomXml, bytes, &src);
             }
         }
     }
@@ -3588,6 +3667,65 @@ mod tests {
     use crate::sdk::{NoopListLookup, StaticSignatureProvider};
 
     use super::*;
+
+    #[test]
+    fn damaged_manifest_formats_are_not_empty_inventories() {
+        for (name, bad) in [
+            ("package.json", "{\"dependencies\":"),
+            ("package-lock.json", "{\"packages\":[]}"),
+            ("composer.lock", "{"),
+            ("composer.lock", r#"{"packages":[{"name":"demo"}]}"#),
+            ("package-lock.json", r#"{"dependencies":{"demo":{}}}"#),
+            ("package.json", r#"{"dependencies":{"demo":false}}"#),
+            ("Pipfile.lock", r#"{"default":{"bad":{}}}"#),
+            (
+                "app.deps.json",
+                r#"{"libraries":{"bad":{"type":"package"}}}"#,
+            ),
+            (
+                "packages.lock.json",
+                r#"{"dependencies":{"net":{"bad":{}}}}"#,
+            ),
+            ("Pipfile.lock", "["),
+            ("packages.lock.json", "null"),
+            ("app.deps.json", "{\"libraries\":{"),
+            ("Cargo.lock", "[[package]]\nname = \"foo\"\nversion = \"1"),
+            ("poetry.lock", "[[package]]\nname = \"foo\""),
+            ("pnpm-lock.yaml", "packages:\n  a@1.0.0: ["),
+            ("yarn.lock", "a@1:\n  version \"1"),
+            ("requirements.txt", "ok==1\nmissing=="),
+            ("go.mod", "require (\n example.org/module v1.0.0"),
+            ("Gemfile.lock", "GEM\n  specs:\n    broken ("),
+            ("gradle.lockfile", "group:artifact:"),
+            ("pkg-info", "Name: cut"),
+            ("pom.xml", "<project><dependencies>"),
+            ("packages.config", "<packages><package"),
+            ("pom.properties", "artifactId=broken\nversion="),
+            ("MANIFEST.MF", "Manifest-Version: 1.0\nBroken"),
+        ] {
+            let report = assess_bytes_sbom_vuln(bad.as_bytes(), "", name, "", None);
+            assert!(report.truncated && !report.warnings.is_empty(), "{name}");
+        }
+        for (name, good) in [
+            ("package.json", "{}"),
+            ("package-lock.json", "{\"packages\":{}}"),
+            ("requirements.txt", "# no dependencies"),
+            ("Cargo.lock", "version = 3\n"),
+            ("pnpm-lock.yaml", "packages: {}"),
+        ] {
+            let report = assess_bytes_sbom_vuln(good.as_bytes(), "", name, "", None);
+            assert!(!report.truncated && report.components.is_empty(), "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn unsupported_archives_have_a_service_warning() {
+        for name in ["bundle.7z", "bundle.rar"] {
+            let request = make_service_request(name, vec![1, 2, 3]);
+            let output = VulnSbomService::new().execute(&request).await.unwrap();
+            assert!(!output.sections.is_empty(), "{name}");
+        }
+    }
 
     fn make_service_request(filename: &str, bytes: Vec<u8>) -> ServiceRequest {
         let ident = identify_bytes_with_name(&bytes, Some(filename));
