@@ -27,9 +27,12 @@ struct Contents {
     /// Files that somebody replaces right after they were read.
     replaced_after_read: HashMap<String, Vec<u8>>,
     refuses_tags: bool,
+    versioned: bool,
     refuses_reads: bool,
     replace_on_tag: Option<Vec<u8>>,
     fail_cleanup: bool,
+    replace_during_cleanup: bool,
+    retag_after_failure: bool,
 }
 
 #[derive(Clone, Default)]
@@ -80,6 +83,18 @@ impl Cloud {
 
     pub fn replace_on_tag(&self, bytes: &[u8]) {
         self.contents.lock().unwrap().replace_on_tag = Some(bytes.to_vec());
+    }
+
+    pub fn replace_during_cleanup(&self) {
+        self.contents.lock().unwrap().replace_during_cleanup = true;
+    }
+
+    pub fn retag_after_failure(&self) {
+        self.contents.lock().unwrap().retag_after_failure = true;
+    }
+
+    pub fn require_version(&self) {
+        self.contents.lock().unwrap().versioned = true;
     }
 
     pub fn refuse_tags(&self, refuses: bool) {
@@ -167,6 +182,13 @@ async fn answer(
     if is_about_tags && contents.refuses_tags {
         return refusal(StatusCode::FORBIDDEN, "AccessDenied");
     }
+    let versioned = contents.versioned;
+    if versioned && is_about_tags {
+        let name = if is_azure { "versionid" } else { "versionId" };
+        if query.get(name).is_none_or(|v| v != "first") {
+            return refusal(StatusCode::BAD_REQUEST, "MissingVersion");
+        }
+    }
     if method == Method::PUT && !is_about_tags {
         contents.put(key, &body);
         return StatusCode::CREATED.into_response();
@@ -180,9 +202,23 @@ async fn answer(
         }
         if let Some(bytes) = contents.replace_on_tag.take() {
             contents.put(key, &bytes);
-            contents.fail_cleanup = true;
+            if is_azure {
+                let file = contents.files.get_mut(key).unwrap();
+                file.tags.insert("owner".into(), "second".into());
+                if headers
+                    .get("x-ms-version")
+                    .is_some_and(|v| v == "2025-11-05")
+                    && headers
+                        .get("x-ms-blob-if-match")
+                        .is_some_and(|v| v != file.etag.as_str())
+                {
+                    return refusal(StatusCode::PRECONDITION_FAILED, "PreconditionFailed");
+                }
+            }
+            contents.fail_cleanup = !contents.replace_during_cleanup;
         }
     }
+    let retag = contents.retag_after_failure;
     let Some(file) = contents.files.get_mut(key) else {
         return refusal(StatusCode::NOT_FOUND, "NoSuchKey");
     };
@@ -192,6 +228,10 @@ async fn answer(
         let body = String::from_utf8(body.to_vec()).unwrap();
         let tags = tag.captures_iter(&body);
         file.tags = tags.map(|t| (unescaped(&t[1]), unescaped(&t[2]))).collect();
+        if retag {
+            // The write succeeded but the client never got confirmation.
+            return refusal(StatusCode::GATEWAY_TIMEOUT, "Timeout");
+        }
         return StatusCode::NO_CONTENT.into_response();
     }
     if is_about_tags {
@@ -201,6 +241,19 @@ async fn answer(
         });
         let root = if is_azure { "Tags" } else { "Tagging" };
         let tags: String = tags.collect();
+        if retag && tags.contains("gantry-scanned") {
+            file.tags.insert("owner".into(), "updated".into());
+            contents.retag_after_failure = false;
+        }
+        if tags.contains("gantry-scanned") && std::mem::take(&mut contents.replace_during_cleanup) {
+            contents.put(key, b"Third version");
+            contents
+                .files
+                .get_mut(key)
+                .unwrap()
+                .tags
+                .insert("owner".into(), "third".into());
+        }
         return format!("<{root}><TagSet>{tags}</TagSet></{root}>").into_response();
     }
     let etag = HeaderValue::from_str(&file.etag).unwrap();
@@ -214,7 +267,17 @@ async fn answer(
         contents.files.remove(key);
         return StatusCode::NO_CONTENT.into_response();
     }
-    let answer = ([("etag", etag)], file.bytes.clone()).into_response();
+    let mut answer = ([("etag", etag)], file.bytes.clone()).into_response();
+    if versioned {
+        let name = if is_azure {
+            "x-ms-version-id"
+        } else {
+            "x-amz-version-id"
+        };
+        answer
+            .headers_mut()
+            .insert(name, HeaderValue::from_static("first"));
+    }
     if method == Method::GET {
         contents.reads.push(key.to_string());
         if let Some(other) = contents.replaced_after_read.remove(key) {

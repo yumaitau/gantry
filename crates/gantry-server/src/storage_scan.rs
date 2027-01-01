@@ -2,6 +2,7 @@
 //! out. Finds malware, and files whose marking is higher than the store may hold.
 
 use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Duration;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -19,7 +20,7 @@ use gantry_models::{
 use gantry_services::picture_text::without_hurry;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use tokio::sync::{watch, Semaphore};
+use tokio::sync::{watch, Mutex, Semaphore};
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
@@ -244,7 +245,7 @@ fn is_known(
     let is_asked_for = run.is_full && known.scanned_at < run.started_at;
     // It was not scanned because there was no antivirus, and now there is one, or somebody has accepted that.
     let detail = known.detail.as_deref().unwrap_or_default();
-    let can_be_scanned = can_vouch && known.verdict.is_none() && detail.contains(NO_ANTIVIRUS);
+    let can_be_scanned = can_vouch && detail.contains(NO_ANTIVIRUS);
     // Earlier scans could save a low score alongside an inspection note.
     // A tag failure alone still needs only a tag retry.
     let needs_review =
@@ -574,9 +575,23 @@ async fn tag(
     etag: Option<&str>,
 ) -> Result<bool> {
     let key = object.key.as_str();
-    if version.is_none() && !same_content(store.etag(key).await?.as_deref(), etag) {
-        return Ok(false);
-    }
+    // Two scan definitions can cover the same key. Keep their read-modify-write
+    // sequences together, with a bounded number of locks even for large buckets.
+    static WRITERS: [Mutex<()>; 64] = [const { Mutex::const_new(()) }; 64];
+    let mut hash = DefaultHasher::new();
+    key.hash(&mut hash);
+    let _guard = WRITERS[hash.finish() as usize % WRITERS.len()].lock().await;
+
+    let looked_up = if version.is_none() {
+        let (current, id) = store.etag_and_version(key).await?;
+        if !same_content(current.as_deref(), etag) {
+            return Ok(false);
+        }
+        id
+    } else {
+        None
+    };
+    let version = version.or(looked_up.as_deref());
     let mut tags = store.tags(key, version).await?;
     tags.retain(|tag| !is_ours(tag));
     ensure!(
@@ -587,10 +602,23 @@ async fn tag(
     let time = object.scanned_at.format("%Y-%m-%dT%H:%M:%SZ").to_string();
     tags.push((VERDICT_TAG.to_string(), object.word().to_string()));
     tags.push((TIME_TAG.to_string(), time.clone()));
-    let written = store.set_tags(key, version, &tags).await;
     if version.is_some() {
-        return written.map(|()| true);
+        store.set_tags(key, version, &tags).await?;
+        return Ok(true);
     }
+    if store.supports_conditional_tags() {
+        store
+            .set_tags_if_match(key, etag.context("missing blob ETag")?, &tags)
+            .await?;
+        return Ok(true);
+    }
+
+    // Unversioned S3 has no atomic condition on PutObjectTagging. Check
+    // immediately before writing as well as afterwards.
+    if !same_content(store.etag(key).await?.as_deref(), etag) {
+        return Ok(false);
+    }
+    let written = store.set_tags(key, None, &tags).await;
     // An error after a write does not tell us whether it took effect.
     let after = store.etag(key).await;
     if written.is_ok()
@@ -603,7 +631,9 @@ async fn tag(
     // Read the replacement's tags afresh on each attempt. Do not restore
     // unrelated tags from the previous file or remove a newer scan's tags.
     let remove = || async {
-        let mut current = store.tags(key, None).await?;
+        let (before, id) = store.etag_and_version(key).await?;
+        let version = id.as_deref();
+        let mut current = store.tags(key, version).await?;
         if current
             .iter()
             .any(|(name, value)| name == TIME_TAG && value == &time)
@@ -611,8 +641,21 @@ async fn tag(
                 .iter()
                 .any(|(name, value)| name == VERDICT_TAG && value == object.word())
         {
+            if version.is_none() {
+                // Tag-only changes leave the ETag alone. Check both, and
+                // retry from scratch on a conflict. External writers still
+                // need to leave this key alone until the scan finishes.
+                let mut latest = store.tags(key, None).await?;
+                latest.sort_unstable();
+                current.sort_unstable();
+                ensure!(
+                    current == latest
+                        && same_content(store.etag(key).await?.as_deref(), before.as_deref()),
+                    "object or tags changed during cleanup"
+                );
+            }
             current.retain(|tag| !is_ours(tag));
-            store.set_tags(key, None, &current).await?;
+            store.set_tags(key, version, &current).await?;
         }
         Ok::<(), anyhow::Error>(())
     };

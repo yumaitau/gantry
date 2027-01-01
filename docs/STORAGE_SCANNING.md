@@ -97,7 +97,12 @@ It does not work the other way round: in both clouds, somebody who writes tags o
 
 Allow readers access only to files tagged `clean`. **Turn on versioning** and verify that the store returns a version ID on reads. Gantry uses that ID to write the tags on the version it scanned. This closes the gap between reading a file and tagging a replacement.
 
-Without a version ID, Gantry compares the ETag before and after writing. If the file changes or the write cannot be confirmed, Gantry tries to remove its tags and retries removal once on error. These requests are separate. A reader can see a tag on the replacement in between, and a failed removal can leave it there. Restrict access if a tag cannot be verified. Resolve the error, click **Rescan everything** and check the tags before restoring access.
+When a listing has no version ID, Gantry looks up the current ID and checks the ETag before retrying a tag write. If the store returns no version ID, the rules depend on the service.
+
+- **Azure Blob Storage** checks the file's ETag as part of the [tag write](https://learn.microsoft.com/en-us/rest/api/storageservices/specifying-conditional-headers-for-blob-service-operations). This requires service version `2025-11-05` or later. A replacement keeps its own tags. A refused write leaves the entry due for another attempt.
+- **Unversioned S3** requires exclusive access to the key while scanning. Use a new key for each upload, or pause replacements and other tag writers until the scan ends. If you cannot do that, enable versioning. [PutObjectTagging](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObjectTagging.html) cannot check an ETag. Gantry serialises its own tag updates per key within one server and checks the ETag before and after writing. When a write cannot be verified, Gantry checks the current tags and ETag before removing its verdict and scan time. It retries cleanup once on error. Another writer can still replace the file or tags between the last check and the write. Readers could see a stale verdict, and a failed cleanup could leave it in place.
+
+If a tag cannot be verified, restrict access, resolve the error, click **Rescan everything** and check the tags before restoring access.
 
 **Nobody else may write these tags,** or whoever uploads malware can also call it clean.
 
@@ -195,7 +200,7 @@ Add this condition to the role assignments of the people and applications that r
 
 *Example with fictional files. The line under the file name explains why a file has not been scanned.*
 
-**Did you scan a store while Gantry had no antivirus?** Click **Rescan everything** once an antivirus is set up, so that all tags are from a scan with it.
+**Did you scan a store while Gantry had no antivirus?** The next ordinary run retries files held for lack of antivirus, even when an earlier malware finding was retained and **Scan unchanged files again** is zero. If you allowed scans without antivirus, click **Rescan everything** once antivirus is available to refresh those results too.
 
 ## Limits
 

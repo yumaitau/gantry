@@ -155,14 +155,7 @@ impl<'a> ObjectStore<'a> {
         let mut ask = Ask::new(Method::GET, Some(key));
         ask.time = TRANSFER.max(time_to_move(most));
         let mut answer = accepted(self.send(ask).await?, "read the object").await?;
-        let header = |name: &str| {
-            let value = answer.headers().get(name)?.to_str().ok()?;
-            Some(value.to_string()).filter(|v| !v.is_empty() && v != "null")
-        };
-        let (etag, version_id) = (
-            header("etag"),
-            header("x-amz-version-id").or_else(|| header("x-ms-version-id")),
-        );
+        let (etag, version_id) = Self::identity(&answer);
         let mut bytes = Vec::new();
         while let Some(chunk) = answer.chunk().await? {
             if bytes.len() + chunk.len() > most {
@@ -201,15 +194,31 @@ impl<'a> ObjectStore<'a> {
         }
     }
 
+    fn identity(answer: &Response) -> (Option<String>, Option<String>) {
+        let header = |name: &str| {
+            let value = answer.headers().get(name)?.to_str().ok()?;
+            Some(value.to_string()).filter(|v| !v.is_empty() && v != "null")
+        };
+        (
+            header("etag"),
+            header("x-amz-version-id").or_else(|| header("x-ms-version-id")),
+        )
+    }
+
     /// What changes with the content of an object. `None` if there is no such object.
     pub async fn etag(&self, key: &str) -> Result<Option<String>> {
+        Ok(self.etag_and_version(key).await?.0)
+    }
+
+    /// A listing has no version ID. Look it up before retrying a tag write.
+    pub async fn etag_and_version(&self, key: &str) -> Result<(Option<String>, Option<String>)> {
         let answer = self.send(Ask::new(Method::HEAD, Some(key))).await?;
         if answer.status() == StatusCode::NOT_FOUND {
-            return Ok(None);
+            return Ok((None, None));
         }
-        let answer = accepted(answer, "look at the object").await?;
-        let etag = answer.headers().get("etag");
-        Ok(etag.and_then(|v| v.to_str().ok()).map(str::to_string))
+        Ok(Self::identity(
+            &accepted(answer, "look at the object").await?,
+        ))
     }
 
     fn about_tags<'k>(&self, method: Method, key: &'k str, version: Option<&str>) -> Ask<'k> {
@@ -232,7 +241,26 @@ impl<'a> ObjectStore<'a> {
 
     /// Give an object these tags, and no others.
     pub async fn set_tags(&self, key: &str, version: Option<&str>, tags: &Tags) -> Result<()> {
-        let mut ask = self.about_tags(Method::PUT, key, version);
+        self.write_tags(self.about_tags(Method::PUT, key, version), tags)
+            .await
+    }
+
+    /// Azure can check the ETag on Set Blob Tags. S3 PutObjectTagging only supports version IDs.
+    pub fn supports_conditional_tags(&self) -> bool {
+        matches!(self.login, Login::Azure(_))
+    }
+
+    pub async fn set_tags_if_match(&self, key: &str, etag: &str, tags: &Tags) -> Result<()> {
+        if !self.supports_conditional_tags() {
+            bail!("this store cannot condition a tag write on an ETag");
+        }
+        let mut ask = self.about_tags(Method::PUT, key, None);
+        ask.headers.push(("x-ms-blob-if-match", quoted(etag)));
+        ask.headers.push(("x-ms-version", "2025-11-05".to_string()));
+        self.write_tags(ask, tags).await
+    }
+
+    async fn write_tags(&self, mut ask: Ask<'_>, tags: &Tags) -> Result<()> {
         let root = match self.login {
             Login::S3(_) => "Tagging",
             Login::Azure(_) => "Tags",
@@ -350,12 +378,9 @@ async fn send_to_azure(
     let mut headers = ask.headers;
     let date = Utc::now().format("%a, %d %b %Y %H:%M:%S GMT").to_string();
     headers.push(("x-ms-date", date));
-    headers.push(("x-ms-version", AZURE_VERSION.to_string()));
-    // Listings have it without the quotes that belong to it.
-    let quoted = |etag: &str| match etag.contains('"') {
-        true => etag.to_string(),
-        false => format!("\"{etag}\""),
-    };
+    if !headers.iter().any(|(name, _)| *name == "x-ms-version") {
+        headers.push(("x-ms-version", AZURE_VERSION.to_string()));
+    }
     headers.extend(ask.if_match.map(|etag| ("if-match", quoted(etag))));
     let is_put = matches!(ask.method, Method::PUT);
     if is_put && !headers.iter().any(|(name, _)| *name == "content-type") {
@@ -382,6 +407,14 @@ async fn send_to_azure(
     }
     let answer = request.send().await;
     answer.map_err(|err| unreachable("Azure Blob Storage", &err))
+}
+
+// Listings have it without the quotes that belong to it.
+fn quoted(etag: &str) -> String {
+    match etag.contains('"') {
+        true => etag.to_string(),
+        false => format!("\"{etag}\""),
+    }
 }
 
 /// Why there was no answer, without what lies between, such as the whole address.

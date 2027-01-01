@@ -391,6 +391,46 @@ async fn only_a_scan_that_ended_well_calls_a_file_clean() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn restored_antivirus_rechecks_a_retained_malware_finding() {
+    let place = Place::new("s3").await;
+    place.cloud.put("note.txt", b"Ordinary text.");
+    let id = place.add(json!({"rescan_days": 0})).await;
+    place.run(&id, "").await;
+    let engine = &place.server.engine;
+    let db = engine.db();
+    let mut old = db
+        .storage_objects_named(&id, &["note.txt"])
+        .unwrap()
+        .remove("note.txt")
+        .unwrap();
+    old.verdict = Some(gantry_models::Verdict::Malicious);
+    old.sid = Some("previous".into());
+    old.score = 600;
+    db.put_storage_object(&id, 1, &old).unwrap();
+    db.set_without_antivirus(None).unwrap();
+    place.run(&id, "?full=true").await;
+    assert_eq!(
+        place.cloud.tag("note.txt", "gantry-verdict").as_deref(),
+        Some("malicious")
+    );
+    place.cloud.take_reads();
+    place.run(&id, "").await;
+    assert!(place.cloud.take_reads().is_empty());
+
+    let address = antivirus(|_| clamd::NOTHING).await;
+    let service = gantry_services::ClamAvService::with_addr(&address);
+    engine
+        .registry()
+        .register_native(std::sync::Arc::new(service));
+    place.run(&id, "").await;
+    assert_eq!(place.cloud.take_reads(), ["note.txt"]);
+    assert_eq!(
+        place.cloud.tag("note.txt", "gantry-verdict").as_deref(),
+        Some("clean")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn what_is_found_after_an_outage_is_announced() {
     let place = Place::new("s3").await;
     let cloud = &place.cloud;
@@ -584,7 +624,7 @@ async fn a_busy_or_stopped_marking_worker_neither_clears_a_spill_nor_vouches_for
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_replacement_loses_our_tags_even_if_the_first_removal_fails() {
+async fn a_replacement_keeps_its_tags_even_if_s3_refuses_the_first_removal() {
     for kind in ["s3", "azure_blob"] {
         let place = Place::new(kind).await;
         place.cloud.put("note.txt", b"First version");
@@ -593,11 +633,62 @@ async fn a_replacement_loses_our_tags_even_if_the_first_removal_fails() {
         place.run(&id, "").await;
         let now = place.cloud.get("note.txt").unwrap();
         assert_eq!(now.bytes, b"Second version");
-        assert!(now.tags.is_empty(), "{kind}: {:?}", now.tags);
+        if kind == "azure_blob" {
+            assert_eq!(now.tags, [("owner".into(), "second".into())].into());
+        } else {
+            assert!(now.tags.is_empty(), "{kind}: {:?}", now.tags);
+        }
         place.run(&id, "").await;
         assert_eq!(
             place.cloud.tag("note.txt", "gantry-verdict").as_deref(),
             Some("clean")
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cleanup_keeps_the_tags_of_a_second_replacement() {
+    let place = Place::new("s3").await;
+    place.cloud.put("note.txt", b"First version");
+    place.cloud.give_tag("note.txt", "owner", "first");
+    place.cloud.replace_on_tag(b"Second version");
+    place.cloud.replace_during_cleanup();
+    let id = place.add(json!({})).await;
+    place.run(&id, "").await;
+    let now = place.cloud.get("note.txt").unwrap();
+    assert_eq!(now.bytes, b"Third version");
+    assert_eq!(now.tags, [("owner".into(), "third".into())].into());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cleanup_after_an_unconfirmed_write_keeps_a_tag_only_update() {
+    let place = Place::new("s3").await;
+    place.cloud.put("note.txt", b"Same content");
+    place.cloud.give_tag("note.txt", "owner", "first");
+    place.cloud.retag_after_failure();
+    let id = place.add(json!({})).await;
+    place.run(&id, "").await;
+    let now = place.cloud.get("note.txt").unwrap();
+    assert_eq!(now.tags, [("owner".into(), "updated".into())].into());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tag_retry_uses_the_version_returned_by_head() {
+    for kind in ["s3", "azure_blob"] {
+        let place = Place::new(kind).await;
+        place.cloud.put("note.txt", b"Ordinary text.");
+        place.cloud.require_version();
+        place.cloud.refuse_tags(true);
+        let id = place.add(json!({})).await;
+        place.run(&id, "").await;
+        place.cloud.take_reads();
+        place.cloud.refuse_tags(false);
+        place.run(&id, "").await;
+        assert!(place.cloud.take_reads().is_empty());
+        assert_eq!(
+            place.cloud.tag("note.txt", "gantry-verdict").as_deref(),
+            Some("clean"),
+            "{kind}"
         );
     }
 }
