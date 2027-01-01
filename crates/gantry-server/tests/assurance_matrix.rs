@@ -1216,9 +1216,9 @@ fn hazards() -> Vec<Hazard> {
 
 const MALWARE: &str = "Known malware";
 const DISGUISED: &str = "Program or script disguised as another format";
-/// The `email-gateway` profile also looks for vulnerable software inside archives, and holds the
-/// formats that check cannot open.
-const HELD_BY_EMAIL: &[&str] = &["bzip2", "xz", "Zstandard", "7z"];
+/// The email profile requires a package check. It holds unsupported formats
+/// and nested archives, even when the attachment itself is harmless.
+const HELD_BY_EMAIL: &[&str] = &["zip in a zip", "bzip2", "xz", "Zstandard", "7z"];
 const ANTIVIRUS_OUTAGE: &str = "Any file while antivirus is down";
 
 impl Entry {
@@ -1419,11 +1419,16 @@ async fn nothing_prohibited_gets_out_of_any_path() {
     let mut problems = Vec::new();
     for path in &observed {
         let title = path.entry.title();
-        for wrapping in &path.refused {
-            if matches!(path.entry, Entry::Email) && HELD_BY_EMAIL.contains(wrapping) {
-                continue;
-            }
-            problems.push(format!("{title} refused a harmless file: {wrapping}"));
+        let expected = if matches!(path.entry, Entry::Email) {
+            HELD_BY_EMAIL
+        } else {
+            &[]
+        };
+        if path.refused != expected {
+            problems.push(format!(
+                "{title} held {:?} among harmless files, expected {expected:?}",
+                path.refused
+            ));
         }
         for (hazard, leaked) in hazards().iter().zip(&path.leaked) {
             if hazard.needs_transfer_policy && !path.entry.applies_transfer_policy() {
