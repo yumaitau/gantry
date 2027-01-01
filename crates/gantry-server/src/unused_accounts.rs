@@ -2,6 +2,7 @@
 //! (ISM-1404 and ISM-1648). And administrators, approvers, and auditors lose their roles if nobody confirms
 //! that they still need them (ISM-1647).
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -56,6 +57,17 @@ fn fewest_administrators(state: &AppState) -> usize {
     1 + usize::from(state.two_administrators)
 }
 
+// A federated administrator cannot restore access when the directory is unavailable.
+fn local_admins(state: &AppState, users: &[User]) -> StoreResult<HashSet<String>> {
+    let mut names = HashSet::new();
+    for user in users.iter().filter(|user| user.is_active && user.is_admin) {
+        if !state.db().has_oidc_identity(&user.username)? {
+            names.insert(user.username.clone());
+        }
+    }
+    Ok(names)
+}
+
 /// Turn off every account that was not used for the number of days in the settings. The only
 /// administrator who is left keeps theirs, or nobody could turn the others on again. Returns how many
 /// that were.
@@ -66,6 +78,7 @@ pub async fn turn_off_unused(state: &AppState) -> StoreResult<usize> {
     let _guard = ADMIN_CHANGE_LOCK.lock().await;
     let before = Utc::now() - chrono::Duration::days(i64::from(state.unused_days));
     let users = state.db().list_users()?;
+    let mut local = local_admins(state, &users)?;
     let mut admins = users.iter().filter(|u| u.is_active && u.is_admin).count();
     let mut count = 0;
     for user in users.iter().filter(|user| user.is_active) {
@@ -73,7 +86,10 @@ pub async fn turn_off_unused(state: &AppState) -> StoreResult<usize> {
         if last_used >= before {
             continue;
         }
-        if user.is_admin && admins <= fewest_administrators(state) {
+        if user.is_admin
+            && (admins <= fewest_administrators(state)
+                || (local.len() == 1 && local.contains(&user.username)))
+        {
             info!(username = %user.username, "an administrator did not sign in for a long time, and has to stay");
             continue;
         }
@@ -87,6 +103,7 @@ pub async fn turn_off_unused(state: &AppState) -> StoreResult<usize> {
         if changed.is_none() {
             continue;
         }
+        local.remove(&user.username);
         admins -= usize::from(user.is_admin);
         count += 1;
         revoke_what_they_set_up(state, &user.username, None);
@@ -174,6 +191,7 @@ pub async fn take_unconfirmed_roles(state: &AppState) -> StoreResult<usize> {
     }
     let _guard = ADMIN_CHANGE_LOCK.lock().await;
     let users = state.db().list_users()?;
+    let mut local = local_admins(state, &users)?;
     let mut admins = users.iter().filter(|u| u.is_active && u.is_admin).count();
     let mut count = 0;
     for user in &users {
@@ -187,7 +205,10 @@ pub async fn take_unconfirmed_roles(state: &AppState) -> StoreResult<usize> {
         if end > Utc::now() {
             continue;
         }
-        if user.is_admin && admins <= fewest_administrators(state) {
+        if user.is_admin
+            && (admins <= fewest_administrators(state)
+                || (local.len() == 1 && local.contains(&user.username)))
+        {
             info!(username = %user.username, "nobody confirmed the roles of an administrator, who has to stay");
             continue;
         }
@@ -203,6 +224,7 @@ pub async fn take_unconfirmed_roles(state: &AppState) -> StoreResult<usize> {
         if changed.is_none() {
             continue;
         }
+        local.remove(&user.username);
         admins -= usize::from(user.is_admin);
         count += 1;
         revoke_what_they_set_up(state, &user.username, None);

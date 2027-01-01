@@ -31,12 +31,16 @@ test.describe('Sign-in page', () => {
   test('sends the browser to the identity provider', async ({ page }) => {
     await offerProvider(page);
     await page.route('**/api/v4/auth/saml/entra/authorize', (route) =>
-      route.fulfill(envelope({ authorize_url: 'https://idp.example/oauth2/v2.0/authorize?state=x' }))
+      route.fulfill(envelope({ authorize_url: 'https://idp.example/agency/saml2' }))
     );
     await page.route('https://idp.example/**', (route) =>
       route.fulfill({ contentType: 'text/html', body: '<h1>Agency sign-in</h1>' })
     );
     await page.goto('/');
+    if (process.env.ENTRA_SCREENSHOTS) {
+      await page.getByRole('button', { name: 'Continue with Agency ID' }).waitFor();
+      await page.screenshot({ path: process.env.ENTRA_SCREENSHOTS + '/28-entra-login.png', animations: 'disabled' });
+    }
     await page.getByRole('button', { name: 'Continue with Agency ID' }).click();
     await expect(page.getByRole('heading', { name: 'Agency sign-in' })).toBeVisible();
 
@@ -139,6 +143,14 @@ test('only Microsoft Entra ID SAML settings are offered for SSO', async ({
   await page.getByLabel('Public Gantry origin').fill('https://gantry.example/');
   await expect(page.getByLabel('Identifier (Entity ID)')).toHaveValue('https://gantry.example/saml/agency');
   await expect(page.getByLabel('Reply URL (ACS)')).toHaveValue('https://gantry.example/api/v4/auth/saml/acs');
+  if (process.env.ENTRA_SCREENSHOTS) {
+    await page.setViewportSize({ width: 1400, height: 1560 });
+    await page.getByLabel('Public Gantry origin').blur();
+    await page.getByRole('dialog').screenshot({
+      path: process.env.ENTRA_SCREENSHOTS + '/26-entra-setup.png',
+      animations: 'disabled',
+    });
+  }
   await page.getByLabel('SAML signing certificate').fill('test-certificate');
   await page.getByLabel(/Create an account when someone first signs in/).check();
   await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
@@ -163,4 +175,45 @@ test('after too many requests, the page says so and comes back by itself', async
   await expect(page.getByRole('heading', { name: 'Too many requests' })).toBeVisible();
   isBusy = false;
   await expect(page.locator('#login-username')).toBeVisible();
+});
+
+test('an administrator confirms the existing account and the Entra object together', async ({ page }) => {
+  await signIn(page);
+  const tenant = '1b54efb2-c219-4e36-9f4f-0c8a687333ed';
+  const object = '7315dbe6-5118-43c8-a166-9cc67670ae56';
+  let linked: unknown;
+  await page.route('**/api/v4/auth/sso/providers', (route) => route.fulfill(envelope({
+    items: [{ id: 'agency', name: 'Agency', kind: 'entra_saml', tenant_id: tenant, enabled: true }],
+    retired_accounts: [
+      ...(!linked ? [{ username: 'alex', active: true }] : []),
+      { username: 'morgan', active: false },
+    ],
+  })));
+  await page.route('**/api/v4/auth/sso/providers/agency/link', (route) => {
+    linked = route.request().postDataJSON();
+    return route.fulfill(envelope({ linked: true }));
+  });
+  await page.goto('/admin/users');
+  await page.getByRole('tab', { name: 'Single sign-on' }).click();
+  await expect(page.getByText('morgan · Disabled')).toBeVisible();
+  const accounts = page.getByLabel('Existing account');
+  await expect(accounts.locator('option')).toHaveCount(2);
+  await accounts.selectOption('alex');
+  await page.getByLabel('Entra connection').selectOption('agency');
+  await page.getByLabel('User object ID').fill(object);
+  if (process.env.ENTRA_SCREENSHOTS) {
+    await page.getByLabel('User object ID').blur();
+    await page.locator('form').filter({ has: accounts }).screenshot({
+      path: process.env.ENTRA_SCREENSHOTS + '/27-entra-migration.png',
+      animations: 'disabled',
+    });
+  }
+  await page.getByRole('button', { name: 'Link account' }).click();
+  const review = page.getByRole('dialog');
+  await expect(review).toContainText(tenant);
+  await expect(review).toContainText(object);
+  expect(linked).toBeUndefined();
+  await review.getByRole('button', { name: 'Link account' }).click();
+  await expect.poll(() => linked).toEqual({ username: 'alex', tenant_id: tenant, object_id: object });
+  await expect(page.getByText('alex · Needs review')).toHaveCount(0);
 });

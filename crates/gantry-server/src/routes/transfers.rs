@@ -69,7 +69,7 @@ use crate::request::{check_size, file_in_json, Json, OtherBody, Query, RawBody, 
 use crate::response::{ok, save_as, ApiJson};
 use crate::routes::auth::MaybeClientIp;
 use crate::routes::system::{csv_escape_field, AuditReader};
-use crate::routes::user::{access_was_reduced, revoke_what_they_set_up};
+use crate::routes::user::{access_was_reduced, revoke_what_they_set_up, ADMIN_CHANGE_LOCK};
 use crate::smtp_gateway::with_extension_of;
 use crate::state::{AppState, SecondFactorFor};
 use crate::two_administrators::{agreed, forget_those_of, Change};
@@ -7784,6 +7784,16 @@ pub async fn list_sso_providers(
     let is_admin = AdminUser::from_request_parts(&mut parts, &state)
         .await
         .is_ok();
+    let retired = if is_admin {
+        state
+            .db()
+            .retired_sign_ons()?
+            .into_iter()
+            .map(|(username, active)| json!({"username":username,"active":active}))
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     let providers = state.db().list_sso_providers()?;
     let items: Vec<Value> = providers
         .into_iter()
@@ -7808,6 +7818,7 @@ pub async fn list_sso_providers(
         "items": items,
         "total": total,
         "sign_in_notice": state.sign_in_notice.as_deref(),
+        "retired_accounts": retired,
     }))
 }
 
@@ -7934,6 +7945,82 @@ pub async fn delete_sso_provider(
     agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkAccount {
+    username: String,
+    object_id: String,
+    tenant_id: String,
+}
+
+/// Only accounts with an existing retired link are eligible. No matching by
+/// display name, login suggestion, or email address.
+pub async fn link_account(
+    State(state): State<AppState>,
+    AdminUser(admin): AdminUser,
+    Path(id): Path<String>,
+    Json(request): Json<LinkAccount>,
+) -> ApiResult<ApiJson<Value>> {
+    let username = request.username;
+    let provider = state
+        .db()
+        .get_sso_provider(&id)?
+        .filter(can_sign_in_with)
+        .filter(|p| p.tenant_id == request.tenant_id)
+        .ok_or_else(|| ApiError::Conflict("Reload the enabled Entra connection".into()))?;
+    let (issuer, subject) = crate::entra::Entra::new(&provider)
+        .and_then(|p| p.binding(request.object_id.trim()))
+        .map_err(|_| ApiError::BadRequest("Check the Entra object ID and connection".into()))?;
+    let account = state
+        .db()
+        .get_user(&username)?
+        .filter(|u| u.is_active)
+        .ok_or_else(|| ApiError::Conflict("Choose an active account".into()))?;
+    if !state
+        .db()
+        .retired_sign_ons()?
+        .iter()
+        .any(|(name, _)| name == &username)
+    {
+        return Err(ApiError::Conflict(
+            "Choose a retired sign-on account".into(),
+        ));
+    }
+    let proposed = json!({
+        "username": username, "provider_id": id, "tenant_id": provider.tenant_id,
+        "object_id": request.object_id.trim(),
+    });
+    let change = Change::new("sso.link", &username, proposed)
+        .about(&username)
+        .classified(&account.classification)
+        .with_everything();
+    let now = {
+        let (db, name) = (state.db().clone(), username.clone());
+        move || {
+            let user = db.get_user(&name)?;
+            let connection = db.get_sso_provider(&id)?;
+            Ok(json!({
+                "username": name,
+                "active": user.as_ref().map(|u| u.is_active),
+                "classification": user.map(|u| u.classification),
+                "connection_revision": connection.map(|p| p.updated_at),
+                "retired": db.retired_sign_ons()?.iter().any(|(n,_)| n == &name),
+            }))
+        }
+    };
+    let work = {
+        let (state, actor) = (state.clone(), admin.username.clone());
+        async move {
+            let _guard = ADMIN_CHANGE_LOCK.lock().await;
+            state
+                .db()
+                .move_sign_on(&actor, &username, &provider, &issuer, &subject)?;
+            ok(json!({"username":username, "linked":true}))
+        }
+    };
+    agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
+}
+
 fn sign_ins_begun() -> &'static ApiRateLimiter {
     static BEGUN: OnceLock<ApiRateLimiter> = OnceLock::new();
     BEGUN.get_or_init(|| ApiRateLimiter::new(SSO_SIGN_INS_EACH_MINUTE))
@@ -7946,6 +8033,26 @@ pub async fn saml_authorize(
     Path(id): Path<String>,
 ) -> ApiResult<Response> {
     let trimmed = id.trim();
+    let mut reason = "start_failed";
+    let started = start_saml(&state, client, trimmed, &mut reason);
+    if started.is_err() {
+        let _ = state.db().append_audit_log(
+            "anonymous",
+            "auth.saml.start",
+            "saml",
+            "failure",
+            json!({"reason":reason, "client_ip":client.map(|c| c.0)}),
+        );
+    }
+    started
+}
+
+fn start_saml(
+    state: &AppState,
+    client: Option<ClientIp>,
+    trimmed: &str,
+    reason: &mut &'static str,
+) -> ApiResult<Response> {
     // F-b8cf32ac17: Unify missing and disabled provider responses to identical 404 Not Found
     // so unauthenticated callers cannot enumerate disabled SSO providers.
     let Some(provider) = state
@@ -7953,6 +8060,7 @@ pub async fn saml_authorize(
         .get_sso_provider(trimmed)?
         .filter(can_sign_in_with)
     else {
+        *reason = "provider_unavailable";
         return Err(ApiError::NotFound(format!(
             "SSO provider '{trimmed}' not found"
         )));
@@ -7962,6 +8070,7 @@ pub async fn saml_authorize(
     // Whoever fills the table does not keep others out: the oldest go first, and one address can only add so many.
     let who = client.map(ClientIp::rate_key);
     if who.is_some_and(|who| !sign_ins_begun().check(&who).allowed) {
+        *reason = "rate_limited";
         return Err(ApiError::TooManyRequests(
             "Too many sign-ins were begun from your address. Try again in a minute".to_string(),
         ));
@@ -7974,7 +8083,8 @@ pub async fn saml_authorize(
     let state_token = enterprise_auth::generate_state_token();
     let (authorize_url, pending) = crate::entra::Entra::new(&provider)
         .and_then(|entra| entra.begin(&state_token))
-        .map_err(|_| {
+        .map_err(|err| {
+            *reason = crate::entra::refusal_code(&err);
             ApiError::BadRequest(
                 "Check the Entra ID SAML configuration and signing certificate".into(),
             )
@@ -8110,7 +8220,7 @@ async fn complete_saml_login(
     let Some(state_rec) = state.db().consume_oidc_state_full(state_token)? else {
         return Err(refuse(
             "saml",
-            json!({ "reason": "invalid_or_expired_state" }),
+            json!({ "reason": "reused_or_expired_state" }),
         ));
     };
 
@@ -8144,8 +8254,9 @@ async fn complete_saml_login(
         .get_sso_provider(&state_rec.provider_id)?
         .filter(can_sign_in_with)
     else {
-        return Err(ApiError::Unauthorized(
-            "SAML authentication failed".to_string(),
+        return Err(refuse(
+            &state_rec.provider_id,
+            json!({"reason":"provider_unavailable"}),
         ));
     };
 
@@ -8155,7 +8266,12 @@ async fn complete_saml_login(
     })
     .await
     .map_err(|_| refuse(&provider.id, json!({"reason":"validation_task_failed"})))?
-    .map_err(|_| refuse(&provider.id, json!({"reason":"invalid_saml_response"})))?;
+    .map_err(|err| {
+        refuse(
+            &provider.id,
+            json!({"reason":crate::entra::refusal_code(&err)}),
+        )
+    })?;
 
     // 6. Map external IdP groups/roles to Gantry roles and security clearance.
     let (mut mapped_roles, mapped_clearance) = enterprise_auth::map_external_groups(
@@ -8190,9 +8306,21 @@ async fn complete_saml_login(
         None => {
             if !provider.allow_jit_provisioning {
                 return Err(deny(
-                    &verified.username,
-                    json!({ "reason": "jit_provisioning_disabled", "sub": verified.subject }),
+                    "anonymous",
+                    json!({ "reason": "jit_provisioning_disabled" }),
                     "User account is not linked to this SSO identity and just-in-time provisioning is disabled",
+                ));
+            }
+            if state
+                .db()
+                .retired_sign_ons()?
+                .iter()
+                .any(|(_, active)| *active)
+            {
+                return Err(deny(
+                    "anonymous",
+                    json!({"reason":"migration_pending"}),
+                    "An administrator must review retired sign-on accounts first",
                 ));
             }
             // An unguessable password, so that nobody can sign in to the account with a local one.
@@ -8241,12 +8369,8 @@ async fn complete_saml_login(
                 SsoAccount::AlreadyLinked(username) => (Some(username), None),
                 SsoAccount::NameTaken => {
                     return Err(deny(
-                        &verified.username,
-                        json!({
-                            "reason": "local_account_collision_blocked",
-                            "issuer": verified.issuer,
-                            "sub": verified.subject,
-                        }),
+                        "anonymous",
+                        json!({ "reason": "local_account_collision_blocked" }),
                         "SSO username collides with an existing local account; automatic linking is prohibited",
                     ));
                 }
@@ -8258,6 +8382,14 @@ async fn complete_saml_login(
         (None, Some(user)) => user,
         (username, _) => {
             let username = username.unwrap_or_default();
+            let _guard = ADMIN_CHANGE_LOCK.lock().await;
+            if !is_admin && state.db().is_last_active_admin(&username)? {
+                return Err(deny(
+                    &username,
+                    json!({"reason":"last_administrator"}),
+                    "Another active administrator is required",
+                ));
+            }
             // One step, so that this cannot undo an administrator disabling the account meanwhile.
             let mut is_disabled = false;
             let updated = state.db().update_existing_user_atomic(&username, |u| {
@@ -8293,7 +8425,7 @@ async fn complete_saml_login(
             updated?.ok_or_else(|| {
                 deny(
                     &username,
-                    json!({ "reason": "linked_user_missing", "sub": verified.subject }),
+                    json!({ "reason": "linked_user_missing" }),
                     "Linked user account no longer exists",
                 )
             })?

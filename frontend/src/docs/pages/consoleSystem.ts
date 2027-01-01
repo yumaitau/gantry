@@ -1223,7 +1223,7 @@ export const PAGES: DocPage[] = [
         id: 'single-sign-on',
         heading: 'Single sign-on',
         paragraphs: [
-          'Microsoft Entra ID SAML is the only SSO option. Local accounts and API keys remain available.',
+          'Microsoft Entra ID SAML is the only SSO option. Local accounts retain their keys. On upgrade, retired OIDC accounts lose their sessions and API keys.',
         ],
       },
       {
@@ -1252,6 +1252,10 @@ export const PAGES: DocPage[] = [
           {
             title: 'Review access',
             body: 'Map the same IDs to roles and clearance. Without matching groups, sign-in resets access to the user role and lowest clearance. Reduced access revokes earlier sessions and API keys. Enable account creation for new users if needed. Trust all sign-ins as MFA only if Conditional Access requires it for everyone.',
+          },
+          {
+            title: 'Save the connection and review retired accounts',
+            body: 'Verify the user object ID in the correct tenant. Choose the existing account and enabled connection and select Link account. Obtain approval when required. Disable leavers in Gantry too. Entra alone does not end existing Gantry sessions or API keys. New users must wait until every active retired account has been reviewed.',
           },
           {
             title: 'Save and test in a private window or separate browser profile',

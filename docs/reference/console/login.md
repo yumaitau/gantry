@@ -102,7 +102,7 @@ An administrator first sets up a provider on [Users](users.md#single-sign-on).
 2. Sign in there.
 3. The provider sends you back to Gantry, which checks its reply, sets your roles and clearance from your groups, and opens the console.
    - `Your organisation signed you in, but you do not have access to Gantry…`: you have no Gantry account and the provider is not set to create one, your account is disabled, or a local account already has your name.
-   - `Single sign-on did not work…`: anything else, including cancelling at the provider. The reason is in the audit log under `auth.saml.callback`.
+   - `Single sign-on did not work…`: anything else, including cancelling at the provider. Check [audit reasons](../../ENTRA_SAML.md#troubleshooting) under `auth.saml.start`, `auth.saml.callback` or `auth.saml.login`.
 
 ### Being signed out
 

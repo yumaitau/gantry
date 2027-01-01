@@ -246,3 +246,22 @@ async fn people_read_the_notice_before_they_sign_in() {
         "For official use.\nAll use is logged."
     );
 }
+
+#[tokio::test]
+async fn an_entrusted_directory_does_not_replace_the_last_local_admin() {
+    let server = Server::new();
+    server.person("local", true);
+    let db = server.engine.db();
+    let mut admin = db.get_user("local").unwrap().unwrap();
+    let ago = Utc::now() - Duration::days(90);
+    admin.created = ago;
+    admin.last_login = Some(ago);
+    db.put_user(&admin).unwrap();
+    admin.username = "directory".into();
+    admin.last_login = Some(Utc::now());
+    db.create_sso_user(&admin, "agency", "issuer", "subject")
+        .unwrap();
+    let state = server.state.clone().with_unused_days(30);
+    assert_eq!(turn_off_unused(&state).await.unwrap(), 0);
+    assert!(db.get_user("local").unwrap().unwrap().is_active);
+}

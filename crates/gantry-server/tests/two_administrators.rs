@@ -225,6 +225,13 @@ async fn changes(two: &Two) -> Vec<(&'static str, String, Value)> {
         ("put", "/api/v4/transfer/connectors/in".into(), folder),
         ("delete", "/api/v4/transfer/connectors/in".into(), json!({})),
         ("put", "/api/v4/auth/sso/providers/sso".into(), provider),
+        (
+            "post",
+            "/api/v4/auth/sso/providers/sso/link".into(),
+            json!({
+                "username":"old-account", "tenant_id":entra::TENANT, "object_id":"7315dbe6-5118-43c8-a166-9cc67670ae56"
+            }),
+        ),
         ("delete", "/api/v4/auth/sso/providers/sso".into(), json!({})),
         ("post", "/api/v4/intel/tip".into(), platform),
         ("delete", "/api/v4/intel/tip/ti".into(), json!({})),
@@ -262,6 +269,15 @@ async fn changes(two: &Two) -> Vec<(&'static str, String, Value)> {
 async fn nobody_changes_a_rule_alone() {
     let two = Two::new();
     let db = two.server.engine.db().clone();
+    two.server.person("old-account", false);
+    rusqlite::Connection::open(two.server.database())
+        .unwrap()
+        .execute(
+            "INSERT INTO oidc_identities (provider_id,issuer,subject,username,created_at)
+         VALUES ('old','previous','subject','old-account','2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
     let mut tried = Vec::new();
     for (method, path, body) in changes(&two).await {
         let what = format!("{method} {path}");

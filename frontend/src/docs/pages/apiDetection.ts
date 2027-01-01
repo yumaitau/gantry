@@ -1053,6 +1053,9 @@ curl -sS -H "Authorization: Bearer $GANTRY_APIKEY" "$GANTRY/api/v4/alert?rows=10
               ],
             },
             {
+              cells: ['POST', '`/api/v4/auth/sso/providers/{id}/link`', 'Link a retired username to an Entra object and revoke its sessions and keys.', 'Admin'],
+            },
+            {
               cells: [
                 'GET',
                 '`/api/v4/auth/saml/{id}/authorize`',

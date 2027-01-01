@@ -68,7 +68,7 @@ Clearances with caveats or groups, and the groups of a user. Set them through th
 
 ## Single sign-on
 
-Microsoft Entra ID SAML is the only SSO option. Local accounts and API keys remain available.
+Microsoft Entra ID SAML is the only SSO option. Local accounts retain their keys. Upgrading ends sessions and revokes API keys on retired OIDC accounts. [Review and link those accounts](../../ENTRA_SAML.md#move-existing-accounts) before provisioning new users.
 
 ### Add a provider
 

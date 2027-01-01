@@ -424,6 +424,7 @@ An answer to a `GET` of accounts, transfer policies, connectors, DLP and CDR pol
 | 67 | DELETE | `/api/v4/auth/sso/providers/{id}` | Admin | Entra ID SAML and LDAP |
 | 68 | GET | `/api/v4/auth/saml/{id}/authorize` | None | Entra ID SAML and LDAP |
 | 69 | POST | `/api/v4/auth/saml/acs` | Single-use RelayState and browser binding | Entra ID SAML |
+| 70a | POST | `/api/v4/auth/sso/providers/{id}/link` | Admin, approval if configured | Retired account migration |
 | 71 | GET | `/api/v4/auth/directory` | Admin | Entra ID SAML and LDAP |
 | 72 | PUT | `/api/v4/auth/directory` | Admin | Entra ID SAML and LDAP |
 | 73 | GET | `/api/v4/user/whoami` | User | Auth and session |
@@ -7189,6 +7190,9 @@ See [configuration, migration and claim names](../ENTRA_SAML.md).
 - `GET /api/v4/auth/sso/providers` returns enabled connection IDs, names and kinds plus the sign-in notice. Administrators see full settings and disabled entries.
 - `PUT /api/v4/auth/sso/providers/{id}` requires an administrator. Send `id`, `name`, `tenant_id` (directory GUID), `origin` (public HTTPS origin), and `signing_certificate` (one public Base64 X.509 certificate). The only accepted kind is `entra_saml`. The flags `enabled`, `allow_jit_provisioning` and `enforces_mfa` default to false. Optional `role_mappings` and `clearance_mappings` map Entra group object IDs to lists of roles and individual markings. Saving invalidates outstanding requests.
 - `DELETE /api/v4/auth/sso/providers/{id}` removes a connection. Administrator access is required.
+
+- The administrator response to `GET /api/v4/auth/sso/providers` includes `retired_accounts` with `username` and `active` for each pending account. Other callers receive an empty list.
+- `POST /api/v4/auth/sso/providers/{id}/link` requires an administrator. Send the existing `username`, connection `tenant_id` and verified Entra user `object_id`. Returns 200 when linked, 202 while waiting for another administrator, 400 for invalid settings or 409 for an unavailable account or binding. Review the `sso.link` audit entry. [Upgrade procedure](../ENTRA_SAML.md#move-existing-accounts).
 
 ### Start and finish sign-in
 

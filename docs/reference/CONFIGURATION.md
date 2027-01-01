@@ -514,6 +514,8 @@ A scan also counts as not finished if no signature is turned on (**Detection →
 
 ### `--disable-unused-days` / `GANTRY_DISABLE_UNUSED_DAYS`
 
+The last active local administrator keeps access even when directory administrators also exist.
+
 - Gantry looks every hour. Signing in counts as use, also with single sign-on, and so does every request with one of the person's API keys.
 - An account that is turned off loses its API keys, share links, and workflows, as if an administrator had done it. The audit log has `user.unused`.
 - The last administrator who can sign in keeps the account, or nobody could turn the others on again.
@@ -527,6 +529,8 @@ A scan also counts as not finished if no signature is turned on (**Detection →
 - Example: `GANTRY_BACKUP_DIR=/backups`
 
 ### `--confirm-roles-days` / `GANTRY_CONFIRM_ROLES_DAYS`
+
+The last active local administrator keeps access even when directory administrators also exist.
 
 - Under **Users**, each administrator, approver, and auditor has a date, and **Confirm** next to it gives them the full time again from today. Nobody can confirm their own roles.
 - The time starts when you turn the setting on, and for others when they get a role. Turning the setting off and on again starts it again for everybody.

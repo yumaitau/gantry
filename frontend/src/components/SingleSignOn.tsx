@@ -200,6 +200,11 @@ export function SingleSignOn() {
   const toast = useToast();
   const { confirm, confirmDialog } = useConfirm();
   const [ssoProviders, setSsoProviders] = useState<EntraProviderConfig[]>([]);
+  const [retired, setRetired] = useState<{ username: string; active: boolean }[]>([]);
+  const [account, setAccount] = useState('');
+  const [connection, setConnection] = useState('');
+  const [objectId, setObjectId] = useState('');
+  const [linking, setLinking] = useState(false);
   const [loadingSso, setLoadingSso] = useState(false);
   const [ssoDraft, setSsoDraft] = useState<EntraProviderConfig>(() => makeEmptyEntraDraft());
   // The ID of the provider in the dialog, or `''` for a new one.
@@ -216,6 +221,8 @@ export function SingleSignOn() {
     setLoadingSso(true);
     try {
       const raw = await apiRequest<unknown>('/api/v4/auth/sso/providers');
+      const accounts = asRecord(raw).retired_accounts;
+      setRetired(Array.isArray(accounts) ? accounts : []);
       setSsoProviders(extractRawList(raw).map((it) => asOldAs(it, normalizeEntraProvider(it))));
       setError(null);
     } catch (err) {
@@ -284,6 +291,38 @@ export function SingleSignOn() {
     }
   };
 
+  const linkAccount = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const provider = ssoProviders.find((p) => p.id === connection && p.enabled && p.kind === 'entra_saml');
+    if (!provider || !retired.some((u) => u.username === account && u.active)) return;
+    if (!(await confirm({
+      title: 'Link this account to Entra ID?',
+      confirmLabel: 'Link account',
+      message: (
+        <span className="break-words">
+          Check that object <strong>{objectId.trim()}</strong> in tenant <strong>{provider.tenant_id}</strong>
+          {' '}belongs to <strong>{account}</strong>. Linking ends their sessions and revokes their API keys.
+          Their next sign-in applies the current group mappings.
+        </span>
+      ),
+    }))) return;
+    setLinking(true);
+    try {
+      await apiRequest('/api/v4/auth/sso/providers/' + encodeURIComponent(provider.id) + '/link', {
+        method: 'POST',
+        body: { username: account, tenant_id: provider.tenant_id, object_id: objectId.trim() },
+      });
+      toast.success('Linked ' + account + ' to ' + provider.name);
+      setAccount('');
+      setObjectId('');
+      await loadSsoProviders();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'The account could not be linked');
+    } finally {
+      setLinking(false);
+    }
+  };
+
   const handleDeleteSsoProvider = async (provider: EntraProviderConfig) => {
     const isSure = await confirm({
       title: 'Delete this provider?',
@@ -327,7 +366,7 @@ export function SingleSignOn() {
       )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-[var(--color-muted)]">
-          Connect Microsoft Entra ID using SAML 2.0. Local accounts and API keys stay available.
+          Connect Microsoft Entra ID using SAML 2.0. Local accounts keep their sign-in options and API keys.
         </p>
         <button type="button" onClick={add} className="g-btn-primary">
           <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -335,6 +374,38 @@ export function SingleSignOn() {
         </button>
       </div>
 
+      {retired.length > 0 && (
+        <form onSubmit={linkAccount} className="g-card space-y-3 p-4">
+          <h3 className="font-semibold">Accounts from retired sign-in connections</h3>
+          <p className="text-sm">
+            Link each active account or disable it in Users. Until then, new accounts cannot be created at sign-in.
+            Verify each object ID in Entra before linking. Disabled accounts stay disabled.
+          </p>
+          <ul className="text-xs">
+            {retired.map((u) => <li key={u.username}>{u.username} · {u.active ? 'Needs review' : 'Disabled'}</li>)}
+          </ul>
+          <div className="grid gap-3 lg:grid-cols-3">
+            <Field label="Existing account">
+              <select className="g-input" required value={account} onChange={(e) => { setAccount(e.target.value); setObjectId(''); }}>
+                <option value="">Choose an account</option>
+                {retired.filter((u) => u.active).map((u) => <option key={u.username}>{u.username}</option>)}
+              </select>
+            </Field>
+            <Field label="Entra connection">
+              <select className="g-input" required value={connection} onChange={(e) => { setConnection(e.target.value); setObjectId(''); }}>
+                <option value="">Choose a connection</option>
+                {ssoProviders.filter((p) => p.enabled && p.kind === 'entra_saml').map((p) => (
+                  <option key={p.id} value={p.id}>{p.name} ({p.id})</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="User object ID">
+              <input className="g-input" required value={objectId} onChange={(e) => setObjectId(e.target.value)} />
+            </Field>
+          </div>
+          <button type="submit" className="g-btn-primary" disabled={linking || loadingSso}>Link account</button>
+        </form>
+      )}
       {ssoProviders.length === 0 ? (
         <p className="g-surface px-4 py-10 text-center text-xs text-[var(--color-muted)]">
           {loadingSso ? 'Loading…' : 'Everybody signs in with a Gantry password.'}

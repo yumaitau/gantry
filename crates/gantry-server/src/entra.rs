@@ -8,7 +8,8 @@ use gantry_models::SsoProviderConfig;
 use saml_rs::{
     AssertionSignaturePolicy, AudienceValidationPolicy, EndpointUrl, EntityId, IdpDescriptor,
     InMemoryReplayCache, Inbound, MetadataTrustPolicy, PendingAuthnRequest, RelayState,
-    ResponseSignaturePolicy, ServiceProvider, SpValidationPolicy, SsoResponse, SsoSession,
+    ResponseSignaturePolicy, SamlError, ServiceProvider, SpValidationPolicy, SsoResponse,
+    SsoSession, XmlSignatureProfile,
 };
 use uuid::Uuid;
 use x509_cert::der::Decode as _;
@@ -22,6 +23,53 @@ const NAME: &str = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name";
 const EMAIL: &str = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress";
 const DISPLAY: &str = "http://schemas.microsoft.com/identity/claims/displayname";
 const METHODS: &str = "http://schemas.microsoft.com/claims/authnmethodsreferences";
+
+#[derive(Debug, thiserror::Error)]
+enum Refusal {
+    #[error("The SAML signing certificate is outside its validity period")]
+    Certificate,
+    #[error("Incomplete group membership")]
+    Groups,
+    #[error("Wrong tenant")]
+    Tenant,
+}
+
+/// Never copy a library error, XML or claim value to an audit event.
+pub fn refusal_code(error: &anyhow::Error) -> &'static str {
+    if let Some(reason) = error.downcast_ref::<Refusal>() {
+        return match reason {
+            Refusal::Certificate => "certificate_validity",
+            Refusal::Groups => "groups_incomplete",
+            Refusal::Tenant => "tenant",
+        };
+    }
+    use SamlError::*;
+    match error.downcast_ref::<SamlError>() {
+        Some(
+            SignatureMissing
+            | AssertionSignatureRequired
+            | SignatureVerification { .. }
+            | AlgorithmUnsupported
+            | SignedReferenceMismatch
+            | ReferenceResolution { .. }
+            | NoTrustedCertificate
+            | Crypto { .. },
+        ) => "signature",
+        Some(
+            TimeWindowInvalid { .. }
+            | SubjectConfirmationInvalid {
+                reason: saml_rs::SubjectConfirmationReason::TimeWindowInvalid,
+                ..
+            },
+        ) => "time",
+        Some(IssuerMismatch { .. }) => "tenant",
+        Some(AudienceMismatch { .. }) => "audience",
+        Some(SubjectConfirmationInvalid { .. } | DestinationMismatch { .. }) => "recipient",
+        Some(ReplayDetected { .. }) => "reused",
+        Some(PotentialWrappingAttack) => "structure",
+        _ => "invalid_saml_response",
+    }
+}
 
 pub struct Entra {
     sp: ServiceProvider,
@@ -71,6 +119,7 @@ impl Entra {
         );
         let acs = EndpointUrl::try_new(format!("{}/api/v4/auth/saml/acs", p.origin))?;
         let mut policy = SpValidationPolicy::default();
+        policy.xml_signatures = XmlSignatureProfile::StrictRsaSha2;
         policy.audience = AudienceValidationPolicy::RequireRestriction;
         policy.assertion_signatures = AssertionSignaturePolicy::RequireSigned;
         policy.response_signatures = ResponseSignaturePolicy::RequireSigned;
@@ -99,7 +148,7 @@ impl Entra {
             !p.enabled
                 || (validity.not_before.to_system_time() <= now
                     && now < validity.not_after.to_system_time()),
-            "The SAML signing certificate is outside its validity period"
+            Refusal::Certificate
         );
         let issuer = format!("https://sts.windows.net/{tenant}/");
         let certificate = STANDARD.encode(der);
@@ -123,6 +172,13 @@ impl Entra {
             acs,
             tenant,
         })
+    }
+
+    pub fn binding(&self, object_id: &str) -> Result<(String, String)> {
+        Ok((
+            format!("https://sts.windows.net/{}/", self.tenant),
+            format!("entra-saml:{}", guid(object_id)?),
+        ))
     }
 
     pub fn begin(&self, relay: &str) -> Result<(String, String)> {
@@ -169,7 +225,7 @@ impl Entra {
                 .attributes()
                 .iter()
                 .any(|a| a.name().trim() == GROUPS_LINK),
-            "Incomplete group membership"
+            Refusal::Groups
         );
         let values = |name: &str| -> Result<Vec<&str>> {
             let mut attrs = session.attributes().iter().filter(|a| a.name() == name);
@@ -185,7 +241,7 @@ impl Entra {
             ensure!(items.len() <= 1, "Ambiguous claim");
             Ok(items.first().copied().unwrap_or_default().trim())
         };
-        ensure!(guid(single(TENANT)?)? == self.tenant, "Wrong tenant");
+        ensure!(guid(single(TENANT)?)? == self.tenant, Refusal::Tenant);
         let object = guid(single(OBJECT)?)?;
         let email = single(EMAIL)?.to_owned();
         let name = single(NAME)?;
@@ -249,7 +305,8 @@ mod tests {
         .unwrap();
         let later = SystemTime::now() + std::time::Duration::from_secs(7 * 86400);
         assert!(Entra::new(&provider).is_ok());
-        assert!(Entra::from_settings(&provider, later).is_err());
+        let error = Entra::from_settings(&provider, later).err().unwrap();
+        assert_eq!(refusal_code(&error), "certificate_validity");
         provider.enabled = false;
         assert!(Entra::from_settings(&provider, later).is_ok());
         assert!(Entra::new(&provider).is_err());

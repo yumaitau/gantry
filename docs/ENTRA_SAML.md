@@ -1,12 +1,12 @@
 # Sign in with Microsoft Entra ID
 
-Gantry accepts SAML 2.0 from a Microsoft Entra ID public-cloud tenant. Start on the Gantry sign-in page. Local passwords, passkeys, authenticator codes and API keys continue to work.
+Gantry accepts SAML 2.0 from a Microsoft Entra ID public-cloud tenant. Start on the Gantry sign-in page. Local accounts keep their passwords, passkeys, authenticator codes and API keys.
 
 ## Before upgrading
 
-Verify a local administrator can sign in and keep that session open. Back up Gantry. Existing OpenID Connect, OAuth and obsolete SAML settings become inactive. An administrator can remove them after testing the replacement. Record the group mappings before you upgrade.
+Verify a local administrator can sign in and keep that session open. If two administrators must agree, test two local administrators before upgrading so each can approve the other’s work. Back up Gantry. Existing OpenID Connect, OAuth and obsolete SAML settings become inactive. An administrator can remove them after testing the replacement. Record the group mappings before you upgrade.
 
-Gantry identifies people by the connection, tenant issuer and immutable Entra object ID. It never links by email or username. A person who already has an account under the same name cannot automatically claim it. Plan distinct names before enabling provisioning. Keep the earlier account and its audit history. If access is lost, use the local administrator and follow the [rollback instructions](admin/deployment-guide.md#update-and-go-back).
+Gantry identifies people by the connection, tenant issuer and immutable Entra object ID. It never links by email or username. On the first start after 0.1.5, Gantry ends sessions, discards pending requests and revokes API keys for accounts linked to the previous provider. Back up first. Tell owners of automated jobs to replace these keys after migration. Local accounts are unaffected. Keep the same Gantry username and audit history by following the steps below. If access is lost, use the local administrator and follow the [rollback instructions](admin/deployment-guide.md#update-and-go-back).
 
 ## Configure the enterprise application
 
@@ -18,6 +18,32 @@ Gantry identifies people by the connection, tenant issuer and immutable Entra ob
 6. Enable **Create an account when someone first signs in** only for approved assignments. With provisioning off, only identities already linked through this connection can sign in. An unmapped new account gets the user role and lowest clearance.
 7. Select **This provider always asks for a second factor** only if Conditional Access enforces MFA for every assigned user. Otherwise Gantry requires a signed multiple-authentication claim to count the session as MFA.
 8. Save and obtain a second administrator’s approval when required. Keep the local administrator signed in. Open a private window or a separate browser profile, start at Gantry, choose the new button, and verify the account, groups, roles and clearance. Test an unassigned account and confirm the local administrator still works.
+
+The console selects **People can sign in with this provider** for a new connection. The API defaults to disabled when you omit the flag. Automatic account creation and trusting the provider for every second factor are both off by default. Group mappings start empty.
+
+![Entra application settings in Gantry](assets/screenshots/26-entra-setup.png)
+
+![Sign-in page with a configured Entra connection](assets/screenshots/28-entra-login.png)
+
+## Move existing accounts
+
+1. As a Gantry administrator, open **System → Users → Single sign-on**. Check **Accounts from retired sign-in connections**. Only administrators see this list. Removing an old connection does not remove the account or complete this step.
+2. For each person, verify their existing account against your identity records. In the correct Entra tenant open **Users**, select the person and copy their **Object ID**. Check the tenant and object with a second person. Do not use the application ID, email or group ID.
+3. Choose the **Existing account** and the enabled **Entra connection**. Paste the **User object ID**, choose **Link account** and check the confirmation. Local accounts, disabled accounts and already linked accounts are ineligible. If a user has left, disable them in **Users** instead.
+4. If two administrators must agree, have the other administrator review the username, tenant and object ID under **Changes**. Wait for approval. Verify the entry under **sso.link** in the audit log. Linking ends sessions and revokes any keys issued since upgrade. A conflict means the account or connection changed, or the object is already linked. Reload and verify ownership before retrying.
+5. Test in a private browser profile. Check the original username, roles, clearance and history. Replace affected automation keys and update their consumers. Repeat for each active account. Gantry pauses first-time account creation until the last active retired account is linked or disabled. Linked people can sign in throughout.
+
+![Selecting a retired account and its Entra object in Gantry](assets/screenshots/27-entra-migration.png)
+
+If you linked the wrong person, disable the account in Gantry immediately, review the audit log and restore the verified backup or contact support. A second link cannot overwrite an active binding. Use the pre-upgrade backup when rolling back.
+
+## Recovery and staff departures
+
+Keep a working local administrator. Inactivity and role-review jobs preserve the last active local administrator. If a group change would demote the only active administrator, Gantry refuses sign-in and records `last_administrator`. Restore the assignment in Entra, then create or restore a local administrator before removing it again.
+
+Blocking someone in Entra or removing their assignment does not end their current Gantry sessions or API keys. Disable their Gantry account in **Users** as part of the same departure procedure. Check that access has ended and review any automation the account owned.
+
+The connection accepts one pinned certificate. Expiry stops all sign-ins through that connection. Set independent calendar reminders 30, 14, 7 and 1 day before expiry. Gantry does not yet send these certificate reminders or accept overlapping pins. Keep the local administrator signed in during rotation. Activate the new certificate in Entra, save its public certificate in Gantry and test immediately in a private profile.
 
 ## What happens when memberships change
 
@@ -40,6 +66,15 @@ When the [SAML group limit](https://learn.microsoft.com/en-us/entra/identity-pla
 
 ## Troubleshooting
 
-Start a fresh sign-in from Gantry within ten minutes and allow the browser’s secure binding cookie. Unsolicited responses from an identity provider are refused. Check the tenant ID, exact identifier, reply URL, both signatures, certificate validity and server time. Check **System → Status → Audit log** for `auth.saml.callback` and `auth.saml.login`. Keep assertions and cookies out of support tickets.
+Start a fresh sign-in from Gantry within ten minutes and allow the browser’s secure binding cookie. Unsolicited responses from an identity provider are refused. Check the tenant ID, exact identifier, reply URL, both signatures, certificate validity and server time. Check **System → Status → Audit log** for `auth.saml.start`, `auth.saml.callback` and `auth.saml.login`. Keep assertions and cookies out of support tickets.
+
+| Reason | What to check |
+| --- | --- |
+| `certificate_validity`, `signature` | Server clock, current certificate, both signatures and RSA with SHA-256 |
+| `time`, `reused`, `reused_or_expired_state` | Synchronise clocks and start again from Gantry in the same browser |
+| `tenant`, `audience`, `recipient` | Tenant, identifier and reply URL including the path |
+| `groups_incomplete` | Reduce the groups sent by Entra and check direct assignments |
+| `migration_pending` | Review remaining active accounts from the previous provider |
+| `structure`, `invalid_saml_response` | Check the application’s SAML settings and start a new request |
 
 See [Microsoft’s SAML protocol reference](https://learn.microsoft.com/en-us/entra/identity-platform/single-sign-on-saml-protocol).

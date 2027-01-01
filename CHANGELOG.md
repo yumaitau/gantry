@@ -11,7 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Sign-in migration
 
-Microsoft Entra ID SAML replaces all previous SSO connections. Local accounts and API keys continue to work. Verify local administrator access and read the [migration guide](docs/ENTRA_SAML.md) before upgrading. Old connections cannot sign in and accounts are never linked automatically by name or email.
+Microsoft Entra ID SAML replaces all previous SSO connections. Local accounts and their API keys continue to work. Verify local administrator access and read the [migration guide](docs/ENTRA_SAML.md) before upgrading. Old connections cannot sign in and accounts are never linked automatically by name or email.
+
+- On upgrade, retired OIDC accounts lose their sessions and API keys. Administrators can link each account to its verified Entra object with the usual approval and audit trail. First-time provisioning waits for active accounts to be reviewed. The last local administrator keeps recovery access during inactivity and role checks.
+- Entra sign-in requires RSA with SHA-2 on both signatures. The audit log records the refusal category without storing assertion text.
 
 ## [0.1.5] - 2027-01-01
 

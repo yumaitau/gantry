@@ -865,6 +865,18 @@ fn transfer_share_and_identity_paths() -> Value {
                 "responses": { "200": { "description": "Deletion result" } }
             }
         },
+        "/api/v4/auth/sso/providers/{id}/link": {
+            "post": {
+                "tags": ["Authentication & Users"],
+                "summary": "Link a retired account to an Entra object (Admin only)",
+                "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "requestBody": {"required":true,"content":{"application/json":{"schema":{
+                    "type":"object","required":["username","tenant_id","object_id"],
+                    "properties":{"username":{"type":"string"},"tenant_id":{"type":"string","format":"uuid"},"object_id":{"type":"string","format":"uuid"}}
+                }}}},
+                "responses": { "200": {"description":"Account linked"}, "202": {"description":"Awaiting approval"}, "409":{"description":"Account or connection unavailable"} }
+            }
+        },
         "/api/v4/auth/saml/{id}/authorize": {
             "get": {
                 "tags": ["Authentication & Users"],

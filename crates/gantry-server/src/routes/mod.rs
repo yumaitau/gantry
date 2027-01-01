@@ -363,6 +363,10 @@ pub fn api_router() -> Router<AppState> {
             put(transfers::put_sso_provider).delete(transfers::delete_sso_provider),
         )
         .route(
+            "/api/v4/auth/sso/providers/{id}/link",
+            post(transfers::link_account),
+        )
+        .route(
             "/api/v4/auth/saml/{id}/authorize",
             get(transfers::saml_authorize),
         )

@@ -5,6 +5,8 @@ use axum::http::{header, HeaderMap, Request, StatusCode};
 use axum::Router;
 use chrono::Utc;
 use entra::{SIGNER, TENANT};
+#[path = "support/entra_response.rs"]
+mod fixture;
 use gantry_core::{EngineConfig, GantryEngine};
 use gantry_markings::{au_pspf_ism_config, ClassificationEngine};
 use gantry_models::User;
@@ -49,6 +51,10 @@ async fn setup_gantry_app() -> (tempfile::TempDir, Router, String) {
 }
 
 async fn setup_gantry_app_with(require_mfa: bool) -> (tempfile::TempDir, Router, String) {
+    setup_with_approval(require_mfa, false).await
+}
+
+async fn setup_with_approval(require_mfa: bool, two: bool) -> (tempfile::TempDir, Router, String) {
     let dir = tempdir().expect("tempdir");
     let classification = ClassificationEngine::new(au_pspf_ism_config()).expect("au pspf");
     let storage = Storage::open(dir.path(), classification).expect("storage");
@@ -95,6 +101,7 @@ async fn setup_gantry_app_with(require_mfa: bool) -> (tempfile::TempDir, Router,
 
     let state = AppState::new(engine, false, None, 500)
         .with_runtime_flags(false, false)
+        .with_two_administrators(two)
         .with_defence_auth_policy(require_mfa, false);
     let router = build_router(state);
     (
@@ -256,7 +263,8 @@ async fn sign_in(
 
 #[tokio::test]
 async fn only_the_matching_browser_can_use_a_signed_response_once() {
-    let (_dir, app, admin) = setup_gantry_app().await;
+    let (dir, app, admin) = setup_gantry_app().await;
+    let db = gantry_store::Datastore::open(dir.path().join("gantry.db")).unwrap();
     let idp = mock();
     let mut config = settings();
     config["allow_jit_provisioning"] = json!(false);
@@ -284,6 +292,10 @@ async fn only_the_matching_browser_can_use_a_signed_response_once() {
         post(&app, &cookie, form, "application/json").await.0,
         StatusCode::UNAUTHORIZED
     );
+    assert_eq!(
+        last_reason(&db, "auth.saml.callback"),
+        "reused_or_expired_state"
+    );
     let (_, query) = begin(&app).await;
     let form = response(&idp, &query, &json!({}));
     assert_eq!(
@@ -294,6 +306,7 @@ async fn only_the_matching_browser_can_use_a_signed_response_once() {
         sign_in(&app, &idp, json!({"tenant":OBJECT})).await.0,
         StatusCode::UNAUTHORIZED
     );
+    assert_eq!(last_reason(&db, "auth.saml.callback"), "tenant");
     let (cookie, query) = begin(&app).await;
     let form = response(&idp, &query, &json!({}));
     assert_eq!(
@@ -326,6 +339,229 @@ async fn only_the_matching_browser_can_use_a_signed_response_once() {
     assert!(!headers.contains_key(header::SET_COOKIE));
 }
 
+async fn check_signed_response(case: &str, reason: &str) {
+    let (dir, app, admin) = setup_gantry_app().await;
+    let db = gantry_store::Datastore::open(dir.path().join("gantry.db")).unwrap();
+    assert_eq!(
+        send(&app, put_json(CONFIG, &admin, &settings())).await.0,
+        StatusCode::OK
+    );
+    let (cookie, query) = begin(&app).await;
+    let form = fixture::form(&response(&mock(), &query, &json!({})), case);
+    let (status, headers, _) = post(&app, &cookie, form, "application/json").await;
+    if case == "valid" {
+        assert_eq!(status, StatusCode::OK, "control failed");
+    } else {
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{case}");
+        assert!(!headers.contains_key(header::SET_COOKIE), "{case}");
+        assert!(db.get_user(OBJECT).unwrap().is_none());
+        assert_eq!(last_reason(&db, "auth.saml.callback"), reason, "{case}");
+    }
+}
+
+macro_rules! signed_case {
+    ($name:ident, $case:literal, $reason:literal) => {
+        #[tokio::test]
+        async fn $name() {
+            check_signed_response($case, $reason).await;
+        }
+    };
+}
+signed_case!(accepts_both_signatures, "valid", "");
+signed_case!(refuses_another_signing_key, "other_key", "signature");
+signed_case!(requires_response_signature, "assertion_only", "signature");
+signed_case!(requires_assertion_signature, "response_only", "signature");
+signed_case!(refuses_another_audience, "audience", "audience");
+signed_case!(requires_an_audience, "missing_audience", "audience");
+signed_case!(refuses_another_recipient, "recipient", "recipient");
+signed_case!(refuses_expired_assertions, "expired", "time");
+signed_case!(refuses_sha1_signatures, "sha1", "signature");
+signed_case!(refuses_wrapped_assertions, "wrapped", "structure");
+
+fn last_reason(db: &gantry_store::Datastore, action: &str) -> Value {
+    db.list_audit_logs(100, 0, None)
+        .unwrap()
+        .0
+        .into_iter()
+        .find(|item| item.action == action && item.outcome == "failure")
+        .unwrap()
+        .detail["reason"]
+        .clone()
+}
+
+#[tokio::test]
+async fn cannot_remove_the_last_administrator_at_sign_in() {
+    let (dir, app, admin) = setup_gantry_app().await;
+    let db = gantry_store::Datastore::open(dir.path().join("gantry.db")).unwrap();
+    let group = "f72a3353-69ab-4bd0-81be-86e25e2c3ab1";
+    let mut provider = settings();
+    provider["role_mappings"] = json!({(group): ["admin"]});
+    assert_eq!(
+        send(&app, put_json(CONFIG, &admin, &provider)).await.0,
+        StatusCode::OK
+    );
+    let idp = mock();
+    assert_eq!(
+        sign_in(&app, &idp, json!({"groups":[group]})).await.0,
+        StatusCode::OK
+    );
+    let mut local = db.get_user("admin").unwrap().unwrap();
+    local.is_active = false;
+    db.put_user(&local).unwrap();
+    let before = db.get_user("jo").unwrap().unwrap();
+    assert!(before.is_admin);
+    let (status, headers, _) = sign_in(&app, &idp, json!({})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(!headers.contains_key(header::SET_COOKIE));
+    assert_eq!(last_reason(&db, "auth.saml.login"), "last_administrator");
+    let after = db.get_user("jo").unwrap().unwrap();
+    assert!(after.is_admin);
+    assert_eq!(before.roles, after.roles);
+    assert_eq!(before.last_login, after.last_login);
+}
+
+fn post_json(uri: &str, cookie: &str, body: &Value) -> Request<axum::body::Body> {
+    let mut req = put_json(uri, cookie, body);
+    *req.method_mut() = axum::http::Method::POST;
+    req
+}
+
+#[tokio::test]
+async fn move_one_retired_identity_with_a_second_administrator() {
+    let (dir, app, admin) = setup_with_approval(false, true).await;
+    let path = dir.path().join("gantry.db");
+    let db = gantry_store::Datastore::open(&path).unwrap();
+    let mut user = db.get_user("admin").unwrap().unwrap();
+    user.username = "second".into();
+    db.put_user(&user).unwrap();
+    let other = format!(
+        "gantry_session={}",
+        db.create_session("second", 3600).unwrap().token
+    );
+    user.username = "existing".into();
+    user.is_admin = false;
+    user.roles = vec!["user".into()];
+    let mut key: gantry_models::ApiKeyRecord =
+        serde_json::from_value(json!({"name":"prior","acl":["R"],"created":Utc::now()})).unwrap();
+    let mut local = db.get_user("second").unwrap().unwrap();
+    key.key_hash = "b".repeat(64);
+    local.api_keys.insert("prior".into(), key.clone());
+    db.put_user(&local).unwrap();
+    key.key_hash = "a".repeat(64);
+    user.api_keys.insert("prior".into(), key);
+    db.put_user(&user).unwrap();
+    let old_session = db.create_session("existing", 3600).unwrap();
+
+    // Write the previous schema and provider JSON directly, including a subject
+    // whose spelling alone is indistinguishable from a new-style binding.
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch("ALTER TABLE oidc_identities DROP COLUMN protocol")
+        .unwrap();
+    let old = json!({"id":"agency","kind":"oidc","name":"Former connection","enabled":true,
+        "issuer_url":"https://id.example.org","client_id":"legacy","role_mappings":{"staff":["admin"]},
+        "updated_at":Utc::now()});
+    conn.execute("INSERT INTO sso_providers(id,name,enabled,updated_at,data) VALUES('agency','Former connection',1,?1,?2)",
+        [Utc::now().to_rfc3339(),old.to_string()]).unwrap();
+    conn.execute(
+        "INSERT INTO oidc_identities VALUES('agency',?1,?2,'existing',?3)",
+        [
+            format!("https://sts.windows.net/{TENANT}/"),
+            format!("entra-saml:{OBJECT}"),
+            Utc::now().to_rfc3339(),
+        ],
+    )
+    .unwrap();
+    db.run_migrations().unwrap();
+    assert!(db
+        .get_user("second")
+        .unwrap()
+        .unwrap()
+        .api_keys
+        .contains_key("prior"));
+    assert!(db.get_session(&old_session.token).unwrap().is_none());
+    assert!(db
+        .get_user("existing")
+        .unwrap()
+        .unwrap()
+        .api_keys
+        .is_empty());
+    assert_eq!(
+        conn.query_row(
+            "SELECT count(*) FROM api_keys WHERE username='existing'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    assert!(!db.sign_on_sets_roles("existing").unwrap());
+    let list = "/api/v4/auth/sso/providers";
+    assert_eq!(
+        send(&app, get_as_browser(list, "")).await.2["api_response"]["retired_accounts"],
+        json!([])
+    );
+    assert_eq!(
+        send(&app, get_as_browser(list, &admin)).await.2["api_response"]["retired_accounts"][0]
+            ["username"],
+        "existing"
+    );
+    let mut provider = settings();
+    provider["role_mappings"] = json!({(TENANT):["approver"]});
+    let (status, _, body) = send(&app, put_json(CONFIG, &admin, &provider)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let decide = |body: &Value, who: &str| {
+        post_json(
+            &format!(
+                "/api/v4/change/{}",
+                body["api_response"]["waits_for_approval"].as_str().unwrap()
+            ),
+            who,
+            &json!({"approve":true}),
+        )
+    };
+    assert_eq!(send(&app, decide(&body, &other)).await.0, StatusCode::OK);
+    let idp = mock();
+    assert_eq!(
+        sign_in(&app, &idp, json!({})).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(last_reason(&db, "auth.saml.login"), "migration_pending");
+    assert!(db.get_user("jo").unwrap().is_none());
+    let link = |who: &str, name: &str| {
+        post_json(
+            &format!("{CONFIG}/link"),
+            who,
+            &json!({"username":name,"tenant_id":TENANT,"object_id":OBJECT}),
+        )
+    };
+    assert_eq!(
+        send(&app, link(&admin, "admin")).await.0,
+        StatusCode::CONFLICT
+    );
+    let (status, _, body) = send(&app, link(&admin, "existing")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_ne!(send(&app, decide(&body, &admin)).await.0, StatusCode::OK);
+    assert!(!db.retired_sign_ons().unwrap().is_empty());
+    assert_eq!(send(&app, decide(&body, &other)).await.0, StatusCode::OK);
+    assert!(db.retired_sign_ons().unwrap().is_empty());
+    assert!(db.sign_on_sets_roles("existing").unwrap());
+    let audit = db
+        .list_audit_logs(100, 0, None)
+        .unwrap()
+        .0
+        .into_iter()
+        .find(|a| a.action == "sso.link")
+        .unwrap();
+    assert_eq!(audit.detail["approved_by"], "second");
+    let (status, _, body) = sign_in(&app, &idp, json!({"groups":[TENANT]})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["api_response"]["username"], "existing");
+    assert!(db.get_user("jo").unwrap().is_none());
+    let session = db.create_session("existing", 3600).unwrap();
+    db.run_migrations().unwrap();
+    assert!(db.get_session(&session.token).unwrap().is_some());
+}
+
 #[tokio::test]
 async fn retired_connections_are_hidden_but_a_local_admin_can_remove_them() {
     let (dir, app, admin) = setup_gantry_app().await;
@@ -353,6 +589,7 @@ async fn retired_connections_are_hidden_but_a_local_admin_can_remove_them() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(last_reason(&db, "auth.saml.start"), "provider_unavailable");
     assert!(!headers.contains_key(header::SET_COOKIE));
     let remove = Request::delete(CONFIG)
         .header(header::COOKIE, &admin)
@@ -396,7 +633,8 @@ async fn browser_post_redirects_home_with_a_working_session_and_clears_the_bindi
 
 #[tokio::test]
 async fn group_overage_prevents_provisioning_but_an_absent_claim_clears_grants() {
-    let (_dir, app, admin) = setup_gantry_app().await;
+    let (dir, app, admin) = setup_gantry_app().await;
+    let db = gantry_store::Datastore::open(dir.path().join("gantry.db")).unwrap();
     let idp = mock();
     let group = "f72a3353-69ab-4bd0-81be-86e25e2c3ab1";
     let mut provider = settings();
@@ -411,6 +649,7 @@ async fn group_overage_prevents_provisioning_but_an_absent_claim_clears_grants()
         sign_in(&app, &idp, overage).await.0,
         StatusCode::UNAUTHORIZED
     );
+    assert_eq!(last_reason(&db, "auth.saml.callback"), "groups_incomplete");
     // A different object can still provision the same, unused account name.
     let (status, _, body) = sign_in(&app, &idp, json!({"sub": TENANT, "groups": [group]})).await;
     assert_eq!(status, StatusCode::OK);
