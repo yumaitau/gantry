@@ -197,12 +197,23 @@ pub struct SbomVulnReport {
     pub truncated: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// Readable declarations whose installed versions are unknown.
+    #[serde(default)]
+    pub unfixed_dependencies: usize,
     /// What people should know about the vulnerability data that was used, such as its age.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remarks: Vec<String>,
 }
 
 impl SbomVulnReport {
+    pub fn version_notice(&self) -> Option<String> {
+        match self.unfixed_dependencies {
+            0 => None,
+            1 => Some("1 dependency has no fixed version. Its installed version was not compared".into()),
+            n => Some(format!("{n} dependencies have no fixed version. Their installed versions were not compared")),
+        }
+    }
+
     /// An inventory can still be useful when it is incomplete. Keep that limit with the export.
     pub fn note_incomplete(&mut self) {
         if let Some(metadata) = self
@@ -381,8 +392,10 @@ fn classify_manifest_path(path: &str) -> Option<ManifestKind> {
 fn read_manifest(state: &mut ExtractionState, kind: ManifestKind, bytes: &[u8], source_path: &str) {
     let limit = state.remaining_component_capacity();
     let capped = &bytes[..bytes.len().min(MAX_MANIFEST_ENTRY_BYTES)];
-    let text = String::from_utf8_lossy(capped);
-    let mut incomplete = matches!(text, std::borrow::Cow::Owned(_));
+    let decoded = String::from_utf8_lossy(capped);
+    let mut incomplete = matches!(decoded, std::borrow::Cow::Owned(_));
+    let text = decoded.strip_prefix('\u{feff}').unwrap_or(&decoded);
+    let mut unfixed = 0;
     let lines = || {
         text.lines()
             .map(str::trim)
@@ -390,27 +403,39 @@ fn read_manifest(state: &mut ExtractionState, kind: ManifestKind, bytes: &[u8], 
     };
     let mut parsed = match kind {
         ManifestKind::CargoLock => {
-            incomplete |= !crate::lockfiles::valid_toml(&text);
-            parse_cargo_lock(&text, source_path, limit.saturating_add(1))
+            incomplete |= !crate::lockfiles::valid_toml(text, false);
+            parse_cargo_lock(text, source_path, limit.saturating_add(1))
         }
-        ManifestKind::PackageLockJson => {
-            parse_package_lock_json(&text, source_path, limit.saturating_add(1), &mut incomplete)
-        }
-        ManifestKind::PackageJson => {
-            parse_package_json(&text, source_path, limit.saturating_add(1), &mut incomplete)
-        }
-        ManifestKind::RequirementsTxt => {
-            parse_requirements_txt(&text, source_path, limit.saturating_add(1), &mut incomplete)
-        }
+        ManifestKind::PackageLockJson => parse_package_lock_json(
+            text,
+            source_path,
+            limit.saturating_add(1),
+            &mut incomplete,
+            &mut unfixed,
+        ),
+        ManifestKind::PackageJson => parse_package_json(
+            text,
+            source_path,
+            limit.saturating_add(1),
+            &mut incomplete,
+            &mut unfixed,
+        ),
+        ManifestKind::RequirementsTxt => parse_requirements_txt(
+            text,
+            source_path,
+            limit.saturating_add(1),
+            &mut incomplete,
+            &mut unfixed,
+        ),
         ManifestKind::GoMod => {
-            parse_go_mod(&text, source_path, limit.saturating_add(1), &mut incomplete)
+            parse_go_mod(text, source_path, limit.saturating_add(1), &mut incomplete)
         }
         ManifestKind::PomXml => {
-            incomplete |= !crate::lockfiles::valid_xml(&text, "project");
-            parse_pom_xml(&text, source_path, limit.saturating_add(1))
+            incomplete |= !crate::lockfiles::valid_xml(text, "project");
+            parse_pom_xml(text, source_path, limit.saturating_add(1), &mut unfixed)
         }
         ManifestKind::PomProperties => {
-            let packages = parse_pom_properties(&text, source_path);
+            let packages = parse_pom_properties(text, source_path);
             incomplete |= packages.is_empty();
             packages
         }
@@ -419,20 +444,36 @@ fn read_manifest(state: &mut ExtractionState, kind: ManifestKind, bytes: &[u8], 
                 || text
                     .lines()
                     .any(|l| !l.trim().is_empty() && !l.starts_with(' ') && !l.contains(':'));
-            parse_manifest_mf(&text, source_path)
+            parse_manifest_mf(text, source_path)
         }
         ManifestKind::ComposerLock => {
-            parse_composer_lock(&text, source_path, limit.saturating_add(1), &mut incomplete)
+            parse_composer_lock(text, source_path, limit.saturating_add(1), &mut incomplete)
         }
         ManifestKind::Other(file) => file
-            .packages(&text, limit.saturating_add(1), &mut incomplete)
+            .packages(text, limit.saturating_add(1), &mut incomplete)
             .into_iter()
             .map(|(ecosystem, name, version)| {
                 make_component(ecosystem, name, version, source_path, None)
             })
             .collect(),
     };
-    if bytes.len() > capped.len() || parsed.len() > limit {
+    let exceeded = bytes.len() > capped.len() || parsed.len() > limit;
+    // Archive order is arbitrary. Only a readable lock alongside this package.json
+    // replaces its ranges. Keep problems and fixed-version findings from both.
+    let directory = source_path.rsplit_once('/').map_or("", |(dir, _)| dir);
+    match kind {
+        ManifestKind::PackageJson if !incomplete && !exceeded && unfixed > 0 => {
+            *state.npm_ranges.entry(directory.to_string()).or_default() += unfixed;
+        }
+        ManifestKind::PackageLockJson | ManifestKind::Other(Lockfile::Yarn | Lockfile::Pnpm)
+            if !incomplete && !exceeded =>
+        {
+            state.npm_locks.insert(directory.to_string());
+            state.unfixed += unfixed;
+        }
+        _ => state.unfixed += unfixed,
+    }
+    if exceeded {
         state.mark_truncated(format!(
             "The manifest '{source_path}' is too large or lists too many packages"
         ));
@@ -562,6 +603,7 @@ fn parse_package_lock_json(
     source_path: &str,
     limit: usize,
     incomplete: &mut bool,
+    unfixed: &mut usize,
 ) -> Vec<SbomComponent> {
     let val =
         crate::lockfiles::json_manifest(text, &["packages", "dependencies"], false, incomplete);
@@ -584,7 +626,11 @@ fn parse_package_lock_json(
                 continue;
             }
             let Some(ver) = obj.get("version").and_then(Value::as_str) else {
-                *incomplete |= obj.get("link") != Some(&Value::Bool(true));
+                if obj.contains_key("version") {
+                    *incomplete = true;
+                } else if obj.get("link") != Some(&Value::Bool(true)) {
+                    *unfixed += 1;
+                }
                 continue;
             };
             *incomplete |= ver.trim().is_empty();
@@ -654,6 +700,7 @@ fn parse_package_json(
     source_path: &str,
     limit: usize,
     incomplete: &mut bool,
+    unfixed: &mut usize,
 ) -> Vec<SbomComponent> {
     let val = crate::lockfiles::json_manifest(
         text,
@@ -675,10 +722,21 @@ fn parse_package_json(
                 if out.len() >= limit {
                     break;
                 }
-                if let Some(ver) = ver_val.as_str().and_then(clean_npm_spec_version) {
-                    out.push(make_component("npm", name, ver, source_path, None));
-                } else {
+                let Some(spec) = ver_val.as_str().map(str::trim) else {
                     *incomplete = true;
+                    continue;
+                };
+                if name.trim().is_empty() || spec.is_empty() {
+                    *incomplete = true;
+                }
+                if let Some(ver) = clean_npm_spec_version(spec) {
+                    // Continue checking known lower bounds, even for a range.
+                    if spec.starts_with(['^', '~']) {
+                        *unfixed += 1;
+                    }
+                    out.push(make_component("npm", name, ver, source_path, None));
+                } else if !spec.is_empty() {
+                    *unfixed += 1;
                 }
             }
         }
@@ -691,6 +749,7 @@ fn parse_requirements_txt(
     source_path: &str,
     limit: usize,
     incomplete: &mut bool,
+    unfixed: &mut usize,
 ) -> Vec<SbomComponent> {
     let mut out = Vec::new();
     for raw_line in text.lines() {
@@ -708,8 +767,23 @@ fn parse_requirements_txt(
         } else if let Some(pair) = spec.split_once("==") {
             pair
         } else {
-            // No installed version to compare against advisories.
-            *incomplete = true;
+            // A name, a range or a direct reference is readable without a pin.
+            let name = spec
+                .split(['[', '<', '>', '!', '~', '@', '=', ' '])
+                .next()
+                .unwrap_or("");
+            let tail = spec[name.len()..].trim();
+            if name.is_empty()
+                || !name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-._".contains(c))
+                || tail.ends_with(['<', '>', '=', '!', '~', '@', ','])
+                || (!tail.is_empty() && !tail.starts_with(['[', '<', '>', '!', '~', '@']))
+            {
+                *incomplete = true;
+            } else {
+                *unfixed += 1;
+            }
             continue;
         };
 
@@ -729,7 +803,9 @@ fn parse_requirements_txt(
             .trim_end_matches('\\')
             .trim();
 
-        if !pkg.is_empty() && !ver.is_empty() && !ver.contains('*') {
+        if !pkg.is_empty() && ver.contains('*') {
+            *unfixed += 1;
+        } else if !pkg.is_empty() && !ver.is_empty() {
             out.push(make_component("pypi", pkg, ver, source_path, None));
         } else {
             *incomplete = true;
@@ -863,7 +939,12 @@ fn append_bounded_xml_text(buf: &mut String, chunk: &str) {
     }
 }
 
-fn parse_pom_xml(text: &str, source_path: &str, limit: usize) -> Vec<SbomComponent> {
+fn parse_pom_xml(
+    text: &str,
+    source_path: &str,
+    limit: usize,
+    unfixed: &mut usize,
+) -> Vec<SbomComponent> {
     let mut reader = Reader::from_str(text);
 
     let mut stack: Vec<String> = Vec::new();
@@ -941,8 +1022,9 @@ fn parse_pom_xml(text: &str, source_path: &str, limit: usize) -> Vec<SbomCompone
                 current_text.clear();
 
                 if local == "dependency" && in_dependency {
-                    if !dep_artifact.is_empty() && !dep_version.is_empty() && raw_deps.len() < limit
-                    {
+                    if !dep_artifact.is_empty() && dep_version.is_empty() {
+                        *unfixed += 1;
+                    } else if !dep_artifact.is_empty() && raw_deps.len() < limit {
                         raw_deps.push((
                             dep_group.clone(),
                             dep_artifact.clone(),
@@ -982,6 +1064,7 @@ fn parse_pom_xml(text: &str, source_path: &str, limit: usize) -> Vec<SbomCompone
         let artifact = resolve_pom_placeholder(&a, &properties);
         let version = resolve_pom_placeholder(&v, &properties);
         if artifact.is_empty() || version.is_empty() || version.contains("${") {
+            *unfixed += 1;
             continue;
         }
         let pkg_name = if group.is_empty() || group.contains("${") {
@@ -1229,6 +1312,9 @@ fn format_embedded_source_path(container: &str, member: &str) -> String {
 
 #[derive(Default)]
 struct ExtractionState {
+    unfixed: usize,
+    npm_ranges: HashMap<String, usize>,
+    npm_locks: BTreeSet<String>,
     components: Vec<SbomComponent>,
     truncated: bool,
     warnings: Vec<String>,
@@ -1745,6 +1831,13 @@ fn extract_components_with_status(
                     ));
                 } else if is_tar_buffer(&decompressed) {
                     extract_from_tar(&decompressed, filename, &mut state);
+                } else {
+                    let lower = filename.to_ascii_lowercase();
+                    if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
+                        state.mark_truncated(
+                            "GZIP contents were not recognised as a supported TAR archive",
+                        );
+                    }
                 }
             }
             Err(_) => {
@@ -3066,6 +3159,13 @@ pub fn assess_bytes_sbom_vuln(
     extra_db: Option<&OfflineVulnDb>,
 ) -> SbomVulnReport {
     let extracted = extract_components_with_status(bytes, file_type, filename);
+    let unfixed_dependencies = extracted.unfixed
+        + extracted
+            .npm_ranges
+            .iter()
+            .filter(|(directory, _)| !extracted.npm_locks.contains(*directory))
+            .map(|(_, n)| n)
+            .sum::<usize>();
     let components = extracted.components;
     let builtin_db = OfflineVulnDb::builtin();
     let mut vulnerabilities = builtin_db.match_components(&components);
@@ -3083,12 +3183,19 @@ pub fn assess_bytes_sbom_vuln(
         vulnerabilities,
         highest_severity,
         cyclonedx_json,
+        unfixed_dependencies,
         truncated: extracted.truncated,
         warnings: extracted.warnings,
         remarks: Vec::new(),
     };
-    if report.truncated {
+    if report.truncated || report.unfixed_dependencies > 0 {
         report.note_incomplete();
+    }
+    if let Some(notice) = report.version_notice() {
+        if let Some(properties) = report.cyclonedx_json["metadata"]["properties"].as_array_mut() {
+            properties.push(json!({"name":"gantry:version_notice","value":notice}));
+        }
+        report.warnings.push(notice);
     }
     report
 }
@@ -3667,6 +3774,108 @@ mod tests {
     use crate::sdk::{NoopListLookup, StaticSignatureProvider};
 
     use super::*;
+
+    #[test]
+    fn coverage_bom_keeps_the_first_package_and_readable_json() {
+        for (name, body, expected) in [
+            ("requirements.txt", "PyYAML==5.3.1\n", "pyyaml"),
+            (
+                "Gemfile.lock",
+                "GEM\n  specs:\n    rack (3.0.1)\n\nDEPENDENCIES\n  rack\n",
+                "rack",
+            ),
+            ("package.json", r#"{"dependencies":{"one":"1.0.0"}}"#, "one"),
+            (
+                "packages.lock.json",
+                r#"{"dependencies":{"net":{"two":{"resolved":"1.0"}}}}"#,
+                "two",
+            ),
+            (
+                "app.deps.json",
+                r#"{"libraries":{"three/1.0":{"type":"package"}}}"#,
+                "three",
+            ),
+        ] {
+            let marked = format!("\u{feff}{body}");
+            let report = assess_bytes_sbom_vuln(marked.as_bytes(), "", name, "", None);
+            assert!(
+                !report.truncated && report.components[0].name == expected,
+                "{name}"
+            );
+            if name == "requirements.txt" {
+                assert_eq!(report.highest_severity, Some(CveSeverity::Critical));
+            }
+        }
+    }
+
+    #[test]
+    fn coverage_incomplete_lock_records() {
+        for (name, data) in [
+            ("yarn.lock", "a@1:\n  version \"1.0.0\"\n  resolved \"cut\n"),
+            ("yarn.lock", "a@1:\n  version \"1.0.0\""),
+            ("Gemfile.lock", "GEM\n  specs:\n    rack (3.0.1)\n"),
+            ("poetry.lock", "[[package]]\nname='a'\nversion='1'\n"),
+        ] {
+            let report = assess_bytes_sbom_vuln(data.as_bytes(), "", name, "", None);
+            assert!(report.truncated, "{name}: {data}");
+        }
+    }
+
+    #[test]
+    fn coverage_old_tar_headers_under_gzip() {
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_old();
+        let body = b"a==1\n";
+        header.set_size(body.len() as u64);
+        tar.append_data(&mut header, "requirements.txt", body.as_slice())
+            .unwrap();
+        let mut gz = GzEncoder::new(Vec::new(), Compression::default());
+        gz.write_all(&tar.into_inner().unwrap()).unwrap();
+        let bytes = gz.finish().unwrap();
+        for name in ["project.tar.gz", "project.TGZ"] {
+            let report = assess_bytes_sbom_vuln(&bytes, "archive/gzip", name, "", None);
+            assert!(report.truncated && !report.warnings.is_empty(), "{name}");
+        }
+        assert!(!assess_bytes_sbom_vuln(&bytes, "archive/gzip", "data.gz", "", None).truncated);
+    }
+
+    #[test]
+    fn coverage_managed_versions_and_sibling_locks() {
+        let pom = br#"<project><dependencies>
+            <dependency><artifactId>one</artifactId></dependency>
+            <dependency><artifactId>two</artifactId><version>${unknown}</version></dependency>
+        </dependencies></project>"#;
+        let report = assess_bytes_sbom_vuln(pom, "", "pom.xml", "", None);
+        assert!(!report.truncated && report.warnings.join(" ").contains("2 dependencies"));
+        let project = br#"{"dependencies":{"one":"*","two":"workspace:*","three":"npm:other@1"}}"#;
+        let lock = br#"{"packages":{"node_modules/one":{"version":"1.2.3"}}}"#;
+        for files in [
+            [
+                ("app/package.json", project.as_slice()),
+                ("app/package-lock.json", lock.as_slice()),
+            ],
+            [
+                ("app/package-lock.json", lock.as_slice()),
+                ("app/package.json", project.as_slice()),
+            ],
+        ] {
+            let report = assess_bytes_sbom_vuln(&build_test_zip(&files), "", "test.zip", "", None);
+            assert!(
+                !report.truncated && report.warnings.is_empty(),
+                "{report:?}"
+            );
+        }
+        let zip = build_test_zip(&[
+            ("app/package.json", project),
+            ("other/package-lock.json", lock),
+        ]);
+        let report = assess_bytes_sbom_vuln(&zip, "", "test.zip", "", None);
+        assert!(!report.truncated && report.warnings.join(" ").contains("3 dependencies"));
+        assert!(report
+            .cyclonedx_json
+            .to_string()
+            .contains("no fixed version"));
+    }
 
     #[test]
     fn damaged_manifest_formats_are_not_empty_inventories() {
@@ -4520,6 +4729,7 @@ require (
             vulnerabilities: Vec::new(),
             highest_severity: None,
             cyclonedx_json: Value::Null,
+            unfixed_dependencies: 0,
             truncated: false,
             warnings: Vec::new(),
             remarks: Vec::new(),

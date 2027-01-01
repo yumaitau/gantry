@@ -1351,10 +1351,20 @@ fn record_inspection_gaps(
             "vuln_sbom" => true,
             _ => false,
         };
-        if matches!(
-            stage.status.as_str(),
-            "partial" | "unreadable" | "failed" | "incomplete" | "error" | "busy"
-        ) || (requested && stage.status == "skipped")
+        let partial = match stage.stage.as_str() {
+            "proactive_dlp" => eval.dlp_report.as_ref().is_some_and(|r| r.truncated),
+            "vuln_sbom" => eval
+                .sbom_report
+                .as_ref()
+                .is_some_and(|r| r.truncated || r.unfixed_dependencies > 0),
+            _ => false,
+        };
+        if partial
+            || matches!(
+                stage.status.as_str(),
+                "partial" | "unreadable" | "failed" | "incomplete" | "error" | "busy"
+            )
+            || (requested && stage.status == "skipped")
         {
             checks.push(json!({"filename": name, "stage": stage.stage, "status": stage.status, "detail": stage.detail}));
         }
@@ -3539,6 +3549,39 @@ pub(crate) mod tests {
         assert!(reply.starts_with("550 5.7.1"), "{reply}");
     }
 
+    #[test]
+    fn coverage_approved_mail_remembers_the_first_search() {
+        let mut profile = GatekeeperProfile::preset_email_gateway();
+        profile.cdr_enabled = false;
+        profile.dlp_mode = DlpGateMode::Detect;
+        let mut result = gantry_core::evaluate_gatekeeper(
+            b"hello",
+            "a.txt",
+            0,
+            "TLP:CLEAR",
+            &profile,
+            &CdrPolicy::preset_default(),
+            &DlpPolicy::preset_default(),
+        );
+        result.dlp_report.as_mut().unwrap().truncated = true;
+        let stage = result
+            .decision
+            .stages
+            .iter_mut()
+            .find(|s| s.stage == "proactive_dlp")
+            .unwrap();
+        stage.status = "blocked".into();
+        stage.detail = "The search was incomplete".into();
+        let mut checks = Vec::new();
+        record_inspection_gaps(&mut checks, "a.txt", &profile, &result);
+        profile.dlp_mode = DlpGateMode::Off;
+        result.dlp_report = None;
+        result.decision.stages.clear();
+        record_inspection_gaps(&mut checks, "a.txt", &profile, &result);
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0]["status"], "blocked");
+    }
+
     #[tokio::test]
     async fn forwarded_and_held_mail_keep_incomplete_checks() {
         let dir = tempfile::tempdir().unwrap();
@@ -3559,12 +3602,15 @@ pub(crate) mod tests {
             config,
             std::future::pending(),
         ));
-        let attachment = STANDARD.encode("{\"dependencies\":");
-        let eml = mixed_email(&format!(
-            "--OUT\r\nContent-Type: application/json; name=\"package.json\"\r\n\
+        let message = |body: &str| {
+            let attachment = STANDARD.encode(body);
+            mixed_email(&format!(
+                "--OUT\r\nContent-Type: application/json; name=\"package.json\"\r\n\
              Content-Disposition: attachment; filename=\"package.json\"\r\n\
              Content-Transfer-Encoding: base64\r\n\r\n{attachment}"
-        ));
+            ))
+        };
+        let eml = message("{\"dependencies\":");
         let send = || send_raw_smtp(&addr, "a@external.example", "b@agency.gov.au", &eml);
         let mut profile = GatekeeperProfile::preset_email_gateway();
         profile.cdr_enabled = false;
@@ -3586,6 +3632,19 @@ pub(crate) mod tests {
 
         profile.cve_gate = CveSeverityGate::High;
         engine.db().put_gatekeeper_profile(&profile).unwrap();
+        let readable = message(r#"{"dependencies":{"one":"workspace:*"}}"#);
+        let reply = send_raw_smtp(&addr, "a@external.example", "b@agency.gov.au", &readable).await;
+        assert!(reply.starts_with("250 "), "{reply}");
+        assert!(delivered.lock().await[1].contains("outcome=incomplete"));
+        let logs = engine
+            .db()
+            .list_audit_logs(1, 0, Some("smtp.gateway.forward"))
+            .unwrap()
+            .0;
+        assert!(logs[0].detail["checks"]
+            .to_string()
+            .contains("1 dependency has no fixed version"));
+
         let reply = send().await;
         assert!(reply.starts_with("550 "), "{reply}");
         let held = engine.db().list_quarantine_items(None, 1).unwrap();

@@ -940,8 +940,16 @@ fn finalize_stages_4_and_5(
                     "unreadable",
                     format!("The archive or vulnerability data could not be read: {reason}"),
                 ),
+                None if report.unfixed_dependencies > 0 => {
+                    ("partial", packages_and_vulnerabilities(&report))
+                }
                 None => ("pass", packages_and_vulnerabilities(&report)),
             };
+            if problem.is_some() {
+                if let Some(notice) = report.version_notice() {
+                    detail.push_str(&format!(". {notice}"));
+                }
+            }
             if problem.is_some() && !report.vulnerabilities.is_empty() {
                 detail.push_str(&format!(
                     ". Known vulnerabilities found: {}",
@@ -964,64 +972,51 @@ fn finalize_stages_4_and_5(
         .as_ref()
         .map_or(&[][..], |it| it.vulnerabilities.as_slice());
     let cve_count = vulnerabilities.len();
-    if profile.cve_gate != CveSeverityGate::None {
+    // A readable declaration without a fixed version affects coverage only.
+    // A required check still fails closed if the inventory or advisory data could not be read.
+    let blocked = if profile.cve_gate == CveSeverityGate::None {
+        None
+    } else {
         let blocking_cves: Vec<&str> = vulnerabilities
             .iter()
             .filter(|v| profile.cve_gate.blocks_severity(v.severity.as_str()))
             .map(|v| v.advisory_id.as_str())
             .collect();
-        if !blocking_cves.is_empty() {
-            let fail_action = fail_closed_action(profile);
-            let reason = format!(
+        if blocking_cves.is_empty() {
+            archive_problem.map(|why| {
+                format!(
+                    "The packages in the file could not all be checked for vulnerabilities: {why}"
+                )
+            })
+        } else {
+            Some(format!(
                 "Known vulnerabilities that the profile does not allow: {}",
                 blocking_cves.join(", ")
-            );
-            state.blocked_reasons.push(reason.clone());
-            state.final_action = escalate_action(state.final_action, fail_action);
-            state.working_bytes = None;
-            state.stages.push(GatekeeperStageOutcome {
-                stage: "vuln_sbom".to_string(),
-                status: match fail_action {
-                    GatekeeperAction::Quarantine => "quarantined",
-                    _ => "blocked",
-                }
-                .to_string(),
-                detail: reason,
-            });
-        } else if let Some(archive_err) = archive_problem {
-            // X-5793d51592: Fail closed when archive inspection is incomplete, truncated,
-            // encrypted, exceeds SBOM limits, or encounters a parse error while CVE blocking is active.
-            let fail_action = fail_closed_action(profile);
-            let reason = format!(
-                "The packages in the file could not all be checked for vulnerabilities: {archive_err}"
-            );
-            state.blocked_reasons.push(reason.clone());
-            state.final_action = escalate_action(state.final_action, fail_action);
-            state.working_bytes = None;
-            state.stages.push(GatekeeperStageOutcome {
-                stage: "vuln_sbom".to_string(),
-                status: match fail_action {
-                    _ if was_busy => BUSY,
-                    GatekeeperAction::Quarantine => "quarantined",
-                    _ => "blocked",
-                }
-                .to_string(),
-                detail: reason,
-            });
-        } else {
-            state.stages.push(GatekeeperStageOutcome {
-                stage: "vuln_sbom".to_string(),
-                status: "pass".to_string(),
-                detail: summary,
-            });
+            ))
         }
+    };
+    let (status, detail) = if let Some(mut reason) = blocked {
+        if let Some(notice) = sbom_rep.as_ref().and_then(SbomVulnReport::version_notice) {
+            reason.push_str(&format!(". {notice}"));
+        }
+        let fail_action = fail_closed_action(profile);
+        state.blocked_reasons.push(reason.clone());
+        state.final_action = escalate_action(state.final_action, fail_action);
+        state.working_bytes = None;
+        let status = match fail_action {
+            _ if was_busy => BUSY,
+            GatekeeperAction::Quarantine => "quarantined",
+            _ => "blocked",
+        };
+        (status, reason)
     } else {
-        state.stages.push(GatekeeperStageOutcome {
-            stage: "vuln_sbom".to_string(),
-            status: coverage.to_string(),
-            detail: summary,
-        });
-    }
+        (coverage, summary)
+    };
+    state.stages.push(GatekeeperStageOutcome {
+        stage: "vuln_sbom".to_string(),
+        status: status.to_string(),
+        detail,
+    });
 
     if matches!(
         state.final_action,
@@ -1443,7 +1438,9 @@ fn packages_and_vulnerabilities(report: &SbomVulnReport) -> String {
     let packages = report.components.len();
     let mut said = Vec::new();
     if packages == 0 {
-        return "Gantry identified no packages in a supported format".to_string();
+        return report
+            .version_notice()
+            .unwrap_or_else(|| "Gantry identified no packages in a supported format".to_string());
     }
     let vulnerabilities = &report.vulnerabilities;
     let without_severity = vulnerabilities
@@ -1637,6 +1634,67 @@ mod tests {
             .find(|s| s.stage == "deep_cdr")
             .expect("deep_cdr stage");
         assert_eq!(cdr_stage.status, "unsupported");
+    }
+
+    #[test]
+    fn coverage_project_versions_are_advisory_but_damage_and_known_risks_still_hold() {
+        use std::io::{Cursor, Write};
+        let mut profile = GatekeeperProfile::preset_default();
+        profile.cdr_enabled = false;
+        profile.verify_true_type = false;
+        profile.dlp_mode = DlpGateMode::Off;
+        profile.cve_gate = CveSeverityGate::High;
+        let evaluate = |data: &[u8], name: &str| {
+            evaluate_gatekeeper(
+                data,
+                name,
+                0,
+                "TLP:CLEAR",
+                &profile,
+                &CdrPolicy::preset_default(),
+                &DlpPolicy::preset_default(),
+            )
+        };
+        for damaged in [false, true] {
+            let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            for (name, body) in [
+                (
+                    "package-lock.json",
+                    r#"{"packages":{"packages/app":{"name":"app"},"node_modules/app":{"link":true}}}"#,
+                ),
+                (
+                    "node_modules/a/package.json",
+                    r#"{"dependencies":{"one":"*","two":"workspace:*","three":"npm:other@1"}}"#,
+                ),
+                ("requirements.txt", "requests>=2.0\n"),
+                ("other/package.json", if damaged { "{" } else { "{}" }),
+            ] {
+                zip.start_file(name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                zip.write_all(body.as_bytes()).unwrap();
+            }
+            let out = evaluate(&zip.finish().unwrap().into_inner(), "project.zip");
+            let stage = out
+                .decision
+                .stages
+                .iter()
+                .find(|s| s.stage == "vuln_sbom")
+                .unwrap();
+            assert_eq!(out.decision.allowed, !damaged, "{stage:?}");
+            assert!(stage.detail.contains("5 dependencies"), "{stage:?}");
+            assert_eq!(stage.detail.matches("5 dependencies").count(), 1);
+            assert_eq!(stage.status == "partial", !damaged);
+        }
+        assert!(
+            !evaluate("\u{feff}PyYAML==5.3.1\n".as_bytes(), "requirements.txt")
+                .decision
+                .allowed
+        );
+        assert!(
+            !evaluate(b"a@1:\n  version \"1.0.0\"", "yarn.lock")
+                .decision
+                .allowed
+        );
     }
 
     #[test]

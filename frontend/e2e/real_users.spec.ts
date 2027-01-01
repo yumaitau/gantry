@@ -55,7 +55,7 @@ test('somebody who is not technical gets a file to a partner, and sees that it a
   await nina.getByLabel('Marking of the file').selectOption('TLP:CLEAR');
   await nina.getByRole('button', { name: 'Send file' }).click();
   const outcome = nina.getByRole('region', { name: 'Outcome' });
-  await expect(outcome.getByText('nobody has got it yet')).toBeVisible();
+  await expect(outcome.getByText('The policy allowed this file. Nobody has received it yet.')).toBeVisible();
   await expect(outcome.getByText('Share with a partner')).toBeVisible();
   await outcome.getByRole('button', { name: 'Open transfer' }).click();
   await expect(nina.getByText('The policy lets such files go. No person decided about it.')).toBeVisible();

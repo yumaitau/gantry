@@ -57,6 +57,8 @@ The YARA scanner is built in and always on. [Services](services.md) says how oft
 
 On upgrade, allow `null` for `storage_bytes` and `disk` in the administrator response. An unavailable Prometheus gauge is absent. Alert on missing samples separately from low space. The readiness probe can report `disk: "unknown"` even when the database and filestore are reachable. See [Health and metrics](../API_REFERENCE.md#12-system-audit-log-siem-sinks-health-and-metrics).
 
+A missing or unreadable filestore root causes `/readyz` to return HTTP 503. The supplied Helm chart runs the same check for readiness and liveness. Kubernetes stops sending traffic to the unready pod and restarts the container after ten consecutive liveness failures, about five minutes at 30-second intervals. Check the volume mount and service permissions before restarting it manually. Unknown disk capacity alone does not trigger a restart.
+
 ## Connections
 
 ### Web gateway (ICAP)

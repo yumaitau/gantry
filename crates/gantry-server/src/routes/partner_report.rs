@@ -576,13 +576,54 @@ fn line(
     })
 }
 
+#[test]
+fn coverage_earlier_mail_parts_reach_the_partner_report() {
+    let summary = json!({
+        "stages": [{"stage":"proactive_dlp","status":"pass"},{"stage":"vuln_sbom","status":"blocked","detail":"held"}],
+        "checks": [
+            {"stage":"proactive_dlp","filename":"a.txt","status":"blocked","detail":"unfinished"},
+            {"stage":"vuln_sbom","filename":"b.zip","status":"partial","detail":"no fixed version"}
+        ]
+    });
+    let data = inspection_note(&summary, "proactive_dlp").unwrap();
+    assert!(data.contains("a.txt") && data.contains("unfinished"));
+    let packages = inspection_note(&summary, "vuln_sbom").unwrap();
+    assert!(
+        packages.contains("b.zip")
+            && packages.contains("no fixed version")
+            && packages.contains("held")
+    );
+}
+
 /// Keep the findings and limits of each check even when the file could leave.
 fn inspection_note(summary: &Value, name: &str) -> Option<String> {
-    let mut stages = summary["stages"].as_array()?.iter();
-    let looked = stages.find(|it| it["stage"] == name)?;
-    let is_clean = matches!(looked["status"].as_str(), Some("pass") | None);
-    let said = looked["detail"].as_str().filter(|_| !is_clean)?;
-    Some(said.to_string())
+    let entries = |key: &str| {
+        summary[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| c["stage"] == name)
+    };
+    let mut notes: Vec<_> = entries("checks")
+        .filter_map(|check| {
+            let detail = check["detail"].as_str()?;
+            Some(match check["filename"].as_str() {
+                Some(part) => format!("{part}: {detail}"),
+                None => detail.to_string(),
+            })
+        })
+        .collect();
+    for stage in entries("stages") {
+        if matches!(stage["status"].as_str(), Some("pass") | None)
+            || entries("checks").any(|c| c["detail"] == stage["detail"])
+        {
+            continue;
+        }
+        if let Some(detail) = stage["detail"].as_str() {
+            notes.push(detail.to_string());
+        }
+    }
+    (!notes.is_empty()).then(|| notes.join("; "))
 }
 
 /// One row for each link, and one for a file without any. Times are in UTC.

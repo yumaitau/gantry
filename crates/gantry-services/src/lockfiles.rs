@@ -11,7 +11,9 @@ pub(crate) type Package = (&'static str, String, String);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Lockfile {
     /// Poetry, uv, and PDM.
-    PythonToml,
+    PythonToml {
+        poetry: bool,
+    },
     Pipfile,
     /// What a wheel or a source distribution says about itself.
     PythonMetadata,
@@ -29,7 +31,9 @@ impl Lockfile {
     pub(crate) fn from_path(path: &str) -> Option<Self> {
         let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
         Some(match name {
-            "poetry.lock" | "uv.lock" | "pdm.lock" => Self::PythonToml,
+            "poetry.lock" | "uv.lock" | "pdm.lock" => Self::PythonToml {
+                poetry: name == "poetry.lock",
+            },
             "pipfile.lock" => Self::Pipfile,
             "metadata" if folder.ends_with(".dist-info") => Self::PythonMetadata,
             "pkg-info" => Self::PythonMetadata,
@@ -51,7 +55,7 @@ impl Lockfile {
                 .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
         };
         *incomplete |= match self {
-            Self::PythonToml => !valid_toml(text),
+            Self::PythonToml { poetry } => !valid_toml(text, poetry),
             Self::PythonMetadata => python_metadata(text)
                 .is_none_or(|(_, name, version)| name.is_empty() || version.is_empty()),
             Self::Pnpm => !valid_pnpm(text),
@@ -59,11 +63,14 @@ impl Lockfile {
             Self::Yarn => !valid_yarn(text),
             Self::Bundler => {
                 let mut gems = false;
-                let mut seen = false;
+                let mut dependencies = false;
                 let broken = meaningful().any(|line| {
+                    if !balanced_quotes(line) {
+                        return true;
+                    }
                     if !line.starts_with(' ') {
                         gems = line.trim_end() == "GEM";
-                        seen |= matches!(line.trim(), "GEM" | "PATH" | "GIT" | "DEPENDENCIES");
+                        dependencies |= line.trim_end() == "DEPENDENCIES";
                     }
                     gems && line.strip_prefix("    ").is_some_and(|s| {
                         !s.starts_with(' ')
@@ -73,7 +80,7 @@ impl Lockfile {
                                 .is_some_and(|v| v.contains(" (") && !v.ends_with(" ("))
                     })
                 });
-                broken || !seen
+                broken || !dependencies || !text.ends_with('\n')
             }
             Self::Gradle => meaningful().any(|line| {
                 !line.starts_with("empty=")
@@ -84,7 +91,7 @@ impl Lockfile {
             Self::Pipfile | Self::NuGetLock | Self::DotNetDeps => false,
         };
         let packages: Box<dyn Iterator<Item = Package> + '_> = match self {
-            Self::PythonToml => Box::new(python_toml(text)),
+            Self::PythonToml { .. } => Box::new(python_toml(text)),
             Self::Pipfile => Box::new(pipfile(text, incomplete).into_iter()),
             Self::PythonMetadata => Box::new(python_metadata(text).into_iter()),
             Self::Yarn => Box::new(yarn(text)),
@@ -128,11 +135,16 @@ pub(crate) fn json_manifest(
     doc
 }
 
-pub(crate) fn valid_toml(text: &str) -> bool {
+pub(crate) fn valid_toml(text: &str, poetry: bool) -> bool {
     let Ok(doc) = toml_edit::Document::parse(text) else {
         return false;
     };
     let root = doc.as_table();
+    if poetry
+        && (!text.ends_with('\n') || !root.get("metadata").is_some_and(toml_edit::Item::is_table))
+    {
+        return false;
+    }
     let Some(packages) = root.get("package") else {
         return root.contains_key("version") || root.contains_key("metadata");
     };
@@ -152,6 +164,30 @@ pub(crate) fn valid_toml(text: &str) -> bool {
 }
 
 fn valid_pnpm(text: &str) -> bool {
+    // Skipping values still makes the YAML reader walk the nested collections.
+    // Bound that work first. Generated lock files use shallow indentation and flow
+    // collections. Count brackets conservatively even in scalar text.
+    const MAX_DEPTH: usize = 64;
+    let mut flow = 0usize;
+    for line in text.lines() {
+        let content = line.trim_start();
+        if content.is_empty() || content.starts_with('#') {
+            continue;
+        }
+        if line.len() - content.len() > MAX_DEPTH {
+            return false;
+        }
+        for byte in content.bytes() {
+            match byte {
+                b'[' | b'{' => flow += 1,
+                b']' | b'}' => flow = flow.saturating_sub(1),
+                _ => continue,
+            }
+            if flow > MAX_DEPTH {
+                return false;
+            }
+        }
+    }
     // Ignore values that are irrelevant to the version list.
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -197,12 +233,36 @@ pub(crate) fn valid_xml(text: &str, root: &str) -> bool {
     }
 }
 
+fn balanced_quotes(line: &str) -> bool {
+    let mut quote = None;
+    let mut escaped = false;
+    for ch in line.chars() {
+        if escaped {
+            escaped = false;
+        } else if Some(ch) == quote {
+            quote = None;
+        } else if ch == '\\' && quote == Some('"') {
+            escaped = true;
+        } else if quote.is_none() && matches!(ch, '"' | '\'') {
+            quote = Some(ch);
+        }
+    }
+    quote.is_none()
+}
+
 fn valid_yarn(text: &str) -> bool {
+    if !text.ends_with('\n') {
+        return false;
+    }
     let mut needs_version = false;
     for line in text
         .lines()
         .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
     {
+        // Quoted URLs and checksums can be cut short after a complete version.
+        if !balanced_quotes(line) {
+            return false;
+        }
         if !line.starts_with(' ') {
             if needs_version || !line.trim_end().ends_with(':') {
                 return false;
@@ -415,6 +475,23 @@ fn gradle(text: &str) -> impl Iterator<Item = Package> + '_ {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coverage_pnpm_limits_nesting_before_decoding() {
+        let nested = format!(
+            "packages:\n  'app@1.0': {}0{}\n",
+            "[".repeat(80),
+            "]".repeat(80)
+        );
+        assert!(!valid_pnpm(&nested));
+        let blocks = (0..80)
+            .map(|n| format!("{}child:\n", "  ".repeat(n + 1)))
+            .collect::<String>();
+        assert!(!valid_pnpm(&format!("packages:\n{blocks}")));
+        assert!(valid_pnpm(
+            "packages:\n  'app@1.0': {dependencies: {a: '1'}}\n"
+        ));
+    }
 
     #[test]
     fn packages_are_read_from_every_kind_of_file() {

@@ -5222,8 +5222,9 @@ Read `status` and `detail` before interpreting `dlp_matches` or `cve_count`. Rep
 - `vulnerabilities[]`: `{ advisory_id, package, ecosystem, installed_version, fixed_version?, severity, summary, source_path, purl }`
 - `highest_severity`: `unknown` | `low` | `medium` | `high` | `critical` | `null`
 - `cyclonedx_json`: a CycloneDX 1.5 document. An incomplete check adds `{"name":"gantry:package_check","value":"incomplete"}` to `metadata.properties`.
-- `truncated` (bool)
-- `warnings[]`: omitted when empty
+- `truncated` indicates that a supported file could not be read fully or a limit was reached. A required package check stops the transfer in this case.
+- `unfixed_dependencies` counts declarations without fixed versions. Older reports may omit it. A positive count by itself produces a partial result without blocking delivery. Supply a resolved inventory or a readable lock file alongside the project manifest.
+- `warnings[]` includes the version notice and is omitted when empty. CycloneDX includes the count and reason in `gantry:version_notice` alongside `gantry:package_check` when versions are missing.
 
 #### TIP connector object
 **Public view** (`TipConnectorPublic`, returned by the API):
@@ -7481,7 +7482,7 @@ curl -fsS https://gantry.example/healthz
 - 200: `{ "status": "ready", "version": "…", "datastore": "ok", "filestore": "ok", "disk": "ok"|"low"|"full"|"unknown" }`
 - 503: `{ "status": "not_ready", "version": "…", "datastore": "ok"|"error", "filestore": "ok"|"error", "disk": … }`
 
-`"disk": "unknown"` means the host could not report capacity. Check the volume on the host. Disk capacity alone does not change the HTTP status. A missing or unreadable filestore root gives 503.
+`"disk": "unknown"` means the host could not report capacity. Check the volume on the host. Disk capacity alone does not change the HTTP status. A missing or unreadable filestore root gives 503. The Helm chart uses this check for liveness too. Ten consecutive failures at 30-second intervals cause a container restart after about five minutes. Check the mount and read permissions.
 
 With `"disk": "full"`, Gantry takes no new files. It is still `200`, because a new start would not help, and an administrator has to be able to sign in.
 
@@ -9291,7 +9292,7 @@ After the end of the message:
 5. **Delivery.** To the mail server in `GANTRY_SMTP_UPSTREAM`. With `GANTRY_SMTP_UPSTREAM_TLS`, only after STARTTLS and with a certificate for its host name from a trusted authority.
 6. **Audit log.** `smtp.gateway.forward` with the sender, the recipients, the mail server, whether the connection to it was encrypted, and the result of the malware scan. Gantry checks audit log health before attempting delivery and records the forwarding result after the upstream server accepts the message.
 
-An optional check that could not finish gives the header outcome `incomplete`, even when the gateway rebuilt the message. The forwarding audit entry uses `incomplete` for automatic delivery and keeps `approved` for reviewed mail. Its `checks` array records the affected parts, stages, statuses and reasons. `sanitised` records whether the message changed. For held mail, `gatekeeper_summary.stages` records the part that stopped delivery when available, and `checks` lists gaps seen so far. Earlier records may lack both. A part cannot establish clearance for the entire message.
+An optional check that could not finish gives the header outcome `incomplete`, even when the gateway rebuilt the message. The forwarding audit entry uses `incomplete` for automatic delivery and keeps `approved` for reviewed mail. Its `checks` array records the affected parts, stages, statuses and reasons. `sanitised` records whether the message changed. For held mail, `gatekeeper_summary.stages` records the part that stopped delivery when available, and `checks` lists gaps seen so far. An approval does not erase a partial search. Partner reports include exceptions from earlier parts as well as the part that stopped delivery. Earlier records may lack both fields. A part cannot establish clearance for the entire message.
 
 #### Held messages
 
