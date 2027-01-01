@@ -78,8 +78,8 @@ fn cleaned(name: &str, bytes: &[u8], policy: &CdrPolicy) -> (DynamicImage, Strin
             let mut grey = GrayImage::new(width, height);
             let mut row = 0;
             let data = stream.content.iter().copied();
-            fax::decoder::decode_g4(data, width as u16, Some(height as u16), |changes| {
-                for (x, colour) in fax::decoder::pels(changes, width as u16).enumerate() {
+            fax::decoder::decode_g4(data, width, Some(height), |changes| {
+                for (x, colour) in fax::decoder::pels(changes, width).enumerate() {
                     let light = if colour == fax::Color::White { 255 } else { 0 };
                     grey.put_pixel(x as u32, row, image::Luma([light]));
                 }
@@ -112,7 +112,7 @@ fn fax_data(page: &GrayImage) -> Vec<u8> {
             0 => fax::Color::Black,
             _ => fax::Color::White,
         });
-        encoder.encode_line(dots, page.width() as u16).unwrap();
+        encoder.encode_line(dots, page.width()).unwrap();
     }
     encoder.finish().unwrap().finish()
 }

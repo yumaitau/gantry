@@ -576,8 +576,8 @@ async fn restart_resumes_interrupted_submissions_and_fails_unrecoverable_ones() 
     let crashed = wait_until_finished(&engine, &crashing).await;
     assert_eq!(crashed.state, SubmissionState::Error);
 
-    let mut failures = 0;
-    while failures < 2 {
+    let mut pending = std::collections::HashSet::from([missing, crashing]);
+    while !pending.is_empty() {
         let event = tokio::time::timeout(Duration::from_secs(5), live.recv())
             .await
             .unwrap()
@@ -585,7 +585,7 @@ async fn restart_resumes_interrupted_submissions_and_fails_unrecoverable_ones() 
         let gantry_models::LiveEvent::SubmissionCompleted(sub) = &event else {
             continue;
         };
-        if sub.sid != missing && sub.sid != crashing {
+        if !pending.remove(&sub.sid) {
             continue;
         }
         assert_eq!(sub.state, SubmissionState::Error);
@@ -598,7 +598,6 @@ async fn restart_resumes_interrupted_submissions_and_fails_unrecoverable_ones() 
         let cef = gantry_core::sinks::format_cef_line(&export);
         assert!(cef.contains("SUBMISSION_FAILED"));
         assert!(cef.contains("outcome=error"));
-        failures += 1;
     }
 
     assert_eq!(engine.recover_interrupted_submissions().unwrap(), 0);
