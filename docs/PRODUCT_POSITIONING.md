@@ -117,6 +117,7 @@ When a buyer asks *"If we feed hostile nation-state or ransomware files into Gan
 7. **Evidence That Buyers Can Repeat:**
    - [Security assurance](SECURITY_ASSURANCE.md) has each claim with its evidence and its limits, and the [acceptance test](ACCEPTANCE_TEST.md) checks them on the buyer's own server.
    - More than 1,100 tests of the server and more than 100 in a browser, 28 fuzzers, some small rules that are [proved](ASSURANCE.md), and a [table of what happens to prohibited content](ASSURANCE_MATRIX.md) for each way in.
+   - [Cleaning evidence and laboratory brief](CLEANING_EVIDENCE.md) explains the case counts, limits and how to collect a fresh scorecard.
    - [scripts/cdr-gauntlet.py](../scripts/cdr-gauntlet.py) cleans the buyer's own files (`--corpus-dir`), and checks the results with independent tools (`soffice`, `pdfinfo`, `pdftoppm`, `openpyxl`, `Pillow`, `unzip`).
 
 ### What Is Missing (Be Transparent With Buyers)

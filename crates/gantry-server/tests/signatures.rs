@@ -56,10 +56,24 @@ async fn a_transfer_says_who_signed_the_file() {
         (&signature["state"], &signature["is_trusted"]),
         (&json!("fits"), &json!(true))
     );
+    let events = server
+        .engine
+        .db()
+        .audit_logs_about(item["id"].as_str().unwrap(), &["transfer.submit"])
+        .unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].detail["signatures"][0], *signature);
+    assert_eq!(events[0].detail["sha256"], item["sha256"]);
     // The cleaned file has no signature any more, so the receipt says it.
     let path = format!("quarantine/{}/receipt", item["id"].as_str().unwrap());
     let (_, receipt) = call(&server, &ada, "get", &path, json!({})).await;
     assert_eq!(&receipt["manifest"]["source_signatures"][0], signature);
+    assert_eq!(receipt["manifest"]["input_sha256"], item["sha256"]);
+    assert_eq!(
+        receipt["manifest"]["output_sha256"],
+        events[0].detail["clean_sha256"]
+    );
+    assert_ne!(receipt["manifest"]["output_sha256"], item["sha256"]);
     let (status, checked) = call(
         &server,
         &ada,

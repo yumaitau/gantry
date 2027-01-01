@@ -454,3 +454,94 @@ async fn a_stop_in_the_middle_and_damaged_content_do_no_harm() {
     let opened: Vec<_> = told.iter().map(|it| it.detail["opened"].clone()).collect();
     assert_eq!(opened, [json!(1), json!(1)]);
 }
+
+/// Follow docs/PORTAL_PILOT.md with two independent application stores.
+#[tokio::test]
+async fn portal_uploads_need_an_independent_decision_and_stay_with_one_client() {
+    let server = Server::new();
+    let other = Server::new();
+    let sponsor = person(&server, "sponsor", &["approver"]);
+    let reviewer = person(&server, "reviewer", &["approver"]);
+    let db = server.engine.db();
+    let mut sponsor_user = db.get_user("sponsor").unwrap().unwrap();
+    sponsor_user.classification = "TLP:GREEN".into();
+    db.put_user(&sponsor_user).unwrap();
+    let mut profile = gantry_models::GatekeeperProfile::preset_default();
+    profile.name = "portal-pilot".into();
+    profile.is_builtin = false;
+    profile.block_on_type_mismatch = true;
+    profile.dlp_mode = gantry_models::DlpGateMode::Block;
+    profile.dlp_policy_name = "strict".into();
+    db.put_gatekeeper_profile(&profile).unwrap();
+    let mut policy = gantry_models::DirectionalPolicy::preset_external_exchange();
+    policy.require_human_approval_low_to_high = true;
+    policy.allow_urgent_override = false;
+    db.put_directional_policy(&policy).unwrap();
+    let ask = json!({
+        "entity_name": "Applicant", "mode": "write_only", "classification": "TLP:GREEN",
+        "profile_name": "portal-pilot", "max_uses": 3, "expires_in_hours": 1,
+        "retention_purpose": "Portal pilot"
+    });
+    let (status, share) = call(&server, &sponsor, "post", "/api/v4/shares", ask).await;
+    assert_eq!(status, 200);
+    let text = "Planning submission for lot seven";
+    assert!(upload(&other, &share, "wrong.txt", text).await.0 >= 400);
+    for (name, data, reason) in [
+        ("submission.txt", text, None),
+        (
+            "contact.txt",
+            "Contact test@example.org",
+            Some("dlp_violation"),
+        ),
+        (
+            "marked.txt",
+            "TLP:AMBER\nMinutes of today",
+            Some("marking_mismatch"),
+        ),
+    ] {
+        let (status, sent) = upload(&server, &share, name, data).await;
+        assert_eq!(status, 200, "{name}");
+        let id = sent["api_response"]["quarantine_id"]
+            .as_str()
+            .expect("held");
+        let item = db.get_quarantine_item(id).unwrap().unwrap();
+        assert_eq!(item.status.as_str(), "pending_review");
+        assert!(other.engine.db().get_quarantine_item(id).unwrap().is_none());
+        let path = format!("/api/v4/transfer/quarantine/{id}");
+        let download = format!("{path}/download");
+        assert!(
+            server
+                .call(&sponsor, "get", &download, &Value::Null)
+                .await
+                .0
+                >= 400
+        );
+        let review = format!("{path}/review");
+        let decide =
+            |action: &str| json!({"action":action,"justification":"Portal pilot decision"});
+        assert_eq!(
+            call(&server, &sponsor, "post", &review, decide("approve"))
+                .await
+                .0,
+            403
+        );
+        let action = if let Some(reason) = reason {
+            let reasons = serde_json::to_value(item.reasons).unwrap();
+            assert!(
+                reasons.as_array().unwrap().contains(&json!(reason)),
+                "{name}: {reasons}"
+            );
+            "reject"
+        } else {
+            "approve"
+        };
+        let (code, reply) = call(&server, &reviewer, "post", &review, decide(action)).await;
+        assert_eq!(code, 200, "{name}: {reply}");
+        let (code, content) = server.call(&sponsor, "get", &download, &Value::Null).await;
+        if reason.is_none() {
+            assert_eq!((code, content.as_str()), (200, text));
+        } else {
+            assert!(code >= 400, "{name}");
+        }
+    }
+}
