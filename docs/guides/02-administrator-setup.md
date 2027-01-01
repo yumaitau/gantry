@@ -63,11 +63,11 @@ On **Detection → Services**, an engine without an address says **Not set up**.
 
 ### Connect single sign-on (optional)
 
-13. **Register Gantry with your provider** as a web application. The redirect address is `https://<your Gantry>/api/v4/auth/oidc/callback`. Put the client secret into a server setting whose name starts with `GANTRY_OIDC_`, and restart Gantry.
-14. **Add the provider.** Open **System → Users → Single sign-on**, and click **Add provider**. Fill in **Name**, **Issuer URL**, **Client ID**, and **Variable with the client secret**. The last one is the name of the setting, not the secret.
-15. **Map your groups.** Open **Roles and clearance from groups**, and say which group gets which role and clearance. For Entra ID, enter the object IDs of the groups.
-16. **Think about two tick boxes.** Tick **Create an account when someone first signs in** if people have no account yet. Tick **This provider always asks for a second factor** only if that is true for everybody. Gantry cannot check it. Entra ID needs this tick.
-17. **Click Save, sign out, and try the new button** on the sign-in page. Keep one administrator who signs in with a password.
+13. **Add an Entra ID enterprise application.** Follow the [SAML setup guide](../ENTRA_SAML.md).
+14. **Open System → Users → Single sign-on** and choose **Add provider**. Copy the displayed identifier and reply URL to Entra.
+15. **Enter the tenant ID and signing certificate.** Map group object IDs to roles and clearances.
+16. **Review account creation and MFA.** Trust all sign-ins as MFA only when required for every assignment.
+17. **Save and test** in another window. Keep a local administrator signed in.
 
 ### Send results and the audit log to a SIEM
 
@@ -121,7 +121,7 @@ Go through this list before you let people in:
 | `Cross-origin state-changing request rejected by CSRF protection` | The proxy in front of Gantry changes the `Host` header. Let it pass on the original one. |
 | `No antivirus is set up. Files and mail are held by default` | Set the address of an engine (step 9). Look for a mistyped name of the setting. |
 | **Does not answer, so files are held** | Gantry cannot reach the antivirus. Start the engine or correct its address. |
-| Single sign-on does not work | Open **System → Status → Audit log**, and type `auth.oidc`. The entry has the reason. |
+| Single sign-on does not work | Open **System → Status → Audit log**, and type `auth.saml`. The entry has the reason. |
 | `This is the only active administrator; promote another user first` | Create another administrator first. |
 | `Another administrator has to approve this change.` | Two administrators are on. Ask the other one to open **System → Changes**. |
 

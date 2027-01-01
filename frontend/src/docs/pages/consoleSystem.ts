@@ -610,7 +610,7 @@ export const PAGES: DocPage[] = [
         callout: {
           tone: 'info',
           title: 'If it does not work',
-          body: '"You do not have access to Gantry" means you have no usable account here, so ask an administrator. "Single sign-on did not work" covers everything else, and the reason is in the audit log under `auth.oidc.callback`.',
+          body: '"You do not have access to Gantry" means you have no usable account here, so ask an administrator. "Single sign-on did not work" covers everything else, and the reason is in the audit log under `auth.saml.callback`.',
         },
       },
       {
@@ -656,8 +656,8 @@ export const PAGES: DocPage[] = [
           '`POST /api/v4/auth/login/`: password and optional `totp_code` or `recovery_code`. Returns `{ username, privileges, session_duration }` and sets `gantry_session` (no authentication; 8 KiB body limit).',
           '`GET /api/v4/user/whoami/`: session check (any signed-in user).',
           '`GET /api/v4/auth/sso/providers`: enabled SSO providers (no authentication; administrators also see disabled ones).',
-          '`GET /api/v4/auth/oidc/{id}/authorize`: start OIDC with PKCE (no authentication).',
-          '`GET /api/v4/auth/oidc/callback`, `GET /api/v4/auth/sso/callback`: finish OIDC sign-in (no authentication).',
+          '`GET /api/v4/auth/saml/{id}/authorize` begins Microsoft Entra ID SAML sign-in.',
+          '`POST /api/v4/auth/saml/acs` verifies the signed response and creates a session.',
         ],
       },
     ],
@@ -1223,79 +1223,37 @@ export const PAGES: DocPage[] = [
         id: 'single-sign-on',
         heading: 'Single sign-on',
         paragraphs: [
-          'People can sign in with Entra ID, Okta, Keycloak, or any other provider that has OpenID Connect. The table has the providers, whether they make new accounts, and whether their second factor is trusted.',
+          'Microsoft Entra ID SAML is the only SSO option. Local accounts and API keys remain available.',
         ],
       },
       {
         id: 'add-a-provider',
         heading: 'Add a provider',
         paragraphs: [
-          'The bin asks first. Before you delete a provider, make sure that an administrator can sign in with a password.',
-          'SAML does not work any more. A provider that an older version saved with it says so in the table.',
+          'Keep a local administrator signed in while you test. Previous providers are inactive. Accounts are never linked by name or email.',
         ],
-        callout: {
-          tone: 'info',
-          title: 'If it does not work',
-          body: 'If it does not work, the reason is in the audit log on System status: `auth.oidc.authorize` if the page of the provider did not open, and `auth.oidc.callback` if it did.',
-        },
         steps: [
           {
-            title: 'Register Gantry with your provider as a web application',
-            body: 'The redirect address is `https://<your-gantry-host>/api/v4/auth/oidc/callback`.',
+            title: 'Create a Microsoft Entra enterprise application',
+            body: 'Choose SAML, require assignment and assign the people who need access.',
           },
           {
-            title: 'Put the client secret in an environment variable of the server whose name starts with GANTRY_OIDC_, and restart Gantry',
-            body: '',
-          },
-          { title: 'Click Add provider and fill in the form', body: 'See the table below.' },
-          {
-            title: 'Open Roles and clearance from groups if your provider sends groups',
-            body: 'Each row has a group and its roles (such as `approver, admin`) or its clearance. For Entra ID, enter the object IDs of the groups. If there are any rows, they set roles and clearance again at each sign-in. **Claim that has the groups** is `groups` unless your provider calls it something else.',
+            title: 'Add the connection',
+            body: 'Enter a name, tenant GUID and public HTTPS origin. Copy the identifier and reply URL shown here into Basic SAML Configuration in Entra ID.',
           },
           {
-            title: 'More settings has the redirect address, the protocol, and the scopes',
-            body: 'Some providers, such as Okta, need the scope `groups`. Entra ID refuses it; add a groups claim to the app registration instead.',
+            title: 'Pin the public certificate',
+            body: 'Select Sign SAML response and assertion and SHA-256. Paste Certificate (Base64) into Gantry. Replace it when you rotate signing certificates.',
           },
-          { title: 'Click Save, sign out, and try the button on the sign-in page', body: '' },
+          {
+            title: 'Review access',
+            body: 'Map Entra group object IDs to roles and clearance. Enable account creation for new users if needed. Trust all sign-ins as MFA only if Conditional Access requires it for everyone.',
+          },
+          {
+            title: 'Save and test in a separate window',
+            body: 'Start from Gantry. For failures, check auth.saml.callback and auth.saml.login in the audit log.',
+          },
         ],
-        table: {
-          headers: ['Field', 'What to enter'],
-          rows: [
-            { cells: ['**Name**', 'The button on the sign-in page has this name. The ID is made from it.'] },
-            {
-              cells: [
-                '**Issuer URL**',
-                'For Entra ID, `https://login.microsoftonline.com/<tenant ID>/v2.0`. The provider\'s other addresses are looked up from it.',
-              ],
-            },
-            {
-              cells: [
-                '**Entra tenants that may sign in**',
-                'Only there for an address that is for people of every tenant, such as one with `/common/` or `/organizations/`. Without a tenant ID here, nobody can sign in.',
-              ],
-            },
-            { cells: ['**Client ID**', 'From the provider'] },
-            {
-              cells: [
-                '**Variable with the client secret**',
-                'The name of the variable, not the secret. When you edit a provider, leave this empty to keep the one it has.',
-              ],
-            },
-            {
-              cells: [
-                '**Create an account when someone first signs in**',
-                'While this is off, only people who have used the provider before can sign in with it. A new account gets the lowest clearance unless a group says otherwise.',
-              ],
-            },
-            {
-              cells: [
-                '**This provider always asks for a second factor**',
-                'Tick this only if it does so for everyone, because Gantry cannot check. Entra ID needs it: it does not tell Gantry about the second factor.',
-              ],
-            },
-            { cells: ['**People can sign in with this provider**', 'Whether its button is on the sign-in page'] },
-          ],
-        },
       },
       {
         id: 'api',

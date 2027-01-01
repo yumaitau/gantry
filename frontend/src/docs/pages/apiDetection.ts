@@ -126,7 +126,7 @@ export const PAGES: DocPage[] = [
               cells: [
                 'Session cookie',
                 '`Cookie: gantry_session=<token>`',
-                '`POST /api/v4/auth/login` (or the OIDC callback, or MFA verify, which rotates it)',
+                '`POST /api/v4/auth/login` (or the Entra ID SAML callback, or MFA verify, which rotates it)',
               ],
             },
             {
@@ -254,7 +254,7 @@ export const PAGES: DocPage[] = [
         heading: 'MFA, password policy, bootstrap admin and login throttling',
         bullets: [
           'TOTP MFA is per user. When it is on, `POST /api/v4/auth/login` needs `totp_code` or `recovery_code`. Enrolment endpoints accept the session cookie only; API keys are rejected.',
-          'With `GANTRY_REQUIRE_MFA=true`, a second factor is needed for reviewing transfers, every change that only administrators may make, and creating API keys for administrators and approvers. With single sign-on, it counts if the provider says so in its token (`amr`) or has `enforces_mfa` on. For an API key, its owner must have two-factor authentication. No code is asked for at the time of the change.',
+          'With `GANTRY_REQUIRE_MFA=true`, a second factor is needed for reviewing transfers, every change that only administrators may make, and creating API keys for administrators and approvers. With single sign-on, it counts if the signed assertion includes `multipleauthn` or the connection has `enforces_mfa` on. For an API key, its owner must have two-factor authentication. No code is asked for at the time of the change.',
           'New passwords need at least 8 characters, or 15 with `GANTRY_ISM_PASSWORD_POLICY=true`, and may not be common ones.',
           'Bootstrap administrator: on a new datastore the server creates `admin`. If `GANTRY_ADMIN_PASSWORD` is set it is used (on a non-loopback bind the value `gantry-admin` is refused). If it is unset on a loopback bind, a random password is written once to `bootstrap-admin-password.txt` in the data directory. If it is unset on any other bind, the server refuses to start.',
           'Login throttling, per 5-minute window: 60 failed attempts per IP (1,000 with the right ones), 15 per IP and username, and 5 MFA code attempts per IP and username. Throttled logins return `401 Too many failed login attempts; please wait before retrying` (401, not 429).',
@@ -279,7 +279,7 @@ curl -sS -H "Authorization: Bearer $GANTRY_APIKEY" "$GANTRY/api/v4/alert?rows=10
         heading: 'Response envelope',
         paragraphs: [
           'Almost every JSON endpoint wraps its result in the Assemblyline v4 envelope. `api_status_code` repeats the HTTP status and `api_error_message` is empty on success.',
-          'Not enveloped: `/healthz`, `/readyz`, `/metrics`, `/api/v4/openapi.json`, `/api/v4/mcp` (JSON-RPC objects), WebSocket frames, every binary download (file, disarm, CDR binary output, quarantine and share downloads, worker file download, CSV and NDJSON exports) and OIDC redirects.',
+          'Not enveloped: `/healthz`, `/readyz`, `/metrics`, `/api/v4/openapi.json`, `/api/v4/mcp` (JSON-RPC objects), WebSocket frames, every binary download (file, disarm, CDR binary output, quarantine and share downloads, worker file download, CSV and NDJSON exports) and Entra ID SAML redirects.',
         ],
         code: {
           label: 'Envelope shape',
@@ -1055,17 +1055,17 @@ curl -sS -H "Authorization: Bearer $GANTRY_APIKEY" "$GANTRY/api/v4/alert?rows=10
             {
               cells: [
                 'GET',
-                '`/api/v4/auth/oidc/{id}/authorize`',
-                'Starts an OIDC Authorisation Code + PKCE flow. Returns `authorize_url` as JSON and sets a binding cookie. The sign-in page then opens that address.',
+                '`/api/v4/auth/saml/{id}/authorize`',
+                'Starts Microsoft Entra ID SAML sign-in and returns the Microsoft URL and a browser binding cookie.',
                 'None',
               ],
             },
             {
               cells: [
-                'GET',
-                '`/api/v4/auth/oidc/callback`, `/auth/sso/callback`',
-                'Completes the OIDC login, maps groups to roles and clearance, provisions the user and issues a session. If it fails in a browser, it returns to the sign-in page.',
-                'None (OIDC state and binding cookie)',
+                'POST',
+                '`/api/v4/auth/saml/acs`',
+                'Completes the Entra ID SAML login, maps groups to roles and clearance, provisions the user and issues a session. If it fails in a browser, it returns to the sign-in page.',
+                'None (Entra ID SAML state and binding cookie)',
               ],
             },
             {

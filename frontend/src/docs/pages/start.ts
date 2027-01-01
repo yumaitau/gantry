@@ -340,7 +340,7 @@ export const PAGES: DocPage[] = [
               cells: [
                 'Cross-domain and identity',
                 'TLP 2.0 and AU PSPF/ISM lattice, directional policies, Separation-of-Duties quarantine, TOTP MFA, external dropboxes, hash-chained audit log',
-                'Sentinel, Elastic, Splunk, CEF syslog, and Microsoft Defender; sign-in with Entra ID, Okta, Keycloak and other OpenID Connect providers',
+                'Sentinel, Elastic, Splunk, CEF syslog, and Microsoft Defender; sign-in with Microsoft Entra ID SAML',
               ],
               actionLabel: 'Transfers',
               actionTo: '/transfers',

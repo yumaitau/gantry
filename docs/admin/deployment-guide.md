@@ -42,7 +42,7 @@ Gantry is always one server. Two of them cannot share their data.
 | A local disk | Not NFS or SMB: the database can be damaged there |
 | A name and a certificate | For the console, and for mail if you use it |
 | An antivirus engine | ClamAV, or one that speaks ICAP. Better two. **Required by default.** Empty files and files cleared by the safelist are exempt. Other files need an antivirus or [explicit acceptance](../guides/02-administrator-setup.md#connect-the-antivirus). Other checks still apply. |
-| An identity provider with OpenID Connect | Or local accounts with passkeys |
+| Microsoft Entra ID SAML | Or local accounts with passkeys |
 | A place for keys | A safe or a vault that does not depend on this machine |
 | A place for logs and for backups | Not on this machine |
 | Decisions | The marking scheme (it cannot be changed later), the highest marking, who approves, and which kinds of files are allowed |

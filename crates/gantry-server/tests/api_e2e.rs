@@ -4482,7 +4482,7 @@ async fn government_tender_pillars_cross_domain_sod_mfa_shares_idempotency_and_c
         .await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
 
-    // 6. OIDC Provider config + PKCE authorize URL
+    // 6. Entra ID SAML provider configuration and redirect.
     let (st, _, _) = h
         .json_req(
             Method::PUT,
@@ -4491,14 +4491,9 @@ async fn government_tender_pillars_cross_domain_sod_mfa_shares_idempotency_and_c
             Some(json!({
                 "id": "entra-gov",
                 "name": "Australian Gov Entra ID",
-                "kind": "oidc",
+                "kind": "entra_saml",
                 "enabled": true,
-                "issuer_url": "https://login.microsoftonline.com/tenant/v2.0",
-                "authorization_endpoint": "https://login.microsoftonline.com/tenant/oauth2/v2.0/authorize",
-                "client_id": "gantry-client-id",
-                "redirect_uri": "https://gantry.gov.au/api/v4/auth/oidc/entra-gov/callback",
-                "scopes": ["openid", "profile", "email"],
-                "group_claim": "groups",
+                "tenant_id": entra::TENANT, "origin": "https://gantry.example.org", "signing_certificate": entra::SIGNER.0,
                 "role_mappings": {},
                 "clearance_mappings": {},
                 "updated_at": chrono::Utc::now(),
@@ -4507,23 +4502,21 @@ async fn government_tender_pillars_cross_domain_sod_mfa_shares_idempotency_and_c
         .await;
     assert_eq!(st, StatusCode::OK);
 
-    let (st, _, oidc_auth) = h
+    let (st, _, saml_auth) = h
         .json_req(
             Method::GET,
-            "/api/v4/auth/oidc/entra-gov/authorize",
+            "/api/v4/auth/saml/entra-gov/authorize",
             None,
             None,
         )
         .await;
-    assert_eq!(st, StatusCode::OK, "oidc authorize failed: {oidc_auth}");
-    assert!(oidc_auth["api_response"]["authorize_url"]
-        .as_str()
-        .unwrap()
-        .contains("code_challenge_method=S256"));
-    assert!(oidc_auth["api_response"]["authorize_url"]
-        .as_str()
-        .unwrap()
-        .starts_with("https://login.microsoftonline.com/tenant/oauth2/v2.0/authorize?"));
+    assert_eq!(st, StatusCode::OK, "SAML authorize failed: {saml_auth}");
+    let url = saml_auth["api_response"]["authorize_url"].as_str().unwrap();
+    assert!(url.contains("SAMLRequest=") && url.contains("RelayState="));
+    assert!(url.starts_with(&format!(
+        "https://login.microsoftonline.com/{}/saml2?",
+        entra::TENANT
+    )));
 }
 
 #[tokio::test]
@@ -4654,22 +4647,18 @@ async fn council_security_and_contract_regressions_e2e() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(disabled_body["api_response"]["enabled"], false);
 
-    // 2. Council H6 + M4/M7: SSO provider PUT without `kind` defaults to "oidc"; public GET hides
+    // 2. Council H6 + M4/M7: SSO provider PUT without `kind` defaults to "entra_saml"; public GET hides
     // mappings and disabled providers while Admin GET returns full config
     let (st, _, _) = h
         .json_req(
             Method::PUT,
-            "/api/v4/auth/sso/providers/gov-oidc",
+            "/api/v4/auth/sso/providers/gov-saml",
             Some(&admin_cookie),
             Some(json!({
-                "id": "gov-oidc",
-                "name": "Gov OIDC",
+                "id": "gov-saml",
+                "name": "Gov Entra",
                 "enabled": true,
-                "issuer_url": "https://idp.example.gov.au/realms/main",
-                "client_id": "gantry-web",
-                "redirect_uri": "https://gantry.example.gov.au/api/v4/auth/oidc/gov-oidc/callback",
-                "scopes": ["openid", "profile"],
-                "group_claim": "groups",
+                "tenant_id": entra::TENANT, "origin": "https://gantry.example.org", "signing_certificate": entra::SIGNER.0,
                 "role_mappings": { "secret-admins": ["admin"] },
                 "clearance_mappings": { "secret-admins": "TLP:RED" },
             })),
@@ -4685,8 +4674,7 @@ async fn council_security_and_contract_regressions_e2e() {
                 "id": "disabled-idp",
                 "name": "Disabled IdP",
                 "enabled": false,
-                "issuer_url": "https://disabled.example.gov.au/realms/main",
-                "client_id": "gantry-disabled",
+                "tenant_id": entra::TENANT, "origin": "https://gantry.example.org", "signing_certificate": entra::SIGNER.0,
             })),
         )
         .await;
@@ -4698,7 +4686,7 @@ async fn council_security_and_contract_regressions_e2e() {
     assert_eq!(st, StatusCode::OK);
     let pub_items = pub_sso["api_response"]["items"].as_array().unwrap();
     assert_eq!(pub_items.len(), 1);
-    assert_eq!(pub_items[0]["id"], "gov-oidc");
+    assert_eq!(pub_items[0]["id"], "gov-saml");
     assert!(pub_items[0].get("role_mappings").is_none());
     assert!(pub_items[0].get("clearance_mappings").is_none());
 
@@ -5095,3 +5083,6 @@ async fn right_passwords_do_not_use_up_the_limit_for_wrong_ones() {
     let message = body["api_error_message"].as_str().unwrap_or_default();
     assert!(message.starts_with("Too many failed"), "{message}");
 }
+
+#[path = "support/entra.rs"]
+mod entra;

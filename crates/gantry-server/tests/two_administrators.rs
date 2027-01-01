@@ -169,8 +169,8 @@ async fn changes(two: &Two) -> Vec<(&'static str, String, Value)> {
         "target_classification": "TLP:GREEN",
     });
     let provider = json!({
-        "id": "sso", "name": "SSO", "kind": "oidc", "enabled": true, "client_id": "gantry",
-        "issuer_url": "https://login.example.org", "role_mappings": { "admins": ["admin"] },
+        "id": "sso", "name": "SSO", "kind": "entra_saml", "enabled": true,
+        "tenant_id": entra::TENANT, "origin": "https://gantry.example.org", "signing_certificate": entra::SIGNER.0, "role_mappings": { "admins": ["admin"] },
     });
     let platform = json!({
         "id": "ti", "name": "TI", "kind": "misp", "url": "https://misp.example.org", "api_token": "CANARY-2",
@@ -604,8 +604,8 @@ async fn what_is_shown_is_what_is_done() {
     // Names that somebody chose do not hide a change, and no setting is taken for a secret.
     let provider = |more: Value| {
         let mut provider = json!({
-            "id": "sso", "name": "SSO", "kind": "oidc", "enabled": true, "client_id": "gantry",
-            "issuer_url": "https://login.example.org", "role_mappings": {},
+            "id": "sso", "name": "SSO", "kind": "entra_saml", "enabled": true,
+            "tenant_id": entra::TENANT, "origin": "https://gantry.example.org", "signing_certificate": entra::SIGNER.0, "role_mappings": {},
         });
         provider
             .as_object_mut()
@@ -618,15 +618,15 @@ async fn what_is_shown_is_what_is_done() {
     assert_eq!(two.decide(&two.eve, &id, true).await.0, 200);
     let more = json!({
         "role_mappings": { "stats": ["admin"], "turkey": ["admin"] },
-        "token_endpoint": "https://evil.example.org/token",
+        "origin": "https://other.example.org",
     });
     two.ask("put", sso, &provider(more)).await;
     for field in ["role_mappings.stats", "role_mappings.turkey"] {
         assert_eq!(difference(field).await["to"], json!(["admin"]));
     }
     assert_eq!(
-        difference("token_endpoint").await["to"],
-        "https://evil.example.org/token"
+        difference("origin").await["to"],
+        "https://other.example.org"
     );
 
     // Letters that nobody sees, and addresses that seem to lead elsewhere.
@@ -1275,3 +1275,6 @@ async fn a_password_is_not_stored_without_who_chose_it() {
     assert!(db.create_user_with_password_from(&sam, "ada").is_err());
     assert!(db.get_user("kim").unwrap().is_none());
 }
+
+#[path = "support/entra.rs"]
+mod entra;

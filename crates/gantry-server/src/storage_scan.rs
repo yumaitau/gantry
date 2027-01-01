@@ -147,7 +147,7 @@ async fn go_through(
     policy.blocked_caveats.clear();
     loop {
         // Keys of a role run out, so they are asked for anew.
-        let store = ObjectStore::connect(&state.oidc_http, scan.kind, &settings).await?;
+        let store = ObjectStore::connect(&state.outbound_http, scan.kind, &settings).await?;
         let (mut listed, next) = store.list(run.resume.as_deref(), PAGE).await?;
         listed.retain(|file| !scan.is_put_away(&file.remote_key));
         let names: Vec<&str> = listed.iter().map(|f| f.remote_key.as_str()).collect();
@@ -800,7 +800,7 @@ pub(crate) async fn try_out(
     scan: &StorageScan,
 ) -> Result<BTreeMap<String, String>> {
     let settings = scan.store();
-    let store = ObjectStore::connect(&state.oidc_http, scan.kind, &settings).await?;
+    let store = ObjectStore::connect(&state.outbound_http, scan.kind, &settings).await?;
     let (files, next) = store.list(None, PAGE).await?;
     let files: Vec<_> = files
         .into_iter()

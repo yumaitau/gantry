@@ -1,0 +1,622 @@
+//! Exercise the redirect, signed POST, browser binding and local account policy together.
+#[path = "support/entra.rs"]
+mod entra;
+use axum::http::{header, HeaderMap, Request, StatusCode};
+use axum::Router;
+use chrono::Utc;
+use entra::{SIGNER, TENANT};
+use gantry_core::{EngineConfig, GantryEngine};
+use gantry_markings::{au_pspf_ism_config, ClassificationEngine};
+use gantry_models::User;
+use gantry_server::{build_router, AppState};
+use gantry_store::{hash_password, Storage};
+use saml_rs::{
+    Attribute, Attributes, CertificatePem, Credentials, EntityId, IdentityProvider,
+    InMemoryReplayCache, MetadataTrustPolicy, NameId, PrivateKeyPem, SpDescriptor, SsoAssertion,
+};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::time::{Duration, SystemTime};
+use tempfile::tempdir;
+use tower::ServiceExt;
+
+const CONFIG: &str = "/api/v4/auth/sso/providers/agency";
+const ACS: &str = "/api/v4/auth/saml/acs";
+const BINDING: &str = "__Host-gantry_saml_binding=";
+const OBJECT: &str = "7315dbe6-5118-43c8-a166-9cc67670ae56";
+
+fn settings() -> Value {
+    json!({
+        "id":"agency","name":"Agency","kind":"entra_saml","tenant_id":TENANT,
+        "origin":"https://gantry.example.org","signing_certificate":SIGNER.0,
+        "enabled":true,"allow_jit_provisioning":true,
+    })
+}
+
+fn mock() -> IdentityProvider {
+    IdentityProvider::builder(format!("https://sts.windows.net/{TENANT}/"))
+        .sso_redirect(format!("https://login.microsoftonline.com/{TENANT}/saml2"))
+        .credentials(Credentials::signing(
+            CertificatePem::new(SIGNER.0.clone()),
+            PrivateKeyPem::new(SIGNER.1.clone()),
+        ))
+        .build()
+        .unwrap()
+}
+
+async fn setup_gantry_app() -> (tempfile::TempDir, Router, String) {
+    setup_gantry_app_with(false).await
+}
+
+async fn setup_gantry_app_with(require_mfa: bool) -> (tempfile::TempDir, Router, String) {
+    let dir = tempdir().expect("tempdir");
+    let classification = ClassificationEngine::new(au_pspf_ism_config()).expect("au pspf");
+    let storage = Storage::open(dir.path(), classification).expect("storage");
+    let engine = GantryEngine::new(
+        storage,
+        EngineConfig {
+            alert_threshold: 500,
+            ..EngineConfig::default()
+        },
+    );
+    engine.bootstrap().expect("bootstrap");
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
+
+    let admin = User {
+        username: "admin".to_string(),
+        name: "Administrator".to_string(),
+        email: Some("admin@agency.gov.au".to_string()),
+        classification: "TOP SECRET".to_string(),
+        roles: vec!["admin".to_string(), "user".to_string()],
+        is_admin: true,
+        is_active: true,
+        password_hash: hash_password("AdminPass!2026").unwrap(),
+        api_keys: BTreeMap::new(),
+        settings: gantry_models::UserSettings::default(),
+        groups: vec![],
+        created: Utc::now(),
+        last_login: None,
+    };
+    engine.db().put_user(&admin).unwrap();
+    let admin_session = engine
+        .db()
+        .create_session_with(
+            "admin",
+            3600,
+            if require_mfa {
+                gantry_store::SecondFactor::Code
+            } else {
+                gantry_store::SecondFactor::None
+            },
+        )
+        .unwrap();
+
+    let state = AppState::new(engine, false, None, 500)
+        .with_runtime_flags(false, false)
+        .with_defence_auth_policy(require_mfa, false);
+    let router = build_router(state);
+    (
+        dir,
+        router,
+        format!("gantry_session={}", admin_session.token),
+    )
+}
+
+async fn send(app: &Router, request: Request<axum::body::Body>) -> (StatusCode, HeaderMap, Value) {
+    let resp = app.clone().oneshot(request).await.unwrap();
+    let (status, headers) = (resp.status(), resp.headers().clone());
+    let body = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    (
+        status,
+        headers,
+        serde_json::from_slice(&body).unwrap_or(Value::Null),
+    )
+}
+
+fn put_json(uri: &str, cookie: &str, body: &Value) -> Request<axum::body::Body> {
+    Request::builder()
+        .method("PUT")
+        .uri(uri)
+        .header(header::COOKIE, cookie)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(body.to_string()))
+        .unwrap()
+}
+
+fn get_as_browser(uri: &str, cookie: &str) -> Request<axum::body::Body> {
+    Request::builder()
+        .uri(uri)
+        .header(header::COOKIE, cookie)
+        .header(header::ACCEPT, "text/html,application/xhtml+xml,*/*;q=0.8")
+        .body(axum::body::Body::empty())
+        .unwrap()
+}
+
+async fn begin(app: &Router) -> (String, String) {
+    let (status, headers, payload) = send(
+        app,
+        get_as_browser("/api/v4/auth/saml/agency/authorize", ""),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let cookie = headers[header::SET_COOKIE].to_str().unwrap();
+    assert!(
+        cookie.starts_with(BINDING)
+            && cookie.contains("SameSite=None")
+            && cookie.contains("Secure")
+            && cookie.contains("HttpOnly")
+    );
+    let location = payload["api_response"]["authorize_url"].as_str().unwrap();
+    let url = url::Url::parse(location).unwrap();
+    assert_eq!(url.host_str(), Some("login.microsoftonline.com"));
+    assert_eq!(url.path(), format!("/{TENANT}/saml2"));
+    (
+        cookie.split(';').next().unwrap().to_owned(),
+        url.query().unwrap().to_owned(),
+    )
+}
+
+fn response(idp: &IdentityProvider, query: &str, claims: &Value) -> String {
+    let entity = "https://gantry.example.org/saml/agency";
+    let metadata = format!(
+        r#"<EntityDescriptor xmlns="urn:oasis:names:tc:SAML:2.0:metadata" entityID="{entity}">
+       <SPSSODescriptor WantAssertionsSigned="true" protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
+         <AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="https://gantry.example.org{ACS}" index="0"/>
+       </SPSSODescriptor></EntityDescriptor>"#
+    );
+    let sp = SpDescriptor::from_metadata_xml(
+        EntityId::try_new(entity).unwrap(),
+        &metadata,
+        MetadataTrustPolicy::Unverified,
+    )
+    .unwrap();
+    let peer = idp.service_provider(&sp);
+    let request = peer
+        .receive_login(Duration::from_secs(600))
+        .redirect(query, &mut InMemoryReplayCache::new())
+        .unwrap();
+    let mut attrs = vec![
+        Attribute::text(
+            "http://schemas.microsoft.com/identity/claims/tenantid",
+            [claims["tenant"].as_str().unwrap_or(TENANT)],
+        ),
+        Attribute::text(
+            "http://schemas.microsoft.com/identity/claims/objectidentifier",
+            [claims["sub"].as_str().unwrap_or(OBJECT)],
+        ),
+        Attribute::text(
+            "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name",
+            [claims["preferred_username"].as_str().unwrap_or("jo")],
+        ),
+    ];
+    if let Some(groups) = claims["groups"].as_array() {
+        attrs.push(Attribute::text(
+            "http://schemas.microsoft.com/ws/2008/06/identity/claims/groups",
+            groups.iter().map(|v| v.as_str().unwrap()),
+        ));
+    }
+    if claims["amr"]
+        .as_array()
+        .is_some_and(|v| v.iter().any(|a| a == "mfa"))
+    {
+        attrs.push(Attribute::text(
+            "http://schemas.microsoft.com/claims/authnmethodsreferences",
+            ["http://schemas.microsoft.com/claims/multipleauthn"],
+        ));
+    }
+    let assertion = SsoAssertion::new(NameId::persistent("account").unwrap(), SystemTime::now())
+        .attributes(Attributes::new(attrs));
+    let issued = peer.respond_login(&request, assertion).post().unwrap();
+    let mut form = url::form_urlencoded::Serializer::new(String::new());
+    for field in issued.post_form().unwrap().fields() {
+        form.append_pair(field.name(), field.value());
+    }
+    form.finish()
+}
+
+async fn post(
+    app: &Router,
+    cookie: &str,
+    form: String,
+    accept: &str,
+) -> (StatusCode, HeaderMap, Value) {
+    let request = Request::post(ACS)
+        .header(header::COOKIE, cookie)
+        .header(header::ACCEPT, accept)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(axum::body::Body::from(form))
+        .unwrap();
+    send(app, request).await
+}
+
+async fn sign_in(
+    app: &Router,
+    idp: &IdentityProvider,
+    claims: Value,
+) -> (StatusCode, HeaderMap, Value) {
+    let (cookie, query) = begin(app).await;
+    post(
+        app,
+        &cookie,
+        response(idp, &query, &claims),
+        "application/json",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn only_the_matching_browser_can_use_a_signed_response_once() {
+    let (_dir, app, admin) = setup_gantry_app().await;
+    let idp = mock();
+    let mut config = settings();
+    config["allow_jit_provisioning"] = json!(false);
+    assert_eq!(
+        send(&app, put_json(CONFIG, &admin, &config)).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        sign_in(&app, &idp, json!({})).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        send(&app, put_json(CONFIG, &admin, &settings())).await.0,
+        StatusCode::OK
+    );
+    let (cookie, query) = begin(&app).await;
+    let form = response(&idp, &query, &json!({}));
+    assert_eq!(
+        post(&app, &cookie, form.clone(), "application/json")
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        post(&app, &cookie, form, "application/json").await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (_, query) = begin(&app).await;
+    let form = response(&idp, &query, &json!({}));
+    assert_eq!(
+        post(&app, &cookie, form, "application/json").await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        sign_in(&app, &idp, json!({"tenant":OBJECT})).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (cookie, query) = begin(&app).await;
+    let form = response(&idp, &query, &json!({}));
+    assert_eq!(
+        send(&app, put_json(CONFIG, &admin, &settings())).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        post(&app, &cookie, form, "application/json").await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (cookie, query) = begin(&app).await;
+    let form = response(&idp, &query, &json!({}));
+    let mut params: Vec<_> = url::form_urlencoded::parse(form.as_bytes())
+        .into_owned()
+        .collect();
+    let message = params
+        .iter_mut()
+        .find(|(name, _)| name == "SAMLResponse")
+        .unwrap();
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let xml = String::from_utf8(STANDARD.decode(&message.1).unwrap()).unwrap();
+    assert!(xml.contains(OBJECT));
+    message.1 = STANDARD.encode(xml.replace(OBJECT, TENANT));
+    let changed = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(params)
+        .finish();
+    let (status, headers, _) = post(&app, &cookie, changed, "text/html").await;
+    assert_eq!(status, StatusCode::FOUND);
+    assert_eq!(headers[header::LOCATION], "/?sso_error=failed");
+    assert!(!headers.contains_key(header::SET_COOKIE));
+}
+
+#[tokio::test]
+async fn other_providers_and_directory_sync_cannot_be_turned_on() {
+    let (_dir, app, admin) = setup_gantry_app().await;
+    for kind in ["saml", "oauth2", "oidc", "okta", ""] {
+        let mut p = settings();
+        p["kind"] = json!(kind);
+        assert_eq!(
+            send(&app, put_json(CONFIG, &admin, &p)).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    for tenant in [
+        "common",
+        "organizations",
+        "123",
+        "https://other.example.org",
+    ] {
+        let mut p = settings();
+        p["tenant_id"] = json!(tenant);
+        assert_eq!(
+            send(&app, put_json(CONFIG, &admin, &p)).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert_eq!(
+        send(&app, put_json(CONFIG, &admin, &settings())).await.0,
+        StatusCode::OK
+    );
+    for path in [
+        "/api/v4/auth/oidc/agency/authorize",
+        "/api/v4/auth/oidc/callback",
+        "/api/v4/auth/sso/callback",
+    ] {
+        assert!(!send(&app, get_as_browser(path, "")).await.0.is_success());
+    }
+    let mut directory = json!({ "enabled": true, "protocol": "ldaps", "host": "dc.agency.gov.au" });
+    let (status, _, _) = send(&app, put_json("/api/v4/auth/directory", &admin, &directory)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    directory["enabled"] = json!(false);
+    let (status, _, _) = send(&app, put_json("/api/v4/auth/directory", &admin, &directory)).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_open_page_does_not_keep_a_session_alive() {
+    let dir = tempdir().unwrap();
+    let storage = Storage::open(
+        dir.path(),
+        ClassificationEngine::new(au_pspf_ism_config()).unwrap(),
+    )
+    .unwrap();
+    let engine = GantryEngine::new(storage, EngineConfig::default());
+    engine.bootstrap().unwrap();
+    // These tests are about something else than the antivirus.
+    let nobody = gantry_store::WithoutAntivirus::new("test", "no antivirus here");
+    engine.db().set_without_antivirus(Some(&nobody)).unwrap();
+    engine
+        .db()
+        .seed_default_admin("AdminPass!2026", "TOP SECRET")
+        .unwrap();
+    let app = build_router(AppState::new(engine.clone(), false, None, 500));
+    let whoami = |token: &str, header_name: Option<&'static str>| {
+        let mut request = Request::builder()
+            .uri("/api/v4/user/whoami")
+            .header(header::COOKIE, format!("gantry_session={token}"));
+        if let Some(name) = header_name {
+            request = request.header(name, "1");
+        }
+        request.body(axum::body::Body::empty()).unwrap()
+    };
+    let session_left_for = |minutes: i64| {
+        let session = gantry_store::Session {
+            token: format!("token-{minutes}-{}", rand::random::<u64>()),
+            username: "admin".to_string(),
+            created_at: Utc::now() - chrono::Duration::minutes(minutes),
+            expires_at: Utc::now() + chrono::Duration::hours(8),
+            second_factor: gantry_store::SecondFactor::None,
+            password_change_due: false,
+        };
+        engine.db().put_session(&session).unwrap();
+        session.token
+    };
+
+    let (status, _, body) = send(&app, whoami(&session_left_for(14), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["api_response"]["session_idle_secs"], 900);
+    let (status, _, _) = send(&app, whoami(&session_left_for(16), None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Neither a timed refresh nor a live-update connection counts as somebody being there.
+    for name in ["x-gantry-background", "upgrade"] {
+        let token = session_left_for(14);
+        let (status, _, _) = send(&app, whoami(&token, Some(name))).await;
+        assert_eq!(status, StatusCode::OK);
+        let session = engine.db().get_active_session(&token, 13 * 60, false);
+        assert!(session.unwrap().is_none(), "{name} restarted the clock");
+    }
+}
+
+/// What an administrator taking access away does here, losing a group at the provider does too.
+#[tokio::test]
+async fn losing_a_group_revokes_what_was_set_up_with_it() {
+    let idp = mock();
+    let (_dir, app, admin) = setup_gantry_app().await;
+    let provider = json!({
+        "id": "agency", "name": "Agency", "tenant_id": TENANT, "origin": "https://gantry.example.org","signing_certificate":SIGNER.0,
+        "enabled": true, "allow_jit_provisioning": true,
+        "role_mappings": { "f72a3353-69ab-4bd0-81be-86e25e2c3ab1": ["admin", "user"], "f72a3353-69ab-4bd0-81be-86e25e2c3ab3": ["user"] },
+        "clearance_mappings": { "f72a3353-69ab-4bd0-81be-86e25e2c3ab2": "PROTECTED" },
+    });
+    let uri = "/api/v4/auth/sso/providers/agency";
+    assert_eq!(
+        send(&app, put_json(uri, &admin, &provider)).await.0,
+        StatusCode::OK
+    );
+
+    let jo = |groups: Value| json!({ "sub": OBJECT, "preferred_username": "jo@agency.gov.au", "groups": groups });
+    let cookie_of = |headers: &HeaderMap| {
+        let cookies = headers.get_all(header::SET_COOKIE).iter();
+        let mut cookies = cookies.filter_map(|c| c.to_str().ok()?.split(';').next());
+        cookies
+            .find(|c| c.starts_with("gantry_session="))
+            .unwrap()
+            .to_string()
+    };
+    let whoami = |name: header::HeaderName, value: String| {
+        let request = Request::builder()
+            .uri("/api/v4/user/whoami")
+            .header(name, value);
+        send(&app, request.body(axum::body::Body::empty()).unwrap())
+    };
+
+    let (status, headers, _) = sign_in(
+        &app,
+        &idp,
+        jo(json!([
+            "f72a3353-69ab-4bd0-81be-86e25e2c3ab1",
+            "f72a3353-69ab-4bd0-81be-86e25e2c3ab2"
+        ])),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let old_session = cookie_of(&headers);
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v4/auth/apikey")
+        .header(header::COOKIE, &old_session)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(
+            json!({ "name": "script", "acl": ["R"] }).to_string(),
+        ))
+        .unwrap();
+    let (status, _, reply) = send(&app, request).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let key = format!(
+        "Bearer {}",
+        reply["api_response"]["apikey"].as_str().unwrap()
+    );
+    assert_eq!(
+        whoami(header::AUTHORIZATION, key.clone()).await.0,
+        StatusCode::OK
+    );
+
+    // Signing in again with the same groups changes nothing.
+    sign_in(
+        &app,
+        &idp,
+        jo(json!([
+            "f72a3353-69ab-4bd0-81be-86e25e2c3ab1",
+            "f72a3353-69ab-4bd0-81be-86e25e2c3ab2"
+        ])),
+    )
+    .await;
+    assert_eq!(
+        whoami(header::AUTHORIZATION, key.clone()).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        whoami(header::COOKIE, old_session.clone()).await.0,
+        StatusCode::OK
+    );
+
+    let (status, headers, body) = sign_in(
+        &app,
+        &idp,
+        jo(json!(["f72a3353-69ab-4bd0-81be-86e25e2c3ab3"])),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["api_response"]["is_admin"], false);
+    assert_eq!(
+        whoami(header::AUTHORIZATION, key).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        whoami(header::COOKIE, old_session).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        whoami(header::COOKIE, cookie_of(&headers)).await.0,
+        StatusCode::OK
+    );
+
+    // A disabled account stays disabled.
+    let uri = "/api/v4/user/jo@agency.gov.au";
+    let (status, _, reply) = send(&app, {
+        let mut request = put_json(uri, &admin, &json!({ "is_active": false }));
+        *request.method_mut() = axum::http::Method::POST;
+        request
+    })
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    for _ in 0..2 {
+        let (status, _, _) = sign_in(
+            &app,
+            &idp,
+            jo(json!(["f72a3353-69ab-4bd0-81be-86e25e2c3ab1"])),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    // Somebody else whose name comes out the same does not get the account.
+    let other = json!({ "sub": TENANT, "preferred_username": "JO@agency.gov.au" });
+    assert_eq!(sign_in(&app, &idp, other).await.0, StatusCode::FORBIDDEN);
+}
+
+/// With `GANTRY_REQUIRE_MFA`, reviewing needs a second factor in this sign-in. For single sign-on
+/// that is up to the provider, because Gantry does not ask for its own code there.
+#[tokio::test]
+async fn reviewing_after_single_sign_on_needs_the_providers_second_factor() {
+    let idp = mock();
+    let (dir, app, admin) = setup_gantry_app_with(true).await;
+    let mut provider = json!({
+        "id": "agency", "name": "Agency", "tenant_id": TENANT, "origin": "https://gantry.example.org","signing_certificate":SIGNER.0,
+        "enabled": true, "allow_jit_provisioning": true,
+        "role_mappings": { "f72a3353-69ab-4bd0-81be-86e25e2c3ab4": ["approver"] },
+    });
+    let uri = "/api/v4/auth/sso/providers/agency";
+    assert_eq!(
+        send(&app, put_json(uri, &admin, &provider)).await.0,
+        StatusCode::OK
+    );
+    let jo = |amr: Value| json!({ "sub": OBJECT, "preferred_username": "jo", "groups": ["f72a3353-69ab-4bd0-81be-86e25e2c3ab4"], "amr": amr });
+    // Reviewing a transfer that does not exist gets past the check to `404`.
+    let review = async |claims: Value| {
+        let (status, headers, body) = sign_in(&app, &idp, claims).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let mut cookies = headers.get_all(header::SET_COOKIE).iter();
+        let cookie = cookies
+            .find_map(|c| {
+                let cookie = c.to_str().ok()?.split(';').next()?;
+                cookie.starts_with("gantry_session=").then_some(cookie)
+            })
+            .unwrap();
+        let request = |method: &str, uri: &str, body: Value| {
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header(header::COOKIE, cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(axum::body::Body::from(body.to_string()))
+                .unwrap()
+        };
+        let (_, _, mfa) = send(&app, request("GET", "/api/v4/auth/mfa/status", Value::Null)).await;
+        assert_eq!(mfa["api_response"]["single_sign_on"], true);
+        let body = json!({ "action": "approve", "justification": "Checked by hand" });
+        let uri = "/api/v4/transfer/quarantine/none/review";
+        let (status, _, reply) = send(&app, request("POST", uri, body)).await;
+        let was_let_in = status == StatusCode::NOT_FOUND;
+        assert!(was_let_in || status == StatusCode::FORBIDDEN, "{reply}");
+        assert_eq!(mfa["api_response"]["signed_in_with_mfa"], was_let_in);
+        was_let_in
+    };
+
+    assert!(!review(jo(Value::Null)).await);
+    assert!(!review(jo(json!(["pwd"]))).await);
+    assert!(review(jo(json!(["pwd", "mfa"]))).await);
+
+    // A Gantry code of their own does not count, because nobody asked for it.
+    let db = gantry_store::Datastore::open(dir.path().join("gantry.db")).unwrap();
+    db.put_user_mfa(&gantry_store::UserMfaRecord {
+        username: "jo".to_string(),
+        secret_b32: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".to_string(),
+        enabled: true,
+        enrolled_at: Some(Utc::now()),
+        last_used_step: None,
+        recovery_hashes: Vec::new(),
+    })
+    .unwrap();
+    assert!(!review(jo(json!(["pwd"]))).await);
+
+    // An administrator can say that the provider always asks for one.
+    provider["enforces_mfa"] = json!(true);
+    assert_eq!(
+        send(&app, put_json(uri, &admin, &provider)).await.0,
+        StatusCode::OK
+    );
+    assert!(review(jo(Value::Null)).await);
+}

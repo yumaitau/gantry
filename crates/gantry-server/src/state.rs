@@ -13,7 +13,7 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 use crate::auth::CallerAuth;
 use crate::backup_schedule::Backups;
 use crate::client_ip::TrustedProxies;
-use crate::enterprise_auth::{ApiRateLimiter, OidcDiscoveryCache};
+use crate::enterprise_auth::ApiRateLimiter;
 use crate::error::{ApiError, ApiResult};
 use crate::icap::{IcapMetrics, IcapStatus, IcapUploadPolicy};
 use crate::look_back::DEFAULT_LOOK_BACK_DAYS;
@@ -122,12 +122,10 @@ pub struct AppState {
     pub confirm_roles_days: u32,
     /// What people read before they sign in.
     pub sign_in_notice: Option<Arc<str>>,
-    pub oidc_allow_loopback: bool,
     pub api_rate_limiter: ApiRateLimiter,
     pub callback_signing_secret: Option<String>,
     pub signing_key: Arc<AgencySigningKey>,
-    pub oidc_http: reqwest::Client,
-    pub oidc_discovery: Arc<OidcDiscoveryCache>,
+    pub outbound_http: reqwest::Client,
     pub login_failures: Arc<Mutex<HashMap<String, (u32, Instant)>>>,
     pub argon2_semaphore: Arc<Semaphore>,
     pub ws_semaphore: Arc<Semaphore>,
@@ -166,12 +164,12 @@ impl AppState {
                 );
             }),
         );
-        let oidc_http = gantry_services::net_guard::http_client()
+        let outbound_http = gantry_services::net_guard::http_client()
             .dns_resolver(Arc::new(gantry_services::net_guard::GuardedResolver))
             .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(15))
             .build()
-            .expect("OIDC reqwest client");
+            .expect("outbound HTTP client");
         Self {
             engine,
             no_auth,
@@ -199,12 +197,10 @@ impl AppState {
             many_files: Default::default(),
             confirm_roles_days: 0,
             sign_in_notice: None,
-            oidc_allow_loopback: false,
             api_rate_limiter: ApiRateLimiter::new(0),
             callback_signing_secret: None,
             signing_key,
-            oidc_http,
-            oidc_discovery: Arc::default(),
+            outbound_http,
             login_failures: Arc::new(Mutex::new(HashMap::new())),
             argon2_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_ARGON2_JOBS)),
             ws_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_WS_CONNECTIONS)),
@@ -331,12 +327,6 @@ impl AppState {
     pub fn with_runtime_flags(mut self, cdr_sandbox: bool, metrics_public: bool) -> Self {
         self.cdr_sandbox = cdr_sandbox;
         self.metrics_public = metrics_public;
-        self
-    }
-
-    /// Test-only helper enabling loopback `http://127.0.0.1` OIDC endpoints for mock-IdP tests.
-    pub fn with_oidc_allow_loopback(mut self, allow: bool) -> Self {
-        self.oidc_allow_loopback = allow;
         self
     }
 

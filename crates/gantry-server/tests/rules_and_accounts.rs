@@ -118,8 +118,8 @@ async fn mistakes_in_accounts_are_refused() {
     assert_eq!(status, 409, "{twice}");
 
     let provider = |role: &str| {
-        json!({ "id": "staff", "name": "Staff", "kind": "oidc", "enabled": false,
-        "issuer_url": "https://login.example.org", "client_id": "gantry", "redirect_uri": "",
+        json!({ "id": "staff", "name": "Staff", "kind": "entra_saml", "enabled": false,
+        "tenant_id": entra::TENANT, "origin": "https://gantry.example.org", "signing_certificate": entra::SIGNER.0,
         "role_mappings": { "Reviewers": [role] } })
     };
     let path = "/api/v4/auth/sso/providers/staff";
@@ -128,3 +128,6 @@ async fn mistakes_in_accounts_are_refused() {
     let (status, saved) = call(&server, &root, "put", path, provider("Approver")).await;
     assert_eq!(status, 200, "{saved}");
 }
+
+#[path = "support/entra.rs"]
+mod entra;

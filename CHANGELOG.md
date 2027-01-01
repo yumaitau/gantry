@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Sign-in migration
+
+Microsoft Entra ID SAML replaces all previous SSO connections. Local accounts and API keys continue to work. Verify local administrator access and read the [migration guide](docs/ENTRA_SAML.md) before upgrading. Old connections cannot sign in and accounts are never linked automatically by name or email.
+
 ## [0.1.5] - 2027-01-01
 
 Gantry now shows where a check stopped, including on transfers, in mail and in signed partner reports. Analysis failures and unavailable storage readings have distinct results.

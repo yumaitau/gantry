@@ -25,7 +25,7 @@ The code is the source of truth. Everything here was taken from the handler sour
 8. [Alerts, workflows, search, services, signatures, heuristics, badlist and safelist](#8-alerts-workflows-search-services-signatures-heuristics-badlist-and-safelist)
 9. [CDR, Gatekeeper, DLP, SBOM, feeds, intelligence, TIP and STIX](#9-cdr-gatekeeper-dlp-sbom-feeds-intelligence-tip-and-stix)
 10. [Cross-domain transfers, quarantine, shares, connectors, receipts, diodes and structured data](#10-cross-domain-transfers-quarantine-shares-connectors-receipts-diodes-and-structured-data)
-11. [SSO, OIDC and LDAP directory](#11-sso-oidc-and-ldap-directory)
+11. [Entra ID SAML and LDAP directory](#11-entra-id-saml-and-ldap-directory)
 12. [System, audit log, SIEM sinks, health and metrics](#12-system-audit-log-siem-sinks-health-and-metrics)
 13. [External service worker API](#13-external-service-worker-api)
 14. [MCP server, WebSockets and OpenAPI](#14-mcp-server-websockets-and-openapi)
@@ -78,7 +78,7 @@ All user-facing handlers authenticate through one of four axum extractors define
 
 | Credential | How to send it | Obtained from |
 |---|---|---|
-| Session cookie | `Cookie: gantry_session=<token>` | `POST /api/v4/auth/login` (or the OIDC callback, or MFA verify, which rotates it) |
+| Session cookie | `Cookie: gantry_session=<token>` | `POST /api/v4/auth/login` (or the Entra ID SAML callback, or MFA verify, which rotates it) |
 | API key with username | `X-User: <username>` and `X-Apikey: <key>` | `POST /api/v4/auth/apikey` |
 | API key as bearer token | `Authorization: Bearer <key>` | `POST /api/v4/auth/apikey` |
 | Worker service key | `X-Service-Key: <secret>` or `Authorization: Bearer <secret>` | `GANTRY_SERVICE_API_KEY` (server configuration) |
@@ -138,7 +138,7 @@ Role matching in `caller_has_explicit_role` is case-insensitive but does not tri
 ### 2.6 MFA and password policy
 
 - **TOTP MFA** is per user. When enabled, `POST /api/v4/auth/login` requires `totp_code` or `recovery_code` (see [5.2](#post-apiv4authlogin)). Enrolment endpoints are in [section 6](#6-users-and-mfa).
-- **`GANTRY_REQUIRE_MFA=true`** applies to reviewing transfers, every change that only administrators may make, sharing files for download, and creating API keys for administrators and approvers. Whoever did not use a second factor to sign in gets 403 `… needs multi-factor authentication (GANTRY_REQUIRE_MFA). …`, and `GET /api/v4/user/whoami` has `second_factor_missing: true` for them. With single sign-on, a second factor counts if the provider's ID token has `mfa` in `amr`, or if its `enforces_mfa` setting is on. For an API key, it counts what its owner had signed in with when they made it (`second_factor` of the key); for keys from before this was noted, whether they have TOTP enabled. No TOTP code is asked for at the time of the change.
+- **`GANTRY_REQUIRE_MFA=true`** applies to reviewing transfers, every change that only administrators may make, sharing files for download, and creating API keys for administrators and approvers. Whoever did not use a second factor to sign in gets 403 `… needs multi-factor authentication (GANTRY_REQUIRE_MFA). …`, and `GET /api/v4/user/whoami` has `second_factor_missing: true` for them. With single sign-on, a second factor counts if the signed SAML assertion includes the `multipleauthn` method, or if its `enforces_mfa` setting is on. For an API key, it counts what its owner had signed in with when they made it (`second_factor` of the key); for keys from before this was noted, whether they have TOTP enabled. No TOTP code is asked for at the time of the change.
 - **Passkeys** take the place of the code (see [Passkeys](#passkeys)). An account with one takes no TOTP codes any more, only recovery codes. With **`GANTRY_REQUIRE_PASSKEY=true`**, the rules of `GANTRY_REQUIRE_MFA` apply, and only a passkey or single sign-on with a second factor counts.
 - **Passwords** need at least `GANTRY_PASSWORD_MIN_CHARS` characters (8), or 15 with `GANTRY_ISM_PASSWORD_POLICY=true`, and may not be common ones. This counts when a password is set through `POST /api/v4/user/{username}`. See [Passwords](CONFIGURATION.md#passwords).
 
@@ -187,7 +187,7 @@ Almost every JSON endpoint wraps its result in the Assemblyline v4 envelope (`ga
 - `api_status_code` repeats the HTTP status.
 - On success `api_error_message` is `""`.
 
-**Not enveloped:** `/healthz`, `/readyz`, `/metrics`, `/api/v4/openapi.json`, `/api/v4/mcp` (JSON-RPC objects), WebSocket frames, every binary download (file download, disarm, CDR protect binary output, quarantine and share downloads, worker file download, CSV/NDJSON exports), and OIDC redirects. Each section notes these cases.
+**Not enveloped:** `/healthz`, `/readyz`, `/metrics`, `/api/v4/openapi.json`, `/api/v4/mcp` (JSON-RPC objects), WebSocket frames, every binary download (file download, disarm, CDR protect binary output, quarantine and share downloads, worker file download, CSV/NDJSON exports), and Entra ID SAML redirects. Each section notes these cases.
 
 ### 3.2 Errors
 
@@ -419,14 +419,13 @@ An answer to a `GET` of accounts, transfer policies, connectors, DLP and CDR pol
 | 62 | POST | `/api/v4/auth/mfa/enroll` | User, session cookie only (API keys rejected) | MFA |
 | 63 | POST | `/api/v4/auth/mfa/verify` | User, session cookie only (API keys rejected) | MFA |
 | 64 | POST | `/api/v4/auth/mfa/disable` | User, session cookie only (API keys rejected) | MFA |
-| 65 | GET | `/api/v4/auth/sso/providers` | None (admins see full config) | SSO, OIDC and LDAP |
-| 66 | PUT | `/api/v4/auth/sso/providers/{id}` | Admin | SSO, OIDC and LDAP |
-| 67 | DELETE | `/api/v4/auth/sso/providers/{id}` | Admin | SSO, OIDC and LDAP |
-| 68 | GET | `/api/v4/auth/oidc/{id}/authorize` | None | SSO, OIDC and LDAP |
-| 69 | GET | `/api/v4/auth/oidc/callback` | None (OIDC `state` + binding cookie) | SSO, OIDC and LDAP |
-| 70 | GET | `/api/v4/auth/sso/callback` | None (OIDC `state` + binding cookie) | SSO, OIDC and LDAP |
-| 71 | GET | `/api/v4/auth/directory` | Admin | SSO, OIDC and LDAP |
-| 72 | PUT | `/api/v4/auth/directory` | Admin | SSO, OIDC and LDAP |
+| 65 | GET | `/api/v4/auth/sso/providers` | None (admins see full config) | Entra ID SAML and LDAP |
+| 66 | PUT | `/api/v4/auth/sso/providers/{id}` | Admin | Entra ID SAML and LDAP |
+| 67 | DELETE | `/api/v4/auth/sso/providers/{id}` | Admin | Entra ID SAML and LDAP |
+| 68 | GET | `/api/v4/auth/saml/{id}/authorize` | None | Entra ID SAML and LDAP |
+| 69 | POST | `/api/v4/auth/saml/acs` | Single-use RelayState and browser binding | Entra ID SAML |
+| 71 | GET | `/api/v4/auth/directory` | Admin | Entra ID SAML and LDAP |
+| 72 | PUT | `/api/v4/auth/directory` | Admin | Entra ID SAML and LDAP |
 | 73 | GET | `/api/v4/user/whoami` | User | Auth and session |
 | 74 | POST | `/api/v4/auth/login` | None (credentials in body) | Auth and session |
 | 75 | POST | `/api/v4/auth/logout` | None (reads `gantry_session` cookie) | Auth and session |
@@ -7180,205 +7179,20 @@ curl -sS -X POST "https://gantry.example/api/v4/storage" \
 
 ---
 
-## 11. SSO, OIDC and LDAP directory
+## 11. Entra ID SAML and LDAP directory
 
-Source: `crates/gantry-server/src/routes/transfers.rs:4710-5580` and `crates/gantry-server/src/enterprise_auth.rs`. The general notes at the start of [10.2](#102-connectors-and-shared-notes-for-102-to-104) (identifier rule, axum rejections, 15-second timeout on `/api/v4/auth/*`) apply here too.
+See [configuration, migration and claim names](../ENTRA_SAML.md).
 
----
+### SSO providers
 
-### SSO / OIDC providers
+- `GET /api/v4/auth/sso/providers` returns enabled connection IDs, names and kinds plus the sign-in notice. Administrators see full settings and disabled entries.
+- `PUT /api/v4/auth/sso/providers/{id}` requires an administrator. Send `id`, `name`, `tenant_id` (directory GUID), `origin` (public HTTPS origin), and `signing_certificate` (one public Base64 X.509 certificate). The only accepted kind is `entra_saml`. The flags `enabled`, `allow_jit_provisioning` and `enforces_mfa` default to false. Optional `role_mappings` and `clearance_mappings` map Entra group object IDs to lists of roles and individual markings. Saving invalidates outstanding requests.
+- `DELETE /api/v4/auth/sso/providers/{id}` removes a connection. Administrator access is required.
 
-### Model: `SsoProviderConfig` (`transfer.rs:749`)
+### Start and finish sign-in
 
-| Field | Type | Required | Default | Notes |
-|---|---|---|---|---|
-| `id` | string | yes (serde) | — | Overwritten by the path parameter. |
-| `name` | string | yes (serde) | — | Trimmed. Empty becomes `id`. |
-| `kind` | string | no | `"oidc"` | Trimmed and lowercased. Must be `oidc` or `oauth2`. Both use the OIDC flow. `saml` is refused. |
-| `enabled` | bool | no | `false` | |
-| `issuer_url` | string | yes (serde) | — | Trimmed. May be `""` only if `authorization_endpoint` is set. Must pass OIDC URL validation if non-empty. |
-| `authorization_endpoint` | string \| null | no | null | If absent, found through discovery when a sign-in starts. |
-| `token_endpoint` | string \| null | no | null | If absent, found through discovery at callback time. |
-| `jwks_uri` | string \| null | no | null | Same. |
-| `userinfo_endpoint` | string \| null | no | null | Validated and stored. Not used by the callback. |
-| `client_id` | string | yes | — | Must not be empty. |
-| `client_secret_env` | string \| null | no | null | Environment variable name. Must start with `GANTRY_OIDC_`, be longer than the prefix, be at most 128 characters, and use only `A-Z0-9_`. Never returned by the API. If a `PUT` leaves it out, the saved value is kept; send `""` to clear it. |
-| `redirect_uri` | string | no | `""` | If empty, the placeholder `https://gantry.invalid/api/v4/auth/oidc/callback` is used. |
-| `scopes` | string[] | no | `[]` | If empty, `openid profile email` is used. |
-| `group_claim` | string | no | `"groups"` | Extra claim read for groups. |
-| `role_mappings` | map\<string, string[]\> | no | `{}` | IdP group to Gantry roles. Group names match case-insensitively. |
-| `clearance_mappings` | map\<string, string\> | no | `{}` | IdP group to clearance. Each one must be a marking that this deployment has, otherwise 400 `"clearance_mappings: '<group>' has a marking that does not exist: …"`. The highest level wins. |
-| `allowed_tenant_ids` | string[] | no | `[]` | Entra ID multi-tenant (`{tenantid}`, `common`, `organizations`) issuer matching works only if this is non-empty and contains the token's `tid`. |
-| `allow_jit_provisioning` | bool | no | `false` | |
-| `enforces_mfa` | bool | no | `false` | The provider asks everybody for a second factor, even if its tokens do not say so. |
-| `updated_at` | RFC 3339 | no | now | Overwritten on PUT. Any change invalidates outstanding OIDC states. |
-
-**OIDC URL validation** (`validate_oidc_url`, `enterprise_auth.rs:425`):
-- Trimmed, non-empty, no whitespace or control characters, must use `https://`.
-- Authority must have a host, no `@` userinfo and no `\`.
-- Must pass `gantry_core::validate_sink_url` (SSRF and canonical parse).
-- Host must not end with a dot.
-- Rejected hosts: `localhost`, `*.localhost`, `*.local`, `*.internal`, `metadata`, `metadata.goog`, `*.metadata.goog`, `metadata.google.internal`, `instance-data`.
-- Rejected IPs: any non-global IP (`is_forbidden_callback_ip`).
-- Error format: `"<label> must use https://"`, `"<label> failed SSRF validation: …"`, and so on.
-- A test-only loopback mode (`AppState::with_oidc_allow_loopback`) allows `http://127.0.0.1:`, `http://localhost:` and `http://[::1]:`. It is not exposed through configuration.
-
-#### `GET /api/v4/auth/sso/providers`
-**Auth:** **Unauthenticated access allowed.** The handler tries `AdminUser` internally. If that fails for any reason, including bad credentials, the caller gets the public view with no error.
-**Purpose:** Lists SSO providers for the login page, or the full configuration for admins.
-**Path parameters / Query parameters / Request body:** None.
-**Response:** `api_response` = `{items, total}`, ordered by `name` ascending.
-- Non-admin: enabled providers only, each `{id, name, kind}`.
-- Admin (including `--no-auth`): all providers, full `SsoProviderConfig` with `client_secret_env` removed.
-
-#### `PUT /api/v4/auth/sso/providers/{id}`
-**Auth:** `AdminUser`.
-**Purpose:** Creates or replaces an SSO provider.
-
-**Path parameters**
-
-| Name | Type | Required | Default | Notes |
-|---|---|---|---|---|
-| `id` | string | yes | — | Identifier rule. |
-
-**Request body:** `SsoProviderConfig`.
-
-**Response:** `api_response` = the stored `SsoProviderConfig`. This includes `client_secret_env` (the variable name, not its value).
-
-**Errors (400)**
-- `"SSO provider name must be 1-64 characters …"`
-- `"SSO provider kind must be one of: oidc, oauth2"`
-- `"SAML sign-in is not available. Connect the identity provider with OpenID Connect (kind 'oidc')"`
-- `"client_secret_env must start with 'GANTRY_OIDC_' and contain only uppercase ASCII letters, digits, and underscores"`
-- `"OIDC client_id must not be empty"`
-- `"OIDC issuer_url or auth_endpoint must be provided"`
-- URL validation errors with labels `OIDC issuer_url`, `OIDC redirect_uri`, `OIDC auth_endpoint`, `token_endpoint`, `jwks_uri`, `userinfo_endpoint`, `redirect_uri`
-
-**Behaviour notes:**
-- Optional endpoint strings are trimmed; empty becomes null.
-- The handler builds a trial authorise URL (state `validation-state`) to validate the configuration.
-- The secret value is never stored. It is read from the environment at callback time.
-- Audit action `sso.save`, detail `{name, kind, enabled, issuer_url}`.
-
-```bash
-curl -sS -X PUT -H "Authorization: Bearer $ADMIN_KEY" -H 'Content-Type: application/json' \
-  https://gantry.example/api/v4/auth/sso/providers/entra \
-  -d '{
-    "id":"entra","name":"Entra ID","kind":"oidc","enabled":true,
-    "issuer_url":"https://login.microsoftonline.com/<tenant-id>/v2.0",
-    "client_id":"<app-id>","client_secret_env":"GANTRY_OIDC_ENTRA_SECRET",
-    "redirect_uri":"https://gantry.example/api/v4/auth/oidc/callback",
-    "scopes":["openid","profile","email"],
-    "role_mappings":{"Gantry-Admins":["admin"],"Gantry-Approvers":["approver"]},
-    "clearance_mappings":{"Gantry-Protected":"PROTECTED"},
-    "allow_jit_provisioning":true
-  }'
-```
-
-The API key needs ACL `E` or `C`.
-
-#### `DELETE /api/v4/auth/sso/providers/{id}`
-**Auth:** `AdminUser`.
-**Purpose:** Deletes an SSO provider.
-**Path parameters:** `id` (string, trimmed, not validated).
-**Response:** `api_response` = `{deleted: <bool>, id}`. Returns 200 with `deleted:false` if the provider is missing.
-**Behaviour notes:** Audit action `sso.delete`, detail `{deleted}`.
-
-#### `GET /api/v4/auth/oidc/{id}/authorize`
-**Auth:** **Unauthenticated.**
-**Purpose:** Starts an OIDC Authorisation Code + PKCE (`S256`) flow. It returns the IdP URL as JSON, which the sign-in page then opens; it does not redirect. The browser must call this endpoint on the Gantry origin, so the binding cookie is set, and then navigate to `authorize_url`.
-
-**Path parameters**
-
-| Name | Type | Required | Default | Notes |
-|---|---|---|---|---|
-| `id` | string | yes | — | Provider ID, trimmed. |
-
-**Response** (no-store): `api_response` = `{authorize_url, state, provider_id}`, plus `Set-Cookie: gantry_oidc_binding=<64 hex>; Path=/; HttpOnly; SameSite=Lax; Max-Age=600[; Secure]`.
-
-`authorize_url` is `<authorization_endpoint, from the provider's settings or its discovery document>?response_type=code&client_id=…&redirect_uri=…&scope=…&state=<64 hex>&code_challenge=<b64url>&code_challenge_method=S256&nonce=<64 hex>`.
-
-**Errors**
-
-| Status | Message |
-|---|---|
-| 404 | `"SSO provider '<id>' not found"` (missing and disabled providers get the same response) |
-| 429 | `"Too many pending OIDC authorization requests; please retry shortly"` (10 000 pending states or more) |
-| 503 | `"The identity provider could not be reached. Try again, or ask an administrator to check its issuer URL"` |
-| 400 | URL build or validation error |
-
-**Behaviour notes:**
-- Expired states are purged on each call.
-- Stored state: state token, provider ID, PKCE verifier (43-character base64url of 32 random bytes), expiry now + 10 min, provider `updated_at`, SHA-256 hex of the binding cookie value, nonce, and the redirect URI used.
-- The discovery document is kept for 10 minutes, so that starting many sign-ins does not flood the provider.
-- A failed lookup is recorded as `auth.oidc.authorize`. Otherwise there is no audit entry.
-
-```bash
-curl -sS -c cookies.txt https://gantry.example/api/v4/auth/oidc/entra/authorize
-# then open api_response.authorize_url in the same browser/cookie jar
-```
-
-#### `GET /api/v4/auth/oidc/callback`
-#### `GET /api/v4/auth/sso/callback`
-Both routes use the same handler, `oidc_callback`.
-
-**Auth:** **Unauthenticated.** Requires a valid single-use `state` and the matching `gantry_oidc_binding` cookie.
-**Purpose:** Completes the OIDC login. It exchanges the code, verifies the ID token, maps groups to roles and clearance, provisions or updates the user, and issues a Gantry session.
-
-**Query parameters**
-
-| Name | Type | Required | Default | Notes |
-|---|---|---|---|---|
-| `code` | string | yes (unless `error`) | — | Trimmed. |
-| `state` | string | yes (unless `error`) | — | Trimmed. |
-| `error` | string | no | — | If present, the login fails immediately. |
-| `error_description` | string | no | — | Logged only. Control characters removed; first 128 characters kept. |
-
-**Headers read:** `Cookie` (`gantry_oidc_binding`), `Accept` (JSON if it contains `application/json`), `X-Forwarded-Proto`.
-
-**Response**
-- If `Accept` contains `application/json`: 200 no-store, `api_response` = `{authenticated:true, provider_id, username, name, email, is_admin, roles, classification}`.
-- Otherwise: 302 with `Location: /` and `Cache-Control: no-store`, empty body.
-- If it fails and `Accept` contains `text/html`, as a browser sends: 302 to `/?sso_error=no_account` instead of a 403, or `/?sso_error=failed` instead of any other error.
-- Both successful forms set two cookies:
-  - `Set-Cookie: gantry_session=<token>; Path=/; HttpOnly; SameSite=Lax; Max-Age=<session_duration_secs>[; Secure]`
-  - `Set-Cookie: gantry_oidc_binding=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0[; Secure]`
-
-**Errors**
-
-| Status | Message |
-|---|---|
-| 401 | `"OIDC authentication failed"`. Covers every protocol, crypto and IdP failure, including IdP `error`, missing state or code, invalid, expired or reused state, provider disabled or changed since authorise, binding cookie missing or mismatched, missing nonce, discovery failure or issuer mismatch, invalid endpoint URLs, token exchange network or HTTP error, bad token JSON, missing `id_token`, JWKS fetch failure, and ID token validation failure. |
-| 403 | `"Linked user account no longer exists"` |
-| 403 | `"Account is disabled"` |
-| 403 | `"User account is not linked to this SSO identity and just-in-time provisioning is disabled"` |
-| 403 | `"SSO username collides with an existing local account; automatic linking is prohibited"` |
-| 408 | `"Request timed out"`, if discovery, token exchange and JWKS together exceed the 15 s `/api/v4/auth/` budget |
-
-**Behaviour notes:**
-1. **State.** The state row is deleted with `DELETE … RETURNING`, so it is consumed even if later checks fail. It must be unexpired, and the provider must still exist, be enabled, and have the same `updated_at`.
-2. **Binding.** SHA-256 hex of the cookie value is compared in constant time with the stored hash.
-3. **Discovery.** Used only if `token_endpoint` or `jwks_uri` is missing. Fetches `<issuer>/.well-known/openid-configuration` (10 s timeout, 512 KiB cap). The discovered `issuer` must equal the configured issuer, or match the Entra `common`/`organizations` → `{tenantid}` template.
-4. **Token exchange.** POST form `grant_type=authorization_code`, `code`, `redirect_uri` (the one stored with the state), `client_id`, `code_verifier`, and `client_secret` from `std::env::var(client_secret_env)` if the name is allowed and the value is non-empty. Response capped at 512 KiB. The HTTP client does not follow redirects and has a 15 s timeout.
-5. **ID token.** JWKS fetched with a 10 s timeout and 1 MiB cap; it must contain keys.
-   - Allowed algorithms: RS256/384/512, PS256/384/512, ES256 (P-256), ES384 (P-384), EdDSA (Ed25519). `none` and `HS*` are rejected.
-   - Keys are matched on `kid`, or on any `use=sig` key if the token has no `kid`.
-   - `exp` and `nbf` are checked with 30 s leeway. `exp`, `sub` and `iss` are required.
-   - `iss` must match exactly, or match the Entra tenant template using `tid` when `allowed_tenant_ids` is configured.
-   - `aud` must contain `client_id`. `azp` must equal `client_id` when there are multiple audiences, or whenever `azp` is present.
-   - `nonce` is required and compared in constant time.
-6. **Identity.**
-   - Username: `preferred_username`, then `upn`, then `email`, then `sub`. Lowercased; characters outside `[a-z0-9._@-]` become `_`; at most 64 characters; `_` trimmed. If the result is empty, `oidc_<16 hex of sha256(sub)>`.
-   - Email: `email`, then `upn`, then `preferred_username`.
-   - Display name: `name`, then username.
-   - Groups: the union of `group_claim`, `groups` and `roles`. A string claim is split on commas and spaces.
-7. **Mapping.** Roles are deduplicated and sorted. If there are none, `["user"]`. `is_admin` is true if a role equals `admin` or `administrator` (case-insensitive). Clearance is the highest-ranked mapped clearance, otherwise the marking scheme's unrestricted level, then normalised (falling back to the default on error).
-8. **Account resolution.** Only the durable `(provider_id, issuer, subject)` binding is used. There is no automatic linking by username or email.
-   - **Linked user.** `name` and `groups` are always overwritten. `email` is updated if non-empty. `roles` and `is_admin` are updated only if `role_mappings` is non-empty. `classification` is updated only if `clearance_mappings` is non-empty. `last_login` is set.
-   - **Unlinked identity.** JIT must be enabled. The username must not exist and must not be `admin`. The new user gets a random unusable Argon2 password, and the identity binding is stored.
-9. **Audit.** Failures log `auth.oidc.callback` (actor `anonymous`, outcome `failure`) with a `reason` such as `invalid_or_expired_state`, `state_missing_browser_binding_hash`, `missing_browser_binding_cookie`, `mismatched_browser_binding_cookie`, `discovery_failed`, `discovered_issuer_mismatch`, `invalid_token_endpoint`, `invalid_jwks_uri`, `token_exchange_network_error`, `token_response_read_error`, `token_response_json_error`, `token_exchange_rejected`, `missing_id_token`, `jwks_fetch_failed` or `id_token_validation_failed`. Account outcomes log `auth.oidc.login`: failure reasons `linked_user_missing`, `account_disabled`, `jit_provisioning_disabled`, `local_account_collision_blocked`; success detail `{issuer, subject, is_admin, roles, classification}`.
-
----
+1. `GET /api/v4/auth/saml/{id}/authorize` returns `authorize_url` and sets a secure, HTTP-only browser binding cookie. Direct the browser to that URL.
+2. Microsoft posts `RelayState` and `SAMLResponse` as form data to `POST /api/v4/auth/saml/acs`. The server consumes the request once and verifies the browser, signatures, issuer, audience, recipient, time window, request and tenant before issuing a session. Browser errors redirect to the sign-in page. JSON clients receive 401 for failed verification or 403 for refused accounts.
 
 ### AD/LDAP directory configuration
 
@@ -7417,7 +7231,7 @@ There is a single row with ID `default`. No LDAP sync implementation in `gantry-
 
 **Errors (400)**
 - `"Directory protocol must be 'ldaps' or 'ldap_starttls' (plaintext LDAP is not permitted)"`
-- `"Directory synchronization is not available. Use an OpenID Connect provider, which can map directory groups to roles and clearances"` when `enabled` is `true`
+- `"Directory synchronization is not available. Use Microsoft Entra ID SAML, which can map directory groups to roles and clearances"` when `enabled` is `true`
 
 **Behaviour notes:** Audit action `directory.save`, target `default`, detail `{enabled, protocol, host, port, base_dn, sync_interval_mins}`.
 
@@ -8872,7 +8686,7 @@ ws.onclose = (e) => console.log("closed", e.code); // 1005: the server sends no 
   - `SessionCookie`: cookie `gantry_session`
 - `components.schemas`, 13 entries: `PolicyAction`, `CdrOutcome`, `CdrCatalogueEntry`, `SysPolicyLimits`, `CdrPolicy`, `CdrReportItem`, `ArchiveManifest`, `ArchiveMemberReport`, `CdrAnalysisReport`, `CdrProtectResponse`, `CdrProtectEnvelope`, `IcapStatus`, `McpJsonRpcRequest`
 - `paths`: 141 paths
-  - Paths with `"security": []`: the public share routes, `/auth/sso/providers`, the OIDC authorize and callback routes, `/healthz`, `/readyz`, `/openapi.json` and `/auth/login`.
+  - Paths with `"security": []`: the public share routes, `/auth/sso/providers`, the Entra ID SAML authorize and callback routes, `/healthz`, `/readyz`, `/openapi.json` and `/auth/login`.
 
 **Errors:** only the global middleware errors (429, 408). The handler itself cannot fail.
 
@@ -9361,7 +9175,7 @@ S: 221 2.0.0 Bye
 **Fields that are accepted but do nothing.** They exist so that clients written for Assemblyline work.
 - In submission parameters: `priority`, `malicious`, `ignore_recursion_prevention`, `services.resubmit`. `groups` and `type` are stored only.
 - In user settings: `description` and `services`.
-- `userinfo_endpoint` of an OIDC provider, and `DirectoryConfig`: Gantry does not sign in or synchronise people through LDAP.
+- `DirectoryConfig`: Gantry does not sign in or synchronise people through LDAP.
 
 **Names and matching**
 - Usernames are case-sensitive when you look somebody up, but a deleted username cannot be reused in any case.

@@ -24,6 +24,7 @@ default = []
 fips = ["gantry-store/fips"]
 
 [dependencies]
+saml-rs = { version = "0.12", default-features = false, features = ["crypto-rustcrypto", "serde"] }
 qrcode.workspace = true
 gantry-markings = { workspace = true }
 gantry-models = { workspace = true }

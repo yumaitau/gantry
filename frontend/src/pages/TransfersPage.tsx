@@ -298,8 +298,6 @@ const SYNTHETIC_TRANSFER_SAMPLES: Array<{ label: string; filename: string; conte
   },
 ];
 
-/** Entra ID rejects a sign-in that asks for `groups`, which other providers may need. */
-
 // ============================================================================
 // Pure Helpers & Resilient Response Normalizers
 // ============================================================================

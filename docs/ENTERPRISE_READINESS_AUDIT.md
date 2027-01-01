@@ -10,7 +10,7 @@ Gantry can be evaluated and piloted now, on a single server. These three things 
 
 1. **No independent assurance.** There has been no outside penetration test and no IRAP assessment.
 2. **No high availability.** It runs as one server, with SQLite and local disk.
-3. **No SAML, and no direct Active Directory connection.** Sign-in uses OpenID Connect.
+3. **Single sign-on is limited to Microsoft Entra ID SAML.** No direct Active Directory connection.
 
 ## Gaps
 
@@ -26,7 +26,7 @@ Gantry can be evaluated and piloted now, on a single server. These three things 
 
 | Gap | Detail |
 | :--- | :--- |
-| SAML and LDAP | Not built in natively. An identity provider that speaks OpenID Connect can stand in front of either; see [SAML 2.0 and Active Directory via an OIDC broker](SSO_SAML_AD_BROKER.md) for Entra ID, Keycloak, and AD FS guides. |
+| SAML and LDAP | [Microsoft Entra ID SAML](ENTRA_SAML.md) is supported. Direct LDAP sign-in is unavailable. |
 | Phishing-resistant MFA | Local accounts can use [passkeys](PASSKEYS.md) since 28 December 2026, but nobody has tried them with a physical security key or a phone yet. There are no smart cards. Single sign-on can require them at the identity provider. |
 | MFA and single sign-on | `GANTRY_REQUIRE_MFA` relies on the identity provider for people who use single sign-on. If the provider's tokens do not say that a second factor was used, an administrator has to vouch for it. |
 | Bootstrap password | A generated one has to be changed at the first sign-in. One given as `GANTRY_ADMIN_PASSWORD` does not, because scripts may sign in with it. |
@@ -46,7 +46,7 @@ Gantry can be evaluated and piloted now, on a single server. These three things 
 
 | Area | What exists | Turned on by default |
 | :--- | :--- | :--- |
-| Sign-in | OpenID Connect with PKCE for Entra ID, Okta, Keycloak, and others; passkeys; TOTP with recovery codes; sessions that end after 15 minutes without activity | Yes |
+| Sign-in | Microsoft Entra ID SAML; passkeys; TOTP with recovery codes; sessions that end after 15 minutes without activity | Yes |
 | Encryption in transit | TLS 1.2 and 1.3, or only 1.3, for the console, API, and ICAP; client certificates; syslog over TLS | When you supply certificates |
 | Encryption at rest | AES-256-GCM for stored files and secrets; optional FIPS 140-3 build | No: `--encrypt-at-rest` |
 | Audit log | Hash-chained, protected from changes by database triggers, verifiable offline, and exported with a signature | Yes |

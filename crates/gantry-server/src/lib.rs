@@ -15,6 +15,7 @@ pub mod connector_scheduler;
 pub mod dates_watch;
 pub mod disk_watch;
 pub mod enterprise_auth;
+mod entra;
 pub mod error;
 pub mod health;
 pub mod held_mail;

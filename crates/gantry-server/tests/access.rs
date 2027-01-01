@@ -27,7 +27,8 @@ async fn only_public_routes_answer_without_signing_in() {
         // Only the browser that sent the file has the cookie for it
         "/api/v4/public/share/{token}/sent/{number}/withdraw",
         "/api/v4/auth/sso/providers",
-        "/api/v4/auth/oidc/{id}/authorize",
+        "/api/v4/auth/saml/{id}/authorize",
+        "/api/v4/auth/saml/acs",
         "/api/v4/auth/login",
         // Asks for the answer to a question that comes only after the password
         "/api/v4/auth/login/passkey",
@@ -97,10 +98,9 @@ async fn nothing_secret_is_shown_to_an_ordinary_user() {
             "put",
             "/api/v4/auth/sso/providers/sso",
             json!({
-                "id": "sso", "name": "Agency", "enabled": true, "client_id": "CANARY-client",
-                "issuer_url": "https://login.example.com/CANARY-tenant",
-                "authorization_endpoint": "https://login.example.com/authorize",
-                "client_secret_env": "GANTRY_OIDC_CANARY", "role_mappings": { "CANARY-group": ["admin"] },
+                "id":"sso", "name":"Agency", "enabled":true, "kind":"entra_saml",
+                "role_mappings": { "CANARY-group": ["admin"] },
+                "tenant_id": entra::TENANT, "origin": "https://gantry.example.org", "signing_certificate": entra::SIGNER.0,
             }),
         ),
         (
@@ -672,3 +672,6 @@ async fn sharing_and_the_settings_of_others_need_a_second_factor() {
     let own = "/api/v4/user/settings/boss";
     assert_eq!(server.call(&boss, "post", own, &settings).await.0, 200);
 }
+
+#[path = "support/entra.rs"]
+mod entra;

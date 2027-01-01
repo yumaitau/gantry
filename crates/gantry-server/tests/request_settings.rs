@@ -190,8 +190,8 @@ async fn what_was_read_can_be_saved() {
         (
             "/api/v4/auth/sso/providers/p",
             json!({
-                "id": "p", "name": "p", "kind": "oidc", "enabled": false,
-                "issuer_url": "https://id.example.com", "client_id": "c",
+                "id": "p", "name": "p", "kind": "entra_saml", "enabled": false,
+                "tenant_id": entra::TENANT, "origin": "https://gantry.example.org", "signing_certificate": entra::SIGNER.0,
             }),
         ),
     ] {
@@ -250,3 +250,6 @@ async fn what_was_read_can_be_saved() {
     }
     assert!(refused.is_empty(), "{}", refused.join("\n"));
 }
+
+#[path = "support/entra.rs"]
+mod entra;

@@ -1408,7 +1408,7 @@ pub struct MfaStatusResponse {
     pub single_sign_on: bool,
 }
 
-/// Enterprise SSO (OpenID Connect) identity provider configuration.
+/// Microsoft Entra ID SAML configuration. Older rows remain readable for removal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SsoProviderConfig {
     pub id: String,
@@ -1417,32 +1417,16 @@ pub struct SsoProviderConfig {
     pub kind: String,
     #[serde(default)]
     pub enabled: bool,
-    pub issuer_url: String,
     #[serde(default)]
-    pub authorization_endpoint: Option<String>,
+    pub tenant_id: String,
     #[serde(default)]
-    pub token_endpoint: Option<String>,
+    pub origin: String,
     #[serde(default)]
-    pub jwks_uri: Option<String>,
-    #[serde(default)]
-    pub userinfo_endpoint: Option<String>,
-    pub client_id: String,
-    #[serde(default)]
-    pub client_secret_env: Option<String>,
-    #[serde(default)]
-    pub redirect_uri: String,
-    #[serde(default)]
-    pub scopes: Vec<String>,
-    #[serde(default = "default_group_claim")]
-    pub group_claim: String,
+    pub signing_certificate: String,
     #[serde(default)]
     pub role_mappings: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub clearance_mappings: BTreeMap<String, String>,
-    /// Explicit tenant allowlist required when `issuer_url` uses Entra ID multi-tenant templates
-    /// (`{tenantid}`, `common`, `organizations`).
-    #[serde(default)]
-    pub allowed_tenant_ids: Vec<String>,
     /// Safe default `false`: admins must opt in to just-in-time user provisioning per provider.
     #[serde(default)]
     pub allow_jit_provisioning: bool,
@@ -1562,12 +1546,8 @@ fn default_poll_interval_secs() -> u64 {
     30
 }
 
-fn default_group_claim() -> String {
-    "groups".to_string()
-}
-
 fn default_sso_kind() -> String {
-    "oidc".to_string()
+    "entra_saml".to_string()
 }
 
 fn default_directory_protocol() -> String {

@@ -109,9 +109,8 @@ async fn a_clearance_that_does_not_exist_is_refused_when_saving_a_provider() {
     let path = "/api/v4/auth/sso/providers/agency";
     let provider = |clearance: &str| {
         json!({
-            "id": "agency", "name": "Agency", "kind": "oidc", "enabled": false,
-            "issuer_url": "https://login.example.org", "client_id": "gantry",
-            "redirect_uri": "https://gantry.example.org/api/v4/auth/oidc/callback",
+            "id": "agency", "name": "Agency", "kind": "entra_saml", "enabled": false,
+            "tenant_id": entra::TENANT, "origin": "https://gantry.example.org", "signing_certificate": entra::SIGNER.0,
             "clearance_mappings": { "Cleared": clearance },
         })
     };
@@ -131,3 +130,6 @@ async fn a_clearance_that_does_not_exist_is_refused_when_saving_a_provider() {
         .unwrap();
     assert!(format!("{:?}", entries[0]).contains("TLP:AMBER"));
 }
+
+#[path = "support/entra.rs"]
+mod entra;

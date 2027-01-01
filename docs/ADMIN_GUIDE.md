@@ -229,7 +229,7 @@ Gantry enforces role-based access control and **Separation of Duties** across cr
 
 **SoD Enforcement Rule:** A reviewer can **never** approve, remediate, or reject a quarantined transfer if their username matches either the transfer `submitter` or `sponsor` (case-insensitive) — **even if they are an administrator**. Always maintain at least two distinct accounts (`submitter` vs `approver`) for high-to-low workflows.
 
-**Assigning roles:** tick them in **System → Users**, or map groups of your identity provider with OIDC `role_mappings` (below). Taking away a role or administrator rights, lowering a clearance, deactivating an account, or setting a new password signs the user out everywhere and revokes their API keys and shares. With the API:
+**Assigning roles:** tick them in **System → Users**, or map groups of your identity provider with Entra ID SAML `role_mappings` (below). Taking away a role or administrator rights, lowering a clearance, deactivating an account, or setting a new password signs the user out everywhere and revokes their API keys and shares. With the API:
 
 ```bash
 curl -fsS -X POST "http://127.0.0.1:8080/api/v4/user/bob" \
@@ -250,32 +250,19 @@ Each operator (especially `admin` and `approver` accounts) should enroll RFC 623
 
 With `GANTRY_REQUIRE_MFA=true`, a password is not enough for reviewing transfers, every change that only administrators may make, sharing files for download, and creating API keys for administrators and approvers. Whoever signed in without a second factor can look, set up two-factor authentication, and change their own password, and the console tells them so. Set up the second factor of at least two administrators before you turn this on, so that one can help the other after losing a device.
 
-People who use single sign-on do not get asked for a Gantry code, so for them the second factor is up to the identity provider. It counts if the provider's token says so (`mfa` in the `amr` claim), or if you tick **This provider always asks for a second factor** in its settings. Tick it only if the provider enforces that for everybody, because Gantry cannot check. Entra ID leaves `amr` out, so it needs the tick.
+People who use single sign-on do not get asked for a Gantry code, so for them the second factor is up to the identity provider. It counts if the signed SAML assertion includes the `multipleauthn` method, or if you tick **This provider always asks for a second factor** in its settings. Tick it only if the provider enforces that for everybody, because Gantry cannot check.
 
 **Passkeys and security keys** cannot be phished, unlike codes. Set `GANTRY_PUBLIC_URL` to use them, and `GANTRY_REQUIRE_PASSKEY=true` to make them a must for reviewers and administrators. See [Passkeys](PASSKEYS.md).
 
 To reset a user's MFA (for example a lost device), an administrator opens **System → Users**, clicks the pencil on their row, and selects **Reset** next to **Two-factor authentication** (or calls `DELETE /api/v4/user/{username}/mfa`). It takes codes and passkeys away, signs the user out everywhere, and revokes their API keys. Nobody can do that for their own account.
 
-### 4. Configuring OIDC PKCE SSO Providers
+### 4. Microsoft Entra ID SAML
 
-Configure single sign-on (Entra ID / Azure AD, Okta, Keycloak, Authentik, PingFederate) with OIDC Authorization Code + PKCE (`S256`):
-
-1. Export the client secret in Gantry's environment (never store raw secrets in SQLite), e.g. `GANTRY_OIDC_CLIENT_SECRET=...`.
-2. Open **System → Users**, tab **Single sign-on** (`/admin/users?tab=sign-on`), and click **Add provider** (or `PUT /api/v4/auth/sso/providers/{id}`).
-3. Fill in:
-   - **Name**: what the button on the sign-in page says, such as `Corporate Entra ID`. The ID is made from it.
-   - **Issuer URL**: such as `https://login.microsoftonline.com/<tenant-id>/v2.0`. For an address that is for every tenant, such as one with `/common/`, also enter the tenants that may sign in.
-   - **Client ID**: from your identity provider
-   - **Variable with the client secret**: `GANTRY_OIDC_CLIENT_SECRET`, the name of the variable and not the secret
-   - **Create an account when someone first signs in**: tick this unless everyone already has an account from this provider. While it is off, nobody new can sign in.
-   - **This provider always asks for a second factor**: see [Enforcing TOTP MFA](#3-enforcing-totp-mfa--recovery-codes) above.
-4. Under **Roles and clearance from groups**, say which group gets which roles (such as `SG-Gantry-Approvers` → `approver`, `SG-Gantry-Auditors` → `auditor`, `SG-Gantry-Admins` → `admin`) and which clearance (such as `SG-Clearance-NV1` → `SECRET`). For Entra ID, enter the object IDs of the groups. Only the role `admin` or `administrator` gives administrator rights; `administration` does not.
-5. Under **More settings**, check the **Redirect URI** (`https://<your-gantry-host>/api/v4/auth/oidc/callback`), which your provider needs too, and the **Scopes**. Some providers, such as Okta, also need `groups`. Entra ID refuses it; add a groups claim to the app registration instead.
-6. Click **Save**, sign out, and use the **Continue with …** button on the sign-in page. If it fails, the reason is in **System → Status → Audit log** under `auth.oidc.authorize` if the provider's page never opened, and `auth.oidc.callback` if it did.
+Follow the [Entra ID setup and migration guide](ENTRA_SAML.md). Keep a local administrator available while testing.
 
 ### 5. Active Directory
 
-Gantry does not connect to Active Directory or LDAP itself. Use an OpenID Connect provider that does, such as Entra ID, AD FS, or Keycloak, and map its groups to roles and clearances as above. `PUT /api/v4/auth/directory` stores settings for a later release and refuses `enabled: true`.
+Gantry does not connect to LDAP or Active Directory directly. Send Entra group object IDs in the SAML assertion to map roles and clearance.
 
 ### 6. Managing API Keys & External Worker Secrets
 

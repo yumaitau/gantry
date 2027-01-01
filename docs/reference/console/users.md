@@ -68,34 +68,11 @@ Clearances with caveats or groups, and the groups of a user. Set them through th
 
 ## Single sign-on
 
-People can sign in with Entra ID, Okta, Keycloak, or any other provider that has OpenID Connect. The table has the providers, whether they make new accounts, and whether their second factor is trusted.
+Microsoft Entra ID SAML is the only SSO option. Local accounts and API keys remain available.
 
 ### Add a provider
 
-1. Register Gantry with your provider as a web application. The redirect address is `https://<your-gantry-host>/api/v4/auth/oidc/callback`.
-2. Put the client secret in an environment variable of the server whose name starts with `GANTRY_OIDC_`, and restart Gantry.
-3. Click **Add provider** and fill in the form:
-
-   | Field | What to enter |
-   | --- | --- |
-   | **Name** | The button on the sign-in page has this name. The ID is made from it. |
-   | **Issuer URL** | For Entra ID, `https://login.microsoftonline.com/<tenant ID>/v2.0`. The provider's other addresses are looked up from it. |
-   | **Entra tenants that may sign in** | Only there for an address that is for people of every tenant, such as one with `/common/` or `/organizations/`. Without a tenant ID here, nobody can sign in. |
-   | **Client ID** | From the provider |
-   | **Variable with the client secret** | The name of the variable, not the secret. When you edit a provider, leave this empty to keep the one it has. |
-   | **Create an account when someone first signs in** | While this is off, only people who have used the provider before can sign in with it. A new account gets the lowest clearance unless a group says otherwise. |
-   | **This provider always asks for a second factor** | Tick this only if it does so for everyone, because Gantry cannot check. Entra ID needs it: it does not tell Gantry about the second factor. |
-   | **People can sign in with this provider** | Whether its button is on the sign-in page |
-
-4. Open **Roles and clearance from groups** if your provider sends groups. Each row has a group and its roles (such as `approver, admin`) or its clearance. For Entra ID, enter the object IDs of the groups. If there are any rows, they set roles and clearance again at each sign-in. **Claim that has the groups** is `groups` unless your provider calls it something else.
-5. **More settings** has the redirect address, the protocol, and the scopes. Some providers, such as Okta, need the scope `groups`. Entra ID refuses it; add a groups claim to the app registration instead.
-6. Click **Save**, sign out, and try the button on the sign-in page.
-
-If it does not work, the reason is in the audit log on [System status](status.md#audit-log): `auth.oidc.authorize` if the page of the provider did not open, and `auth.oidc.callback` if it did.
-
-The bin asks first. Before you delete a provider, make sure that an administrator can sign in with a password.
-
-SAML does not work any more. A provider that an older version saved with it says so in the table.
+Follow the [Entra ID setup and migration guide](../../ENTRA_SAML.md). The form shows the identifier and reply URL for your enterprise application. Supply its tenant ID and public signing certificate. Use group object IDs for role and clearance mappings.
 
 ## API
 

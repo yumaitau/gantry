@@ -9,7 +9,7 @@ const envelope = (api_response: unknown) => ({
 
 async function offerProvider(page: Page) {
   await page.route('**/api/v4/auth/sso/providers', (route) =>
-    route.fulfill(envelope({ items: [{ id: 'entra', name: 'Agency ID', kind: 'oidc' }], total: 1 }))
+    route.fulfill(envelope({ items: [{ id: 'entra', name: 'Agency ID', kind: 'entra_saml' }], total: 1 }))
   );
 }
 
@@ -30,7 +30,7 @@ test.describe('Sign-in page', () => {
 
   test('sends the browser to the identity provider', async ({ page }) => {
     await offerProvider(page);
-    await page.route('**/api/v4/auth/oidc/entra/authorize', (route) =>
+    await page.route('**/api/v4/auth/saml/entra/authorize', (route) =>
       route.fulfill(envelope({ authorize_url: 'https://idp.example/oauth2/v2.0/authorize?state=x' }))
     );
     await page.route('https://idp.example/**', (route) =>
@@ -120,32 +120,32 @@ test('typing without sending anything keeps a session alive', async ({ page }) =
   expect(reports).toEqual([undefined, undefined]);
 });
 
-test('the console offers a working single sign-on form, and no SAML or directory settings', async ({
+test('only Microsoft Entra ID SAML settings are offered for SSO', async ({
   page,
 }) => {
   await signIn(page);
   await page.goto('/admin/users');
   await page.getByRole('tab', { name: 'Single sign-on' }).click();
   await page.getByRole('button', { name: 'Add provider' }).click();
-  await expect(page.getByLabel('Protocol').getByRole('option', { includeHidden: true })).toHaveCount(2);
-  await expect(page.getByText(/LDAP|SAML/)).toHaveCount(0);
-
+  await expect(page.getByLabel('Protocol')).toHaveCount(0);
+  await expect(page.getByText(/LDAP|OpenID Connect|OAuth/)).toHaveCount(0);
   let saved: Record<string, unknown> = {};
   await page.route('**/api/v4/auth/sso/providers/agency', (route) => {
     saved = route.request().postDataJSON();
     return route.fulfill(envelope(saved));
   });
   await page.getByLabel('Name').fill('Agency');
-  // An address for people of every tenant needs to know which of them may come in.
-  await page.getByLabel('Issuer URL').fill('https://login.microsoftonline.com/common/v2.0');
-  await expect(page.getByLabel('Entra tenants that may sign in')).toBeVisible();
-  await page.getByLabel('Issuer URL').fill('https://idp.example');
-  await expect(page.getByLabel('Entra tenants that may sign in')).toHaveCount(0);
-  await page.getByLabel('Client ID').fill('client');
+  await page.getByLabel('Directory (tenant) ID').fill('1b54efb2-c219-4e36-9f4f-0c8a687333ed');
+  await page.getByLabel('Public Gantry origin').fill('https://gantry.example/');
+  await expect(page.getByLabel('Identifier (Entity ID)')).toHaveValue('https://gantry.example/saml/agency');
+  await expect(page.getByLabel('Reply URL (ACS)')).toHaveValue('https://gantry.example/api/v4/auth/saml/acs');
+  await page.getByLabel('SAML signing certificate').fill('test-certificate');
   await page.getByLabel(/Create an account when someone first signs in/).check();
   await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
   await expect.poll(() => saved.allow_jit_provisioning).toBe(true);
-  expect(saved.scopes).toEqual(['openid', 'profile', 'email']);
+  expect(saved.kind).toBe('entra_saml');
+  expect(saved.signing_certificate).toBe('test-certificate');
+  expect(saved.origin).toBe('https://gantry.example');
   expect(saved).not.toHaveProperty('client_secret_env');
 });
 

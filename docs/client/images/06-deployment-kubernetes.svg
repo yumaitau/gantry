@@ -47,7 +47,7 @@
 <text x="984" y="171" font-size="12" fill="#55616e">ClamAV</text>
 <rect x="972" y="216" width="168" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
 <text x="984" y="238" font-size="14" fill="#1b2530" font-weight="600">Identity provider</text>
-<text x="984" y="257" font-size="12" fill="#55616e">OpenID Connect</text>
+<text x="984" y="257" font-size="12" fill="#55616e">Entra ID SAML</text>
 <rect x="972" y="302" width="168" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
 <text x="984" y="324" font-size="14" fill="#1b2530" font-weight="600">SIEM, mail</text>
 <text x="984" y="343" font-size="12" fill="#55616e">Logs, cleaned mail</text>
