@@ -13,6 +13,10 @@ const item = (id: string, status: string, delivery?: object) => ({
   classification: 'TLP:CLEAR',
   target_classification: 'TLP:CLEAR',
   created_at: at,
+  gatekeeper_summary: {
+    stages: [{ stage: 'vuln_sbom', status: 'pass' }],
+    checks: [{ stage: 'vuln_sbom', filename: 'requirements.txt', status: 'partial', detail: '1 dependency has no fixed version' }],
+  },
   mail: { ...mail, delivery },
 });
 const items = [
@@ -59,6 +63,7 @@ test('reviewers see whose mail it is, and what became of it', async ({ page }) =
   await expect(page.getByText('Nobody can approve this mail.', { exact: false })).toBeVisible();
   await expect(page.getByText('If you approve this part, Gantry checks the mail again')).toHaveCount(0);
   await open('tx-waits');
+  await expect(page.getByText('requirements.txt: 1 dependency has no fixed version')).toBeVisible();
   await expect(page.getByText('Subject: Invoice for May')).toBeVisible();
   await expect(page.getByText('From sam@partner.example to pay@agency.example, lee@agency.example')).toBeVisible();
   await expect(page.getByText('If you approve this part, Gantry checks the mail again and sends it on.')).toBeVisible();

@@ -983,6 +983,7 @@ pub(crate) enum MessageOutcome {
         /// The recipients that the mail server refuses. Only an approved mail goes to the others then, because
         /// there is no sender who waits for the answer.
         refused: Vec<String>,
+        checks: Vec<Value>,
         sanitised: bool,
         attachments_scanned: usize,
     },
@@ -2139,6 +2140,7 @@ pub(crate) async fn process_and_relay_message(
 
     Ok(MessageOutcome::Forwarded {
         refused,
+        checks,
         sanitised: any_sanitised,
         attachments_scanned,
     })

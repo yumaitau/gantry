@@ -332,10 +332,19 @@ function isCleaningSkipped(item: Record<string, unknown>): boolean {
 
 /** What a check found or could not inspect, even when the file could leave. */
 function inspectionNote(item: Record<string, unknown>, name: string): string | null {
-  const { stages } = asRecord(item.gatekeeper_summary);
-  const all = Array.isArray(stages) ? stages.map(asRecord) : [];
-  const looked = all.find((it) => it.stage === name && it.status !== 'pass');
-  return looked ? asNullableString(looked.detail) : null;
+  const { stages, checks } = asRecord(item.gatekeeper_summary);
+  const parts = Array.isArray(checks) ? checks.map(asRecord).filter((it) => it.stage === name) : [];
+  const notes: string[] = [];
+  for (const part of parts) {
+    const detail = asNullableString(part.detail);
+    if (detail) notes.push(part.filename ? String(part.filename) + ': ' + detail : detail);
+  }
+  for (const stage of Array.isArray(stages) ? stages.map(asRecord) : []) {
+    if (stage.stage !== name || !stage.status || stage.status === 'pass') continue;
+    const detail = asNullableString(stage.detail);
+    if (detail && !parts.some((part) => part.detail === detail)) notes.push(detail);
+  }
+  return notes.join('; ') || null;
 }
 
 function normalizeQuarantineItem(raw: unknown): TransferQuarantineItem {

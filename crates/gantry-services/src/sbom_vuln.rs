@@ -395,6 +395,7 @@ fn read_manifest(state: &mut ExtractionState, kind: ManifestKind, bytes: &[u8], 
     let decoded = String::from_utf8_lossy(capped);
     let mut incomplete = matches!(decoded, std::borrow::Cow::Owned(_));
     let text = decoded.strip_prefix('\u{feff}').unwrap_or(&decoded);
+    let mut npm_ranges = Vec::new();
     let mut unfixed = 0;
     let lines = || {
         text.lines()
@@ -403,7 +404,7 @@ fn read_manifest(state: &mut ExtractionState, kind: ManifestKind, bytes: &[u8], 
     };
     let mut parsed = match kind {
         ManifestKind::CargoLock => {
-            incomplete |= !crate::lockfiles::valid_toml(text, false);
+            incomplete |= !crate::lockfiles::valid_toml(text, None, &mut unfixed);
             parse_cargo_lock(text, source_path, limit.saturating_add(1))
         }
         ManifestKind::PackageLockJson => parse_package_lock_json(
@@ -418,7 +419,7 @@ fn read_manifest(state: &mut ExtractionState, kind: ManifestKind, bytes: &[u8], 
             source_path,
             limit.saturating_add(1),
             &mut incomplete,
-            &mut unfixed,
+            &mut npm_ranges,
         ),
         ManifestKind::RequirementsTxt => parse_requirements_txt(
             text,
@@ -450,7 +451,7 @@ fn read_manifest(state: &mut ExtractionState, kind: ManifestKind, bytes: &[u8], 
             parse_composer_lock(text, source_path, limit.saturating_add(1), &mut incomplete)
         }
         ManifestKind::Other(file) => file
-            .packages(text, limit.saturating_add(1), &mut incomplete)
+            .packages(text, limit.saturating_add(1), &mut incomplete, &mut unfixed)
             .into_iter()
             .map(|(ecosystem, name, version)| {
                 make_component(ecosystem, name, version, source_path, None)
@@ -458,20 +459,31 @@ fn read_manifest(state: &mut ExtractionState, kind: ManifestKind, bytes: &[u8], 
             .collect(),
     };
     let exceeded = bytes.len() > capped.len() || parsed.len() > limit;
-    // Archive order is arbitrary. Only a readable lock alongside this package.json
-    // replaces its ranges. Keep problems and fixed-version findings from both.
+    // A sibling lock can precede or follow package.json. Only names with an
+    // installed version in a readable lock satisfy the declaration.
     let directory = source_path.rsplit_once('/').map_or("", |(dir, _)| dir);
-    match kind {
-        ManifestKind::PackageJson if !incomplete && !exceeded && unfixed > 0 => {
-            *state.npm_ranges.entry(directory.to_string()).or_default() += unfixed;
-        }
-        ManifestKind::PackageLockJson | ManifestKind::Other(Lockfile::Yarn | Lockfile::Pnpm)
-            if !incomplete && !exceeded =>
-        {
-            state.npm_locks.insert(directory.to_string());
-            state.unfixed += unfixed;
-        }
-        _ => state.unfixed += unfixed,
+    state.unfixed += unfixed;
+    if !npm_ranges.is_empty() {
+        state
+            .npm_ranges
+            .entry(directory.to_string())
+            .or_default()
+            .extend(npm_ranges);
+    }
+    if !incomplete
+        && !exceeded
+        && matches!(
+            kind,
+            ManifestKind::PackageLockJson | ManifestKind::Other(Lockfile::Yarn | Lockfile::Pnpm)
+        )
+    {
+        let names = state.npm_locks.entry(directory.to_string()).or_default();
+        names.extend(
+            parsed
+                .iter()
+                .filter(|c| fixed_npm_version(&c.version))
+                .map(|c| c.name.clone()),
+        );
     }
     if exceeded {
         state.mark_truncated(format!(
@@ -669,8 +681,11 @@ fn clean_npm_spec_version(raw: &str) -> Option<String> {
         || trimmed.contains(' ')
         || trimmed.contains("||")
         || trimmed.contains('*')
-        || trimmed.contains('x')
-        || trimmed.contains('X')
+        || trimmed
+            .split(['-', '+'])
+            .next()?
+            .split('.')
+            .any(|part| part.eq_ignore_ascii_case("x"))
         || trimmed.contains("://")
         || trimmed.starts_with("workspace:")
         || trimmed.starts_with("file:")
@@ -695,12 +710,20 @@ fn clean_npm_spec_version(raw: &str) -> Option<String> {
     }
 }
 
+fn fixed_npm_version(version: &str) -> bool {
+    let core = version.split(['-', '+']).next().unwrap_or("");
+    core.split('.').count() == 3
+        && core
+            .split('.')
+            .all(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn parse_package_json(
     text: &str,
     source_path: &str,
     limit: usize,
     incomplete: &mut bool,
-    unfixed: &mut usize,
+    ranges: &mut Vec<String>,
 ) -> Vec<SbomComponent> {
     let val = crate::lockfiles::json_manifest(
         text,
@@ -731,17 +754,24 @@ fn parse_package_json(
                 }
                 if let Some(ver) = clean_npm_spec_version(spec) {
                     // Continue checking known lower bounds, even for a range.
-                    if spec.starts_with(['^', '~']) {
-                        *unfixed += 1;
+                    if spec.starts_with(['^', '~']) || !fixed_npm_version(&ver) {
+                        ranges.push(name.clone());
                     }
                     out.push(make_component("npm", name, ver, source_path, None));
                 } else if !spec.is_empty() {
-                    *unfixed += 1;
+                    ranges.push(name.clone());
                 }
             }
         }
     }
     out
+}
+
+fn valid_requirement_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-._".contains(&c))
 }
 
 fn parse_requirements_txt(
@@ -757,7 +787,34 @@ fn parse_requirements_txt(
             break;
         }
         let without_comment = raw_line.split('#').next().unwrap_or("").trim();
-        if without_comment.is_empty() || without_comment.starts_with('-') {
+        if without_comment.is_empty() {
+            continue;
+        }
+        if [
+            "-e",
+            "-r",
+            "--editable",
+            "--requirement",
+            "-c",
+            "--constraint",
+            "git+",
+            "hg+",
+            "svn+",
+            "bzr+",
+            "https://",
+            "http://",
+            "file:",
+            "./",
+            "../",
+            "/",
+        ]
+        .iter()
+        .any(|prefix| without_comment.starts_with(prefix))
+        {
+            *unfixed += 1;
+            continue;
+        }
+        if without_comment.starts_with('-') {
             continue;
         }
         // Strip PEP 508 environment markers (e.g., `; python_version >= "3.8"`)
@@ -773,10 +830,7 @@ fn parse_requirements_txt(
                 .next()
                 .unwrap_or("");
             let tail = spec[name.len()..].trim();
-            if name.is_empty()
-                || !name
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "-._".contains(c))
+            if !valid_requirement_name(name)
                 || tail.ends_with(['<', '>', '=', '!', '~', '@', ','])
                 || (!tail.is_empty() && !tail.starts_with(['[', '<', '>', '!', '~', '@']))
             {
@@ -803,9 +857,11 @@ fn parse_requirements_txt(
             .trim_end_matches('\\')
             .trim();
 
-        if !pkg.is_empty() && ver.contains('*') {
+        if !valid_requirement_name(&pkg) {
+            *incomplete = true;
+        } else if ver.contains('*') {
             *unfixed += 1;
-        } else if !pkg.is_empty() && !ver.is_empty() {
+        } else if !ver.is_empty() {
             out.push(make_component("pypi", pkg, ver, source_path, None));
         } else {
             *incomplete = true;
@@ -1313,8 +1369,8 @@ fn format_embedded_source_path(container: &str, member: &str) -> String {
 #[derive(Default)]
 struct ExtractionState {
     unfixed: usize,
-    npm_ranges: HashMap<String, usize>,
-    npm_locks: BTreeSet<String>,
+    npm_ranges: HashMap<String, Vec<String>>,
+    npm_locks: HashMap<String, HashSet<String>>,
     components: Vec<SbomComponent>,
     truncated: bool,
     warnings: Vec<String>,
@@ -3163,8 +3219,13 @@ pub fn assess_bytes_sbom_vuln(
         + extracted
             .npm_ranges
             .iter()
-            .filter(|(directory, _)| !extracted.npm_locks.contains(*directory))
-            .map(|(_, n)| n)
+            .map(|(directory, names)| {
+                let locked = extracted.npm_locks.get(directory);
+                names
+                    .iter()
+                    .filter(|name| !locked.is_some_and(|set| set.contains(*name)))
+                    .count()
+            })
             .sum::<usize>();
     let components = extracted.components;
     let builtin_db = OfflineVulnDb::builtin();
@@ -3840,6 +3901,95 @@ mod tests {
     }
 
     #[test]
+    fn declared_versions_require_matching_lock_entries() {
+        let project = br#"{"dependencies":{"one":"*","two":"workspace:*"}}"#;
+        for (name, body, expected) in [
+            ("package-lock.json", "{}", 2),
+            ("pnpm-lock.yaml", "lockfileVersion: '9.0'\n", 2),
+            ("yarn.lock", "# yarn lockfile v1\n", 2),
+            ("yarn.lock", "one@*:\n  version \"1.0.0\"\n", 1),
+            ("pnpm-lock.yaml", "packages:\n  one@1.0.0: {}\n", 1),
+            (
+                "package-lock.json",
+                r#"{"packages":{"node_modules/one":{"version":"1.2.3"},"node_modules/two":{"version":"2.0.0"}}}"#,
+                0,
+            ),
+        ] {
+            let zip = build_test_zip(&[("package.json", project), (name, body.as_bytes())]);
+            let r = assess_bytes_sbom_vuln(&zip, "", "test.zip", "", None);
+            assert_eq!(r.unfixed_dependencies, expected, "{name}: {body}");
+            assert!(!r.truncated);
+        }
+    }
+
+    #[test]
+    fn declared_versions_preserve_prereleases_and_flag_short_ranges() {
+        let body =
+            br#"{"dependencies":{"one":"1.0.0-next.3","two":"4","three":"4.17","four":"2.x.1"}}"#;
+        let r = assess_bytes_sbom_vuln(body, "", "package.json", "", None);
+        assert!(r.components.iter().any(|c| c.version == "1.0.0-next.3"));
+        assert_eq!(r.unfixed_dependencies, 3);
+    }
+
+    #[test]
+    fn declared_versions_reject_an_invalid_pinned_name() {
+        let r = assess_bytes_sbom_vuln(
+            "a==1\n\u{feff}PyYAML==5.3.1\n".as_bytes(),
+            "",
+            "requirements.txt",
+            "",
+            None,
+        );
+        assert!(r.truncated);
+    }
+
+    #[test]
+    fn declared_versions_count_unresolved_sources() {
+        for (name,body,n) in [
+            ("requirements.txt","-e ./app\n-r base.txt\n",2),
+            ("requirements.txt","git+https://example.org/app.git\nhttps://example.org/app.whl\n",2),
+            ("pnpm-lock.yaml","packages:\n  'app@file:../app': {}\n  'thing@git+https://example.org/app': {}\nsnapshots:\n  'app@file:../app': {}\n",2),
+            ("Gemfile.lock","GIT\n  specs:\n    one (1.0)\nPATH\n  specs:\n    two (1.0)\nDEPENDENCIES\n  one!\n  two!\n",2),
+            ("Pipfile.lock",r#"{"default":{"one":{"git":"url"},"two":{"path":"."}}}"#,2),
+        ] {
+            let r = assess_bytes_sbom_vuln(body.as_bytes(),"",name,"",None);
+            assert!(!r.truncated,"{name}");
+            assert_eq!(r.unfixed_dependencies,n,"{name}");
+        }
+    }
+
+    #[test]
+    fn declared_versions_accept_yarn_empty_and_pnpm_documents() {
+        let empty = assess_bytes_sbom_vuln(b"", "", "yarn.lock", "", None);
+        assert!(!empty.truncated);
+        let pnpm = b"lockfileVersion: '9.0'\npackages:\n  tool@1.0.0: {}\n---\nlockfileVersion: '9.0'\npackages:\n  app@1.0.0: {}\n";
+        let r = assess_bytes_sbom_vuln(pnpm, "", "pnpm-lock.yaml", "", None);
+        assert!(!r.truncated && r.components.len() == 2);
+        let damaged = assess_bytes_sbom_vuln(
+            b"packages: {}\n---\npackages: [",
+            "",
+            "pnpm-lock.yaml",
+            "",
+            None,
+        );
+        assert!(damaged.truncated);
+    }
+
+    #[test]
+    fn declared_versions_allow_only_local_dynamic_uv_projects() {
+        for (source, broken) in [("editable", false), ("virtual", false), ("registry", true)] {
+            let body = format!(
+                "version = 1\n[[package]]\nname = \"app\"\nsource = {{ {source} = \".\" }}\n"
+            );
+            let r = assess_bytes_sbom_vuln(body.as_bytes(), "", "uv.lock", "", None);
+            assert_eq!(r.truncated, broken, "{source}");
+            if !broken {
+                assert_eq!(r.unfixed_dependencies, 1);
+            }
+        }
+    }
+
+    #[test]
     fn coverage_managed_versions_and_sibling_locks() {
         let pom = br#"<project><dependencies>
             <dependency><artifactId>one</artifactId></dependency>
@@ -3861,7 +4011,7 @@ mod tests {
         ] {
             let report = assess_bytes_sbom_vuln(&build_test_zip(&files), "", "test.zip", "", None);
             assert!(
-                !report.truncated && report.warnings.is_empty(),
+                !report.truncated && report.unfixed_dependencies == 2,
                 "{report:?}"
             );
         }

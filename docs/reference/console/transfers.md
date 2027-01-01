@@ -128,6 +128,8 @@ For approvers and administrators, if the [mail gateway](../../EMAIL.md) runs. A 
 - **You cannot decide about a mail that came from your own address.** Gantry compares it with the email address of your account, so give every approver one. Approvers cannot change it themselves; an administrator does that under [Users](users.md).
 - **You have 30 days.** Then it expires, and has to be sent again.
 
+**Delivered** means the mail server accepted the message. Check **Sensitive data** and **Package check** for inspection gaps, including attachments first checked after approval. The partner report carries the same notes. Ask for resolved package versions or a fresh copy if a check could not finish.
+
 | What it says after the approval | Meaning | What to do |
 | --- | --- | --- |
 | **The mail is being sent.** | It takes a few seconds | Wait |

@@ -15,7 +15,7 @@ use gantry_models::{
     HeldMail, MailDelivery, MailDeliveryState, QuarantineStatus, TransferQuarantineItem,
 };
 use gantry_store::BlobStore as _;
-use serde_json::json;
+use serde_json::{json, Value};
 use tokio::sync::watch;
 use tracing::{error, warn};
 
@@ -314,7 +314,7 @@ async fn deliver(state: &AppState, id: &str) {
                 tries: 0,
                 at: Utc::now(),
             };
-            if let Some(err) = is_new.then(|| note(state, id, &waits).err()).flatten() {
+            if let Some(err) = is_new.then(|| note(state, id, &waits, &[]).err()).flatten() {
                 warn!(transfer_id = id, error = %err, "could not note why an approved mail waits");
             }
             return;
@@ -328,16 +328,20 @@ async fn deliver(state: &AppState, id: &str) {
         tries,
         at: Utc::now(),
     };
-    if let Err(err) = note(state, id, &begun) {
+    if let Err(err) = note(state, id, &begun, &[]) {
         return warn!(transfer_id = id, error = %err, "an approved mail waits, because nothing can be written");
     }
+    let mut checks = Vec::new();
     let (delivery, detail) = match send(state, &item, &mail).await {
-        Ok(MessageOutcome::Forwarded { refused, .. }) if refused.is_empty() => {
-            (MailDeliveryState::Delivered, None)
-        }
-        Ok(MessageOutcome::Forwarded { refused, .. }) => {
-            let detail = format!("The mail server refused it for {}", refused.join(", "));
-            (MailDeliveryState::Delivered, Some(detail))
+        Ok(MessageOutcome::Forwarded {
+            refused,
+            checks: inspected,
+            ..
+        }) => {
+            checks = inspected;
+            let detail = (!refused.is_empty())
+                .then(|| format!("The mail server refused it for {}", refused.join(", ")));
+            (MailDeliveryState::Delivered, detail)
         }
         Ok(MessageOutcome::Quarantined { quarantine_id, .. }) => {
             (MailDeliveryState::HeldAgain, Some(quarantine_id))
@@ -389,19 +393,34 @@ async fn deliver(state: &AppState, id: &str) {
         at: Utc::now(),
     };
     // Nobody else sends it until this is written.
-    while let Err(err) = note(state, id, &done) {
+    while let Err(err) = note(state, id, &done, &checks) {
         warn!(transfer_id = id, error = %err, "could not note what became of an approved mail");
         tokio::time::sleep(Duration::from_secs(10)).await;
     }
 }
 
 /// `updated_at` stays, because the time for trying again counts from the approval.
-fn note(state: &AppState, id: &str, delivery: &MailDelivery) -> Result<()> {
+fn note(state: &AppState, id: &str, delivery: &MailDelivery, checks: &[Value]) -> Result<()> {
     // Sending can take minutes, and the item can have changed meanwhile.
     let Some(mut item) = state.db().get_quarantine_item(id)? else {
         return Ok(());
     };
     if let Some(mail) = &mut item.mail {
+        // Approval covers one part. Later parts may have been inspected for
+        // the first time during delivery. Keep the original decision intact.
+        if !checks.is_empty() {
+            let summary = &mut item.gatekeeper_summary;
+            if !summary.is_object() {
+                *summary = json!({});
+            }
+            let mut all = summary["checks"].as_array().cloned().unwrap_or_default();
+            for check in checks {
+                if !all.contains(check) {
+                    all.push(check.clone());
+                }
+            }
+            summary["checks"] = Value::Array(all);
+        }
         mail.delivery = Some(delivery.clone());
         state.db().put_quarantine_item(&item)?;
     }
@@ -798,6 +817,64 @@ mod tests {
         );
         deliver_due(&state, Utc::now()).await;
         assert_eq!(delivered.lock().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn declared_versions_after_approval_stay_with_the_delivered_mail() {
+        use axum::http::{header, Request, StatusCode};
+        use tower::ServiceExt as _;
+        let (upstream, delivered) = start_mock_upstream_exchange().await;
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path(), &upstream);
+        let db = state.db();
+        let message = format!(
+            "{HEAD}Content-Type: multipart/mixed; boundary=B\r\n\r\n--B\r\nContent-Type: text/plain\r\n\r\n\
+             Tax file number: 123 456 782\r\n--B\r\nContent-Type: text/plain; name=requirements.txt\r\n\
+             Content-Disposition: attachment; filename=requirements.txt\r\n\r\nrequests>=2.0\r\n--B--\r\n"
+        );
+        let held = hold(&state, &message).await;
+        assert!(!held
+            .gatekeeper_summary
+            .to_string()
+            .contains("no fixed version"));
+        let kim = json!({ "username": "kim", "name": "Kim", "classification": "TLP:RED", "is_admin": true,
+            "is_active": true, "roles": ["user"], "password_hash": "x", "created": Utc::now() });
+        db.put_user(&serde_json::from_value(kim).unwrap()).unwrap();
+        let session = db.create_session("kim", 3600).unwrap().token;
+        let app = crate::build_router(state.clone());
+        let body = json!({"action":"approve","urgent_override":true,"justification":"Payroll expects this information for the new starter"});
+        let request = Request::post(format!("/api/v4/transfer/quarantine/{}/review", held.id))
+            .header(header::COOKIE, format!("gantry_session={session}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap();
+        let answer = app.oneshot(request).await.unwrap();
+        let status = answer.status();
+        if status != StatusCode::OK {
+            let bytes = axum::body::to_bytes(answer.into_body(), 4096)
+                .await
+                .unwrap();
+            panic!("{status} {}", String::from_utf8_lossy(&bytes));
+        }
+        for _ in 0..200 {
+            if outcome(&state, &held.id).is_some_and(|d| d.state == MailDeliveryState::Delivered) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(
+            outcome(&state, &held.id).unwrap().state,
+            MailDeliveryState::Delivered
+        );
+        assert!(delivered.lock().await[0].contains("outcome=incomplete"));
+        let updated = get(&state, &held.id);
+        assert_eq!(
+            held.gatekeeper_summary["stages"],
+            updated.gatekeeper_summary["stages"]
+        );
+        assert!(updated.gatekeeper_summary["checks"]
+            .to_string()
+            .contains("no fixed version"));
     }
 
     #[tokio::test]

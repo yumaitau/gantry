@@ -11,9 +11,9 @@ pub(crate) type Package = (&'static str, String, String);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Lockfile {
     /// Poetry, uv, and PDM.
-    PythonToml {
-        poetry: bool,
-    },
+    Poetry,
+    Uv,
+    Pdm,
     Pipfile,
     /// What a wheel or a source distribution says about itself.
     PythonMetadata,
@@ -31,9 +31,9 @@ impl Lockfile {
     pub(crate) fn from_path(path: &str) -> Option<Self> {
         let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
         Some(match name {
-            "poetry.lock" | "uv.lock" | "pdm.lock" => Self::PythonToml {
-                poetry: name == "poetry.lock",
-            },
+            "poetry.lock" => Self::Poetry,
+            "uv.lock" => Self::Uv,
+            "pdm.lock" => Self::Pdm,
             "pipfile.lock" => Self::Pipfile,
             "metadata" if folder.ends_with(".dist-info") => Self::PythonMetadata,
             "pkg-info" => Self::PythonMetadata,
@@ -49,13 +49,19 @@ impl Lockfile {
     }
 
     /// The packages in the file, up to `limit`, each once.
-    pub(crate) fn packages(self, text: &str, limit: usize, incomplete: &mut bool) -> Vec<Package> {
+    pub(crate) fn packages(
+        self,
+        text: &str,
+        limit: usize,
+        incomplete: &mut bool,
+        unfixed: &mut usize,
+    ) -> Vec<Package> {
         let meaningful = || {
             text.lines()
                 .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
         };
         *incomplete |= match self {
-            Self::PythonToml { poetry } => !valid_toml(text, poetry),
+            Self::Poetry | Self::Uv | Self::Pdm => !valid_toml(text, Some(self), unfixed),
             Self::PythonMetadata => python_metadata(text)
                 .is_none_or(|(_, name, version)| name.is_empty() || version.is_empty()),
             Self::Pnpm => !valid_pnpm(text),
@@ -91,12 +97,12 @@ impl Lockfile {
             Self::Pipfile | Self::NuGetLock | Self::DotNetDeps => false,
         };
         let packages: Box<dyn Iterator<Item = Package> + '_> = match self {
-            Self::PythonToml { .. } => Box::new(python_toml(text)),
-            Self::Pipfile => Box::new(pipfile(text, incomplete).into_iter()),
+            Self::Poetry | Self::Uv | Self::Pdm => Box::new(python_toml(text)),
+            Self::Pipfile => Box::new(pipfile(text, incomplete, unfixed).into_iter()),
             Self::PythonMetadata => Box::new(python_metadata(text).into_iter()),
             Self::Yarn => Box::new(yarn(text)),
-            Self::Pnpm => Box::new(pnpm(text)),
-            Self::Bundler => Box::new(bundler(text)),
+            Self::Pnpm => Box::new(pnpm(text, unfixed)),
+            Self::Bundler => Box::new(bundler(text, unfixed)),
             Self::NuGetLock => Box::new(nuget_lock(text, incomplete).into_iter()),
             Self::DotNetDeps => Box::new(dotnet_deps(text, incomplete).into_iter()),
             Self::NuGetConfig => Box::new(nuget_config(text)),
@@ -135,12 +141,12 @@ pub(crate) fn json_manifest(
     doc
 }
 
-pub(crate) fn valid_toml(text: &str, poetry: bool) -> bool {
+pub(crate) fn valid_toml(text: &str, kind: Option<Lockfile>, unfixed: &mut usize) -> bool {
     let Ok(doc) = toml_edit::Document::parse(text) else {
         return false;
     };
     let root = doc.as_table();
-    if poetry
+    if kind == Some(Lockfile::Poetry)
         && (!text.ends_with('\n') || !root.get("metadata").is_some_and(toml_edit::Item::is_table))
     {
         return false;
@@ -153,12 +159,31 @@ pub(crate) fn valid_toml(text: &str, poetry: bool) -> bool {
     }
     packages.as_array_of_tables().is_some_and(|tables| {
         tables.iter().all(|table| {
-            ["name", "version"].iter().all(|key| {
+            let present = |key| {
                 table
                     .get(key)
                     .and_then(toml_edit::Item::as_str)
                     .is_some_and(|s| !s.is_empty())
-            })
+            };
+            if !present("name") {
+                return false;
+            }
+            if present("version") {
+                return true;
+            }
+            // uv omits dynamic versions of local workspace projects.
+            let local = kind == Some(Lockfile::Uv)
+                && !table.contains_key("version")
+                && table.get("source").is_some_and(|source| {
+                    ["editable", "virtual", "directory"].iter().any(|key| {
+                        source
+                            .get(key)
+                            .and_then(toml_edit::Item::as_str)
+                            .is_some_and(|s| !s.is_empty())
+                    })
+                });
+            *unfixed += usize::from(local);
+            local
         })
     })
 }
@@ -196,9 +221,22 @@ fn valid_pnpm(text: &str) -> bool {
         packages: Option<std::collections::BTreeMap<String, serde::de::IgnoredAny>>,
         snapshots: Option<std::collections::BTreeMap<String, serde::de::IgnoredAny>>,
     }
-    serde_yaml_ng::from_str::<Lock>(text).is_ok_and(|lock| {
-        lock.lockfile_version.is_some() || lock.packages.is_some() || lock.snapshots.is_some()
-    })
+    // pnpm may prepend a boot document to the project lock. Check both.
+    use serde::Deserialize;
+    let mut count = 0;
+    for document in serde_yaml_ng::Deserializer::from_str(text) {
+        count += 1;
+        if count > 2
+            || !Lock::deserialize(document).is_ok_and(|lock| {
+                lock.lockfile_version.is_some()
+                    || lock.packages.is_some()
+                    || lock.snapshots.is_some()
+            })
+        {
+            return false;
+        }
+    }
+    count != 0
 }
 
 pub(crate) fn valid_xml(text: &str, root: &str) -> bool {
@@ -251,6 +289,9 @@ fn balanced_quotes(line: &str) -> bool {
 }
 
 fn valid_yarn(text: &str) -> bool {
+    if text.trim().is_empty() {
+        return true;
+    }
     if !text.ends_with('\n') {
         return false;
     }
@@ -300,7 +341,7 @@ fn python_toml(text: &str) -> impl Iterator<Item = Package> + '_ {
     })
 }
 
-fn pipfile(text: &str, incomplete: &mut bool) -> Vec<Package> {
+fn pipfile(text: &str, incomplete: &mut bool, unfixed: &mut usize) -> Vec<Package> {
     let lock = json_manifest(text, &["default", "develop"], false, incomplete);
     ["default", "develop"]
         .into_iter()
@@ -309,9 +350,16 @@ fn pipfile(text: &str, incomplete: &mut bool) -> Vec<Package> {
         .filter_map(|(name, package)| {
             let Some(version) = package.get("version").and_then(Value::as_str) else {
                 // Local projects and VCS references need not have a version field.
-                *incomplete |= !["path", "file", "git", "hg", "svn", "bzr"]
+                let reference = ["path", "file", "git", "hg", "svn", "bzr"]
                     .iter()
-                    .any(|key| package.get(key).is_some_and(Value::is_string));
+                    .any(|key| {
+                        package
+                            .get(key)
+                            .and_then(Value::as_str)
+                            .is_some_and(|v| !v.is_empty())
+                    });
+                *incomplete |= !reference;
+                *unfixed += usize::from(reference);
                 return None;
             };
             let version = version.trim_start_matches('=').to_string();
@@ -363,7 +411,8 @@ fn yarn(text: &str) -> impl Iterator<Item = Package> + '_ {
     })
 }
 
-fn pnpm(text: &str) -> impl Iterator<Item = Package> + '_ {
+fn pnpm<'a>(text: &'a str, unfixed: &'a mut usize) -> impl Iterator<Item = Package> + 'a {
+    let mut references = BTreeSet::new();
     let mut is_packages = false;
     text.lines().filter_map(move |line| {
         if !line.starts_with(' ') && !line.trim().is_empty() {
@@ -384,29 +433,36 @@ fn pnpm(text: &str) -> impl Iterator<Item = Package> + '_ {
         let key = key.split('(').next()?;
         // Only the name of a package with a scope has a slash.
         let slashes = usize::from(key.starts_with('@'));
-        let separator = match key.match_indices('/').nth(slashes) {
-            Some((at, _)) => at,
-            None => key.get(1..)?.find('@')? + 1,
-        };
-        let version = key[separator + 1..].split('_').next()?;
-        version
-            .starts_with(|c: char| c.is_ascii_digit())
-            .then(|| ("npm", key[..separator].to_string(), version.to_string()))
+        let slash = key.match_indices('/').nth(slashes).map(|(i, _)| i);
+        let at = key.get(1..).and_then(|rest| rest.find('@')).map(|i| i + 1);
+        let separator = slash.into_iter().chain(at).min();
+        if let Some(i) = separator {
+            let version = key[i + 1..].split('_').next()?;
+            if version.starts_with(|c: char| c.is_ascii_digit()) {
+                return Some(("npm", key[..i].to_string(), version.to_string()));
+            }
+        }
+        // A reference repeated in snapshots is still one dependency.
+        *unfixed += usize::from(references.insert(key));
+        None
     })
 }
 
-fn bundler(text: &str) -> impl Iterator<Item = Package> + '_ {
-    let mut is_gems = false;
+fn bundler<'a>(text: &'a str, unfixed: &'a mut usize) -> impl Iterator<Item = Package> + 'a {
+    let mut section = "";
     text.lines().filter_map(move |line| {
         if !line.starts_with(' ') {
-            is_gems = line.trim_end() == "GEM";
+            section = line.trim_end();
         }
         // Exactly four spaces: what a gem needs is indented by six.
         let gem = line.strip_prefix("    ").filter(|l| !l.starts_with(' '))?;
         let (name, version) = gem.trim_end().strip_suffix(')')?.split_once(" (")?;
         // `1.2.3-x86_64-linux` is a build for one platform.
         let version = version.split('-').next()?;
-        is_gems.then(|| ("rubygems", name.to_string(), version.to_string()))
+        if matches!(section, "GIT" | "PATH") {
+            *unfixed += 1;
+        }
+        (section == "GEM").then(|| ("rubygems", name.to_string(), version.to_string()))
     })
 }
 
@@ -561,14 +617,14 @@ mod tests {
         for (path, text, expected) in cases {
             let file = Lockfile::from_path(path).unwrap();
             let mut incomplete = false;
-            let found = file.packages(text, 100, &mut incomplete);
+            let found = file.packages(text, 100, &mut incomplete, &mut 0);
             assert!(!incomplete, "{path}");
             let found: Vec<_> = found
                 .iter()
                 .map(|(e, n, v)| (*e, n.as_str(), v.as_str()))
                 .collect();
             assert_eq!(&found, expected, "{path}");
-            assert_eq!(file.packages(text, 1, &mut false).len(), 1);
+            assert_eq!(file.packages(text, 1, &mut false, &mut 0).len(), 1);
         }
         assert_eq!(Lockfile::from_path("docs/metadata"), None);
     }
@@ -608,7 +664,7 @@ mod tests {
             ] {
                 let packages = Lockfile::from_path(name)
                     .unwrap()
-                    .packages(text, 10, &mut false);
+                    .packages(text, 10, &mut false, &mut 0);
                 assert!(packages.len() < 2, "{name}: {packages:?}");
             }
         }
