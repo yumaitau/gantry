@@ -146,7 +146,23 @@ Files that arrive in between are then copied without being needed. In the opposi
 | **Enterprise / Regulated** | `--backup` every 15 min, or file system snapshots | Every hour | HSM / KMS / offline break-glass escrow | 1–15 min | < 10 min |
 | **Air-Gapped / High-Assurance** | `--backup` before every transfer cycle | Write-once or removable media | Dual-custody offline escrow | Per transfer cycle | < 30 min |
 
-These are targets to plan with, not measurements. How long a restore takes depends on how many files are stored: measure it when you test a restore.
+These are targets to plan with, not guarantees. How long a restore takes depends on how many files are stored and your disk speed: measure it on your own hardware when you test a restore.
+
+### Repeatable Restore-Time Drill (`scripts/backup-restore-drill.sh`)
+
+Run [`scripts/backup-restore-drill.sh`](../scripts/backup-restore-drill.sh) to execute an automated, offline restore drill in an isolated temporary directory. It creates escrowed `gantry.master.key` and `agency_signing_key.pem` files, starts Gantry with `--encrypt-at-rest`, seeds a transfer, runs `--backup`, verifies `--verify-backup` and `SHA256SUMS`, restores into a fresh empty directory (`--restore`), confirms startup fails closed without `gantry.master.key`, restores the keys, verifies `--verify-audit-log`, restarts Gantry, and confirms sign-in, signing key identity, and the seeded transfer are intact.
+
+Baseline measurement on 1 January 2027 (Apple Silicon Mac Studio, local SSD, debug build, baseline encrypted store with 1 seeded transfer):
+
+| Step | Measured Time |
+| :--- | ---: |
+| Live online backup (`--backup`) | 67 ms |
+| Backup verification (`--verify-backup` + `SHA256SUMS`) | 51 ms |
+| Data restore into empty directory (`--restore`) | 55 ms |
+| Key install, `--verify-audit-log`, and server ready (`/readyz`) | 580 ms |
+| **Total measured baseline RTO** | **635 ms** |
+
+For a larger 550 MB store (21,700 transfers, 157 MB SQLite database), backup took 0.7 s and verification took 1.2 s (see [Deployment Guide](admin/deployment-guide.md#how-big-the-server-has-to-be)). Always re-run the drill on your own target disk with representative archive sizes before committing to a production RTO.
 
 > **Retention Tip:** Gantry's built-in expiry housekeeping automatically purges expired submissions and orphaned filestore blobs according to your retention window. Align backup retention with your agency's legal/audit retention policy (for example, 30 daily + 12 monthly encrypted backups).
 
