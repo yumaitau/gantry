@@ -318,11 +318,17 @@ fn read_tag(tag: &str, effort: usize) -> (bool, usize) {
         });
         let name = &tag[floor(tag, start)..floor(tag, at)];
         let after = scan_until(bytes, at, limit, |b| !is_space(b));
+        if after >= effort {
+            return (true, after);
+        }
         let mut value = "";
-        let has_value = bytes.get(after) == Some(&b'=');
+        let has_value = bytes[..limit].get(after) == Some(&b'=');
         if has_value {
             let start = scan_until(bytes, after + 1, limit, |b| !is_space(b));
-            let quote = bytes
+            if start >= effort {
+                return (true, start);
+            }
+            let quote = bytes[..limit]
                 .get(start)
                 .copied()
                 .filter(|b| matches!(b, b'"' | b'\''));
@@ -541,6 +547,21 @@ mod tests {
         ] {
             let same = (text.to_string(), 0);
             assert_eq!(without_remote_pictures(text, &mut BTreeSet::new()), same);
+        }
+    }
+
+    #[test]
+    fn exhausted_effort_budget_at_quote_fails_closed_without_panicking() {
+        assert_eq!(read_tag("a b=\"c\"", 4), (true, 4));
+        assert_eq!(read_tag("a b='c'", 3), (true, 3));
+
+        for text in [
+            format!("{}a={}'ok'", "<x ".repeat(11), " ".repeat(21)),
+            format!("{}<a b=\"c{}", "<a ".repeat(9), "x".repeat(79)),
+        ] {
+            let (cleaned, count) = without_active_markup(&text);
+            assert!(count > 0, "budget-exhausted tag must fail closed: {text}");
+            assert!(cleaned.contains("&lt;"), "{cleaned}");
         }
     }
 

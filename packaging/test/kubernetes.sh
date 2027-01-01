@@ -110,10 +110,15 @@ k wait pvc/gantry-data --for=jsonpath='{.status.phase}'=Bound --timeout=120s
 restarted=0
 for _ in $(seq 120); do
   restarts=$(k get pod gantry-0 -o jsonpath='{.status.containerStatuses[0].restartCount}' 2> /dev/null || true)
-  if [ -n "$restarts" ] && [ "$restarts" -ge 1 ]; then
-    restarted=1
-    break
-  fi
+  case "$restarts" in
+    ''|*[!0-9]*) ;;
+    *)
+      if [ "$restarts" -ge 1 ]; then
+        restarted=1
+        break
+      fi
+      ;;
+  esac
   sleep 1
 done
 if [ "$restarted" -ne 1 ]; then
