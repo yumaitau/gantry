@@ -115,35 +115,40 @@ async fn check_package_transfers(server: &Server, admin: &str) {
     policy.require_cdr_before_release = false;
     db.put_directional_policy(&policy).unwrap();
 
-    let locked = project_zip(&[
-        ("package.json", br#"{"dependencies":{"lodash":"^4.17.15"}}"#),
-        (
-            "package-lock.json",
-            br#"{"packages":{"node_modules/lodash":{"version":"4.17.21"}}}"#,
-        ),
-    ]);
+    let manifest = br#"{"dependencies":{"lodash":"^4.17.15"}}"#;
+    let project = |version: &str| {
+        let lock = json!({"packages":{"node_modules/lodash":{"version":version}}}).to_string();
+        project_zip(&[
+            ("package.json", manifest),
+            ("package-lock.json", lock.as_bytes()),
+        ])
+    };
+    let locked = project("4.17.21");
     let nested = project_zip(&[("child.zip", &locked)]);
     let split = split_project();
     let mut damaged = split.clone();
     damaged.pop();
-    for (file, content, allowed, partial) in [
+    for (file, content, allowed, status) in [
         (
             "package.json",
             br#"{"dependencies":{"app":"workspace:*"}}"#.to_vec(),
             true,
-            true,
+            "partial",
         ),
-        ("package.json", b"{".to_vec(), false, false),
+        ("package.json", b"{".to_vec(), false, "blocked"),
         (
             "package-lock.json",
             LOCK_FILE.as_bytes().to_vec(),
             false,
-            false,
+            "blocked",
         ),
-        ("locked.zip", locked, true, false),
-        ("nested.zip", nested, false, false),
-        ("split.tar.gz", split, false, false),
-        ("damaged.tar.gz", damaged, false, false),
+        ("locked.zip", locked, true, "pass"),
+        ("package.json", manifest.to_vec(), false, "blocked"),
+        ("vulnerable.zip", project("4.17.16"), false, "blocked"),
+        ("incompatible.zip", project("5.1.0"), false, "blocked"),
+        ("nested.zip", nested, false, "blocked"),
+        ("split.tar.gz", split, false, "blocked"),
+        ("damaged.tar.gz", damaged, false, "blocked"),
     ] {
         let path = format!("/api/v4/transfer/submit?filename={file}&profile=packages&policy=packages&classification=TLP:CLEAR&target_classification=TLP:CLEAR&target_domain=Harbour&retention_purpose=Agreed");
         let request = Request::post(path)
@@ -167,7 +172,7 @@ async fn check_package_transfers(server: &Server, admin: &str) {
             .iter()
             .find(|stage| stage["stage"] == "vuln_sbom")
             .unwrap();
-        assert_eq!(stage["status"] == "partial", partial, "{file}: {stage}");
+        assert_eq!(stage["status"], status, "{file}: {stage}");
         if file == "split.tar.gz" {
             assert!(
                 stage["detail"].as_str().unwrap().contains("GHSA-made-up"),
@@ -333,34 +338,63 @@ async fn imported_advisories_are_used_everywhere_and_damaged_ones_hold_files() {
     assert_eq!(count("advisories.remove", "success"), 2);
 }
 
+async fn scan_manifest(
+    server: &Server,
+    user: &str,
+    filename: &str,
+    content: &str,
+    initial: Value,
+) -> Value {
+    let params = json!({
+        "classification": "TLP:CLEAR", "services": { "selected": ["VulnSbom"] },
+        "initial_data": initial.to_string(),
+    });
+    let body = json!({ "content": content, "filename": filename, "params": params });
+    let (status, reply) = call(server, user, "post", "/api/v4/submit", body).await;
+    assert_eq!(status, 200, "{reply}");
+    let sid = reply["api_response"]["sid"].as_str().unwrap().to_string();
+    for _ in 0..500 {
+        let path = format!("/api/v4/submission/{sid}");
+        let (_, reply) = call(server, user, "get", &path, Value::Null).await;
+        let submission = &reply["api_response"];
+        if submission["state"] == "completed" {
+            return submission.clone();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("the submission does not end");
+}
+
 /// A result from before an import must not be used again after it.
 #[tokio::test]
 async fn a_file_that_is_submitted_again_is_looked_up_again() {
     let server = Server::new();
     let user = server.person("bob", false);
     let submit = || async {
-        let params =
-            json!({ "classification": "TLP:CLEAR", "services": { "selected": ["VulnSbom"] } });
-        let body =
-            json!({ "content": LOCK_FILE, "filename": "package-lock.json", "params": params });
-        let (status, reply) = call(&server, &user, "post", "/api/v4/submit", body).await;
-        assert_eq!(status, 200, "{reply}");
-        let sid = reply["api_response"]["sid"].as_str().unwrap().to_string();
-        for _ in 0..500 {
-            let path = format!("/api/v4/submission/{sid}");
-            let (_, reply) = call(&server, &user, "get", &path, Value::Null).await;
-            let submission = &reply["api_response"];
-            if submission["state"] == "completed" {
-                let results = submission["results"].as_array().unwrap().clone();
-                let ours = |key: &Value| key.as_str().is_some_and(|key| key.contains("VulnSbom"));
-                return results
-                    .into_iter()
-                    .find(ours)
-                    .expect("a result of VulnSbom");
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        panic!("the submission does not end");
+        let submission =
+            scan_manifest(&server, &user, "package-lock.json", LOCK_FILE, json!({})).await;
+        let results = submission["results"].as_array().unwrap().clone();
+        let ours = |key: &Value| key.as_str().is_some_and(|key| key.contains("VulnSbom"));
+        results
+            .into_iter()
+            .find(ours)
+            .expect("a result of VulnSbom")
     };
     assert_ne!(submit().await, submit().await);
+}
+
+#[tokio::test]
+async fn submitter_cannot_invent_a_sibling_lock() {
+    let server = Server::new();
+    let user = server.person("bob", false);
+    let initial = json!({(gantry_services::sbom_vuln::NPM_LOCK_KEY): {"lodash":"4.17.21"}});
+    let result = scan_manifest(
+        &server,
+        &user,
+        "package.json",
+        r#"{"dependencies":{"lodash":"^4.17.15"}}"#,
+        initial,
+    )
+    .await;
+    assert!(result["max_score"].as_i64().unwrap() >= 500, "{result}");
 }

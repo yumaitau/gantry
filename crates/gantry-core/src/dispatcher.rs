@@ -16,6 +16,7 @@ use gantry_models::{
     Submission, SubmissionEvent, SubmissionFull, SubmissionParams, SubmissionState,
     SubmissionSummary, SummaryAttack, SummaryHeuristic, SummaryTag, Verdict, MOST_EXTRACTED,
 };
+use gantry_services::sbom_vuln::NPM_LOCK_KEY;
 use gantry_services::{
     ExtractedArtifact, ListLookup, ListMatch, ServiceRequest, SignatureProvider,
     StaticSignatureProvider,
@@ -104,6 +105,7 @@ struct WorkItem {
     file_name: String,
     depth: u32,
     ancestors: HashSet<String>,
+    npm_lock: Option<serde_json::Value>,
     temp_data: Arc<BTreeMap<String, serde_json::Value>>,
 }
 
@@ -444,6 +446,7 @@ impl Dispatcher {
                 file_name: root.name.clone(),
                 depth: 0,
                 ancestors,
+                npm_lock: None,
                 temp_data: Arc::clone(&initial_temp_data),
             });
         }
@@ -590,6 +593,8 @@ impl Dispatcher {
                 &submitter_c12n,
             )?;
 
+            let first_child = work_queue.len();
+            let mut resolved = None;
             let mut file_temp_data = Arc::clone(&item.temp_data);
             let mut file_dropped = false;
 
@@ -614,7 +619,14 @@ impl Dispatcher {
                     let file_name = item.file_name.clone();
                     let file_info = file_info.clone();
                     let file_bytes = file_bytes.clone();
-                    let temp_data = (*file_temp_data).clone();
+                    let mut temp_data = (*file_temp_data).clone();
+                    // Neither submission parameters nor external workers can supply a lock.
+                    temp_data.remove(NPM_LOCK_KEY);
+                    if !spec.is_external && spec.name == "VulnSbom" {
+                        if let Some(lock) = &item.npm_lock {
+                            temp_data.insert(NPM_LOCK_KEY.into(), lock.clone());
+                        }
+                    }
                     let params = submission.params.clone();
                     let sub_c12n = submission.classification.clone();
                     let sub_user_c12n = submitter_c12n.clone();
@@ -763,6 +775,10 @@ impl Dispatcher {
                             }
                         }
                         StageExecOutcome::Executed(mut exec) => {
+                            let lock = exec.temp_data_updates.remove(NPM_LOCK_KEY);
+                            if !exec.spec.is_external && exec.spec.name == "VulnSbom" {
+                                resolved = lock;
+                            }
                             let mut note = |key: &str| {
                                 exec.temp_data_updates.remove(key).map(|v| {
                                     v.as_str().unwrap_or("content was skipped").to_string()
@@ -1319,6 +1335,15 @@ impl Dispatcher {
                 if file_dropped {
                     debug!(sid = %sid, sha256 = %item.sha256, "file dropped by Filter stage; skipping remaining stages");
                     break;
+                }
+            }
+            // Stages can finish in either order. Bind only this archive's own
+            // package.json by digest, never by filename alone.
+            if let Some(serde_json::Value::Object(mut locks)) = resolved {
+                for child in work_queue.iter_mut().skip(first_child) {
+                    if child.file_name == "package.json" {
+                        child.npm_lock = locks.remove(&child.sha256);
+                    }
                 }
             }
         }
@@ -2134,6 +2159,7 @@ impl Dispatcher {
             file_name: child_name.to_string(),
             depth: next_depth,
             ancestors: child_ancestors,
+            npm_lock: None,
             temp_data: Arc::clone(temp_data),
         });
     }

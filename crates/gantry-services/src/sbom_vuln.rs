@@ -16,6 +16,7 @@ use quick_xml::events::{BytesRef, Event};
 use quick_xml::{Reader, XmlVersion};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::external_intel::is_tlp_red;
 use crate::lockfiles::Lockfile;
@@ -24,6 +25,9 @@ use crate::sdk::{
     ServiceOutput, ServiceRequest,
 };
 use crate::versions;
+
+/// Dispatcher-only handoff from an archive scan to its extracted package.json.
+pub const NPM_LOCK_KEY: &str = "gantry.internal.npm_lock";
 
 const SERVICE_NAME: &str = "VulnSbom";
 const SERVICE_VERSION: &str = "0.1.0";
@@ -1428,6 +1432,8 @@ fn matches_npm_range(spec: &str, installed: &str) -> bool {
 struct ExtractionState {
     unfixed: usize,
     npm_ranges: HashMap<String, Vec<NpmDeclaration>>,
+    manifest_sha: Option<String>,
+    resolved: BTreeMap<String, String>,
     // Directory, package name, then the direct installed versions for that name.
     npm_locks: HashMap<String, HashMap<String, HashSet<String>>>,
     components: Vec<SbomComponent>,
@@ -1445,6 +1451,17 @@ impl ExtractionState {
     fn mark_truncated(&mut self, msg: impl Into<String>) {
         self.truncated = true;
         self.warn(msg);
+    }
+
+    fn read_member(&mut self, container: &str, name: &str, kind: ManifestKind, data: &[u8]) {
+        let src = format_embedded_source_path(container, name);
+        if src == format!("{container}!/package.json") {
+            if self.manifest_sha.is_some() {
+                self.mark_truncated("More than one root package.json in archive");
+            }
+            self.manifest_sha = Some(hex::encode(Sha256::digest(data)));
+        }
+        read_manifest(self, kind, data, &src);
     }
 
     fn member_manifest(&mut self, name: &str) -> Option<ManifestKind> {
@@ -1585,8 +1602,7 @@ fn extract_from_zip(bytes: &[u8], container_name: &str, state: &mut ExtractionSt
             continue;
         }
 
-        let src = format_embedded_source_path(container_name, &entry_name);
-        read_manifest(state, kind, &data, &src);
+        state.read_member(container_name, &entry_name, kind, &data);
     }
 
     if invalid_utf8_names > 0 {
@@ -1680,8 +1696,7 @@ fn extract_from_tar(bytes: &[u8], container_name: &str, state: &mut ExtractionSt
             continue;
         }
 
-        let src = format_embedded_source_path(container_name, &entry_name);
-        read_manifest(state, kind, &data, &src);
+        state.read_member(container_name, &entry_name, kind, &data);
     }
 }
 
@@ -1939,6 +1954,7 @@ fn extract_components_with_status(
     bytes: &[u8],
     file_type: &str,
     filename: &str,
+    inherited: Option<&Value>,
 ) -> ExtractionState {
     let mut state = ExtractionState::default();
 
@@ -2013,6 +2029,7 @@ fn extract_components_with_status(
 
     // Resolve after the last manifest, regardless of container order. Keep
     // exact declarations and transitive components even when their names match.
+    let root = format!("{filename}!");
     let mut replaced = HashSet::new();
     for (directory, declarations) in &state.npm_ranges {
         for declaration in declarations {
@@ -2022,13 +2039,34 @@ fn extract_components_with_status(
                 .and_then(|locks| locks.get(&declaration.name));
             match (declaration.estimate, versions) {
                 (None, Some(_)) => {}
-                (Some(index), Some(versions))
-                    if versions.len() == 1
-                        && versions
-                            .iter()
-                            .any(|v| matches_npm_range(&declaration.spec, v)) =>
-                {
-                    replaced.insert(index);
+                (Some(index), Some(versions)) if versions.len() == 1 => {
+                    let installed = versions.iter().next().unwrap();
+                    if matches_npm_range(&declaration.spec, installed) {
+                        replaced.insert(index);
+                        if directory == &root {
+                            state
+                                .resolved
+                                .insert(declaration.name.clone(), installed.clone());
+                        }
+                    } else {
+                        state.unfixed += 1;
+                    }
+                }
+                (Some(index), None) if filename == "package.json" => {
+                    // Keep the child component and check the installed version against
+                    // all advisories again. An unmatched range retains its lower bound.
+                    let installed = inherited
+                        .and_then(|v| v.get(&declaration.name))
+                        .and_then(Value::as_str)
+                        .filter(|v| matches_npm_range(&declaration.spec, v));
+                    if let (Some(component), Some(version)) =
+                        (state.components.get_mut(index), installed)
+                    {
+                        *component =
+                            make_component("npm", &declaration.name, version, filename, None);
+                    } else {
+                        state.unfixed += 1;
+                    }
                 }
                 _ => state.unfixed += 1,
             }
@@ -2063,7 +2101,7 @@ fn extract_components_with_status(
 /// Extract deduplicated software components from direct manifests, archives (ZIP/JAR/WAR/WHL/APK/TAR/TAR.GZ),
 /// and PE `VS_VERSION_INFO` metadata blocks.
 pub fn extract_components(bytes: &[u8], file_type: &str, filename: &str) -> Vec<SbomComponent> {
-    extract_components_with_status(bytes, file_type, filename).components
+    extract_components_with_status(bytes, file_type, filename, None).components
 }
 
 // ============================================================================
@@ -3319,7 +3357,18 @@ pub fn assess_bytes_sbom_vuln(
     sha256: &str,
     extra_db: Option<&OfflineVulnDb>,
 ) -> SbomVulnReport {
-    let extracted = extract_components_with_status(bytes, file_type, filename);
+    assess_with_lock(bytes, file_type, filename, sha256, extra_db, None).0
+}
+
+fn assess_with_lock(
+    bytes: &[u8],
+    file_type: &str,
+    filename: &str,
+    sha256: &str,
+    extra_db: Option<&OfflineVulnDb>,
+    inherited: Option<&Value>,
+) -> (SbomVulnReport, Option<Value>) {
+    let extracted = extract_components_with_status(bytes, file_type, filename, inherited);
     let unfixed_dependencies = extracted.unfixed;
     let components = extracted.components;
     let builtin_db = OfflineVulnDb::builtin();
@@ -3352,7 +3401,11 @@ pub fn assess_bytes_sbom_vuln(
         }
         report.warnings.push(notice);
     }
-    report
+    let lock = extracted
+        .manifest_sha
+        .filter(|_| !report.truncated && !extracted.resolved.is_empty())
+        .map(|sha| json!({(sha): extracted.resolved}));
+    (report, lock)
 }
 
 /// Look the components of a report up in the advisories that this server is set up to use: the file
@@ -3631,14 +3684,30 @@ impl VulnSbomService {
         req: &ServiceRequest,
         extra_db: Option<&OfflineVulnDb>,
     ) -> anyhow::Result<ServiceOutput> {
-        let report = assess_bytes_sbom_vuln(
+        let (report, lock) = Self::assess_request(req, extra_db);
+        Ok(Self::build_output_with_lock(&report, lock))
+    }
+
+    pub fn assess_request(
+        req: &ServiceRequest,
+        extra_db: Option<&OfflineVulnDb>,
+    ) -> (SbomVulnReport, Option<Value>) {
+        assess_with_lock(
             &req.file_bytes,
             &req.file_info.file_type,
             &req.file_name,
             &req.sha256,
             extra_db,
-        );
-        Ok(build_sbom_service_output(&report))
+            req.temp_data.get(NPM_LOCK_KEY),
+        )
+    }
+
+    pub fn build_output_with_lock(report: &SbomVulnReport, lock: Option<Value>) -> ServiceOutput {
+        let mut out = Self::build_output_from_report(report);
+        if let Some(lock) = lock {
+            out.temp_data_updates.insert(NPM_LOCK_KEY.into(), lock);
+        }
+        out
     }
 
     /// Build a `ServiceOutput` from a completed `SbomVulnReport` (shared between in-process
@@ -3899,14 +3968,22 @@ impl GantryService for VulnSbomService {
         let file_name = req.file_name.clone();
         let sha256 = req.sha256.clone();
 
-        let mut report = tokio::task::spawn_blocking(move || {
-            assess_bytes_sbom_vuln(&file_bytes, &file_type, &file_name, &sha256, None)
+        let inherited = req.temp_data.get(NPM_LOCK_KEY).cloned();
+        let (mut report, lock) = tokio::task::spawn_blocking(move || {
+            assess_with_lock(
+                &file_bytes,
+                &file_type,
+                &file_name,
+                &sha256,
+                None,
+                inherited.as_ref(),
+            )
         })
         .await
         .map_err(|e| anyhow!("VulnSbom worker task failed: {e}"))?;
         add_configured_advisories(&mut report, &req.file_info.classification).await;
 
-        Ok(build_sbom_service_output(&report))
+        Ok(Self::build_output_with_lock(&report, lock))
     }
 }
 

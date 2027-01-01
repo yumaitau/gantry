@@ -23,10 +23,10 @@ use gantry_models::{
     CdrAnalysisReport, CdrOutcome, CdrPolicy, CdrReportItem, FileInfo, ServiceSpec,
 };
 use gantry_services::{
-    add_configured_advisories, assess_bytes_sbom_vuln, BinaryInspectorService, ExtractService,
-    GantryService, HiddenTextAnalyzerService, ModelInspectorService, NoopListLookup,
-    ProactiveDlpService, QrCodeReaderService, SbomVulnReport, ScriptDocAnalyzerService,
-    ServiceOutput, ServiceRequest, StaticSignatureProvider, VulnSbomService,
+    add_configured_advisories, BinaryInspectorService, ExtractService, GantryService,
+    HiddenTextAnalyzerService, ModelInspectorService, NoopListLookup, ProactiveDlpService,
+    QrCodeReaderService, SbomVulnReport, ScriptDocAnalyzerService, ServiceOutput, ServiceRequest,
+    StaticSignatureProvider, VulnSbomService,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -728,7 +728,7 @@ struct ParserWorkerMeta {
 #[derive(Debug, Serialize, Deserialize)]
 enum ParserWorkerResponse {
     ServiceOutput(ServiceOutput),
-    SbomReport(SbomVulnReport),
+    SbomReport(SbomVulnReport, Option<serde_json::Value>),
 }
 
 /// Entrypoint for `gantry --parser-worker`: reads a single framed parser request from `stdin`,
@@ -797,14 +797,8 @@ pub fn run_parser_worker_stdio() -> anyhow::Result<()> {
             ParserWorkerResponse::ServiceOutput(ProactiveDlpService::new().execute_sync(&req)?)
         }
         "VulnSbom" => {
-            let report = assess_bytes_sbom_vuln(
-                &req.file_bytes,
-                &req.file_info.file_type,
-                &req.file_name,
-                &req.sha256,
-                None,
-            );
-            ParserWorkerResponse::SbomReport(report)
+            let (report, lock) = VulnSbomService::assess_request(&req, None);
+            ParserWorkerResponse::SbomReport(report, lock)
         }
         other => anyhow::bail!("unsupported sandboxed parser service: '{other}'"),
     };
@@ -1066,9 +1060,9 @@ impl<S: GantryService> GantryService for SandboxedParserService<S> {
         };
         match answer {
             ParserWorkerResponse::ServiceOutput(out) => Ok(out),
-            ParserWorkerResponse::SbomReport(mut report) => {
+            ParserWorkerResponse::SbomReport(mut report, lock) => {
                 add_configured_advisories(&mut report, &req.file_info.classification).await;
-                Ok(VulnSbomService::build_output_from_report(&report))
+                Ok(VulnSbomService::build_output_with_lock(&report, lock))
             }
         }
     }
