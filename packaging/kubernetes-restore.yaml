@@ -31,7 +31,7 @@ spec:
     seccompProfile: { type: RuntimeDefault }
   containers:
     - name: gantry
-      image: ghcr.io/yumaitau/gantry:0.1.4        # <- the image that Gantry ran with
+      image: ghcr.io/yumaitau/gantry:0.1.5        # <- the image that Gantry ran with
       args:
         - --data-dir=/data/gantry
         - --restore=/backups/gantry/NAME          # <- the name of the backup

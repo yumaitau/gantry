@@ -133,7 +133,7 @@ An example: 300 people send 2,000 files of 2 MB on a day, and you keep them for 
 The same drawing and the same rules as variant 1. Use the image of a release, by its digest:
 
 ```bash
-docker pull ghcr.io/yumaitau/gantry:0.1.4
+docker pull ghcr.io/yumaitau/gantry:0.1.5
 ```
 
 [`docker-compose.yml`](../../docker-compose.yml) has the safe defaults: no root, no capabilities, no new rights, and a port that only the machine itself can reach. Add your settings as environment variables, the keys as files, and a volume for backups on another disk. The [administrator guide](../ADMIN_GUIDE.md#option-a-docker-compose-recommended) has each step.
@@ -206,6 +206,8 @@ Do not let files through before all of this is done.
 Then write down the version, the settings, and the results, and who accepted them.
 
 ## Update, and go back
+
+**To 0.1.5**, check [inspection policies](../reference/console/gatekeeper.md#upgrading-inspection-policies), enable the default sensitive data policy if ICAP requires it, and check that the service can read the filestore. Test a representative archive and mail before resuming deliveries. If upgrading from before 0.1.4, also follow the earlier steps below.
 
 **To 0.1.4,** read [this page](upgrade-to-0.1.4.md) **before** the update: an antivirus is required by default.
 
