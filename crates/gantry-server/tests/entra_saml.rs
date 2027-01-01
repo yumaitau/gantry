@@ -321,6 +321,74 @@ async fn only_the_matching_browser_can_use_a_signed_response_once() {
 }
 
 #[tokio::test]
+async fn retired_connections_are_hidden_but_a_local_admin_can_remove_them() {
+    let (dir, app, admin) = setup_gantry_app().await;
+    let db = gantry_store::Datastore::open(dir.path().join("gantry.db")).unwrap();
+    // Simulate saved settings from before the upgrade, without using the new PUT handler.
+    let old = serde_json::from_value(json!({
+        "id": "agency", "name": "Previous connection", "kind": "oidc", "enabled": true,
+        "issuer_url": "https://id.example.org", "client_id": "gantry",
+        "redirect_uri": "https://gantry.example.org/api/v4/auth/oidc/callback"
+    }))
+    .unwrap();
+    db.put_sso_provider(&old).unwrap();
+    let list = "/api/v4/auth/sso/providers";
+    let (status, _, public) = send(&app, get_as_browser(list, "")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(public["api_response"]["items"], json!([]));
+    let (status, _, saved) = send(&app, get_as_browser(list, &admin)).await;
+    assert_eq!(status, StatusCode::OK);
+    let retired = &saved["api_response"]["items"][0];
+    assert_eq!(retired["kind"], "oidc");
+    assert_eq!(retired["enabled"], false);
+    let (status, headers, _) = send(
+        &app,
+        get_as_browser("/api/v4/auth/saml/agency/authorize", ""),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(!headers.contains_key(header::SET_COOKIE));
+    let remove = Request::delete(CONFIG)
+        .header(header::COOKIE, &admin)
+        .body(axum::body::Body::empty())
+        .unwrap();
+    assert_eq!(send(&app, remove).await.0, StatusCode::OK);
+    assert!(db.get_sso_provider("agency").unwrap().is_none());
+}
+
+#[tokio::test]
+async fn browser_post_redirects_home_with_a_working_session_and_clears_the_binding() {
+    let (_dir, app, admin) = setup_gantry_app().await;
+    assert_eq!(
+        send(&app, put_json(CONFIG, &admin, &settings())).await.0,
+        StatusCode::OK
+    );
+    let (binding, query) = begin(&app).await;
+    let form = response(&mock(), &query, &json!({}));
+    let (status, headers, _) = post(&app, &binding, form, "text/html").await;
+    assert_eq!(status, StatusCode::FOUND);
+    assert_eq!(headers[header::LOCATION], "/");
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    let cookies: Vec<_> = headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|header| header.to_str().unwrap())
+        .collect();
+    assert!(cookies
+        .iter()
+        .any(|c| c.starts_with(BINDING) && c.contains("Max-Age=0")));
+    let session = cookies
+        .iter()
+        .find(|c| c.starts_with("gantry_session="))
+        .unwrap();
+    assert!(session.contains("HttpOnly") && session.contains("Secure"));
+    let cookie = session.split(';').next().unwrap();
+    let (status, _, who) = send(&app, get_as_browser("/api/v4/user/whoami", cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(who["api_response"]["username"], "jo");
+}
+
+#[tokio::test]
 async fn other_providers_and_directory_sync_cannot_be_turned_on() {
     let (_dir, app, admin) = setup_gantry_app().await;
     for kind in ["saml", "oauth2", "oidc", "okta", ""] {
