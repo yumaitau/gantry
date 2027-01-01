@@ -1604,6 +1604,7 @@ impl Datastore {
         // Invalidate any legacy unhashed session tokens that are not 64-char SHA-256 hex digests.
         conn.execute("DELETE FROM sessions WHERE length(token) != 64", [])?;
         backfill_api_keys_table(&mut conn)?;
+        migrate_sign_on(&mut conn)?;
         seed_default_cdr_policies_on_conn(&conn)?;
         seed_default_gatekeeper_profiles_on_conn(&conn)?;
         seed_default_directional_policies_on_conn(&conn)?;
@@ -4000,13 +4001,21 @@ impl Datastore {
         let linked: Option<String> = tx
             .query_row(
                 "SELECT username FROM oidc_identities
-                 WHERE provider_id = ?1 AND issuer = ?2 AND subject = ?3",
+                 WHERE provider_id = ?1 AND issuer = ?2 AND subject = ?3 AND protocol = 'entra_saml'",
                 params![provider_id, issuer, subject],
                 |r| r.get(0),
             )
             .optional()?;
         if let Some(username) = linked {
             return Ok(SsoAccount::AlreadyLinked(username));
+        }
+        if tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM oidc_identities
+            WHERE protocol = 'entra_saml' AND issuer = ?1 AND subject = ?2)",
+            params![issuer, subject],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Ok(SsoAccount::NameTaken);
         }
         // Ownership checks ignore case, so `alice` must not be created beside a local `Alice`. A
         // deleted name stays retired.
@@ -4021,8 +4030,8 @@ impl Datastore {
         }
         Self::write_user_in_tx(&tx, user, false)?;
         tx.execute(
-            "INSERT INTO oidc_identities (provider_id, issuer, subject, username, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO oidc_identities (provider_id, issuer, subject, username, created_at, protocol)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'entra_saml')",
             params![
                 provider_id,
                 issuer,
@@ -5483,7 +5492,59 @@ impl Datastore {
         Ok(out)
     }
 
-    /// Look up the local Gantry username bound to an external OIDC `(provider_id, issuer, subject)` tuple.
+    pub fn is_last_active_admin(&self, username: &str) -> StoreResult<bool> {
+        Ok(self.conn()?.query_row(
+            "SELECT EXISTS(SELECT 1 FROM users WHERE username = ?1 AND is_active = 1 AND is_admin = 1)
+             AND NOT EXISTS(SELECT 1 FROM users u WHERE username <> ?1 AND is_active = 1 AND is_admin = 1
+                 AND NOT EXISTS(SELECT 1 FROM oidc_identities i WHERE i.username=u.username AND i.protocol='oidc'))",
+            [username],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Only administrators may list accounts that still need a directory decision.
+    pub fn retired_sign_ons(&self) -> StoreResult<Vec<(String, bool)>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT u.username, u.is_active FROM users u
+            JOIN oidc_identities i USING(username) WHERE i.protocol = 'oidc' ORDER BY u.username",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Replace a retired link and record who authorised it in one transaction.
+    pub fn move_sign_on(
+        &self,
+        actor: &str,
+        username: &str,
+        provider: &SsoProviderConfig,
+        issuer: &str,
+        subject: &str,
+    ) -> StoreResult<()> {
+        let conflict =
+            || StoreError::Conflict("Check the retired account, provider and object ID".into());
+        self.write_with_entry(actor, "sso.link", username, "success",
+            serde_json::json!({"provider_id": provider.id, "tenant_id": provider.tenant_id, "subject":subject}), |tx| {
+                let ok = tx.query_row("SELECT
+                    EXISTS(SELECT 1 FROM users WHERE username=?1 AND is_active=1)
+                    AND EXISTS(SELECT 1 FROM sso_providers WHERE id=?2 AND updated_at=?3 AND enabled=1)
+                    AND NOT EXISTS(SELECT 1 FROM oidc_identities WHERE protocol='entra_saml'
+                        AND (username=?1 OR (issuer=?4 AND subject=?5)))",
+                    params![username,provider.id,fmt_dt(provider.updated_at),issuer,subject], |r| r.get::<_,bool>(0))?;
+                if !ok || tx.execute("DELETE FROM oidc_identities WHERE username=?1 AND protocol='oidc'", [username])? == 0 {
+                    return Err(conflict());
+                }
+                tx.execute("INSERT INTO oidc_identities (provider_id, issuer, subject, username, created_at, protocol)
+                    VALUES (?1, ?2, ?3, ?4, ?5, 'entra_saml')",params![provider.id,issuer,subject,username,fmt_dt(Utc::now())])?;
+                tx.execute("DELETE FROM sessions WHERE username=?1", [username])?;
+                clear_api_keys(tx,username)?;
+                Ok(true)
+            })?;
+        Ok(())
+    }
+
+    /// Look up the local Gantry username bound to an Entra SAML `(provider_id, issuer, subject)` tuple.
     pub fn get_oidc_identity(
         &self,
         provider_id: &str,
@@ -5494,7 +5555,7 @@ impl Datastore {
         let uname: Option<String> = conn
             .query_row(
                 "SELECT username FROM oidc_identities
-                 WHERE provider_id = ?1 AND issuer = ?2 AND subject = ?3",
+                 WHERE provider_id = ?1 AND issuer = ?2 AND subject = ?3 AND protocol = 'entra_saml'",
                 params![provider_id, issuer, subject],
                 |r| r.get(0),
             )
@@ -9724,6 +9785,33 @@ fn default_access_lvl(c12n: &str) -> i64 {
         .filter(|p| p.required.is_empty() && p.groups.is_empty() && p.subgroups.is_empty())
         .map(|p| i64::from(p.level))
         .unwrap_or(i64::from(gantry_markings::INVALID_LVL))
+}
+
+// A 0.1.5 subject is opaque. Even a string that looks like a new object ID is
+// never proof of an Entra binding. Mark and revoke the old credentials once.
+fn migrate_sign_on(conn: &mut rusqlite::Connection) -> StoreResult<()> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if !tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('oidc_identities') WHERE name='protocol')",
+        [],
+        |r| r.get::<_, bool>(0),
+    )? {
+        tx.execute_batch(
+            "ALTER TABLE oidc_identities ADD COLUMN protocol TEXT NOT NULL DEFAULT 'oidc';
+            DELETE FROM oidc_states;
+            DELETE FROM sessions WHERE username IN (SELECT username FROM oidc_identities);",
+        )?;
+        let accounts = {
+            let mut stmt = tx.prepare("SELECT DISTINCT username FROM oidc_identities")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        for name in accounts {
+            clear_api_keys(&tx, &name)?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 fn migrate_oidc_states_columns(conn: &mut rusqlite::Connection) -> StoreResult<()> {

@@ -103,14 +103,16 @@ impl Datastore {
     pub fn sign_on_sets_roles(&self, username: &str) -> StoreResult<bool> {
         let ids: Vec<String> = {
             let conn = self.conn()?;
-            let sql = "SELECT provider_id FROM oidc_identities WHERE username = ?1";
+            let sql = "SELECT provider_id FROM oidc_identities WHERE username = ?1 AND protocol = 'entra_saml'";
             let mut stmt = conn.prepare(sql)?;
             let rows = stmt.query_map([username], |row| row.get(0))?;
             rows.collect::<Result<_, _>>()?
         };
         for id in ids {
             let provider = self.get_sso_provider(&id)?;
-            if provider.is_some_and(|p| p.enabled && !p.role_mappings.is_empty()) {
+            if provider
+                .is_some_and(|p| p.enabled && p.kind == "entra_saml" && !p.role_mappings.is_empty())
+            {
                 return Ok(true);
             }
         }

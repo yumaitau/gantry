@@ -9,7 +9,7 @@ const envelope = (api_response: unknown) => ({
 
 async function offerProvider(page: Page) {
   await page.route('**/api/v4/auth/sso/providers', (route) =>
-    route.fulfill(envelope({ items: [{ id: 'entra', name: 'Agency ID', kind: 'oidc' }], total: 1 }))
+    route.fulfill(envelope({ items: [{ id: 'entra', name: 'Agency ID', kind: 'entra_saml' }], total: 1 }))
   );
 }
 
@@ -30,18 +30,43 @@ test.describe('Sign-in page', () => {
 
   test('sends the browser to the identity provider', async ({ page }) => {
     await offerProvider(page);
-    await page.route('**/api/v4/auth/oidc/entra/authorize', (route) =>
-      route.fulfill(envelope({ authorize_url: 'https://idp.example/oauth2/v2.0/authorize?state=x' }))
+    await page.route('**/api/v4/auth/saml/entra/authorize', (route) =>
+      route.fulfill(envelope({ authorize_url: 'https://idp.example/agency/saml2' }))
     );
     await page.route('https://idp.example/**', (route) =>
       route.fulfill({ contentType: 'text/html', body: '<h1>Agency sign-in</h1>' })
     );
     await page.goto('/');
+    if (process.env.ENTRA_SCREENSHOTS) {
+      await page.getByRole('button', { name: 'Continue with Agency ID' }).waitFor();
+      await page.screenshot({ path: process.env.ENTRA_SCREENSHOTS + '/28-entra-login.png', animations: 'disabled' });
+    }
     await page.getByRole('button', { name: 'Continue with Agency ID' }).click();
     await expect(page.getByRole('heading', { name: 'Agency sign-in' })).toBeVisible();
 
     await page.goBack();
     await expect(page.getByRole('button', { name: 'Continue with Agency ID' })).toBeEnabled();
+  });
+
+  test('a failed SAML start shows the configuration error and leaves local admin access available', async ({ page }) => {
+    const message = 'Check the Entra ID SAML configuration and signing certificate';
+    await offerProvider(page);
+    await page.route('**/api/v4/auth/saml/entra/authorize', (route) =>
+      route.fulfill({
+        status: 400,
+        json: { api_response: null, api_error_message: message, api_status_code: 400 },
+      })
+    );
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continue with Agency ID' }).click();
+    await expect(page.getByRole('alert')).toContainText(message);
+    await expect(page.getByRole('button', { name: 'Continue with Agency ID' })).toBeEnabled();
+
+    await page.unroute('**/api/v4/auth/sso/providers');
+    await signIn(page);
+    await page.goto('/admin/users');
+    await page.getByRole('tab', { name: 'Single sign-on' }).click();
+    await expect(page.getByRole('button', { name: 'Add provider' })).toBeEnabled();
   });
 
   test('explains a failed single sign-on, once', async ({ page }) => {
@@ -120,32 +145,40 @@ test('typing without sending anything keeps a session alive', async ({ page }) =
   expect(reports).toEqual([undefined, undefined]);
 });
 
-test('the console offers a working single sign-on form, and no SAML or directory settings', async ({
+test('only Microsoft Entra ID SAML settings are offered for SSO', async ({
   page,
 }) => {
   await signIn(page);
   await page.goto('/admin/users');
   await page.getByRole('tab', { name: 'Single sign-on' }).click();
   await page.getByRole('button', { name: 'Add provider' }).click();
-  await expect(page.getByLabel('Protocol').getByRole('option', { includeHidden: true })).toHaveCount(2);
-  await expect(page.getByText(/LDAP|SAML/)).toHaveCount(0);
-
+  await expect(page.getByLabel('Protocol')).toHaveCount(0);
+  await expect(page.getByText(/LDAP|OpenID Connect|OAuth/)).toHaveCount(0);
   let saved: Record<string, unknown> = {};
   await page.route('**/api/v4/auth/sso/providers/agency', (route) => {
     saved = route.request().postDataJSON();
     return route.fulfill(envelope(saved));
   });
   await page.getByLabel('Name').fill('Agency');
-  // An address for people of every tenant needs to know which of them may come in.
-  await page.getByLabel('Issuer URL').fill('https://login.microsoftonline.com/common/v2.0');
-  await expect(page.getByLabel('Entra tenants that may sign in')).toBeVisible();
-  await page.getByLabel('Issuer URL').fill('https://idp.example');
-  await expect(page.getByLabel('Entra tenants that may sign in')).toHaveCount(0);
-  await page.getByLabel('Client ID').fill('client');
+  await page.getByLabel('Directory (tenant) ID').fill('1b54efb2-c219-4e36-9f4f-0c8a687333ed');
+  await page.getByLabel('Public Gantry origin').fill('https://gantry.example/');
+  await expect(page.getByLabel('Identifier (Entity ID)')).toHaveValue('https://gantry.example/saml/agency');
+  await expect(page.getByLabel('Reply URL (ACS)')).toHaveValue('https://gantry.example/api/v4/auth/saml/acs');
+  if (process.env.ENTRA_SCREENSHOTS) {
+    await page.setViewportSize({ width: 1400, height: 1560 });
+    await page.getByLabel('Public Gantry origin').blur();
+    await page.getByRole('dialog').screenshot({
+      path: process.env.ENTRA_SCREENSHOTS + '/26-entra-setup.png',
+      animations: 'disabled',
+    });
+  }
+  await page.getByLabel('SAML signing certificate').fill('test-certificate');
   await page.getByLabel(/Create an account when someone first signs in/).check();
   await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
   await expect.poll(() => saved.allow_jit_provisioning).toBe(true);
-  expect(saved.scopes).toEqual(['openid', 'profile', 'email']);
+  expect(saved.kind).toBe('entra_saml');
+  expect(saved.signing_certificate).toBe('test-certificate');
+  expect(saved.origin).toBe('https://gantry.example');
   expect(saved).not.toHaveProperty('client_secret_env');
 });
 
@@ -163,4 +196,45 @@ test('after too many requests, the page says so and comes back by itself', async
   await expect(page.getByRole('heading', { name: 'Too many requests' })).toBeVisible();
   isBusy = false;
   await expect(page.locator('#login-username')).toBeVisible();
+});
+
+test('an administrator confirms the existing account and the Entra object together', async ({ page }) => {
+  await signIn(page);
+  const tenant = '1b54efb2-c219-4e36-9f4f-0c8a687333ed';
+  const object = '7315dbe6-5118-43c8-a166-9cc67670ae56';
+  let linked: unknown;
+  await page.route('**/api/v4/auth/sso/providers', (route) => route.fulfill(envelope({
+    items: [{ id: 'agency', name: 'Agency', kind: 'entra_saml', tenant_id: tenant, enabled: true }],
+    retired_accounts: [
+      ...(!linked ? [{ username: 'alex', active: true }] : []),
+      { username: 'morgan', active: false },
+    ],
+  })));
+  await page.route('**/api/v4/auth/sso/providers/agency/link', (route) => {
+    linked = route.request().postDataJSON();
+    return route.fulfill(envelope({ linked: true }));
+  });
+  await page.goto('/admin/users');
+  await page.getByRole('tab', { name: 'Single sign-on' }).click();
+  await expect(page.getByText('morgan · Disabled')).toBeVisible();
+  const accounts = page.getByLabel('Existing account');
+  await expect(accounts.locator('option')).toHaveCount(2);
+  await accounts.selectOption('alex');
+  await page.getByLabel('Entra connection').selectOption('agency');
+  await page.getByLabel('User object ID').fill(object);
+  if (process.env.ENTRA_SCREENSHOTS) {
+    await page.getByLabel('User object ID').blur();
+    await page.locator('form').filter({ has: accounts }).screenshot({
+      path: process.env.ENTRA_SCREENSHOTS + '/27-entra-migration.png',
+      animations: 'disabled',
+    });
+  }
+  await page.getByRole('button', { name: 'Link account' }).click();
+  const review = page.getByRole('dialog');
+  await expect(review).toContainText(tenant);
+  await expect(review).toContainText(object);
+  expect(linked).toBeUndefined();
+  await review.getByRole('button', { name: 'Link account' }).click();
+  await expect.poll(() => linked).toEqual({ username: 'alex', tenant_id: tenant, object_id: object });
+  await expect(page.getByText('alex · Needs review')).toHaveCount(0);
 });

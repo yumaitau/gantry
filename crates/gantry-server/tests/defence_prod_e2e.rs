@@ -94,22 +94,13 @@ async fn encryption_at_rest_protects_sqlite_secrets_and_filestore_blobs_on_disk(
     let sso = SsoProviderConfig {
         id: "entra-prod".to_string(),
         name: "Entra ID".to_string(),
-        kind: "oidc".to_string(),
+        kind: "entra_saml".to_string(),
         enabled: true,
-        issuer_url: "https://login.microsoftonline.com/tenant/v2.0".to_string(),
-        authorization_endpoint: None,
-        token_endpoint: None,
-        jwks_uri: None,
-        userinfo_endpoint: None,
-        client_id: "client-id-1".to_string(),
-        client_secret_env: Some("entra-super-secret-xyz".to_string()),
-        redirect_uri: "https://gantry.defence.gov.au/api/v4/auth/sso/entra-prod/callback"
-            .to_string(),
-        scopes: vec!["openid".into()],
-        group_claim: "groups".into(),
+        tenant_id: "tenant".to_string(),
+        origin: "https://gantry.example.org".to_string(),
+        signing_certificate: "canary-certificate".into(),
         role_mappings: BTreeMap::new(),
         clearance_mappings: BTreeMap::new(),
-        allowed_tenant_ids: vec!["tenant".into()],
         allow_jit_provisioning: false,
         enforces_mfa: false,
         updated_at: Utc::now(),
@@ -150,7 +141,7 @@ async fn encryption_at_rest_protects_sqlite_secrets_and_filestore_blobs_on_disk(
         )
         .unwrap();
     assert!(is_encrypted_string(&raw_sso));
-    assert!(!raw_sso.contains("entra-super-secret-xyz"));
+    assert!(!raw_sso.contains("canary-certificate"));
 
     // 3. Inspect raw filestore blob directly on disk to verify GNTE1 AES-256-GCM envelope
     let blob_path = storage.filestore.shard_path(&blob_sha).unwrap();
@@ -179,9 +170,8 @@ async fn encryption_at_rest_protects_sqlite_secrets_and_filestore_blobs_on_disk(
             .get_sso_provider("entra-prod")
             .unwrap()
             .unwrap()
-            .client_secret_env
-            .as_deref(),
-        Some("entra-super-secret-xyz")
+            .signing_certificate,
+        "canary-certificate"
     );
     assert_eq!(
         storage.filestore.get(&blob_sha).await.unwrap().unwrap(),

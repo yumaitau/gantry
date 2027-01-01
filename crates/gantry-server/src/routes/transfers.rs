@@ -69,7 +69,7 @@ use crate::request::{check_size, file_in_json, Json, OtherBody, Query, RawBody, 
 use crate::response::{ok, save_as, ApiJson};
 use crate::routes::auth::MaybeClientIp;
 use crate::routes::system::{csv_escape_field, AuditReader};
-use crate::routes::user::{access_was_reduced, revoke_what_they_set_up};
+use crate::routes::user::{access_was_reduced, revoke_what_they_set_up, ADMIN_CHANGE_LOCK};
 use crate::smtp_gateway::with_extension_of;
 use crate::state::{AppState, SecondFactorFor};
 use crate::two_administrators::{agreed, forget_those_of, Change};
@@ -84,11 +84,11 @@ const DEFAULT_SHARE_EXPIRY_HOURS: u32 = 72;
 const MAX_SHARE_EXPIRY_HOURS: u32 = 24 * 365;
 const MAX_ACTIVE_SHARES_PER_USER: u64 = 50;
 const MAX_METADATA_FILENAME_BYTES: usize = 255;
-const OIDC_STATE_TTL_MINS: i64 = 10;
-const MAX_PENDING_OIDC_STATES: usize = 10_000;
+const SAML_STATE_TTL_MINS: i64 = 10;
+const MAX_PENDING_SAML_STATES: usize = 10_000;
 /// From one address. A whole office can have the same one.
 const SSO_SIGN_INS_EACH_MINUTE: u32 = 300;
-const OIDC_BINDING_COOKIE_NAME: &str = "gantry_oidc_binding";
+const SAML_BINDING_COOKIE_NAME: &str = "__Host-gantry_saml_binding";
 const TOTP_ISSUER: &str = "Gantry";
 const MAX_SHARE_PASSPHRASE_FAILURES: u32 = 10;
 const MAX_MFA_ATTEMPTS: u32 = 5;
@@ -6364,7 +6364,7 @@ async fn push_connector_release(
     out_bytes: &[u8],
 ) -> anyhow::Result<()> {
     use gantry_models::ConnectorKind;
-    let http = &state.oidc_http;
+    let http = &state.outbound_http;
     let secret = gantry_core::resolve_mft_secret(mft)?;
     match kind {
         ConnectorKind::S3 => {
@@ -7366,7 +7366,7 @@ fn file_version(meta: &std::fs::Metadata) -> String {
 }
 
 // ============================================================================
-// 6. Enterprise Identity (TOTP MFA, OIDC/SSO Providers, AD/LDAP Directory)
+// 6. Enterprise Identity (TOTP MFA, Entra ID SAML Providers, AD/LDAP Directory)
 // ============================================================================
 
 /// Request body for TOTP MFA enrollment (requires `current_password` when auth is enabled).
@@ -7770,17 +7770,12 @@ pub async fn mfa_disable(
     ok_no_store(MfaStatusResponse::default())
 }
 
-/// Earlier versions let an administrator save a SAML provider, which was never able to sign anyone in.
+// Keep old settings visible to administrators for removal, never for sign-in.
 fn can_sign_in_with(provider: &SsoProviderConfig) -> bool {
-    provider.enabled && provider.kind != "saml"
+    provider.enabled && provider.kind == crate::entra::KIND
 }
 
-/// `GET /api/v4/auth/sso/providers` — List configured SSO providers.
-///
-/// Council M7 & M4: Unauthenticated or non-admin callers only receive `{id, name, kind}` for
-/// enabled providers so disabled providers and internal IdP group-to-role / group-to-clearance
-/// mappings are never leaked publicly. Authenticated administrators receive the full provider
-/// configuration (with `client_secret_env` stripped).
+/// Only administrators can see tenant details, certificates and group mappings.
 pub async fn list_sso_providers(
     State(state): State<AppState>,
     req: Request,
@@ -7789,18 +7784,26 @@ pub async fn list_sso_providers(
     let is_admin = AdminUser::from_request_parts(&mut parts, &state)
         .await
         .is_ok();
+    let retired = if is_admin {
+        state
+            .db()
+            .retired_sign_ons()?
+            .into_iter()
+            .map(|(username, active)| json!({"username":username,"active":active}))
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     let providers = state.db().list_sso_providers()?;
     let items: Vec<Value> = providers
         .into_iter()
         .filter(|p| is_admin || can_sign_in_with(p))
         .map(|mut p| {
             if is_admin {
-                p.client_secret_env = None;
-                let mut val = serde_json::to_value(p).unwrap_or_else(|_| json!({}));
-                if let Value::Object(ref mut map) = val {
-                    map.remove("client_secret_env");
+                if p.kind != crate::entra::KIND {
+                    p.enabled = false;
                 }
-                val
+                serde_json::to_value(p).unwrap_or_else(|_| json!({}))
             } else {
                 json!({
                     "id": p.id,
@@ -7815,6 +7818,7 @@ pub async fn list_sso_providers(
         "items": items,
         "total": total,
         "sign_in_notice": state.sign_in_notice.as_deref(),
+        "retired_accounts": retired,
     }))
 }
 
@@ -7832,7 +7836,7 @@ const ROLES_FOR_GROUPS: [&str; 9] = [
     "file_detail",
 ];
 
-/// `PUT /api/v4/auth/sso/providers/{id}` — Create or update an OIDC/SSO provider (Admin only).
+/// `PUT /api/v4/auth/sso/providers/{id}` — Create or update an Entra ID SAML provider (Admin only).
 pub async fn put_sso_provider(
     State(state): State<AppState>,
     AdminUser(admin): AdminUser,
@@ -7846,90 +7850,10 @@ pub async fn put_sso_provider(
         p.name = p.id.clone();
     }
     p.kind = p.kind.trim().to_ascii_lowercase();
-    if p.kind.is_empty() {
-        p.kind = "oidc".to_string();
-    }
-    if p.kind == "saml" {
-        return Err(ApiError::BadRequest(
-            "SAML sign-in is not available. Connect the identity provider with OpenID Connect (kind 'oidc')"
-                .to_string(),
-        ));
-    }
-    if !matches!(p.kind.as_str(), "oidc" | "oauth2") {
-        return Err(ApiError::BadRequest(
-            "SSO provider kind must be one of: oidc, oauth2".to_string(),
-        ));
-    }
-    p.issuer_url = p.issuer_url.trim().to_string();
-    p.client_id = p.client_id.trim().to_string();
-    p.redirect_uri = p.redirect_uri.trim().to_string();
-    p.authorization_endpoint = non_empty(p.authorization_endpoint);
-    p.token_endpoint = non_empty(p.token_endpoint);
-    p.jwks_uri = non_empty(p.jwks_uri);
-    p.userinfo_endpoint = non_empty(p.userinfo_endpoint);
-    // The list of providers leaves this out, so a caller that edits one may not know it.
-    if p.client_secret_env.is_none() {
-        p.client_secret_env = state
-            .db()
-            .get_sso_provider(&p.id)?
-            .and_then(|saved| saved.client_secret_env);
-    }
-    p.client_secret_env = non_empty(p.client_secret_env);
-    if let Some(ref secret_env) = p.client_secret_env {
-        if !enterprise_auth::is_allowed_oidc_secret_env(secret_env) {
-            return Err(ApiError::BadRequest(
-                "client_secret_env must start with 'GANTRY_OIDC_' and contain only uppercase ASCII letters, digits, and underscores"
-                    .to_string(),
-            ));
-        }
-    }
-
-    let test_redirect = if p.redirect_uri.is_empty() {
-        "https://gantry.invalid/api/v4/auth/oidc/callback"
-    } else {
-        p.redirect_uri.as_str()
-    };
-    enterprise_auth::build_oidc_authorize_url_with_mode(
-        &p.issuer_url,
-        p.authorization_endpoint.as_deref(),
-        &p.client_id,
-        test_redirect,
-        &p.scopes,
-        "validation-state",
-        "validation-challenge",
-        state.oidc_allow_loopback,
-    )
-    .map_err(|e| ApiError::BadRequest(e.to_string()))?;
-
-    // Council L4 & L2: Validate token_endpoint, jwks_uri, userinfo_endpoint, and redirect_uri URLs.
-    if let Some(ref token_ep) = p.token_endpoint {
-        enterprise_auth::validate_oidc_url_with_mode(
-            token_ep,
-            "token_endpoint",
-            state.oidc_allow_loopback,
-        )
-        .map_err(|e| ApiError::BadRequest(e.to_string()))?;
-    }
-    if let Some(ref jwks) = p.jwks_uri {
-        enterprise_auth::validate_oidc_url_with_mode(jwks, "jwks_uri", state.oidc_allow_loopback)
-            .map_err(|e| ApiError::BadRequest(e.to_string()))?;
-    }
-    if let Some(ref ui) = p.userinfo_endpoint {
-        enterprise_auth::validate_oidc_url_with_mode(
-            ui,
-            "userinfo_endpoint",
-            state.oidc_allow_loopback,
-        )
-        .map_err(|e| ApiError::BadRequest(e.to_string()))?;
-    }
-    if !p.redirect_uri.is_empty() {
-        enterprise_auth::validate_oidc_url_with_mode(
-            &p.redirect_uri,
-            "redirect_uri",
-            state.oidc_allow_loopback,
-        )
-        .map_err(|e| ApiError::BadRequest(e.to_string()))?;
-    }
+    p.origin = p.origin.trim().trim_end_matches('/').to_owned();
+    p.tenant_id = p.tenant_id.trim().to_ascii_lowercase();
+    p.signing_certificate = p.signing_certificate.trim().to_owned();
+    crate::entra::Entra::validate_settings(&p).map_err(|e| ApiError::BadRequest(e.to_string()))?;
 
     for (group, roles) in &p.role_mappings {
         let is_known = |role: &&String| {
@@ -7971,7 +7895,7 @@ pub async fn put_sso_provider(
                         "name": p.name,
                         "kind": p.kind,
                         "enabled": p.enabled,
-                        "issuer_url": p.issuer_url,
+                        "tenant_id": p.tenant_id,
                         "role_mappings": p.role_mappings,
                         "clearance_mappings": p.clearance_mappings,
                         "allow_jit_provisioning": p.allow_jit_provisioning,
@@ -7988,7 +7912,7 @@ pub async fn put_sso_provider(
     agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
 }
 
-/// `DELETE /api/v4/auth/sso/providers/{id}` — Delete an OIDC/SSO provider (Admin only).
+/// `DELETE /api/v4/auth/sso/providers/{id}` — Delete an Entra ID SAML provider (Admin only).
 pub async fn delete_sso_provider(
     State(state): State<AppState>,
     AdminUser(admin): AdminUser,
@@ -8021,19 +7945,114 @@ pub async fn delete_sso_provider(
     agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkAccount {
+    username: String,
+    object_id: String,
+    tenant_id: String,
+}
+
+/// Only accounts with an existing retired link are eligible. No matching by
+/// display name, login suggestion, or email address.
+pub async fn link_account(
+    State(state): State<AppState>,
+    AdminUser(admin): AdminUser,
+    Path(id): Path<String>,
+    Json(request): Json<LinkAccount>,
+) -> ApiResult<ApiJson<Value>> {
+    let username = request.username;
+    let provider = state
+        .db()
+        .get_sso_provider(&id)?
+        .filter(can_sign_in_with)
+        .filter(|p| p.tenant_id == request.tenant_id)
+        .ok_or_else(|| ApiError::Conflict("Reload the enabled Entra connection".into()))?;
+    let (issuer, subject) = crate::entra::Entra::new(&provider)
+        .and_then(|p| p.binding(request.object_id.trim()))
+        .map_err(|_| ApiError::BadRequest("Check the Entra object ID and connection".into()))?;
+    let account = state
+        .db()
+        .get_user(&username)?
+        .filter(|u| u.is_active)
+        .ok_or_else(|| ApiError::Conflict("Choose an active account".into()))?;
+    if !state
+        .db()
+        .retired_sign_ons()?
+        .iter()
+        .any(|(name, _)| name == &username)
+    {
+        return Err(ApiError::Conflict(
+            "Choose a retired sign-on account".into(),
+        ));
+    }
+    let proposed = json!({
+        "username": username, "provider_id": id, "tenant_id": provider.tenant_id,
+        "object_id": request.object_id.trim(),
+    });
+    let change = Change::new("sso.link", &username, proposed)
+        .about(&username)
+        .classified(&account.classification)
+        .with_everything();
+    let now = {
+        let (db, name) = (state.db().clone(), username.clone());
+        move || {
+            let user = db.get_user(&name)?;
+            let connection = db.get_sso_provider(&id)?;
+            Ok(json!({
+                "username": name,
+                "active": user.as_ref().map(|u| u.is_active),
+                "classification": user.map(|u| u.classification),
+                "connection_revision": connection.map(|p| p.updated_at),
+                "retired": db.retired_sign_ons()?.iter().any(|(n,_)| n == &name),
+            }))
+        }
+    };
+    let work = {
+        let (state, actor) = (state.clone(), admin.username.clone());
+        async move {
+            let _guard = ADMIN_CHANGE_LOCK.lock().await;
+            state
+                .db()
+                .move_sign_on(&actor, &username, &provider, &issuer, &subject)?;
+            ok(json!({"username":username, "linked":true}))
+        }
+    };
+    agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
+}
+
 fn sign_ins_begun() -> &'static ApiRateLimiter {
     static BEGUN: OnceLock<ApiRateLimiter> = OnceLock::new();
     BEGUN.get_or_init(|| ApiRateLimiter::new(SSO_SIGN_INS_EACH_MINUTE))
 }
 
-/// `GET /api/v4/auth/sso/{id}/authorize` — Initiate an OIDC Authorization Code + PKCE (`S256`) flow.
-pub async fn oidc_authorize(
+/// Start an SP-initiated Microsoft Entra ID SAML sign-in.
+pub async fn saml_authorize(
     State(state): State<AppState>,
     MaybeClientIp(client): MaybeClientIp,
     Path(id): Path<String>,
-    headers: HeaderMap,
 ) -> ApiResult<Response> {
     let trimmed = id.trim();
+    let mut reason = "start_failed";
+    let started = start_saml(&state, client, trimmed, &mut reason);
+    if started.is_err() {
+        let _ = state.db().append_audit_log(
+            "anonymous",
+            "auth.saml.start",
+            "saml",
+            "failure",
+            json!({"reason":reason, "client_ip":client.map(|c| c.0)}),
+        );
+    }
+    started
+}
+
+fn start_saml(
+    state: &AppState,
+    client: Option<ClientIp>,
+    trimmed: &str,
+    reason: &mut &'static str,
+) -> ApiResult<Response> {
     // F-b8cf32ac17: Unify missing and disabled provider responses to identical 404 Not Found
     // so unauthenticated callers cannot enumerate disabled SSO providers.
     let Some(provider) = state
@@ -8041,15 +8060,17 @@ pub async fn oidc_authorize(
         .get_sso_provider(trimmed)?
         .filter(can_sign_in_with)
     else {
+        *reason = "provider_unavailable";
         return Err(ApiError::NotFound(format!(
             "SSO provider '{trimmed}' not found"
         )));
     };
 
-    // F-b8cf32ac17: Opportunistically purge expired OIDC states and enforce a strict table cap.
+    // F-b8cf32ac17: Opportunistically purge expired SAML states and enforce a strict table cap.
     // Whoever fills the table does not keep others out: the oldest go first, and one address can only add so many.
     let who = client.map(ClientIp::rate_key);
     if who.is_some_and(|who| !sign_ins_begun().check(&who).allowed) {
+        *reason = "rate_limited";
         return Err(ApiError::TooManyRequests(
             "Too many sign-ins were begun from your address. Try again in a minute".to_string(),
         ));
@@ -8057,73 +8078,29 @@ pub async fn oidc_authorize(
     let _ = state.db().purge_expired_oidc_states();
     state
         .db()
-        .drop_oldest_oidc_states(MAX_PENDING_OIDC_STATES - 1)?;
+        .drop_oldest_oidc_states(MAX_PENDING_SAML_STATES - 1)?;
 
-    // Every provider has its own path for this: Entra ID, Okta, and Keycloak all differ.
-    let authorization_endpoint = match provider.authorization_endpoint.clone() {
-        Some(endpoint) => endpoint,
-        None => state
-            .oidc_discovery
-            .get(
-                &state.oidc_http,
-                &provider.issuer_url,
-                state.oidc_allow_loopback,
-            )
-            .await
-            .and_then(|doc| {
-                doc.authorization_endpoint
-                    .ok_or_else(|| anyhow::anyhow!("no authorization_endpoint in discovery document"))
-            })
-            .map_err(|e| {
-                let _ = state.db().append_audit_log(
-                    "anonymous",
-                    "auth.oidc.authorize",
-                    &provider.id,
-                    "failure",
-                    json!({ "reason": "discovery_failed", "detail": e.to_string() }),
-                );
-                ApiError::ServiceUnavailable(
-                    "The identity provider could not be reached. Try again, or ask an administrator to check its issuer URL"
-                        .to_string(),
-                )
-            })?,
-    };
-
-    let (code_verifier, code_challenge) = enterprise_auth::generate_pkce_pair();
     let state_token = enterprise_auth::generate_state_token();
-    // X-f68f5a2074: Generate OIDC nonce and per-browser binding secret to prevent ID token replay
-    // and Login CSRF.
-    let nonce = enterprise_auth::generate_state_token();
+    let (authorize_url, pending) = crate::entra::Entra::new(&provider)
+        .and_then(|entra| entra.begin(&state_token))
+        .map_err(|err| {
+            *reason = crate::entra::refusal_code(&err);
+            ApiError::BadRequest(
+                "Check the Entra ID SAML configuration and signing certificate".into(),
+            )
+        })?;
     let browser_binding = enterprise_auth::generate_state_token();
     let browser_binding_hash = sha256_hex(browser_binding.as_bytes());
-    let redirect_uri = if provider.redirect_uri.trim().is_empty() {
-        "https://gantry.invalid/api/v4/auth/oidc/callback"
-    } else {
-        provider.redirect_uri.trim()
-    };
-
-    let base_authorize_url = enterprise_auth::build_oidc_authorize_url_with_mode(
-        &provider.issuer_url,
-        Some(&authorization_endpoint),
-        &provider.client_id,
-        redirect_uri,
-        &provider.scopes,
-        &state_token,
-        &code_challenge,
-        state.oidc_allow_loopback,
-    )
-    .map_err(|e| ApiError::BadRequest(e.to_string()))?;
-    let authorize_url = format!("{base_authorize_url}&nonce={nonce}");
-
+    // Reuse the single-use state table and its invalidation on provider edits.
     let state_rec = OidcStateFull {
         state_token: state_token.clone(),
         provider_id: provider.id.clone(),
-        code_verifier,
-        expires_at: Utc::now() + Duration::minutes(OIDC_STATE_TTL_MINS),
+        code_verifier: pending,
+        expires_at: Utc::now() + Duration::minutes(SAML_STATE_TTL_MINS),
         provider_updated_at: Some(provider.updated_at),
         browser_binding_hash: Some(browser_binding_hash),
-        nonce: Some(nonce),
-        redirect_uri: Some(redirect_uri.to_string()),
+        nonce: None,
+        redirect_uri: None,
     };
     state.db().put_oidc_state_full(&state_rec)?;
 
@@ -8132,33 +8109,17 @@ pub async fn oidc_authorize(
         "state": state_token,
         "provider_id": provider.id,
     }))?;
-    let secure_attr = if request_is_https(&headers, &state) {
-        "; Secure"
-    } else {
-        ""
-    };
+    // The sign-in cookie must accompany Microsoft's cross-site POST.
     let binding_cookie = format!(
-        "{OIDC_BINDING_COOKIE_NAME}={browser_binding}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{secure_attr}",
-        OIDC_STATE_TTL_MINS * 60
+        "{SAML_BINDING_COOKIE_NAME}={browser_binding}; Path=/; HttpOnly; SameSite=None; Secure; Max-Age={}",
+        SAML_STATE_TTL_MINS * 60
     );
-    if let Ok(val) = HeaderValue::from_str(&binding_cookie) {
-        resp.headers_mut().append(SET_COOKIE, val);
-    }
+    resp.headers_mut().append(
+        SET_COOKIE,
+        HeaderValue::from_str(&binding_cookie)
+            .map_err(|_| ApiError::Internal("Could not set sign-in cookie".into()))?,
+    );
     Ok(resp)
-}
-
-/// Query parameters delivered by an OIDC Identity Provider (Entra ID, Okta, Keycloak, etc.)
-/// to `GET /api/v4/auth/oidc/callback`.
-#[derive(Debug, Default, Deserialize)]
-pub struct OidcCallbackQuery {
-    #[serde(default)]
-    pub code: Option<String>,
-    #[serde(default)]
-    pub state: Option<String>,
-    #[serde(default)]
-    pub error: Option<String>,
-    #[serde(default)]
-    pub error_description: Option<String>,
 }
 
 fn extract_cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -8198,30 +8159,15 @@ fn accepts(headers: &HeaderMap, media_type: &str) -> bool {
         .is_some_and(|a| a.contains(media_type))
 }
 
-fn sanitize_oidc_audit_fragment(raw: &str) -> String {
-    raw.chars().filter(|c| !c.is_control()).take(128).collect()
-}
-
-/// `GET /api/v4/auth/oidc/callback` (alias `/api/v4/auth/sso/callback`) —
-/// Complete OIDC Authorization Code + PKCE (`S256`) login:
-/// 1. Atomically consume single-use state token and verify per-browser binding cookie (anti-CSRF).
-/// 2. Exchange authorization code + PKCE `code_verifier` at provider `token_endpoint`.
-/// 3. Fetch provider JWKS (`jwks_uri` or OIDC discovery) and cryptographically verify `id_token`
-///    (asymmetric signature, `exp`/`nbf`, `iss`, `aud`/`azp`, and `nonce`).
-/// 4. Map external IdP groups/roles to Gantry roles and security clearance (Entra ID & Okta).
-/// 5. Provision or update the user, create a hashed session, set `gantry_session`, and log audit event.
-///
-/// The identity provider sends the person's browser here, so a failure returns them to the sign-in
-/// page with a reason they can act on. The details are in the audit log.
-pub async fn oidc_callback(
+/// Handle only the POST binding. Keep every form field for duplicate detection.
+pub async fn saml_callback(
     State(state): State<AppState>,
-    // Identity providers add settings of their own.
-    axum::extract::Query(query): axum::extract::Query<OidcCallbackQuery>,
     MaybeClientIp(client): MaybeClientIp,
     headers: HeaderMap,
+    axum::Form(pairs): axum::Form<Vec<(String, String)>>,
 ) -> ApiResult<Response> {
     let in_browser = accepts(&headers, "text/html");
-    let result = complete_oidc_login(state, query, client, headers).await;
+    let result = complete_saml_login(state, pairs, client, headers).await;
     let location = match &result {
         Err(ApiError::Forbidden(_)) if in_browser => "/?sso_error=no_account",
         Err(_) if in_browser => "/?sso_error=failed",
@@ -8240,9 +8186,9 @@ pub async fn oidc_callback(
     Ok(resp)
 }
 
-async fn complete_oidc_login(
+async fn complete_saml_login(
     state: AppState,
-    query: OidcCallbackQuery,
+    pairs: Vec<(String, String)>,
     client: Option<ClientIp>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
@@ -8256,41 +8202,25 @@ async fn complete_oidc_login(
     let refuse = |provider: &str, detail: Value| {
         audit(
             "anonymous",
-            "auth.oidc.callback",
+            "auth.saml.callback",
             provider,
             "failure",
             detail,
         );
-        ApiError::Unauthorized("OIDC authentication failed".to_string())
+        ApiError::Unauthorized("SAML authentication failed".to_string())
     };
-    if let Some(ref err_code) = query.error {
-        let code_clean = sanitize_oidc_audit_fragment(err_code);
-        let desc_clean =
-            sanitize_oidc_audit_fragment(query.error_description.as_deref().unwrap_or(""));
-        return Err(refuse(
-            "oidc",
-            json!({ "error": code_clean, "error_description": desc_clean }),
-        ));
-    }
-
-    let state_token = query
-        .state
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| ApiError::Unauthorized("OIDC authentication failed".to_string()))?;
-    let auth_code = query
-        .code
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| ApiError::Unauthorized("OIDC authentication failed".to_string()))?;
-
+    let form = saml_rs::Inbound::<saml_rs::SsoResponse>::post_pairs(pairs);
+    let relay = form
+        .unverified_relay_state()
+        .ok()
+        .flatten()
+        .ok_or_else(|| refuse("saml", json!({"reason":"missing_relay_state"})))?;
+    let state_token = relay.as_str();
     // 1. Atomically consume single-use state token (also verifies provider enabled & unchanged).
     let Some(state_rec) = state.db().consume_oidc_state_full(state_token)? else {
         return Err(refuse(
-            "oidc",
-            json!({ "reason": "invalid_or_expired_state" }),
+            "saml",
+            json!({ "reason": "reused_or_expired_state" }),
         ));
     };
 
@@ -8305,7 +8235,7 @@ async fn complete_oidc_login(
             json!({ "reason": "state_missing_browser_binding_hash" }),
         ));
     };
-    let Some(cookie_val) = extract_cookie_value(&headers, OIDC_BINDING_COOKIE_NAME) else {
+    let Some(cookie_val) = extract_cookie_value(&headers, SAML_BINDING_COOKIE_NAME) else {
         return Err(refuse(
             &state_rec.provider_id,
             json!({ "reason": "missing_browser_binding_cookie" }),
@@ -8319,161 +8249,27 @@ async fn complete_oidc_login(
         ));
     }
 
-    let expected_nonce = state_rec
-        .nonce
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| ApiError::Unauthorized("OIDC authentication failed".to_string()))?;
-
     let Some(provider) = state
         .db()
         .get_sso_provider(&state_rec.provider_id)?
         .filter(can_sign_in_with)
     else {
-        return Err(ApiError::Unauthorized(
-            "OIDC authentication failed".to_string(),
+        return Err(refuse(
+            &state_rec.provider_id,
+            json!({"reason":"provider_unavailable"}),
         ));
     };
 
-    let http = &state.oidc_http;
-
-    // 3. Resolve token_endpoint and jwks_uri via explicit config or OIDC discovery.
-    let mut token_endpoint = provider.token_endpoint.clone();
-    let mut jwks_uri = provider.jwks_uri.clone();
-    if token_endpoint.is_none() || jwks_uri.is_none() {
-        let doc = state
-            .oidc_discovery
-            .get(http, &provider.issuer_url, state.oidc_allow_loopback)
-            .await
-            .map_err(|e| {
-                refuse(
-                    &provider.id,
-                    json!({ "reason": "discovery_failed", "detail": e.to_string() }),
-                )
-            })?;
-        if token_endpoint.is_none() {
-            token_endpoint = doc.token_endpoint;
-        }
-        if jwks_uri.is_none() {
-            jwks_uri = doc.jwks_uri;
-        }
-    }
-
-    let token_ep = token_endpoint
-        .ok_or_else(|| ApiError::Unauthorized("OIDC authentication failed".to_string()))?;
-    let jwks_url =
-        jwks_uri.ok_or_else(|| ApiError::Unauthorized("OIDC authentication failed".to_string()))?;
-    enterprise_auth::validate_oidc_url_with_mode(
-        &token_ep,
-        "token_endpoint",
-        state.oidc_allow_loopback,
-    )
-    .map_err(|e| {
+    let config = provider.clone();
+    let verified = tokio::task::spawn_blocking(move || {
+        crate::entra::Entra::new(&config)?.finish(&state_rec.code_verifier, form)
+    })
+    .await
+    .map_err(|_| refuse(&provider.id, json!({"reason":"validation_task_failed"})))?
+    .map_err(|err| {
         refuse(
             &provider.id,
-            json!({ "reason": "invalid_token_endpoint", "detail": e.to_string() }),
-        )
-    })?;
-    enterprise_auth::validate_oidc_url_with_mode(&jwks_url, "jwks_uri", state.oidc_allow_loopback)
-        .map_err(|e| {
-            refuse(
-                &provider.id,
-                json!({ "reason": "invalid_jwks_uri", "detail": e.to_string() }),
-            )
-        })?;
-
-    let redirect_uri = state_rec
-        .redirect_uri
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .unwrap_or(provider.redirect_uri.trim());
-
-    // 4. Exchange authorization code + PKCE verifier at provider token_endpoint.
-    let mut form_params: Vec<(&str, String)> = vec![
-        ("grant_type", "authorization_code".to_string()),
-        ("code", auth_code.to_string()),
-        ("redirect_uri", redirect_uri.to_string()),
-        ("client_id", provider.client_id.clone()),
-        ("code_verifier", state_rec.code_verifier.clone()),
-    ];
-    if let Some(ref secret_env) = provider.client_secret_env {
-        if enterprise_auth::is_allowed_oidc_secret_env(secret_env) {
-            if let Ok(secret_val) = std::env::var(secret_env.trim()) {
-                if !secret_val.is_empty() {
-                    form_params.push(("client_secret", secret_val));
-                }
-            }
-        }
-    }
-
-    let token_http = http
-        .post(&token_ep)
-        .form(&form_params)
-        .send()
-        .await
-        .map_err(|e| {
-            refuse(
-                &provider.id,
-                json!({ "reason": "token_exchange_network_error", "detail": e.to_string() }),
-            )
-        })?;
-    let token_status = token_http.status();
-    let token_bytes =
-        enterprise_auth::read_capped_bytes(token_http, 512 * 1024, "OIDC token response")
-            .await
-            .map_err(|e| {
-                refuse(
-                    &provider.id,
-                    json!({ "reason": "token_response_read_error", "detail": e.to_string() }),
-                )
-            })?;
-    let token_resp: enterprise_auth::OidcTokenResponse = serde_json::from_slice(&token_bytes)
-        .map_err(|e| {
-            refuse(
-                &provider.id,
-                json!({ "reason": "token_response_json_error", "detail": e.to_string() }),
-            )
-        })?;
-    if !token_status.is_success() || token_resp.error.is_some() {
-        let err_msg = sanitize_oidc_audit_fragment(
-            token_resp
-                .error
-                .as_deref()
-                .unwrap_or(&format!("HTTP {token_status}")),
-        );
-        return Err(refuse(
-            &provider.id,
-            json!({ "reason": "token_exchange_rejected", "error": err_msg }),
-        ));
-    }
-    let id_token = token_resp
-        .id_token
-        .as_deref()
-        .ok_or_else(|| refuse(&provider.id, json!({ "reason": "missing_id_token" })))?;
-
-    // 5. Fetch JWKS and verify ID token signature, expiry, issuer, audience, and nonce.
-    let jwks = enterprise_auth::fetch_oidc_jwks(http, &jwks_url, state.oidc_allow_loopback)
-        .await
-        .map_err(|e| {
-            refuse(
-                &provider.id,
-                json!({ "reason": "jwks_fetch_failed", "detail": e.to_string() }),
-            )
-        })?;
-
-    let verified = enterprise_auth::verify_oidc_id_token(
-        id_token,
-        &jwks,
-        &provider.issuer_url,
-        &provider.client_id,
-        expected_nonce,
-        &provider.group_claim,
-        &provider.allowed_tenant_ids,
-    )
-    .map_err(|e| {
-        refuse(
-            &provider.id,
-            json!({ "reason": "id_token_validation_failed", "detail": e.to_string() }),
+            json!({"reason":crate::entra::refusal_code(&err)}),
         )
     })?;
 
@@ -8498,7 +8294,7 @@ async fn complete_oidc_login(
     // 7. Resolve user strictly via durable `(provider_id, issuer, subject)` identity binding
     //    (Council C1: NEVER auto-link to an existing unlinked local account by username/email!).
     let deny = |who: &str, detail: Value, message: &str| {
-        audit(who, "auth.oidc.login", &provider.id, "failure", detail);
+        audit(who, "auth.saml.login", &provider.id, "failure", detail);
         ApiError::Forbidden(message.to_string())
     };
     let linked_username =
@@ -8510,9 +8306,21 @@ async fn complete_oidc_login(
         None => {
             if !provider.allow_jit_provisioning {
                 return Err(deny(
-                    &verified.username,
-                    json!({ "reason": "jit_provisioning_disabled", "sub": verified.subject }),
+                    "anonymous",
+                    json!({ "reason": "jit_provisioning_disabled" }),
                     "User account is not linked to this SSO identity and just-in-time provisioning is disabled",
+                ));
+            }
+            if state
+                .db()
+                .retired_sign_ons()?
+                .iter()
+                .any(|(_, active)| *active)
+            {
+                return Err(deny(
+                    "anonymous",
+                    json!({"reason":"migration_pending"}),
+                    "An administrator must review retired sign-on accounts first",
                 ));
             }
             // An unguessable password, so that nobody can sign in to the account with a local one.
@@ -8561,12 +8369,8 @@ async fn complete_oidc_login(
                 SsoAccount::AlreadyLinked(username) => (Some(username), None),
                 SsoAccount::NameTaken => {
                     return Err(deny(
-                        &verified.username,
-                        json!({
-                            "reason": "local_account_collision_blocked",
-                            "issuer": verified.issuer,
-                            "sub": verified.subject,
-                        }),
+                        "anonymous",
+                        json!({ "reason": "local_account_collision_blocked" }),
                         "SSO username collides with an existing local account; automatic linking is prohibited",
                     ));
                 }
@@ -8578,6 +8382,14 @@ async fn complete_oidc_login(
         (None, Some(user)) => user,
         (username, _) => {
             let username = username.unwrap_or_default();
+            let _guard = ADMIN_CHANGE_LOCK.lock().await;
+            if !is_admin && state.db().is_last_active_admin(&username)? {
+                return Err(deny(
+                    &username,
+                    json!({"reason":"last_administrator"}),
+                    "Another active administrator is required",
+                ));
+            }
             // One step, so that this cannot undo an administrator disabling the account meanwhile.
             let mut is_disabled = false;
             let updated = state.db().update_existing_user_atomic(&username, |u| {
@@ -8591,13 +8403,11 @@ async fn complete_oidc_login(
                 }
                 u.name = verified.display_name.clone();
                 u.groups = verified.groups.clone();
-                if !provider.role_mappings.is_empty() {
-                    u.roles = mapped_roles.clone();
-                    u.is_admin = is_admin;
-                }
-                if !provider.clearance_mappings.is_empty() {
-                    u.classification = normalized_clearance.clone();
-                }
+                // Entra accounts take their access from the current assignments,
+                // including when the last mapping has been removed.
+                u.roles = mapped_roles.clone();
+                u.is_admin = is_admin;
+                u.classification = normalized_clearance.clone();
                 u.last_login = Some(Utc::now());
                 access_reduced = access_was_reduced(&before, u, state.markings());
                 if access_reduced {
@@ -8615,7 +8425,7 @@ async fn complete_oidc_login(
             updated?.ok_or_else(|| {
                 deny(
                     &username,
-                    json!({ "reason": "linked_user_missing", "sub": verified.subject }),
+                    json!({ "reason": "linked_user_missing" }),
                     "Linked user account no longer exists",
                 )
             })?
@@ -8640,7 +8450,7 @@ async fn complete_oidc_login(
     )?;
     audit(
         &user_record.username,
-        "auth.oidc.login",
+        "auth.saml.login",
         &provider.id,
         "success",
         json!({ "access_reduced": access_reduced,
@@ -8653,18 +8463,12 @@ async fn complete_oidc_login(
         }),
     );
 
-    let secure_attr = if request_is_https(&headers, &state) {
-        "; Secure"
-    } else {
-        ""
-    };
     let session_cookie = format!(
-        "gantry_session={}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{secure_attr}",
+        "gantry_session={}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}; Secure",
         session.token, state.session_duration_secs
     );
-    let clear_binding_cookie = format!(
-        "{OIDC_BINDING_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure_attr}"
-    );
+    let clear_binding_cookie =
+        format!("{SAML_BINDING_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=None; Secure; Max-Age=0");
 
     let mut resp = if accepts(&headers, "application/json") {
         ok_no_store(json!({
@@ -8733,7 +8537,7 @@ pub async fn put_directory_config(
 
     if cfg.enabled {
         return Err(ApiError::BadRequest(
-            "Directory synchronization is not available. Use an OpenID Connect provider, which can map directory groups to roles and clearances"
+            "Directory synchronization is not available. Use Microsoft Entra ID SAML, which can map directory groups to roles and clearances"
                 .to_string(),
         ));
     }

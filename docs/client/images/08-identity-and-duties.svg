@@ -4,7 +4,7 @@
 <text x="38" y="115" font-size="15" fill="#1b2530" font-weight="600">Sign-in</text>
 <rect x="40" y="128" width="218" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
 <text x="52" y="150" font-size="14" fill="#1b2530" font-weight="600">Identity provider</text>
-<text x="52" y="169" font-size="12" fill="#55616e">Entra ID, Okta, Keycloak.</text>
+<text x="52" y="169" font-size="12" fill="#55616e">Microsoft Entra ID SAML.</text>
 <text x="52" y="186" font-size="12" fill="#55616e">Groups give role and clearance</text>
 <rect x="40" y="216" width="218" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
 <text x="52" y="238" font-size="14" fill="#1b2530" font-weight="600">Local account</text>

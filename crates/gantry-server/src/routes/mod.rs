@@ -338,7 +338,7 @@ pub fn api_router() -> Router<AppState> {
             "/api/v4/public/share/{token}/sent/{number}/withdraw",
             post(transfers::public_share_withdraw),
         )
-        // Enterprise Identity: TOTP MFA, OIDC/SSO & AD/LDAP Directory
+        // Enterprise Identity: TOTP MFA, Entra ID SAML & AD/LDAP Directory
         .route(
             "/api/v4/auth/login/passkey",
             post(passkeys::sign_in).layer(DefaultBodyLimit::max(ANSWER_OF_A_PASSKEY)),
@@ -363,11 +363,17 @@ pub fn api_router() -> Router<AppState> {
             put(transfers::put_sso_provider).delete(transfers::delete_sso_provider),
         )
         .route(
-            "/api/v4/auth/oidc/{id}/authorize",
-            get(transfers::oidc_authorize),
+            "/api/v4/auth/sso/providers/{id}/link",
+            post(transfers::link_account),
         )
-        .route("/api/v4/auth/oidc/callback", get(transfers::oidc_callback))
-        .route("/api/v4/auth/sso/callback", get(transfers::oidc_callback))
+        .route(
+            "/api/v4/auth/saml/{id}/authorize",
+            get(transfers::saml_authorize),
+        )
+        .route(
+            "/api/v4/auth/saml/acs",
+            post(transfers::saml_callback).layer(axum::extract::DefaultBodyLimit::max(1024 * 1024)),
+        )
         .route(
             "/api/v4/auth/directory",
             get(transfers::get_directory_config).put(transfers::put_directory_config),

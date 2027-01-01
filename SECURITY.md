@@ -34,7 +34,7 @@ To help us reproduce and remediate the issue quickly, please include:
 
 1. **Affected component:** Crate, endpoint, CDR rebuilder (PDF / OOXML / ODF / Image / HTML / SVG / Markdown / CSV / RTF / Email / Media / CAD / AI models / ZIP), ICAP handler, SMTP gateway, MFT connector, MCP tool, YARA engine, or frontend view.
 2. **Version / commit:** Output of `gantry --version` or the exact Git commit SHA.
-3. **Impact assessment:** What an attacker can achieve (for example CDR active-content bypass, `TLP:RED` or `PROTECTED` clearance leakage, RBAC/MFA/OIDC/API-key bypass, sandbox escape, parser DoS, SSRF, XSS, or RCE).
+3. **Impact assessment:** What an attacker can achieve (for example CDR active-content bypass, `TLP:RED` or `PROTECTED` clearance leakage, RBAC/MFA/Entra ID SAML/API-key bypass, sandbox escape, parser DoS, SSRF, XSS, or RCE).
 4. **Reproduction steps / minimal PoC:** Commands, HTTP/ICAP/SMTP/MCP requests, or synthetic proof-of-concept file.
 5. **Configuration context:** Relevant flags or environment variables (for example `--cdr-sandbox`, `--classification-preset`, custom CDR policy, reverse proxy headers).
 
@@ -75,7 +75,7 @@ Vulnerabilities in Gantry's codebase or default container/Helm/systemd packaging
 
 - **CDR sanitisation bypasses:** Active content, scripts, macros, embedded objects, XXE, external links, or polyglot payloads surviving CDR and returned as clean under `Disallow` or `Sanitise` policy rules.
 - **Classification and clearance bypasses:** Any path allowing a lower-clearance user (for example `TLP:CLEAR` or `OFFICIAL`) to read, infer, search, stream via WebSocket/MCP, or trigger workflows on higher-clearance data (`TLP:AMBER+STRICT`, `TLP:RED`, `PROTECTED`), or outbound leakage of restricted samples/hashes to external connectors.
-- **Authentication, session, MFA, OIDC, and RBAC flaws:** Bypassing Argon2id login, TOTP/passkey MFA, OIDC PKCE validation, session cookies, API key ACLs (`R`/`W`/`E`), `WorkerAuth` (`/api/v1/service/*`), Separation of Duties, two-administrator approval, or admin-only routes (`/api/v4/system/*`, `/metrics`).
+- **Authentication, session, MFA, Entra ID SAML, and RBAC flaws:** Bypassing Argon2id login, TOTP/passkey MFA, Entra ID SAML validation, session cookies, API key ACLs (`R`/`W`/`E`), `WorkerAuth` (`/api/v1/service/*`), Separation of Duties, two-administrator approval, or admin-only routes (`/api/v4/system/*`, `/metrics`).
 - **Web and protocol security:** CSRF, stored/reflected XSS, CSP violations, unsafe inline rendering of untrusted samples, RFC 3507 ICAP smuggling, or SMTP gateway bypasses.
 - **Host, sandbox, and network isolation:** Sandbox escape from `--cdr-worker` / `--parser-worker` / `--check-worker`, arbitrary file read/write, Zip Slip / symlink traversal, or SSRF to cloud metadata or internal services via SIEM sinks or external connectors.
 - **Denial of Service bypassing documented limits:** Memory/CPU exhaustion escaping `--cdr-sandbox` / `SysPolicyLimits`, unbounded Lucene/YARA backtracking, or slow-sink stalls affecting the main pipeline.

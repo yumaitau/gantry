@@ -155,14 +155,14 @@ See §3 for the full first-boot rules. Summary:
 ### `--extra-ca-file` / `GANTRY_EXTRA_CA_FILE`
 
 - **Set this if servers in your organisation have certificates from your own authority.** Without it, Gantry connects only to servers with a certificate from a public authority.
-- It counts for SIEM sinks, single sign-on, threat intelligence platforms, MetaDefender Core, CAPE, S3 and other storage connectors, webhooks, and the mail servers of the gateway and of notifications (unless they have their own `..._CA` setting). TLS syslog has its own setting, `ca_cert_pem`.
+- It counts for SIEM sinks, threat intelligence platforms, MetaDefender Core, CAPE, S3 and other storage connectors, webhooks, and the mail servers of the gateway and of notifications (unless they have their own `..._CA` setting). TLS syslog has its own setting, `ca_cert_pem`.
 - The file can have several certificates. Gantry does not start if one of them cannot be used.
 - Certificates still have to be valid for the name of the server. There is no setting that turns the check off.
 - Example: `GANTRY_EXTRA_CA_FILE=/etc/gantry/tls/agency-ca.pem`
 
 ### `--outbound-proxy` / `GANTRY_OUTBOUND_PROXY`
 
-- **Set this if servers in your network cannot reach the internet directly.** It counts for VirusTotal, MetaDefender Cloud, Microsoft Defender, online vulnerability lookups, SIEM sinks, single sign-on, threat intelligence platforms, storage connectors, and webhooks.
+- **Set this if servers in your network cannot reach the internet directly.** It counts for VirusTotal, MetaDefender Cloud, Microsoft Defender, online vulnerability lookups, SIEM sinks, threat intelligence platforms, storage connectors, and webhooks.
 - **List your own servers in `GANTRY_OUTBOUND_PROXY_EXCEPT`** if you connect to them by name. A name counts as outside unless it is listed, and is not looked up, because the internal name servers may not know it. Private and loopback addresses that are given as numbers are always connected to directly.
 - An entry such as `agency.gov.au` covers that host and everything below it. A network counts for addresses given as numbers, not for names.
 - What is reached through the proxy counts as outside, so files with restricted markings are not sent there, even if the server is yours.
@@ -439,7 +439,7 @@ With `docker run`, use `-v "$PWD/ocr:/opt/ocr:ro" -e GANTRY_OCR_MODELS=/opt/ocr`
 - Applies to reviewing transfers, every change that only administrators may make, sharing files for download, and creating API keys for administrators and approvers. Without a second factor these give HTTP 403, and an audit event `transfer.mfa_required_blocked` or `auth.mfa_required_blocked` is written. For an API key, it counts what its owner had signed in with when they made it.
 - An administrator without a second factor can delete their own submissions only, and files that raised an alert stay.
 - Reading, setting up a second factor, and changing one's own password need none.
-- With single sign-on, the second factor counts if the provider's ID token has `mfa` in `amr`, or if the provider's `enforces_mfa` setting is on.
+- With single sign-on, the second factor counts if the signed SAML assertion includes the `multipleauthn` method, or if the provider's `enforces_mfa` setting is on.
 - Not enforced when `--no-auth` is on.
 - Users enrol MFA from the console (see §20).
 - Example: `GANTRY_REQUIRE_MFA=true`
@@ -514,6 +514,8 @@ A scan also counts as not finished if no signature is turned on (**Detection →
 
 ### `--disable-unused-days` / `GANTRY_DISABLE_UNUSED_DAYS`
 
+The last active local administrator keeps access even when directory administrators also exist.
+
 - Gantry looks every hour. Signing in counts as use, also with single sign-on, and so does every request with one of the person's API keys.
 - An account that is turned off loses its API keys, share links, and workflows, as if an administrator had done it. The audit log has `user.unused`.
 - The last administrator who can sign in keeps the account, or nobody could turn the others on again.
@@ -527,6 +529,8 @@ A scan also counts as not finished if no signature is turned on (**Detection →
 - Example: `GANTRY_BACKUP_DIR=/backups`
 
 ### `--confirm-roles-days` / `GANTRY_CONFIRM_ROLES_DAYS`
+
+The last active local administrator keeps access even when directory administrators also exist.
 
 - Under **Users**, each administrator, approver, and auditor has a date, and **Confirm** next to it gives them the full time again from today. Nobody can confirm their own roles.
 - The time starts when you turn the setting on, and for others when they get a role. Turning the setting off and on again starts it again for everybody.
@@ -620,7 +624,7 @@ When a key is active, new writes of these values are encrypted:
 | Data | Storage |
 | :--- | :--- |
 | TOTP MFA secrets | `user_mfa` table |
-| SSO/OIDC provider records | `sso_providers` table |
+| SAML provider records | `sso_providers` table |
 | SIEM sink configurations | `siem_sinks` table |
 | Threat intelligence platform connectors | `tip_connectors` table |
 | API keys, tokens, and other secrets of services | In `services`; the other settings are not encrypted |
@@ -1140,13 +1144,12 @@ Some settings stored in the database do not hold a secret. They hold the **name*
 
 | Setting | Field | Allowed variable names | Where configured | Read when |
 | :--- | :--- | :--- | :--- | :--- |
-| OIDC/SSO provider client secret | `client_secret_env` | `GANTRY_OIDC_` followed by at least one of `A-Z 0-9 _`; at most 128 characters | **Users** → **Single sign-on**, or `PUT /api/v4/auth/sso/providers/{id}` | Each OIDC callback. Missing or empty: no `client_secret` is sent. |
 | MFT connector secret (SFTP, SMB, S3, SharePoint) | `mft_config.secret_env` | `GANTRY_MFT_` followed by at least one of `A-Z 0-9 _`; at most 128 characters | `PUT /api/v4/transfer/connectors/{id}` | Each connector run. Missing: run fails with `Required MFT secret environment variable '<name>' is not set`. |
 | MDE indicator sink (API-created) | `client_secret_env` | `GANTRY_MDE_` followed by at least one of `A-Z 0-9 _`; at most 64 characters. Default `GANTRY_MDE_CLIENT_SECRET` | **Status** → **Connections** → **Add destination**, or `POST /api/v4/system/sinks` | Each push. When a sink reads its secret from the environment, its `token_url` must be `https://`. |
 
 The prefixes stop a stored setting from reading unrelated secrets such as `GANTRY_ADMIN_PASSWORD`.
 
-Examples: `GANTRY_OIDC_CLIENT_SECRET=...`, `GANTRY_MFT_S3_SECRET=...`, `GANTRY_MDE_PROD_SECRET=...`
+Examples: `GANTRY_MFT_S3_SECRET=...`, `GANTRY_MDE_PROD_SECRET=...`
 
 ---
 
@@ -1259,7 +1262,7 @@ These are changed at run time from the console or API, take effect without a res
 | Quarantine review | **Transfers** → **Quarantine** | `/api/v4/transfer/quarantine/...` | `--require-mfa` applies here. |
 | External shares | **Transfers** → **External shares** | `/api/v4/shares` | |
 | Connectors (watched folders, SFTP, SMB, S3, Azure Blob, SharePoint) | **Transfers** → **Watched folders** (new ones on servers and in the cloud only through the API) | `/api/v4/transfer/connectors/{id}` | Paths confined under `<data-dir>/transfers/`; secrets via `GANTRY_MFT_*` (§16). |
-| OIDC/SSO providers | **Users** → **Single sign-on** (`/admin/users?tab=sign-on`) | `/api/v4/auth/sso/providers/{id}` | Secrets via `GANTRY_OIDC_*` (§16). Encrypted at rest when enabled. |
+| Entra ID SAML | **Users** → **Single sign-on** | `/api/v4/auth/sso/providers/{id}` | [Tenant ID and public signing certificate](../ENTRA_SAML.md) |
 | TOTP MFA (own account) | **Account** (`/account`) | `/api/v4/auth/mfa/enroll`, `/verify`, `/disable` | Admin reset: `DELETE /api/v4/user/{username}/mfa`. |
 | Services | **Services** (`/manage/services`) | `PUT /api/v4/service/{name}` | Fields: `enabled`, `timeout`, `accepts`, `rejects`, `disable_cache`, `default_result_classification`, `description`, `category`, `stage`, `config`, `submission_params`. Submitters may override only `SafelistBadlist.drop_safelisted` and `Extract.max_extracted`. |
 | Signatures, heuristics, workflows | **Signatures**, **Heuristics**, **Workflows** | `/api/v4/signature`, `/api/v4/heuristic`, `/api/v4/workflow` | |
@@ -1549,7 +1552,7 @@ Counts: 35 server flags (30 with environment variables; 4 hidden internal flags)
 | `GANTRY_SYSLOG_ADDR`, `GANTRY_SYSLOG_CA_PEM`, `GANTRY_SYSLOG_TLS_SERVER_NAME` | 15 |
 | `GANTRY_VT_API_KEY`, `GANTRY_VT_APIKEY`, `GANTRY_VT_URL` | 13 |
 | `GANTRY_WEBHOOK_URL`, `GANTRY_WEBHOOK_SECRET` | 15 |
-| `GANTRY_OIDC_*`, `GANTRY_MFT_*`, `GANTRY_MDE_*` (named secrets) | 16 |
+| `GANTRY_MFT_*`, `GANTRY_MDE_*` (named secrets) | 16 |
 | `RUST_LOG`, `HOSTNAME`, `PATH`, `TMPDIR`/`TEMP`/`TMP` | 17 |
 | `GANTRY_BIND_HOST`, `GANTRY_PORT` | 19 |
 | Tooling variables | 22 |

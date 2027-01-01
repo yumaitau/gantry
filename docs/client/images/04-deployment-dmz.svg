@@ -43,7 +43,7 @@
 <text x="894" y="241" font-size="12" fill="#55616e">Browser, over the proxy</text>
 <rect x="882" y="270" width="258" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
 <text x="894" y="292" font-size="14" fill="#1b2530" font-weight="600">Identity provider</text>
-<text x="894" y="311" font-size="12" fill="#55616e">OpenID Connect</text>
+<text x="894" y="311" font-size="12" fill="#55616e">Entra ID SAML</text>
 <rect x="882" y="340" width="258" height="74" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
 <text x="894" y="362" font-size="14" fill="#1b2530" font-weight="600">SIEM and backups</text>
 <text x="894" y="381" font-size="12" fill="#55616e">Copy of the audit log,</text>

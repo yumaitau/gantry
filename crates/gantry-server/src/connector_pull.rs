@@ -283,7 +283,7 @@ impl Pull<'_> {
     }
 
     async fn pull_objects(&mut self) -> Result<()> {
-        let (http, mft) = (&self.state.oidc_http, self.mft);
+        let (http, mft) = (&self.state.outbound_http, self.mft);
         let store = ObjectStore::connect(http, self.conn.kind, mft).await?;
         let from = &store;
         let wanted = self
@@ -312,7 +312,7 @@ impl Pull<'_> {
 
     /// Gantry does not delete from SharePoint, so ingested files are always remembered.
     async fn pull_sharepoint(&mut self) -> Result<()> {
-        let http = &self.state.oidc_http;
+        let http = &self.state.outbound_http;
         let mft = self.mft;
         let secret = resolve_mft_secret(mft)?.unwrap_or_default();
         let bearer = gantry_core::sharepoint_acquire_token(http, mft, &secret).await?;

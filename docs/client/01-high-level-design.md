@@ -130,7 +130,7 @@ These are starting points and not measured limits. How much is needed depends on
 
 | System | How | Needed |
 |---|---|---|
-| Identity provider | OpenID Connect (Entra ID, Okta, Keycloak, and others). No SAML, no direct LDAP | Recommended |
+| Identity provider | Microsoft Entra ID SAML. No direct LDAP | Recommended |
 | Antivirus | ClamAV, ICAP antivirus, Microsoft Defender, MetaDefender Core | Required by default for automatic release. Empty files and files cleared by the safelist are exempt. An administrator can accept working without antivirus. |
 | Mail system | SMTP, before Exchange, Microsoft 365, or others | For mail |
 | Web proxy | ICAP, for example with Squid | For web traffic |

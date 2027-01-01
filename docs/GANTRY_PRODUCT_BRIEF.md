@@ -114,7 +114,7 @@ There is no licence cost. What you pay for is the machine it runs on, an antivir
 
 Put Gantry side-by-side against your real-world file traffic in your own environment, with Yuma IT engineers alongside:
 
-1. **Week 1 — Deploy & Connect:** Stand up Gantry on-prem or in your Australian cloud VPC; wire in your SIEM, IdP (Entra ID / Okta), and existing AV engine(s).
+1. **Week 1 — Deploy & Connect:** Stand up Gantry on-prem or in your Australian cloud VPC; wire in your SIEM, IdP (Microsoft Entra ID SAML), and existing AV engine(s).
 2. **Week 2 — Shadow Mode & Tuning:** Send copies of real files through Gantry's cleaning, data, and marking rules, so that nobody has to wait for it, and adjust the rules.
 3. **Weeks 3–4 — Assurance Review:** Look at the cleaned files, the audit log, the release receipts, and what is still missing, with Yuma IT's Canberra engineers.
 

@@ -17,7 +17,7 @@ Apply every control below before connecting Gantry to real agency traffic.
 | Dedicated Linux host | Single-purpose Linux VM (Debian 12, Ubuntu 24.04, or RHEL 10) with full-disk encryption and local SSD storage (never NFS/SMB for SQLite) | `df -T /var/lib/gantry` |
 | Unprivileged process | Non-root user (`gantry` on systemd, `uid 65532` in container), `cap_drop: ALL`, `no-new-privileges:true`, read-only root filesystem where supported | `docker inspect` / `systemctl cat gantry` |
 | Kernel parser sandbox | `GANTRY_CDR_SANDBOX=true` (default in Docker and systemd) | `gantry --sandbox-selftest` returns `"seccomp_supported":true`; probes `open`, `socket`, `exec`, `signal` exit `159` |
-| Strict egress firewall | Default-deny outbound firewall; allow only configured antivirus, OIDC issuer, SIEM endpoint, DNS/NTP, and explicit mail/MFT targets | `tcpdump` check in [Acceptance Test](ACCEPTANCE_TEST.md#7-watch-the-network) |
+| Strict egress firewall | Default-deny outbound firewall; allow only configured antivirus, SIEM endpoint, DNS/NTP, and explicit mail/MFT targets | `tcpdump` check in [Acceptance Test](ACCEPTANCE_TEST.md#7-watch-the-network) |
 | Split public ingress | If partner upload links are used, reverse-proxy only `/share` and static assets externally; restrict `/admin`, `/api`, and console routes to internal management networks | External port scan and curl check |
 
 ### Transport, Cryptography, and Authentication
@@ -181,7 +181,7 @@ The signing key signs release receipts, data-diode manifests, and audit exports.
 ### API Keys and Integration Secrets
 
 - **User and automation API keys**: Mint a replacement key under **Account** (`POST /api/v4/auth/apikey`), update the calling service, confirm traffic succeeds, and delete the old key (`DELETE /api/v4/auth/apikey/{name}`).
-- **Named environment secrets (`GANTRY_OIDC_*`, `GANTRY_MFT_*`, `GANTRY_MDE_*`, `GANTRY_SERVICE_API_KEY`, `GANTRY_CALLBACK_SECRET`)**: Rotate the secret in the upstream system (Entra ID, SFTP/S3, Defender, external workers), update the environment file or Kubernetes Secret, restart Gantry, and confirm green status under **System -> Status -> Connections**.
+- **Named environment secrets (`GANTRY_MFT_*`, `GANTRY_MDE_*`, `GANTRY_SERVICE_API_KEY`, `GANTRY_CALLBACK_SECRET`)**: Rotate the secret in the upstream system (Entra ID, SFTP/S3, Defender, external workers), update the environment file or Kubernetes Secret, restart Gantry, and confirm green status under **System -> Status -> Connections**.
 
 ---
 

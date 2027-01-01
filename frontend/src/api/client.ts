@@ -286,7 +286,7 @@ export const authApi = {
   waysToSignIn: () =>
     apiRequest<{ items: SsoProviderSummary[]; sign_in_notice: string | null }>('/api/v4/auth/sso/providers'),
   startSso: (id: string) =>
-    apiRequest<{ authorize_url: string }>(`/api/v4/auth/oidc/${encodeURIComponent(id)}/authorize`),
+    apiRequest<{ authorize_url: string }>(`/api/v4/auth/saml/${encodeURIComponent(id)}/authorize`),
   createApiKey: (name: string, acl: string[]) =>
     apiRequest<{ apikey: string; name: string; acl: string[] }>('/api/v4/auth/apikey/', {
       method: 'POST',

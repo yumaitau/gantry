@@ -215,7 +215,7 @@
      "evidence": [
       "Cargo.toml"
      ],
-     "gap": "The steps of OpenID Connect and the codes of authenticator apps are our own code."
+     "gap": "Gantry uses saml-rs for Entra ID SAML. The codes of authenticator apps are our own code."
     },
     {
      "id": "PW.2.1",

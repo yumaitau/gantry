@@ -7,7 +7,7 @@ A self-contained guide for evaluating Gantry over 30 days on a single server, pr
 - One dedicated Linux host or VM (4 CPU cores, 8 GiB RAM, 100 GiB local disk; Debian 12, Ubuntu 24.04, or RHEL 10, or Docker 24+ on Linux). Do not place SQLite on NFS or SMB.
 - A Gantry release archive or container image verified with `cosign verify` (see [Releases](RELEASES.md#check-what-you-downloaded)).
 - An antivirus engine: ClamAV (`clamd`) or an ICAP antivirus scanner. (The automated install script can run an isolated pre-flight check without antivirus, but connect a real engine before putting agency files through the pilot.)
-- A test identity provider (Entra ID, Keycloak, or AD FS; see [SAML and Active Directory via an OIDC Broker](SSO_SAML_AD_BROKER.md)) or local test accounts with passkeys/TOTP.
+- A test [Microsoft Entra ID SAML application](ENTRA_SAML.md) or local test accounts with passkeys/TOTP.
 - Optional for Weeks 2 to 4: a non-production Microsoft Sentinel workspace (or syslog server) and a test mail relay or Squid proxy.
 
 ## Part 1: Scripted Clean Install and Baseline Verification
@@ -88,10 +88,12 @@ Before moving to Week 1 user testing, prove the acceptance test actually catches
 
 ## Part 2: 30-Day Pilot Schedule
 
+**Week 2 sign-in prerequisite.** The 0.1.5 verification example above predates [Entra ID SAML](ENTRA_SAML.md). For the SAML exercise choose a build containing this change and record the verified version and commit. On 0.1.5 use local accounts and mark the SAML exercise as untested.
+
 | Week | Focus | Concrete Activities | Evidence Produced |
 | :--- | :--- | :--- | :--- |
 | **Week 1** | Isolated verification and document fidelity | Complete Part 1 clean install; run `scripts/cdr-gauntlet.py` on 50 to 200 real sanitised agency documents (PDF, Word, Excel, PowerPoint, images, ZIPs); have business owners open cleaned copies and flag formatting issues; tune custom CDR policy if needed. | Signed release verification log, `acceptance-*.json`, `cdr-gauntlet` JSON report, document usability notes. |
-| **Week 2** | Identity, governance, and SIEM | Connect OIDC broker (Entra ID, Keycloak, or AD FS); enrol MFA/passkeys; turn on `GANTRY_REQUIRE_MFA=true` and `GANTRY_TWO_ADMINISTRATORS=true`; configure Microsoft Sentinel or syslog sink (`GANTRY_SIEM_AUDIT_EVENTS=true`); onboard 10 to 25 pilot users across `submitter`, `approver`, and `auditor` roles. | OIDC sign-in audit entries, Sentinel `GantryEvents_CL` query screenshot, role mapping table. |
+| **Week 2** | Identity, governance, and SIEM | Connect Microsoft Entra ID SAML; enrol MFA/passkeys; turn on `GANTRY_REQUIRE_MFA=true` and `GANTRY_TWO_ADMINISTRATORS=true`; configure Microsoft Sentinel or syslog sink (`GANTRY_SIEM_AUDIT_EVENTS=true`); onboard 10 to 25 pilot users across `submitter`, `approver`, and `auditor` roles. | SAML sign-in audit entries, Sentinel `GantryEvents_CL` query screenshot, role mapping table. |
 | **Week 3** | Channel integration and failure drills | Route a pilot mail domain (SMTP) or test proxy (ICAP) or test partner upload link through Gantry; run the antivirus-outage drill, the audit-tamper test on a copied database, the network egress `tcpdump` check, and a full restore drill onto a clean host/directory. | Fail-closed drill log, `tcpdump` egress capture, measured RTO from `backup-restore-drill.sh`. |
 | **Week 4** | Audit review and go/no-go | Have an independent pilot auditor run the [monthly log check](guides/12-monthly-log-check-and-audit.md) and export the signed report; review latency, hold rates, and reviewer turnaround; compile gaps against [Enterprise and Government Readiness](ENTERPRISE_READINESS_AUDIT.md). | Signed log-check report, pilot scorecard (table below), production readiness recommendation. |
 

@@ -44,7 +44,7 @@ flowchart TB
     AV["Local & Multi-AV:\nMicrosoft Defender (mdatp / MDE Cloud)\nClamAV (clamd)\nOPSWAT MetaDefender Core (20+ commercial AV)"]
     Detonate["Dynamic Detonation:\nCAPEv2 Sandbox\n(Behavioral detonation)"]
     Intel["Cloud Threat Intel (TLP:RED Blocked):\nVirusTotal · MetaDefender Cloud\nMalwareBazaar · ThreatFox · OSV"]
-    Ent["Enterprise Ecosystem:\nEntra ID / Okta / Keycloak (OIDC/PKCE)\nSentinel · Elastic · Splunk · Syslog CEF\nMDE Threat Indicators Push"]
+    Ent["Enterprise Ecosystem:\nMicrosoft Entra ID SAML\nSentinel · Elastic · Splunk · Syslog CEF\nMDE Threat Indicators Push"]
   end
 
   Ingress --> Classify --> Sandbox --> Yara --> Guard
@@ -64,7 +64,7 @@ flowchart TB
 | **Dynamic Behavioral Analysis** | *(Intentionally not embedded — Gantry never executes untrusted code)* | **CAPEv2** sandbox integration for detonating suspicious executables/macros in isolated VMs |
 | **DLP & Sensitive Data** | Built-in Proactive DLP + redaction (Australian TFN, ABN, Medicare, credit cards, API keys, private keys, custom regex policies) | Existing enterprise DLP tools (Microsoft Purview) via SIEM/webhook integration if desired |
 | **SBOM & Vulnerability Gating** | Built-in CycloneDX 1.5 SBOM extraction + offline vulnerability DB matching (`package.json`, `Cargo.lock`, `requirements.txt`, JAR/APK, etc.) | Optional online **OSV.dev** lookup (strictly opt-in; blocked for `TLP:RED` / `PROTECTED+`) |
-| **Cross-Domain & Governance** | TLP 2.0 & AU PSPF/ISM document-to-document classification lattice, directional policies (one-way low-to-high diode / controlled high-to-low), Separation-of-Duties quarantine review, audit log in which changes are found | External IdP (**Entra ID / Okta / Keycloak** via OIDC + PKCE) for enterprise SSO, and **Microsoft Sentinel / Elastic / Splunk / Syslog CEF** for SOC alerting & retention |
+| **Cross-Domain & Governance** | TLP 2.0 & AU PSPF/ISM document-to-document classification lattice, directional policies (one-way low-to-high diode / controlled high-to-low), Separation-of-Duties quarantine review, audit log in which changes are found | External IdP (**Microsoft Entra ID** via SAML) for enterprise SSO, and **Microsoft Sentinel / Elastic / Splunk / Syslog CEF** for SOC alerting & retention |
 
 ---
 

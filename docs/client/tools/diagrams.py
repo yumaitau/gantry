@@ -110,7 +110,7 @@ def logical():
     d.box(922, 194, 218, 56, "Mail and proxy servers", "Mail and pages go on")
     d.box(922, 262, 218, 56, "Other systems", "Folders, SFTP, SMB, diode")
     d.panel(906, 362, 250, 248, "What you can connect")
-    d.box(922, 398, 218, 56, "Identity provider", "OpenID Connect")
+    d.box(922, 398, 218, 56, "Identity provider", "Entra ID SAML")
     d.box(922, 466, 218, 56, "Antivirus", "ClamAV, ICAP, Defender")
     d.box(922, 534, 218, 56, "SIEM and monitoring", "Syslog, Sentinel, Elastic")
     d.arrow((254, 196), (318, 196))
@@ -202,7 +202,7 @@ def dmz():
     d.panel(866, 90, 290, 340, "Internal network")
     d.box(882, 130, 258, 56, "Mail system", "Gets cleaned mail")
     d.box(882, 200, 258, 56, "Staff and reviewers", "Browser, over the proxy")
-    d.box(882, 270, 258, 56, "Identity provider", "OpenID Connect")
+    d.box(882, 270, 258, 56, "Identity provider", "Entra ID SAML")
     d.box(882, 340, 258, 74, "SIEM and backups", "Copy of the audit log,", "backups off the machine")
     for y in (158, 238, 318):
         d.arrow((238, y), (328, y))
@@ -264,7 +264,7 @@ def kubernetes():
     d.box(724, 306, 168, 56, "Secrets", "Password, keys, TLS")
     d.panel(956, 90, 200, 310, "What it connects to")
     d.box(972, 130, 168, 56, "Antivirus", "ClamAV")
-    d.box(972, 216, 168, 56, "Identity provider", "OpenID Connect")
+    d.box(972, 216, 168, 56, "Identity provider", "Entra ID SAML")
     d.box(972, 302, 168, 56, "SIEM, mail", "Logs, cleaned mail")
     d.arrow((208, 158), (248, 158), (248, 182), (288, 182))
     d.arrow((208, 244), (248, 244), (248, 258), (288, 258))
@@ -303,7 +303,7 @@ def mail():
 def identity():
     d = Drawing("08-identity-and-duties", 1180, 560, "Who may do what", "Clearance decides what somebody can see. The role decides what they can do. No role gets around the separation of duties.")
     d.panel(24, 90, 250, 330, "Sign-in")
-    d.box(40, 128, 218, 74, "Identity provider", "Entra ID, Okta, Keycloak.", "Groups give role and clearance")
+    d.box(40, 128, 218, 74, "Identity provider", "Microsoft Entra ID SAML.", "Groups give role and clearance")
     d.box(40, 216, 218, 74, "Local account", "Password. Optional passkey", "or authenticator app.")
     d.box(40, 304, 218, 74, "API key", "Read, write, or", "administer. Can expire")
     for n, (title, *lines) in enumerate([

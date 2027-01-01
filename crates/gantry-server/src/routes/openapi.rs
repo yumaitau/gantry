@@ -53,7 +53,7 @@ pub fn build_openapi_spec() -> Value {
         "tags": [
             { "name": "Enterprise CDR", "description": "Policy-driven pure-Rust Content Disarm & Reconstruction (lopdf PDF, ECMA-376 OOXML, ODF .odt/.ods/.odp, RFC 5322 .eml, CSV/DDE, RTF, HTML/SVG, pixel-re-encoded JPEG/PNG/GIF/BMP/WebP, Recursive ZIP with manifest & placeholders, provenance watermarking), permanent item ID catalogue, and policy management" },
             { "name": "Gatekeeper, DLP & SBOM", "description": "Unified 5-stage Ingress Gatekeeper Profiles, pure-Rust Proactive DLP (detection & inline redaction), File-Based Vulnerability Assessment & CycloneDX 1.5 SBOM, Open Threat Feed Import, and cached IOC reputation / MetaDefender telemetry" },
-            { "name": "Cross-Domain Transfers & Shares", "description": "Directional cross-domain transfer policies (one-way low-to-high & bi-directional controlled), quarantine & human approval queues with separation of duties, Idempotency-Key + HMAC-SHA256 status callbacks, watched-folder connectors, external entity dropboxes, TOTP MFA, and OIDC/LDAP enterprise identity" },
+            { "name": "Cross-Domain Transfers & Shares", "description": "Directional cross-domain transfer policies (one-way low-to-high & bi-directional controlled), quarantine & human approval queues with separation of duties, Idempotency-Key + HMAC-SHA256 status callbacks, watched-folder connectors, external entity dropboxes, TOTP MFA, and Microsoft Entra ID SAML" },
             { "name": "Fast-Path Ingress", "description": "Strelka-inspired synchronous scanning with optional inline CDR" },
             { "name": "Submissions", "description": "Asynchronous multi-stage submission pipeline, file trees, and summaries" },
             { "name": "Files & Artifacts", "description": "File inspection, hex viewer, strings extraction, raw/ZIP/disarmed downloads, and hash search" },
@@ -846,7 +846,7 @@ fn transfer_share_and_identity_paths() -> Value {
         "/api/v4/auth/sso/providers": {
             "get": {
                 "tags": ["Authentication & Users"],
-                "summary": "List enabled OIDC SSO providers (minimal public view; full config for Admin)",
+                "summary": "List enabled Entra ID SAML providers (minimal public view; full config for Admin)",
                 "security": [],
                 "responses": { "200": { "description": "Provider list" } }
             }
@@ -854,56 +854,51 @@ fn transfer_share_and_identity_paths() -> Value {
         "/api/v4/auth/sso/providers/{id}": {
             "put": {
                 "tags": ["Authentication & Users"],
-                "summary": "Create or update an OIDC SSO provider (Admin only)",
+                "summary": "Create or update an Entra ID SAML provider (Admin only)",
                 "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
                 "responses": { "200": { "description": "Saved SsoProviderConfig" } }
             },
             "delete": {
                 "tags": ["Authentication & Users"],
-                "summary": "Delete an OIDC SSO provider (Admin only)",
+                "summary": "Delete an Entra ID SAML provider (Admin only)",
                 "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
                 "responses": { "200": { "description": "Deletion result" } }
             }
         },
-        "/api/v4/auth/oidc/{id}/authorize": {
+        "/api/v4/auth/sso/providers/{id}/link": {
+            "post": {
+                "tags": ["Authentication & Users"],
+                "summary": "Link a retired account to an Entra object (Admin only)",
+                "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "requestBody": {"required":true,"content":{"application/json":{"schema":{
+                    "type":"object","required":["username","tenant_id","object_id"],
+                    "properties":{"username":{"type":"string"},"tenant_id":{"type":"string","format":"uuid"},"object_id":{"type":"string","format":"uuid"}}
+                }}}},
+                "responses": { "200": {"description":"Account linked"}, "202": {"description":"Awaiting approval"}, "409":{"description":"Account or connection unavailable"} }
+            }
+        },
+        "/api/v4/auth/saml/{id}/authorize": {
             "get": {
                 "tags": ["Authentication & Users"],
-                "summary": "Initiate an OIDC Authorization Code + PKCE (S256) flow (configuration & authorization URL generation)",
+                "summary": "Start Microsoft Entra ID SAML sign-in",
                 "security": [],
                 "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
                 "responses": { "200": { "description": "authorize_url, state, provider_id" }, "404": { "description": "Provider not found" } }
             }
         },
-        "/api/v4/auth/oidc/callback": {
-            "get": {
+        "/api/v4/auth/saml/acs": {
+            "post": {
                 "tags": ["Authentication & Users"],
-                "summary": "Complete OIDC Authorization Code + PKCE login (state/nonce/browser-binding, token exchange, JWKS ID-token validation, role/clearance mapping, session issuance)",
+                "summary": "Accept a signed Microsoft Entra ID SAML response",
                 "security": [],
-                "parameters": [
-                    { "name": "code", "in": "query", "required": true, "schema": { "type": "string" } },
-                    { "name": "state", "in": "query", "required": true, "schema": { "type": "string" } }
-                ],
+                "requestBody": {"required": true, "content": {"application/x-www-form-urlencoded": {"schema": {
+                    "type": "object", "required": ["SAMLResponse", "RelayState"],
+                    "properties": {"SAMLResponse": {"type": "string"}, "RelayState": {"type": "string"}}
+                }}}},
                 "responses": {
-                    "200": { "description": "JSON session summary (when Accept: application/json)" },
-                    "302": { "description": "Redirect to / with gantry_session HttpOnly cookie" },
-                    "401": { "description": "Invalid state, binding cookie, nonce, signature, issuer, audience, or expired token" },
-                    "403": { "description": "Account disabled, JIT disabled, or local username collision" }
-                }
-            }
-        },
-        "/api/v4/auth/sso/callback": {
-            "get": {
-                "tags": ["Authentication & Users"],
-                "summary": "Alias for /api/v4/auth/oidc/callback",
-                "security": [],
-                "parameters": [
-                    { "name": "code", "in": "query", "required": true, "schema": { "type": "string" } },
-                    { "name": "state", "in": "query", "required": true, "schema": { "type": "string" } }
-                ],
-                "responses": {
-                    "200": { "description": "JSON session summary (when Accept: application/json)" },
-                    "302": { "description": "Redirect to / with gantry_session HttpOnly cookie" },
-                    "401": { "description": "OIDC authentication failed" }
+                    "200": { "description": "JSON session summary" },
+                    "302": { "description": "Redirect back to Gantry" },
+                    "401": { "description": "SAML authentication failed" }
                 }
             }
         },

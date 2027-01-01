@@ -79,7 +79,7 @@
 <text x="920" y="387" font-size="15" fill="#1b2530" font-weight="600">What you can connect</text>
 <rect x="922" y="398" width="218" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
 <text x="934" y="420" font-size="14" fill="#1b2530" font-weight="600">Identity provider</text>
-<text x="934" y="439" font-size="12" fill="#55616e">OpenID Connect</text>
+<text x="934" y="439" font-size="12" fill="#55616e">Entra ID SAML</text>
 <rect x="922" y="466" width="218" height="56" rx="7" fill="#ffffff" stroke="#7b8794" stroke-width="1.2"/>
 <text x="934" y="488" font-size="14" fill="#1b2530" font-weight="600">Antivirus</text>
 <text x="934" y="507" font-size="12" fill="#55616e">ClamAV, ICAP, Defender</text>

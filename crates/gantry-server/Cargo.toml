@@ -24,6 +24,7 @@ default = []
 fips = ["gantry-store/fips"]
 
 [dependencies]
+saml-rs = { version = "0.12", default-features = false, features = ["crypto-rustcrypto", "serde"] }
 qrcode.workspace = true
 gantry-markings = { workspace = true }
 gantry-models = { workspace = true }
@@ -79,6 +80,7 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+bergshamra = { version = "0.12.3", default-features = false, features = ["rustcrypto"] }
 lopdf = { workspace = true }
 tar = { workspace = true }
 image = { workspace = true }

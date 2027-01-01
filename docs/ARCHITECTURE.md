@@ -326,7 +326,7 @@ $GANTRY_DATA_DIR/
 ## 7. Security, Authentication & Classification Model
 
 ### 7.1 Authentication & Access Control
-Gantry supports passwords with an optional second factor, passkeys, single sign-on with OpenID Connect, API keys, and the ways below, all resolving into a unified `AuthContext` extractor in `gantry-server`:
+Gantry supports passwords with an optional second factor, passkeys, single sign-on with Microsoft Entra ID SAML, API keys, and the ways below, all resolving into a unified `AuthContext` extractor in `gantry-server`:
 
 1. **Session Cookie (`gantry_session`):** Issued by `POST /api/v4/auth/login/` (`HttpOnly`, `SameSite=Lax`) for browser users; passwords are verified using **Argon2id** (`argon2` crate) and `User.password_hash` is annotated with `#[serde(skip_serializing)]` so hashes can never leak in API responses.
 2. **API Key Headers (`X-User` + `X-Apikey`):** Assemblyline v4 compatible programmatic auth with scoped ACLs (`["R"]`, `["W"]`, `["R", "W"]`, `["R", "W", "E"]`). Keys are generated via `POST /api/v4/auth/apikey/`, shown once, and stored hashed.

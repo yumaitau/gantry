@@ -36,7 +36,7 @@ This document says how Gantry protects {{CLIENT_NAME}} from the files that it ta
 | Sandbox | Linux restricts file, network and process access for isolated workers | Enabled in the supplied Compose deployment. Check **System → Status** on your host. |
 | Malware | YARA rules and known files. Antivirus engines when connected | Rules yes, engines when connected |
 | Failing safely | An incomplete required check stops automatic release | Yes |
-| Sign-in | OpenID Connect, passkeys, codes from an app | Local accounts yes, a second factor when required |
+| Sign-in | Entra ID SAML, passkeys, codes from an app | Local accounts yes, a second factor when required |
 | Separation of duties | Nobody approves what they sent | Yes, cannot be turned off |
 | Second administrator | Covered changes require another administrator to approve | No: `GANTRY_TWO_ADMINISTRATORS` |
 | Encryption on the way | TLS 1.2 and 1.3 | When a certificate is given |
@@ -77,7 +77,7 @@ Built-in signatures and lists do not replace antivirus. An administrator can acc
 
 ## Sign-in
 
-- **Single sign-on** with OpenID Connect and PKCE. Groups of the identity provider can give roles and clearances.
+- **Single sign-on** with Microsoft Entra ID SAML. Groups of the identity provider can give roles and clearances.
 - **Local accounts** with Argon2id, a passkey or codes from an app, and recovery codes that work once. Keep one or two for emergencies.
 - By default, sessions end after 15 minutes without activity (`GANTRY_SESSION_IDLE_MINUTES`). Repeated wrong passwords are slowed down.
 - `GANTRY_REQUIRE_MFA` defaults to off. Enable it to require a second factor for transfer reviews, administrative changes, file sharing and creation of administrator or approver API keys.

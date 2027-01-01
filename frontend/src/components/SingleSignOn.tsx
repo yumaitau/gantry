@@ -4,29 +4,20 @@ import { apiRequest, asOldAs, revisionOf } from '../api/client';
 import { useToast } from '../context/ToastContext';
 import { useConfirm } from '../hooks/useConfirm';
 import { idOfName } from '../lib/format';
-import { asBoolean, asNullableString, asRecord, asString, asStringArray, extractRawList } from '../lib/records';
+import { asBoolean, asRecord, asString, extractRawList } from '../lib/records';
 import { CheckField, Field } from './Field';
 import { Modal } from './Modal';
 
-interface OidcProviderConfig {
+interface EntraProviderConfig {
   id: string;
   name: string;
   kind: string;
   enabled: boolean;
-  issuer_url: string;
-  client_id: string;
-  /** Not returned by the server. Left empty, the saved name is kept. */
-  client_secret_env: string;
-  redirect_uri: string;
-  scopes: string[];
-  group_claim: string;
+  tenant_id: string;
+  origin: string;
+  signing_certificate: string;
   allow_jit_provisioning: boolean;
   enforces_mfa: boolean;
-  allowed_tenant_ids: string[];
-  authorization_endpoint: string | null;
-  token_endpoint: string | null;
-  jwks_uri: string | null;
-  userinfo_endpoint: string | null;
   role_mappings: Record<string, string[]>;
   clearance_mappings: Record<string, string>;
 }
@@ -36,28 +27,18 @@ interface KeyValueMappingRow {
   value: string;
 }
 
-const DEFAULT_OIDC_SCOPES = ['openid', 'profile', 'email'];
-
-function makeEmptyOidcDraft(): OidcProviderConfig {
+function makeEmptyEntraDraft(): EntraProviderConfig {
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://gantry.local';
   return {
     id: '',
     name: '',
-    kind: 'oidc',
+    kind: 'entra_saml',
     enabled: true,
-    issuer_url: '',
-    client_id: '',
-    client_secret_env: '',
-    redirect_uri: `${origin}/api/v4/auth/oidc/callback`,
-    scopes: DEFAULT_OIDC_SCOPES,
-    group_claim: 'groups',
+    tenant_id: '',
+    origin,
+    signing_certificate: '',
     allow_jit_provisioning: false,
     enforces_mfa: false,
-    allowed_tenant_ids: [],
-    authorization_endpoint: null,
-    token_endpoint: null,
-    jwks_uri: null,
-    userinfo_endpoint: null,
     role_mappings: {},
     clearance_mappings: {},
   };
@@ -90,28 +71,19 @@ function normalizeClearanceMappings(raw: unknown): Record<string, string> {
   return out;
 }
 
-function normalizeOidcProvider(raw: unknown): OidcProviderConfig {
+function normalizeEntraProvider(raw: unknown): EntraProviderConfig {
   const o = asRecord(raw);
-  const scopes = asStringArray(o.scopes);
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://gantry.local';
   return {
     id: asString(o.id, ''),
-    name: asString(o.name, asString(o.id, 'OIDC Provider')),
-    kind: asString(o.kind, 'oidc').toLowerCase(),
+    name: asString(o.name, asString(o.id, 'Microsoft Entra ID')),
+    kind: asString(o.kind, 'entra_saml').toLowerCase(),
     enabled: asBoolean(o.enabled, true),
-    issuer_url: asString(o.issuer_url, ''),
-    client_id: asString(o.client_id, ''),
-    client_secret_env: asString(o.client_secret_env, ''),
-    redirect_uri: asString(o.redirect_uri, `${origin}/api/v4/auth/oidc/callback`),
-    scopes: scopes.length > 0 ? scopes : DEFAULT_OIDC_SCOPES,
-    group_claim: asString(o.group_claim, 'groups'),
+    tenant_id: asString(o.tenant_id, ''),
+    origin: asString(o.origin, origin),
+    signing_certificate: asString(o.signing_certificate, ''),
     allow_jit_provisioning: asBoolean(o.allow_jit_provisioning, false),
     enforces_mfa: asBoolean(o.enforces_mfa, false),
-    allowed_tenant_ids: asStringArray(o.allowed_tenant_ids),
-    authorization_endpoint: asNullableString(o.authorization_endpoint),
-    token_endpoint: asNullableString(o.token_endpoint),
-    jwks_uri: asNullableString(o.jwks_uri),
-    userinfo_endpoint: asNullableString(o.userinfo_endpoint),
     role_mappings: normalizeRoleMappings(o.role_mappings),
     clearance_mappings: normalizeClearanceMappings(o.clearance_mappings),
   };
@@ -227,14 +199,17 @@ function MappingRowsEditor({
 export function SingleSignOn() {
   const toast = useToast();
   const { confirm, confirmDialog } = useConfirm();
-  const [ssoProviders, setSsoProviders] = useState<OidcProviderConfig[]>([]);
+  const [ssoProviders, setSsoProviders] = useState<EntraProviderConfig[]>([]);
+  const [retired, setRetired] = useState<{ username: string; active: boolean }[]>([]);
+  const [account, setAccount] = useState('');
+  const [connection, setConnection] = useState('');
+  const [objectId, setObjectId] = useState('');
+  const [linking, setLinking] = useState(false);
   const [loadingSso, setLoadingSso] = useState(false);
-  const [ssoDraft, setSsoDraft] = useState<OidcProviderConfig>(() => makeEmptyOidcDraft());
+  const [ssoDraft, setSsoDraft] = useState<EntraProviderConfig>(() => makeEmptyEntraDraft());
   // The ID of the provider in the dialog, or `''` for a new one.
   const [editing, setEditing] = useState<string | null>(null);
-  const change = (values: Partial<OidcProviderConfig>) => setSsoDraft((draft) => ({ ...draft, ...values }));
-  const [ssoScopesText, setSsoScopesText] = useState(DEFAULT_OIDC_SCOPES.join(', '));
-  const [ssoTenantsText, setSsoTenantsText] = useState('');
+  const change = (values: Partial<EntraProviderConfig>) => setSsoDraft((draft) => ({ ...draft, ...values }));
   const [ssoRoleRows, setSsoRoleRows] = useState<KeyValueMappingRow[]>([]);
   const [ssoClearanceRows, setSsoClearanceRows] = useState<KeyValueMappingRow[]>([]);
   const [savingSso, setSavingSso] = useState(false);
@@ -246,7 +221,9 @@ export function SingleSignOn() {
     setLoadingSso(true);
     try {
       const raw = await apiRequest<unknown>('/api/v4/auth/sso/providers');
-      setSsoProviders(extractRawList(raw).map((it) => asOldAs(it, normalizeOidcProvider(it))));
+      const accounts = asRecord(raw).retired_accounts;
+      setRetired(Array.isArray(accounts) ? accounts : []);
+      setSsoProviders(extractRawList(raw).map((it) => asOldAs(it, normalizeEntraProvider(it))));
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'The providers could not be loaded');
@@ -261,21 +238,17 @@ export function SingleSignOn() {
 
   /** The state that the form was filled in with. The list can be loaded again meanwhile. */
   const seen = useRef<number | undefined>(undefined);
-  const edit = (provider: OidcProviderConfig) => {
+  const edit = (provider: EntraProviderConfig) => {
     seen.current = revisionOf(provider);
     setEditing(provider.id);
-    setSsoDraft({ ...provider, kind: provider.kind === 'oauth2' ? 'oauth2' : 'oidc' });
-    setSsoScopesText(provider.scopes.join(', '));
-    setSsoTenantsText(provider.allowed_tenant_ids.join(', '));
+    setSsoDraft({ ...provider });
     setSsoRoleRows(roleMappingsToRows(provider.role_mappings));
     setSsoClearanceRows(clearanceMappingsToRows(provider.clearance_mappings));
   };
 
   const add = () => {
     setEditing('');
-    setSsoDraft(makeEmptyOidcDraft());
-    setSsoScopesText(DEFAULT_OIDC_SCOPES.join(', '));
-    setSsoTenantsText('');
+    setSsoDraft(makeEmptyEntraDraft());
     setSsoRoleRows([]);
     setSsoClearanceRows([]);
   };
@@ -294,19 +267,11 @@ export function SingleSignOn() {
 
     setSavingSso(true);
     try {
-      const scopes = ssoScopesText
-        .split(/[,\s]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-
-      const { client_secret_env: secretEnv, ...draft } = ssoDraft;
       const payload = {
-        ...draft,
-        ...(secretEnv.trim() ? { client_secret_env: secretEnv.trim() } : {}),
+        ...ssoDraft,
+        origin,
         id: cleanId,
         name: ssoDraft.name.trim() || cleanId,
-        scopes: scopes.length > 0 ? scopes : DEFAULT_OIDC_SCOPES,
-        allowed_tenant_ids: ssoTenantsText.split(/[,\s]+/).filter(Boolean),
         role_mappings: rowsToRoleMappings(ssoRoleRows),
         clearance_mappings: rowsToClearanceMappings(ssoClearanceRows),
       };
@@ -326,7 +291,39 @@ export function SingleSignOn() {
     }
   };
 
-  const handleDeleteSsoProvider = async (provider: OidcProviderConfig) => {
+  const linkAccount = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const provider = ssoProviders.find((p) => p.id === connection && p.enabled && p.kind === 'entra_saml');
+    if (!provider || !retired.some((u) => u.username === account && u.active)) return;
+    if (!(await confirm({
+      title: 'Link this account to Entra ID?',
+      confirmLabel: 'Link account',
+      message: (
+        <span className="break-words">
+          Check that object <strong>{objectId.trim()}</strong> in tenant <strong>{provider.tenant_id}</strong>
+          {' '}belongs to <strong>{account}</strong>. Linking ends their sessions and revokes their API keys.
+          Their next sign-in applies the current group mappings.
+        </span>
+      ),
+    }))) return;
+    setLinking(true);
+    try {
+      await apiRequest('/api/v4/auth/sso/providers/' + encodeURIComponent(provider.id) + '/link', {
+        method: 'POST',
+        body: { username: account, tenant_id: provider.tenant_id, object_id: objectId.trim() },
+      });
+      toast.success('Linked ' + account + ' to ' + provider.name);
+      setAccount('');
+      setObjectId('');
+      await loadSsoProviders();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'The account could not be linked');
+    } finally {
+      setLinking(false);
+    }
+  };
+
+  const handleDeleteSsoProvider = async (provider: EntraProviderConfig) => {
     const isSure = await confirm({
       title: 'Delete this provider?',
       confirmLabel: 'Delete provider',
@@ -352,9 +349,9 @@ export function SingleSignOn() {
     }
   };
 
-  // One address for people of many tenants. Then the server asks which of them may come in.
-  const isForManyTenants =
-    /common|organizations|\{tenantid\}/i.test(ssoDraft.issuer_url) || ssoTenantsText !== '';
+  const origin = ssoDraft.origin.trim().replace(/\/+$/, '');
+  const providerId = editing || idOfName(ssoDraft.name);
+  const entityId = providerId ? `${origin}/saml/${providerId}` : '';
 
   return (
     <div className="space-y-4">
@@ -369,7 +366,7 @@ export function SingleSignOn() {
       )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-[var(--color-muted)]">
-          People can sign in with Entra ID, Okta, Keycloak, or any other provider that has OpenID Connect.
+          Connect Microsoft Entra ID using SAML 2.0. Local accounts keep their sign-in options and API keys.
         </p>
         <button type="button" onClick={add} className="g-btn-primary">
           <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -377,6 +374,38 @@ export function SingleSignOn() {
         </button>
       </div>
 
+      {retired.length > 0 && (
+        <form onSubmit={linkAccount} className="g-card space-y-3 p-4">
+          <h3 className="font-semibold">Accounts from retired sign-in connections</h3>
+          <p className="text-sm">
+            Link each active account or disable it in Users. Until then, new accounts cannot be created at sign-in.
+            Verify each object ID in Entra before linking. Disabled accounts stay disabled.
+          </p>
+          <ul className="text-xs">
+            {retired.map((u) => <li key={u.username}>{u.username} · {u.active ? 'Needs review' : 'Disabled'}</li>)}
+          </ul>
+          <div className="grid gap-3 lg:grid-cols-3">
+            <Field label="Existing account">
+              <select className="g-input" required value={account} onChange={(e) => { setAccount(e.target.value); setObjectId(''); }}>
+                <option value="">Choose an account</option>
+                {retired.filter((u) => u.active).map((u) => <option key={u.username}>{u.username}</option>)}
+              </select>
+            </Field>
+            <Field label="Entra connection">
+              <select className="g-input" required value={connection} onChange={(e) => { setConnection(e.target.value); setObjectId(''); }}>
+                <option value="">Choose a connection</option>
+                {ssoProviders.filter((p) => p.enabled && p.kind === 'entra_saml').map((p) => (
+                  <option key={p.id} value={p.id}>{p.name} ({p.id})</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="User object ID">
+              <input className="g-input" required value={objectId} onChange={(e) => setObjectId(e.target.value)} />
+            </Field>
+          </div>
+          <button type="submit" className="g-btn-primary" disabled={linking || loadingSso}>Link account</button>
+        </form>
+      )}
       {ssoProviders.length === 0 ? (
         <p className="g-surface px-4 py-10 text-center text-xs text-[var(--color-muted)]">
           {loadingSso ? 'Loading…' : 'Everybody signs in with a Gantry password.'}
@@ -388,7 +417,7 @@ export function SingleSignOn() {
               <thead>
                 <tr className="border-b border-[var(--color-rule)] text-[11px] font-medium text-[var(--color-muted)]">
                   <th className="px-4 py-2.5 font-medium">Name</th>
-                  <th className="px-4 py-2.5 font-medium">Issuer</th>
+                  <th className="px-4 py-2.5 font-medium">Tenant ID</th>
                   <th className="px-4 py-2.5 font-medium">New accounts</th>
                   <th className="px-4 py-2.5 font-medium">Second factor</th>
                   <th className="px-4 py-2.5">
@@ -401,9 +430,9 @@ export function SingleSignOn() {
                   <tr key={provider.id} className="g-row-hover">
                     <td className="px-4 py-2.5">
                       <span className="font-semibold text-[var(--color-ink)]">{provider.name}</span>
-                      {provider.kind === 'saml' ? (
+                      {provider.kind !== 'entra_saml' ? (
                         <span className="block text-[11px] text-[var(--verdict-critical)]">
-                          SAML does not work any more
+                          Retired provider. Add an Entra ID SAML connection.
                         </span>
                       ) : (
                         !provider.enabled && (
@@ -411,7 +440,7 @@ export function SingleSignOn() {
                         )
                       )}
                     </td>
-                    <td className="px-4 py-2.5 text-[var(--color-ink-2)] break-all">{provider.issuer_url}</td>
+                    <td className="px-4 py-2.5 text-[var(--color-ink-2)] break-all">{provider.tenant_id}</td>
                     <td className="px-4 py-2.5 text-[var(--color-ink-2)]">
                       {provider.allow_jit_provisioning ? 'Made at first sign-in' : 'Not made'}
                     </td>
@@ -421,6 +450,7 @@ export function SingleSignOn() {
                     <td className="px-4 py-2.5 text-right whitespace-nowrap">
                       <button
                         type="button"
+                        disabled={provider.kind !== 'entra_saml'}
                         onClick={() => edit(provider)}
                         className="g-btn-ghost h-7! w-7! p-0!"
                         title="Edit"
@@ -472,53 +502,24 @@ export function SingleSignOn() {
               className="g-input text-xs"
             />
           </Field>
-          <Field label="Issuer URL">
-            <input
-              type="url"
-              required
-              value={ssoDraft.issuer_url}
-              onChange={(e) => change({ issuer_url: e.target.value })}
-              placeholder="https://login.microsoftonline.com/<tenant ID>/v2.0"
-              className="g-input text-xs"
-            />
+          <Field label="Directory (tenant) ID">
+            <input required className="g-input text-xs" value={ssoDraft.tenant_id}
+              onChange={(e) => change({ tenant_id: e.target.value })} />
           </Field>
-          {isForManyTenants && (
-            <Field
-              label="Entra tenants that may sign in"
-              hint="Their IDs, with commas between them. This address is for people of every tenant, so without this nobody can sign in."
-            >
-              <input
-                type="text"
-                value={ssoTenantsText}
-                onChange={(e) => setSsoTenantsText(e.target.value)}
-                className="g-input text-xs"
-              />
-            </Field>
-          )}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Field label="Client ID">
-              <input
-                type="text"
-                required
-                value={ssoDraft.client_id}
-                onChange={(e) => change({ client_id: e.target.value })}
-                className="g-input text-xs"
-              />
-            </Field>
-            <Field
-              label="Variable with the client secret"
-              hint={editing ? 'Leave this empty to keep the one it has.' : 'An environment variable of the server.'}
-            >
-              <input
-                type="text"
-                value={ssoDraft.client_secret_env}
-                onChange={(e) => change({ client_secret_env: e.target.value })}
-                placeholder="GANTRY_OIDC_CLIENT_SECRET"
-                className="g-input text-xs"
-              />
-            </Field>
-          </div>
-
+          <Field label="Public Gantry origin" hint="Use the HTTPS address that people use to reach Gantry.">
+            <input type="url" required className="g-input text-xs" value={ssoDraft.origin}
+              onChange={(e) => change({ origin: e.target.value })} />
+          </Field>
+          <Field label="Identifier (Entity ID)" hint="Copy this into Basic SAML Configuration in Entra ID.">
+            <input readOnly className="g-input text-xs" value={entityId} placeholder="Enter a name first" />
+          </Field>
+          <Field label="Reply URL (ACS)">
+            <input readOnly className="g-input text-xs" value={`${origin}/api/v4/auth/saml/acs`} />
+          </Field>
+          <Field label="SAML signing certificate" hint="Paste Certificate (Base64) from Entra ID. Choose Sign SAML response and assertion with SHA-256.">
+            <textarea required rows={4} spellCheck={false} className="g-input text-xs font-mono"
+              value={ssoDraft.signing_certificate} onChange={(e) => change({ signing_certificate: e.target.value })} />
+          </Field>
           <CheckField
             label="Create an account when someone first signs in"
             hint="It gets the lowest clearance unless a group says otherwise. While this is off, only people who have used this provider before can sign in with it."
@@ -527,7 +528,7 @@ export function SingleSignOn() {
           />
           <CheckField
             label="This provider always asks for a second factor"
-            hint="Tick this only if it does so for everyone: Gantry cannot check, and will trust every sign-in. Entra ID needs it, because it does not tell Gantry about the second factor."
+            hint="Only select this if Conditional Access requires MFA for everyone assigned to this application."
             checked={ssoDraft.enforces_mfa}
             onChange={(enforces_mfa) => change({ enforces_mfa })}
           />
@@ -542,6 +543,10 @@ export function SingleSignOn() {
               Roles and clearance from groups
             </summary>
             <div className="mt-4 space-y-4">
+              <p className="text-xs text-[var(--color-ink-2)]">
+                Each Entra sign-in replaces roles and clearance, including manual changes.
+                With no matching groups, the account gets the user role and lowest clearance.
+              </p>
               <MappingRowsEditor
                 title="Roles"
                 valuePlaceholder="approver, admin"
@@ -554,50 +559,7 @@ export function SingleSignOn() {
                 rows={ssoClearanceRows}
                 onChange={setSsoClearanceRows}
               />
-              <Field label="Claim that has the groups">
-                <input
-                  type="text"
-                  value={ssoDraft.group_claim}
-                  onChange={(e) => change({ group_claim: e.target.value })}
-                  placeholder="groups"
-                  className="g-input text-xs"
-                />
-              </Field>
-            </div>
-          </details>
-          <details>
-            <summary className="text-xs text-[var(--color-ink-2)] cursor-pointer hover:text-[var(--color-ink)]">
-              More settings
-            </summary>
-            <div className="mt-4 space-y-4">
-              <Field label="Redirect URI" hint="Give this address to the provider too.">
-                <input
-                  type="url"
-                  value={ssoDraft.redirect_uri}
-                  onChange={(e) => change({ redirect_uri: e.target.value })}
-                  className="g-input text-xs"
-                />
-              </Field>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <Field label="Protocol">
-                  <select
-                    value={ssoDraft.kind}
-                    onChange={(e) => change({ kind: e.target.value })}
-                    className="g-input text-xs"
-                  >
-                    <option value="oidc">OpenID Connect</option>
-                    <option value="oauth2">OAuth 2.0</option>
-                  </select>
-                </Field>
-                <Field label="Scopes">
-                  <input
-                    type="text"
-                    value={ssoScopesText}
-                    onChange={(e) => setSsoScopesText(e.target.value)}
-                    className="g-input text-xs"
-                  />
-                </Field>
-              </div>
+              <p className="text-xs text-[var(--color-muted)]">Use group object IDs from Microsoft Entra ID.</p>
             </div>
           </details>
         </form>
