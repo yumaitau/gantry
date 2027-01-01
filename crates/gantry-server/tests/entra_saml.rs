@@ -199,6 +199,12 @@ fn response(idp: &IdentityProvider, query: &str, claims: &Value) -> String {
             groups.iter().map(|v| v.as_str().unwrap()),
         ));
     }
+    if let Some(link) = claims["groups.link"].as_str() {
+        attrs.push(Attribute::text(
+            "http://schemas.microsoft.com/claims/groups.link",
+            [link],
+        ));
+    }
     if claims["amr"]
         .as_array()
         .is_some_and(|v| v.iter().any(|a| a == "mfa"))
@@ -386,6 +392,33 @@ async fn browser_post_redirects_home_with_a_working_session_and_clears_the_bindi
     let (status, _, who) = send(&app, get_as_browser("/api/v4/user/whoami", cookie)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(who["api_response"]["username"], "jo");
+}
+
+#[tokio::test]
+async fn group_overage_prevents_provisioning_but_an_absent_claim_clears_grants() {
+    let (_dir, app, admin) = setup_gantry_app().await;
+    let idp = mock();
+    let group = "f72a3353-69ab-4bd0-81be-86e25e2c3ab1";
+    let mut provider = settings();
+    provider["role_mappings"] = json!({(group): ["admin"]});
+    assert_eq!(
+        send(&app, put_json(CONFIG, &admin, &provider)).await.0,
+        StatusCode::OK
+    );
+
+    let overage = json!({"groups.link": "https://example.invalid/groups"});
+    assert_eq!(
+        sign_in(&app, &idp, overage).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    // A different object can still provision the same, unused account name.
+    let (status, _, body) = sign_in(&app, &idp, json!({"sub": TENANT, "groups": [group]})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["api_response"]["is_admin"], true);
+    let (status, _, body) = sign_in(&app, &idp, json!({"sub": TENANT})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["api_response"]["is_admin"], false);
+    assert_eq!(body["api_response"]["roles"], json!(["user"]));
 }
 
 #[tokio::test]
@@ -597,6 +630,27 @@ async fn losing_a_group_revokes_what_was_set_up_with_it() {
         StatusCode::OK
     );
 
+    // An overage indicator means the assertion lacks a complete membership list.
+    // Refuse it even if a normal groups attribute accompanies the indicator.
+    for mut claims in [
+        jo(Value::Null),
+        jo(json!(["f72a3353-69ab-4bd0-81be-86e25e2c3ab3"])),
+    ] {
+        claims["groups.link"] = json!("https://example.invalid/groups");
+        assert_eq!(
+            sign_in(&app, &idp, claims).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            whoami(header::AUTHORIZATION, key.clone()).await.0,
+            StatusCode::OK
+        );
+        let (status, _, body) = whoami(header::COOKIE, old_session.clone()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["api_response"]["is_admin"], true);
+        assert_eq!(body["api_response"]["classification"], "PROTECTED");
+    }
+
     // Signing in again with the same groups changes nothing.
     sign_in(
         &app,
@@ -637,6 +691,10 @@ async fn losing_a_group_revokes_what_was_set_up_with_it() {
         StatusCode::OK
     );
 
+    // Somebody else whose name comes out the same does not get the account.
+    let other = json!({ "sub": TENANT, "preferred_username": "JO@agency.gov.au" });
+    assert_eq!(sign_in(&app, &idp, other).await.0, StatusCode::FORBIDDEN);
+
     // A disabled account stays disabled.
     let uri = "/api/v4/user/jo@agency.gov.au";
     let (status, _, reply) = send(&app, {
@@ -655,10 +713,6 @@ async fn losing_a_group_revokes_what_was_set_up_with_it() {
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
-
-    // Somebody else whose name comes out the same does not get the account.
-    let other = json!({ "sub": TENANT, "preferred_username": "JO@agency.gov.au" });
-    assert_eq!(sign_in(&app, &idp, other).await.0, StatusCode::FORBIDDEN);
 }
 
 /// With `GANTRY_REQUIRE_MFA`, reviewing needs a second factor in this sign-in. For single sign-on

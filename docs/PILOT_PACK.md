@@ -84,6 +84,8 @@ Before moving to Week 1 user testing, prove the acceptance test actually catches
 
 ## Part 2: 30-Day Pilot Schedule
 
+**Week 2 sign-in prerequisite.** The 0.1.5 verification example above predates [Entra ID SAML](ENTRA_SAML.md). For the SAML exercise choose a build containing this change and record the verified version and commit. On 0.1.5 use local accounts and mark the SAML exercise as untested.
+
 | Week | Focus | Concrete Activities | Evidence Produced |
 | :--- | :--- | :--- | :--- |
 | **Week 1** | Isolated verification and document fidelity | Complete Part 1 clean install; run `scripts/cdr-gauntlet.py` on 50 to 200 real sanitised agency documents (PDF, Word, Excel, PowerPoint, images, ZIPs); have business owners open cleaned copies and flag formatting issues; tune custom CDR policy if needed. | Signed release verification log, `acceptance-*.json`, `cdr-gauntlet` JSON report, document usability notes. |

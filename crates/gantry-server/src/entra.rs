@@ -16,6 +16,7 @@ use x509_cert::der::Decode as _;
 pub const KIND: &str = "entra_saml";
 const TENANT: &str = "http://schemas.microsoft.com/identity/claims/tenantid";
 const OBJECT: &str = "http://schemas.microsoft.com/identity/claims/objectidentifier";
+const GROUPS_LINK: &str = "http://schemas.microsoft.com/claims/groups.link";
 const GROUPS: &str = "http://schemas.microsoft.com/ws/2008/06/identity/claims/groups";
 const NAME: &str = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name";
 const EMAIL: &str = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress";
@@ -160,6 +161,15 @@ impl Entra {
         ensure!(
             !session.has_incomplete_attribute_statement() && !session.is_one_time_use(),
             "Unusable attributes"
+        );
+        // Entra can replace the group list with a link. Never treat that as
+        // loss of membership, or follow a URL supplied in an assertion.
+        ensure!(
+            !session
+                .attributes()
+                .iter()
+                .any(|a| a.name().trim() == GROUPS_LINK),
+            "Incomplete group membership"
         );
         let values = |name: &str| -> Result<Vec<&str>> {
             let mut attrs = session.attributes().iter().filter(|a| a.name() == name);

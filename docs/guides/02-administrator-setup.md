@@ -67,7 +67,7 @@ On **Detection → Services**, an engine without an address says **Not set up**.
 14. **Open System → Users → Single sign-on** and choose **Add provider**. Copy the displayed identifier and reply URL to Entra.
 15. **Enter the tenant ID and signing certificate.** Map group object IDs to roles and clearances.
 16. **Review account creation and MFA.** Trust all sign-ins as MFA only when required for every assignment.
-17. **Save and test** in another window. Keep a local administrator signed in.
+17. **Save and test** in a private window or a separate browser profile. Keep a local administrator signed in for recovery.
 
 ### Send results and the audit log to a SIEM
 

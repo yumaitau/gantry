@@ -1246,12 +1246,16 @@ export const PAGES: DocPage[] = [
             body: 'Select Sign SAML response and assertion and SHA-256. Paste Certificate (Base64) into Gantry. Replace it when you rotate signing certificates.',
           },
           {
-            title: 'Review access',
-            body: 'Map Entra group object IDs to roles and clearance. Enable account creation for new users if needed. Trust all sign-ins as MFA only if Conditional Access requires it for everyone.',
+            title: 'Send group object IDs from Entra',
+            body: 'For group mappings, open Attributes & Claims → Add a group claim in Entra and send group object IDs. If you select Groups assigned to the application, only direct members receive the group. Gantry refuses sign-in when Entra sends a group overage link. Filter the groups and try again.',
           },
           {
-            title: 'Save and test in a separate window',
-            body: 'Start from Gantry. For failures, check auth.saml.callback and auth.saml.login in the audit log.',
+            title: 'Review access',
+            body: 'Map the same IDs to roles and clearance. Without matching groups, sign-in resets access to the user role and lowest clearance. Reduced access revokes earlier sessions and API keys. Enable account creation for new users if needed. Trust all sign-ins as MFA only if Conditional Access requires it for everyone.',
+          },
+          {
+            title: 'Save and test in a private window or separate browser profile',
+            body: 'Keep a local administrator signed in for recovery. Start from Gantry and verify the roles and clearance. For failures, check auth.saml.callback and auth.saml.login in the audit log.',
           },
         ],
       },
