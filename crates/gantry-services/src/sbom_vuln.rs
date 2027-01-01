@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{anyhow, Context};
 use async_trait::async_trait;
 use chrono::Utc;
-use flate2::read::GzDecoder;
+use flate2::read::MultiGzDecoder;
 use gantry_identify::open_zip_validated;
 use gantry_models::{ServiceSpec, ServiceStage};
 use goblin::pe::PE;
@@ -396,6 +396,7 @@ fn read_manifest(state: &mut ExtractionState, kind: ManifestKind, bytes: &[u8], 
     let mut incomplete = matches!(decoded, std::borrow::Cow::Owned(_));
     let text = decoded.strip_prefix('\u{feff}').unwrap_or(&decoded);
     let mut npm_ranges = Vec::new();
+    let mut direct = HashSet::new();
     let mut unfixed = 0;
     let lines = || {
         text.lines()
@@ -413,6 +414,7 @@ fn read_manifest(state: &mut ExtractionState, kind: ManifestKind, bytes: &[u8], 
             limit.saturating_add(1),
             &mut incomplete,
             &mut unfixed,
+            &mut direct,
         ),
         ManifestKind::PackageJson => parse_package_json(
             text,
@@ -464,6 +466,11 @@ fn read_manifest(state: &mut ExtractionState, kind: ManifestKind, bytes: &[u8], 
     let directory = source_path.rsplit_once('/').map_or("", |(dir, _)| dir);
     state.unfixed += unfixed;
     if !npm_ranges.is_empty() {
+        for declaration in &mut npm_ranges {
+            if let Some(index) = &mut declaration.estimate {
+                *index += state.components.len();
+            }
+        }
         state
             .npm_ranges
             .entry(directory.to_string())
@@ -478,12 +485,18 @@ fn read_manifest(state: &mut ExtractionState, kind: ManifestKind, bytes: &[u8], 
         )
     {
         let names = state.npm_locks.entry(directory.to_string()).or_default();
-        names.extend(
-            parsed
-                .iter()
-                .filter(|c| fixed_npm_version(&c.version))
-                .map(|c| c.name.clone()),
-        );
+        for (index, component) in parsed.iter().enumerate() {
+            if !fixed_npm_version(&component.version) {
+                continue;
+            }
+            let version = direct
+                .contains(&index)
+                .then_some(component.version.as_str());
+            let lock = names.entry(component.name.clone()).or_default();
+            if let Some(version) = version {
+                lock.insert(version.to_owned());
+            }
+        }
     }
     if exceeded {
         state.mark_truncated(format!(
@@ -616,6 +629,7 @@ fn parse_package_lock_json(
     limit: usize,
     incomplete: &mut bool,
     unfixed: &mut usize,
+    direct: &mut HashSet<usize>,
 ) -> Vec<SbomComponent> {
     let val =
         crate::lockfiles::json_manifest(text, &["packages", "dependencies"], false, incomplete);
@@ -659,6 +673,9 @@ fn parse_package_lock_json(
                 });
             if let Some(name) = derived_name {
                 if !ver.trim().is_empty() {
+                    if pkg_path.strip_prefix("node_modules/") == Some(name.as_str()) {
+                        direct.insert(out.len());
+                    }
                     out.push(make_component("npm", name, ver, source_path, None));
                 }
             }
@@ -723,7 +740,7 @@ fn parse_package_json(
     source_path: &str,
     limit: usize,
     incomplete: &mut bool,
-    ranges: &mut Vec<String>,
+    ranges: &mut Vec<NpmDeclaration>,
 ) -> Vec<SbomComponent> {
     let val = crate::lockfiles::json_manifest(
         text,
@@ -755,11 +772,19 @@ fn parse_package_json(
                 if let Some(ver) = clean_npm_spec_version(spec) {
                     // Continue checking known lower bounds, even for a range.
                     if spec.starts_with(['^', '~']) || !fixed_npm_version(&ver) {
-                        ranges.push(name.clone());
+                        ranges.push(NpmDeclaration {
+                            name: name.clone(),
+                            spec: spec.to_string(),
+                            estimate: Some(out.len()),
+                        });
                     }
                     out.push(make_component("npm", name, ver, source_path, None));
                 } else if !spec.is_empty() {
-                    ranges.push(name.clone());
+                    ranges.push(NpmDeclaration {
+                        name: name.clone(),
+                        spec: spec.to_string(),
+                        estimate: None,
+                    });
                 }
             }
         }
@@ -1344,7 +1369,11 @@ fn is_gzip_like(bytes: &[u8], file_type: &str, filename: &str) -> bool {
 }
 
 fn is_tar_buffer(bytes: &[u8]) -> bool {
-    bytes.len() >= 265 && &bytes[257..262] == b"ustar"
+    // Empty TARs may precede the first entry of a concatenated archive.
+    bytes
+        .chunks(512)
+        .find(|block| block.iter().any(|&b| b != 0))
+        .is_some_and(|block| block.get(257..262) == Some(b"ustar".as_slice()))
 }
 
 fn format_embedded_source_path(container: &str, member: &str) -> String {
@@ -1359,11 +1388,48 @@ fn format_embedded_source_path(container: &str, member: &str) -> String {
     }
 }
 
+struct NpmDeclaration {
+    name: String,
+    spec: String,
+    // Index of the provisional component before deduplication.
+    estimate: Option<usize>,
+}
+
+// Only replace estimates for simple, stable, three-part npm ranges. Keep the
+// conservative result for ambiguous locks, prereleases or other constraints.
+fn matches_npm_range(spec: &str, installed: &str) -> bool {
+    let Some(floor) = spec.strip_prefix(['^', '~']) else {
+        return false;
+    };
+    let numbers = |v: &str| -> Option<[u64; 3]> {
+        let mut parts = v.split('.');
+        let mut result = [0; 3];
+        for part in &mut result {
+            let digits = parts.next()?;
+            if !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            *part = digits.parse().ok()?;
+        }
+        parts.next().is_none().then_some(result)
+    };
+    let (Some(min), Some(actual)) = (numbers(floor), numbers(installed)) else {
+        return false;
+    };
+    let fixed = if spec.starts_with('~') {
+        2
+    } else {
+        min.iter().position(|&n| n != 0).map_or(3, |i| i + 1)
+    };
+    actual >= min && actual[..fixed] == min[..fixed]
+}
+
 #[derive(Default)]
 struct ExtractionState {
     unfixed: usize,
-    npm_ranges: HashMap<String, Vec<String>>,
-    npm_locks: HashMap<String, HashSet<String>>,
+    npm_ranges: HashMap<String, Vec<NpmDeclaration>>,
+    // Directory, package name, then the direct installed versions for that name.
+    npm_locks: HashMap<String, HashMap<String, HashSet<String>>>,
     components: Vec<SbomComponent>,
     truncated: bool,
     warnings: Vec<String>,
@@ -1379,6 +1445,22 @@ impl ExtractionState {
     fn mark_truncated(&mut self, msg: impl Into<String>) {
         self.truncated = true;
         self.warn(msg);
+    }
+
+    fn member_manifest(&mut self, name: &str) -> Option<ManifestKind> {
+        let kind = classify_manifest_path(name);
+        if kind.is_none()
+            && (is_zip_like(&[], "", name)
+                || is_gzip_like(&[], "", name)
+                || name.to_ascii_lowercase().ends_with(".tar")
+                || name.to_ascii_lowercase().ends_with(".gz")
+                || unsupported_archive_reason("", name).is_some())
+        {
+            self.mark_truncated(format!(
+                "Nested archive '{name}' was not opened for package inspection"
+            ));
+        }
+        kind
     }
 
     fn remaining_component_capacity(&self) -> usize {
@@ -1444,7 +1526,7 @@ fn extract_from_zip(bytes: &[u8], container_name: &str, state: &mut ExtractionSt
             continue;
         }
 
-        let Some(kind) = classify_manifest_path(&entry_name) else {
+        let Some(kind) = state.member_manifest(&entry_name) else {
             continue;
         };
 
@@ -1516,6 +1598,9 @@ fn extract_from_zip(bytes: &[u8], container_name: &str, state: &mut ExtractionSt
 
 fn extract_from_tar(bytes: &[u8], container_name: &str, state: &mut ExtractionState) {
     let mut archive = tar::Archive::new(Cursor::new(bytes));
+    // A gzip stream can contain several complete TARs as well as one split TAR.
+    // Keep the same entry and byte limits across all of them.
+    archive.set_ignore_zeros(true);
     let Ok(entries) = archive.entries() else {
         state.mark_truncated("TAR archive could not be parsed; SBOM inspection incomplete");
         return;
@@ -1551,7 +1636,7 @@ fn extract_from_tar(bytes: &[u8], container_name: &str, state: &mut ExtractionSt
             .ok()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let Some(kind) = classify_manifest_path(&entry_name) else {
+        let Some(kind) = state.member_manifest(&entry_name) else {
             continue;
         };
         let declared_size = entry.header().size().unwrap_or(0) as usize;
@@ -1870,7 +1955,7 @@ fn extract_components_with_status(
         extract_from_zip(bytes, filename, &mut state);
     } else if is_gzip_like(bytes, file_type, filename) {
         // 2b. GZIP / TAR.GZ container
-        let mut decoder = GzDecoder::new(Cursor::new(bytes));
+        let mut decoder = MultiGzDecoder::new(Cursor::new(bytes));
         match read_bounded(&mut decoder, MAX_TOTAL_EXTRACTED_BYTES) {
             Ok((decompressed, truncated)) => {
                 if truncated {
@@ -1926,11 +2011,38 @@ fn extract_components_with_status(
         }
     }
 
+    // Resolve after the last manifest, regardless of container order. Keep
+    // exact declarations and transitive components even when their names match.
+    let mut replaced = HashSet::new();
+    for (directory, declarations) in &state.npm_ranges {
+        for declaration in declarations {
+            let versions = state
+                .npm_locks
+                .get(directory)
+                .and_then(|locks| locks.get(&declaration.name));
+            match (declaration.estimate, versions) {
+                (None, Some(_)) => {}
+                (Some(index), Some(versions))
+                    if versions.len() == 1
+                        && versions
+                            .iter()
+                            .any(|v| matches_npm_range(&declaration.spec, v)) =>
+                {
+                    replaced.insert(index);
+                }
+                _ => state.unfixed += 1,
+            }
+        }
+    }
+
     // Deduplicate by (ecosystem, name, version) preserving discovery order, bounded by MAX_COMPONENTS
     let mut seen: BTreeSet<(String, String, String)> = BTreeSet::new();
     let raw_components = std::mem::take(&mut state.components);
     let mut deduped = Vec::with_capacity(raw_components.len().min(MAX_COMPONENTS));
-    for comp in raw_components {
+    for (index, comp) in raw_components.into_iter().enumerate() {
+        if replaced.contains(&index) {
+            continue;
+        }
         if deduped.len() >= MAX_COMPONENTS {
             state.mark_truncated(format!("SBOM component cap ({MAX_COMPONENTS}) exceeded"));
             break;
@@ -3208,18 +3320,7 @@ pub fn assess_bytes_sbom_vuln(
     extra_db: Option<&OfflineVulnDb>,
 ) -> SbomVulnReport {
     let extracted = extract_components_with_status(bytes, file_type, filename);
-    let unfixed_dependencies = extracted.unfixed
-        + extracted
-            .npm_ranges
-            .iter()
-            .map(|(directory, names)| {
-                let locked = extracted.npm_locks.get(directory);
-                names
-                    .iter()
-                    .filter(|name| !locked.is_some_and(|set| set.contains(*name)))
-                    .count()
-            })
-            .sum::<usize>();
+    let unfixed_dependencies = extracted.unfixed;
     let components = extracted.components;
     let builtin_db = OfflineVulnDb::builtin();
     let mut vulnerabilities = builtin_db.match_components(&components);
@@ -3891,6 +3992,133 @@ mod tests {
             assert!(report.truncated && !report.warnings.is_empty(), "{name}");
         }
         assert!(!assess_bytes_sbom_vuln(&bytes, "archive/gzip", "data.gz", "", None).truncated);
+    }
+
+    fn inventory_tar(name: &str, body: &[u8]) -> Vec<u8> {
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(body.len() as u64);
+        tar.append_data(&mut header, name, body).unwrap();
+        tar.into_inner().unwrap()
+    }
+
+    fn inventory_gzip(data: &[u8]) -> Vec<u8> {
+        let mut gz = GzEncoder::new(Vec::new(), Compression::default());
+        gz.write_all(data).unwrap();
+        gz.finish().unwrap()
+    }
+
+    #[test]
+    fn inventory_nested_containers_report_uninspected_contents() {
+        let nested = build_test_zip(&[("requirements.txt", b"example==1.0")]);
+        let zip = build_test_zip(&[
+            ("lib/child.ZIP", &nested),
+            ("requirements.txt", b"outer==2.0"),
+        ]);
+        let tar = inventory_tar("lib/child.ZIP", &nested);
+        for (name, bytes) in [("a.zip", &zip), ("a.tar", &tar)] {
+            let result = assess_bytes_sbom_vuln(bytes, "", name, "", None);
+            assert!(result.truncated, "{name}");
+            assert!(result.warnings.iter().any(|w| w.contains("lib/child.ZIP")));
+            assert!(!result.components.iter().any(|c| c.name == "example"));
+            if name == "a.zip" {
+                assert!(result.components.iter().any(|c| c.name == "outer"));
+            }
+        }
+        let plain = inventory_tar("readme.txt", b"no dependencies");
+        assert!(!assess_bytes_sbom_vuln(&plain, "", "ok.tar", "", None).truncated);
+    }
+
+    #[test]
+    fn inventory_gzip_reads_a_split_tar_and_checks_the_tail() {
+        let archive = inventory_tar("requirements.txt", b"example==2.0.0");
+        let mut split = inventory_gzip(&archive[..180]);
+        split.extend(inventory_gzip(&archive[180..]));
+        let report = assess_bytes_sbom_vuln(&split, "", "bundle.tgz", "", None);
+        assert!(!report.truncated);
+        assert!(report.components.iter().any(|c| c.name == "example"));
+        let mut empty_first = inventory_gzip(&[0; 1024]);
+        empty_first.extend(inventory_gzip(&archive));
+        let report = assess_bytes_sbom_vuln(&empty_first, "", "bundle.gz", "", None);
+        assert!(!report.truncated);
+        assert!(report.components.iter().any(|c| c.name == "example"));
+        let mut joined = inventory_gzip(&inventory_tar("notes.txt", b"note"));
+        joined.extend(inventory_gzip(&archive));
+        let report = assess_bytes_sbom_vuln(&joined, "", "bundle.tar.gz", "", None);
+        assert!(report.components.iter().any(|c| c.name == "example"));
+        joined.pop();
+        assert!(assess_bytes_sbom_vuln(&joined, "", "damaged.tar.gz", "", None).truncated);
+    }
+
+    #[test]
+    fn inventory_npm_prefers_a_readable_sibling_lock_to_the_range_floor() {
+        let project = br#"{"dependencies":{"lodash":"^4.17.15"}}"#;
+        let lock = br#"{"packages":{"node_modules/lodash":{"version":"4.17.21"}}}"#;
+        let manifest = ("app/package.json", project.as_slice());
+        let locked = ("app/package-lock.json", lock.as_slice());
+        for files in [[manifest, locked], [locked, manifest]] {
+            let r = assess_bytes_sbom_vuln(&build_test_zip(&files), "", "app.zip", "", None);
+            assert_eq!(r.unfixed_dependencies, 0);
+            assert!(!r.truncated);
+            assert_eq!(r.components.len(), 1);
+            assert_eq!(r.components[0].version, "4.17.21");
+            assert!(!r
+                .vulnerabilities
+                .iter()
+                .any(|v| v.advisory_id == "CVE-2021-23337"));
+        }
+        for other in [
+            ("another/package-lock.json", lock.as_slice()),
+            ("app/package-lock.json", b"{".as_slice()),
+            (
+                "app/package-lock.json",
+                br#"{"packages":{"node_modules/lodash":{"version":"5.1.0"}}}"#.as_slice(),
+            ),
+        ] {
+            let files = [manifest, other];
+            let r = assess_bytes_sbom_vuln(&build_test_zip(&files), "", "app.zip", "", None);
+            assert_eq!(r.unfixed_dependencies, 1);
+            assert!(r.components.iter().any(|c| c.version == "4.17.15"));
+        }
+        let older = br#"{"packages":{"node_modules/lodash":{"version":"4.17.16"}}}"#;
+        let files = [manifest, ("app/package-lock.json", older.as_slice())];
+        let report = assess_bytes_sbom_vuln(&build_test_zip(&files), "", "app.zip", "", None);
+        assert_eq!(report.components.len(), 1);
+        assert_eq!(report.components[0].version, "4.17.16");
+        assert!(report
+            .vulnerabilities
+            .iter()
+            .any(|v| v.advisory_id == "CVE-2021-23337"));
+    }
+
+    #[test]
+    fn inventory_estimates_require_a_compatible_direct_entry() {
+        let project = br#"{"dependencies":{"one":"^1.0.0"}}"#;
+        for (name, body) in [
+            ("yarn.lock", "one@^1.0.0:\n  version \"1.2.3\"\n"),
+            ("pnpm-lock.yaml", "packages:\n  one@1.2.3: {}\n"),
+            (
+                "package-lock.json",
+                r#"{"dependencies":{"one":{"version":"1.2.3"}}}"#,
+            ),
+            (
+                "package-lock.json",
+                r#"{"packages":{"node_modules/other/node_modules/one":{"version":"1.2.3"}}}"#,
+            ),
+        ] {
+            let zip = build_test_zip(&[("package.json", project), (name, body.as_bytes())]);
+            let r = assess_bytes_sbom_vuln(&zip, "", "test.zip", "", None);
+            assert_eq!(r.unfixed_dependencies, 1, "{name}: {body}");
+            assert!(!r.truncated);
+            for version in ["1.0.0", "1.2.3"] {
+                assert!(
+                    r.components
+                        .iter()
+                        .any(|c| c.name == "one" && c.version == version),
+                    "{name}: {version}"
+                );
+            }
+        }
     }
 
     #[test]

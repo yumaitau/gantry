@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Package reports identify nested archives that still need inspection and account for gzip members under one extraction limit. For supported npm ranges the report uses a compatible direct version from the adjacent lock file. See [inspection policies](docs/reference/console/gatekeeper.md#upgrading-inspection-policies).
+
 ## [0.1.5] - 2027-01-01
 
 Gantry now shows where a check stopped, including on transfers, in mail and in signed partner reports. Analysis failures and unavailable storage readings have distinct results.

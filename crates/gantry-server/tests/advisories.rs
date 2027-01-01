@@ -72,6 +72,34 @@ async fn evaluate(server: &Server, who: &str, profile: &str, content: &str) -> V
     stage.unwrap_or_else(|| panic!("{reply}")).clone()
 }
 
+fn project_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for &(name, bytes) in files {
+        archive
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(bytes).unwrap();
+    }
+    archive.finish().unwrap().into_inner()
+}
+
+fn split_project() -> Vec<u8> {
+    let mut archive = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_size(LOCK_FILE.len() as u64);
+    archive
+        .append_data(&mut header, "package-lock.json", LOCK_FILE.as_bytes())
+        .unwrap();
+    let bytes = archive.into_inner().unwrap();
+    let mut stream = Vec::new();
+    for chunk in [&bytes[..180], &bytes[180..]] {
+        let mut member = flate2::write::GzEncoder::new(&mut stream, flate2::Compression::default());
+        member.write_all(chunk).unwrap();
+        member.finish().unwrap();
+    }
+    stream
+}
+
 /// A High threshold still permits a readable manifest with no pinned versions.
 /// Damaged inventory and a known critical dependency must still hold the transfer.
 async fn check_package_transfers(server: &Server, admin: &str) {
@@ -87,14 +115,35 @@ async fn check_package_transfers(server: &Server, admin: &str) {
     policy.require_cdr_before_release = false;
     db.put_directional_policy(&policy).unwrap();
 
-    for (file, content, allowed) in [
+    let locked = project_zip(&[
+        ("package.json", br#"{"dependencies":{"lodash":"^4.17.15"}}"#),
+        (
+            "package-lock.json",
+            br#"{"packages":{"node_modules/lodash":{"version":"4.17.21"}}}"#,
+        ),
+    ]);
+    let nested = project_zip(&[("child.zip", &locked)]);
+    let split = split_project();
+    let mut damaged = split.clone();
+    damaged.pop();
+    for (file, content, allowed, partial) in [
         (
             "package.json",
-            r#"{"dependencies":{"app":"workspace:*"}}"#,
+            br#"{"dependencies":{"app":"workspace:*"}}"#.to_vec(),
+            true,
             true,
         ),
-        ("package.json", "{", false),
-        ("package-lock.json", LOCK_FILE, false),
+        ("package.json", b"{".to_vec(), false, false),
+        (
+            "package-lock.json",
+            LOCK_FILE.as_bytes().to_vec(),
+            false,
+            false,
+        ),
+        ("locked.zip", locked, true, false),
+        ("nested.zip", nested, false, false),
+        ("split.tar.gz", split, false, false),
+        ("damaged.tar.gz", damaged, false, false),
     ] {
         let path = format!("/api/v4/transfer/submit?filename={file}&profile=packages&policy=packages&classification=TLP:CLEAR&target_classification=TLP:CLEAR&target_domain=Harbour&retention_purpose=Agreed");
         let request = Request::post(path)
@@ -118,7 +167,13 @@ async fn check_package_transfers(server: &Server, admin: &str) {
             .iter()
             .find(|stage| stage["stage"] == "vuln_sbom")
             .unwrap();
-        assert_eq!(stage["status"] == "partial", allowed, "{file}: {stage}");
+        assert_eq!(stage["status"] == "partial", partial, "{file}: {stage}");
+        if file == "split.tar.gz" {
+            assert!(
+                stage["detail"].as_str().unwrap().contains("GHSA-made-up"),
+                "{stage}"
+            );
+        }
         assert_eq!(gate["allowed"], allowed, "{file}: {stage}");
         assert_eq!(
             result["released"], allowed,
