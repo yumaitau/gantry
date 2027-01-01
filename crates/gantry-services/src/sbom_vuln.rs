@@ -819,35 +819,28 @@ fn parse_requirements_txt(
         }
         // Strip PEP 508 environment markers (e.g., `; python_version >= "3.8"`)
         let spec = without_comment.split(';').next().unwrap_or("").trim();
-        let (pkg_raw, ver_raw) = if let Some(pair) = spec.split_once("===") {
-            pair
-        } else if let Some(pair) = spec.split_once("==") {
-            pair
-        } else {
-            // A name, a range or a direct reference is readable without a pin.
-            let name = spec
-                .split(['[', '<', '>', '!', '~', '@', '=', ' '])
-                .next()
-                .unwrap_or("");
-            let tail = spec[name.len()..].trim();
-            if !valid_requirement_name(name)
-                || tail.ends_with(['<', '>', '=', '!', '~', '@', ','])
-                || (!tail.is_empty() && !tail.starts_with(['[', '<', '>', '!', '~', '@']))
-            {
-                *incomplete = true;
-            } else {
-                *unfixed += 1;
-            }
-            continue;
-        };
-
-        // Strip extras like `requests[security]`
-        let pkg = pkg_raw
-            .split('[')
+        // Extract the name before extras and constraints, in either order around a pin.
+        let name = spec
+            .split(['[', '<', '>', '!', '~', '@', '=', ' ', '\t'])
             .next()
-            .unwrap_or("")
-            .trim()
-            .to_ascii_lowercase();
+            .unwrap_or("");
+        let ver_raw =
+            if let Some((_, version)) = spec.split_once("===").or_else(|| spec.split_once("==")) {
+                version
+            } else {
+                let tail = spec[name.len()..].trim();
+                if !valid_requirement_name(name)
+                    || tail.ends_with(['<', '>', '=', '!', '~', '@', ','])
+                    || (!tail.is_empty() && !tail.starts_with(['[', '<', '>', '!', '~', '@']))
+                {
+                    *incomplete = true;
+                } else {
+                    *unfixed += 1;
+                }
+                continue;
+            };
+
+        let pkg = name.to_ascii_lowercase();
         // Strip trailing commas/constraints if someone wrote `pkg==1.2.3,<2.0`
         let ver = ver_raw
             .split(',')
@@ -3929,6 +3922,25 @@ mod tests {
         let r = assess_bytes_sbom_vuln(body, "", "package.json", "", None);
         assert!(r.components.iter().any(|c| c.version == "1.0.0-next.3"));
         assert_eq!(r.unfixed_dependencies, 3);
+    }
+
+    #[test]
+    fn pins_after_other_constraints_are_compared() {
+        let r = assess_bytes_sbom_vuln(
+            b"django>=3.2,==3.2.5\nfoo!=1.0,==1.2\nPyYAML>=5,==5.3.1\n",
+            "",
+            "requirements.txt",
+            "",
+            None,
+        );
+        assert!(!r.truncated && r.unfixed_dependencies == 0);
+        for (name, version) in [("django", "3.2.5"), ("foo", "1.2"), ("pyyaml", "5.3.1")] {
+            assert!(r
+                .components
+                .iter()
+                .any(|c| c.name == name && c.version == version));
+        }
+        assert_eq!(r.highest_severity, Some(CveSeverity::Critical));
     }
 
     #[test]
