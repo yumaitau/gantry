@@ -2679,7 +2679,7 @@ trailer\n\
         assert!(!inner_html.to_ascii_lowercase().contains("onload="));
         assert!(!inner_html.to_ascii_lowercase().contains("javascript:"));
 
-        // 4. Glasswall-style XML report check
+        // 4. Check the XML report for each archive member
         let xml = report.to_xml();
         assert!(xml.contains("<AnalysisReport "));
         assert!(xml.contains("<DocumentSummary>"));

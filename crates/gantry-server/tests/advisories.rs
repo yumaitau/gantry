@@ -83,12 +83,12 @@ fn project_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
     archive.finish().unwrap().into_inner()
 }
 
-fn split_project() -> Vec<u8> {
+fn split_project(lock: &str) -> Vec<u8> {
     let mut archive = tar::Builder::new(Vec::new());
     let mut header = tar::Header::new_gnu();
-    header.set_size(LOCK_FILE.len() as u64);
+    header.set_size(lock.len() as u64);
     archive
-        .append_data(&mut header, "package-lock.json", LOCK_FILE.as_bytes())
+        .append_data(&mut header, "package-lock.json", lock.as_bytes())
         .unwrap();
     let bytes = archive.into_inner().unwrap();
     let mut stream = Vec::new();
@@ -124,10 +124,22 @@ async fn check_package_transfers(server: &Server, admin: &str) {
         ])
     };
     let locked = project("4.17.21");
-    let nested = project_zip(&[("child.zip", &locked)]);
-    let split = split_project();
+    // One change per pair, so another advisory cannot explain a hold.
+    let fixed_lock = LOCK_FILE.replace("1.2.3", "2.0.0");
+    let flat = project_zip(&[("package-lock.json", fixed_lock.as_bytes())]);
+    let split = split_project(&fixed_lock);
     let mut damaged = split.clone();
     damaged.pop();
+    let nested = project_zip(&[("child.zip", &flat)]);
+    let with_lock = |lock: &[u8]| {
+        project_zip(&[
+            (
+                "package.json",
+                br#"{"dependencies":{"made-up-package":"^2.0.0"}}"#,
+            ),
+            ("package-lock.json", lock),
+        ])
+    };
     for (file, content, allowed, status) in [
         (
             "package.json",
@@ -146,8 +158,22 @@ async fn check_package_transfers(server: &Server, admin: &str) {
         ("package.json", manifest.to_vec(), false, "blocked"),
         ("vulnerable.zip", project("4.17.16"), false, "blocked"),
         ("incompatible.zip", project("5.1.0"), false, "blocked"),
+        (
+            "fixed-lock.zip",
+            with_lock(fixed_lock.as_bytes()),
+            true,
+            "pass",
+        ),
+        ("broken-lock.zip", with_lock(b"{"), false, "blocked"),
+        ("flat.zip", flat, true, "pass"),
         ("nested.zip", nested, false, "blocked"),
-        ("split.tar.gz", split, false, "blocked"),
+        ("split.tar.gz", split, true, "pass"),
+        (
+            "affected.tar.gz",
+            split_project(LOCK_FILE),
+            false,
+            "blocked",
+        ),
         ("damaged.tar.gz", damaged, false, "blocked"),
     ] {
         let path = format!("/api/v4/transfer/submit?filename={file}&profile=packages&policy=packages&classification=TLP:CLEAR&target_classification=TLP:CLEAR&target_domain=Harbour&retention_purpose=Agreed");
@@ -173,10 +199,18 @@ async fn check_package_transfers(server: &Server, admin: &str) {
             .find(|stage| stage["stage"] == "vuln_sbom")
             .unwrap();
         assert_eq!(stage["status"], status, "{file}: {stage}");
-        if file == "split.tar.gz" {
+        let reason = match file {
+            "nested.zip" => Some("child.zip"),
+            "damaged.tar.gz" => Some("GZIP stream could not be decompressed"),
+            "broken-lock.zip" => Some("package-lock.json"),
+            "affected.tar.gz" => Some("GHSA-made-up"),
+            "vulnerable.zip" => Some("CVE-2021-23337"),
+            _ => None,
+        };
+        if let Some(reason) = reason {
             assert!(
-                stage["detail"].as_str().unwrap().contains("GHSA-made-up"),
-                "{stage}"
+                stage["detail"].as_str().unwrap().contains(reason),
+                "{file}: {stage}"
             );
         }
         assert_eq!(gate["allowed"], allowed, "{file}: {stage}");
