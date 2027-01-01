@@ -22,7 +22,18 @@ The number is the highest score of a file in the submission.
 | **Malicious** | 500 to 999 |
 | **Critical** | 1,000 or more |
 
-**Analysing** means that services are still at work. The page follows along, and says when it is done. **1 service failed** means that the result may be incomplete; the tab **Errors** of the file says why.
+### Check whether analysis finished
+
+| What you see | What to do |
+| --- | --- |
+| **Analysing** | Wait for the saved result. The page follows updates and checks every three seconds in case it missed one. |
+| **Analysis completed** | Read the verdict and the findings. Completion alone says nothing about whether the file is safe. |
+| **Analysis incomplete** and a count of failed services | Open **Errors** on the affected file. The score covers the checks that ran. Restore the failed service and scan again before relying on it. |
+| **Error** and **Analysis failed** | There is no final verdict. Choose **Scan again**. If the original is gone, submit it again from a trusted source. If it fails again, give the submission ID to the administrator to check the server log. |
+
+![Failed analysis with the submission ID and the option to scan again](../../assets/screenshots/23-analysis-failed.png)
+
+The notice appears once while you watch. Reopening the submission shows its saved state. In **All results (JSON)** check `submission.state` first. Only `completed` has a final score, and a positive `error_count` means some services failed. A zero score on an `error` record cannot clear the file. The ontology and STIX downloads describe findings and cannot establish that all checks ran. On upgrade, STIX downloads and pushes to threat intelligence platforms require a completed submission. Clients receive HTTP 409 for a running or failed analysis. Use the JSON download to investigate a failure.
 
 | Button | What it does |
 | --- | --- |

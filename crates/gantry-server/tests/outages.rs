@@ -6,7 +6,7 @@ mod server;
 use std::io::Write;
 use std::sync::Arc;
 
-use gantry_models::{Submission, SubmissionParams};
+use gantry_models::{Submission, SubmissionParams, SubmissionState};
 use gantry_services::ClamAvService;
 use serde_json::Value;
 use server::Server;
@@ -93,5 +93,20 @@ async fn each_exported_file_has_its_own_verdict() {
                 "{is_down}: {indicator}"
             );
         }
+    }
+}
+
+#[tokio::test]
+async fn stix_requires_a_finished_analysis() {
+    let server = Server::new();
+    let who = server.person("ada", true);
+    let mut sub = submit(&server, &[("notice.txt", b"Meeting at noon.")], false).await;
+    let path = format!("/api/v4/intel/stix/submission/{}", sub.sid);
+    for state in [SubmissionState::Error, SubmissionState::Submitted] {
+        sub.state = state;
+        server.engine.db().put_submission(&sub).unwrap();
+        let (code, body) = server.call(&who, "get", &path, &Value::Null).await;
+        assert_eq!(code, 409);
+        assert!(!body.contains("indicator_types"));
     }
 }

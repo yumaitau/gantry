@@ -867,8 +867,8 @@ export const PAGES: DocPage[] = [
           rows: [
             {
               cells: [
-                '**Version**, **Running for**, **Storage**',
-                'The server, how much its stored files take up, and how much room is left on the disk. An alert at the top says when there is little. Administrators see the last two',
+                '**Version**, **Running for**, **Storage used**, **Free disk space**',
+                'Administrators see storage and free space separately. **Unknown** means a reading is unavailable. Check the data volume, directory permissions and free space on the host, then refresh. A successful storage total can be up to 30 seconds old.',
               ],
             },
             { cells: ['**Last good backup**', 'Only for administrators, if Gantry makes backups (`GANTRY_BACKUP_DIR`). If the last one failed, an alert at the top says why.'] },

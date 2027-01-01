@@ -609,6 +609,14 @@ impl SinkEvent {
         }
     }
 
+    fn submission_outcome(submission: &Submission, score: i32) -> (&'static str, &'static str) {
+        if submission.state == gantry_models::SubmissionState::Error {
+            ("submission_failed", "error")
+        } else {
+            ("submission_completed", Verdict::from_score(score).as_str())
+        }
+    }
+
     /// Build a `SinkEvent` from a completed `Submission` (optionally enriched with root `FileInfo`).
     ///
     /// Uses `submission.per_file_scores` so multi-file submissions attribute scores ONLY to the
@@ -631,16 +639,16 @@ impl SinkEvent {
         let md5 = root_file_info.map(|f| f.md5.clone()).unwrap_or_default();
 
         let direct_score = direct_score_for_submission_file(submission, &sha256);
-        let verdict = Verdict::from_score(direct_score).as_str().to_string();
+        let (event_type, verdict) = Self::submission_outcome(submission, direct_score);
 
         Self {
             delivery_id: String::new(),
             event_id: submission.sid.clone(),
-            event_type: "submission_completed".to_string(),
+            event_type: event_type.to_string(),
             timestamp: submission.times.completed.unwrap_or_else(Utc::now),
             submission_id: submission.sid.clone(),
             alert_id: None,
-            verdict,
+            verdict: verdict.to_string(),
             score: direct_score,
             classification: submission.classification.clone(),
             priority: None,
@@ -1144,14 +1152,15 @@ impl SinkEvent {
                 let short = &sha_lower[..sha_lower.len().min(12)];
                 format!("{}:{short}", sub.sid)
             };
+            let (event_type, verdict) = Self::submission_outcome(sub, direct_score);
             events.push(Self {
                 delivery_id: String::new(),
                 event_id,
-                event_type: "submission_completed".to_string(),
+                event_type: event_type.to_string(),
                 timestamp: sub.times.completed.unwrap_or_else(Utc::now),
                 submission_id: sub.sid.clone(),
                 alert_id: None,
-                verdict: Verdict::from_score(direct_score).as_str().to_string(),
+                verdict: verdict.to_string(),
                 score: direct_score,
                 classification: eff_cls.clone(),
                 priority: None,
@@ -1193,14 +1202,15 @@ impl SinkEvent {
             }
             let file_info = db.and_then(|d| d.get_file(child_sha).ok().flatten());
             let short = &child_sha[..child_sha.len().min(12)];
+            let (event_type, verdict) = Self::submission_outcome(sub, *child_score);
             events.push(Self {
                 delivery_id: String::new(),
                 event_id: format!("{}:{short}", sub.sid),
-                event_type: "submission_completed".to_string(),
+                event_type: event_type.to_string(),
                 timestamp: sub.times.completed.unwrap_or_else(Utc::now),
                 submission_id: sub.sid.clone(),
                 alert_id: None,
-                verdict: Verdict::from_score(*child_score).as_str().to_string(),
+                verdict: verdict.to_string(),
                 score: *child_score,
                 classification: eff_cls.clone(),
                 priority: None,
@@ -1347,6 +1357,7 @@ pub fn format_cef_line(event: &SinkEvent) -> String {
         "alert_created" => "ALERT_CREATED",
         "alert_updated" => "ALERT_UPDATED",
         "submission_completed" => "SUBMISSION_DONE",
+        "submission_failed" => "SUBMISSION_FAILED",
         "fast_scan" => "FAST_SCAN",
         "cdr_rebuild" => "CDR_REBUILD",
         "icap_cdr" => "ICAP_CDR",
@@ -1381,7 +1392,11 @@ pub fn format_cef_line(event: &SinkEvent) -> String {
         let (name, ext) = cef_audit_fields(event);
         return line(&name, &ext);
     }
-    let name = format!("{} file detected: {}", event.verdict, event.file_name);
+    let name = if event.event_type == "submission_failed" {
+        format!("Analysis failed: {}", event.file_name)
+    } else {
+        format!("{} file detected: {}", event.verdict, event.file_name)
+    };
 
     let category = if event.alert_id.is_some() || event.event_type.starts_with("alert") {
         "alert"
@@ -1611,7 +1626,7 @@ pub fn format_ecs_document(event: &SinkEvent) -> serde_json::Value {
             "category": ["malware", "file"],
             "type": ["indicator", "info"],
             "action": action,
-            "outcome": "success",
+            "outcome": if event.event_type == "submission_failed" { "failure" } else { "success" },
             "id": event.event_id,
             "severity": severity,
             "risk_score": risk_score,
@@ -4801,6 +4816,7 @@ mod tests {
             ("alert_created", true),
             ("alert_updated", true),
             ("submission_completed", true),
+            ("submission_failed", false),
             ("fast_scan", true),
             // Turned down by a reviewer, or not allowed by a policy.
             ("transfer_review", false),

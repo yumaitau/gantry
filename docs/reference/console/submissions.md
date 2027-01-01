@@ -8,7 +8,7 @@ Everything that was submitted, newest first, 20 on a page. Click one to [open it
 
 | Column | Content |
 | --- | --- |
-| **Verdict** | With the score, if it is not 0 |
+| **Verdict** | A dash while running or after failure. Completed submissions show the verdict and any nonzero score. |
 | **Name** | The description or the name of the file. Next to it, **Analysing** while it runs, **Error**, or how many services failed. |
 | **Submitter**, **Classification**, **Submitted** | Hover over the time for the exact one |
 

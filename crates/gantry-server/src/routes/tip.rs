@@ -17,7 +17,7 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
 use gantry_core::{as_found_in_each_file, SinkEvent};
-use gantry_models::{AnalysisResult, Submission};
+use gantry_models::{AnalysisResult, Submission, SubmissionState};
 use gantry_services::{
     build_stix_bundle_for_alert, build_stix_bundle_for_submission, push_submission_to_tip,
     test_tip_connector, TipConnectorConfig, TipConnectorPublic, TipKind, TipPushResult,
@@ -406,6 +406,11 @@ fn for_others(
     submission: &Submission,
     results: &BTreeMap<String, AnalysisResult>,
 ) -> ApiResult<Submission> {
+    if submission.state != SubmissionState::Completed {
+        return Err(ApiError::Conflict(
+            "Threat intelligence requires a completed analysis".to_string(),
+        ));
+    }
     let edges = state.db().get_submission_tree_edges(&submission.sid)?;
     Ok(as_found_in_each_file(submission, results, &edges))
 }

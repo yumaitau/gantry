@@ -635,7 +635,8 @@ export const PAGES: DocPage[] = [
         heading: 'The top',
         paragraphs: [
           'The number is the highest score of a file in the submission.',
-          '**Analysing** means that services are still at work. The page follows along, and says when it is done. **1 service failed** means that the result may be incomplete; the tab **Errors** of the file says why.',
+          '**Analysing** means that services are still at work. **Analysis incomplete** means some services failed. Check **Errors** on the affected file and scan again once the services work.',
+          '**Analysis failed** means there is no final verdict. Choose **Scan again**. If the file is gone, submit the original again. If it fails again, give the submission ID to an administrator. In **All results (JSON)** check `submission.state` and `submission.error_count` before using the score.',
         ],
         table: {
           headers: ['Verdict', 'Score'],

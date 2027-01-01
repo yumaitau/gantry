@@ -646,7 +646,8 @@ export interface SystemStatusResponse {
     errors?: number;
   }>;
   queue_depth: number;
-  storage_bytes: number;
+  /** Administrators only. Null when the filestore could not be measured. */
+  storage_bytes?: number | null;
   counts: Record<string, number>;
 }
 

@@ -22,7 +22,8 @@ If entries are missing from the audit log, an alert at the top says how many. Th
 
 | Field | Meaning |
 | --- | --- |
-| **Version**, **Running for**, **Storage** | The server, how much its stored files take up, and how much room is left on the disk. An alert at the top says when there is little. Administrators see the last two |
+| **Version**, **Running for** | Server version and uptime |
+| **Storage used**, **Free disk space** | Administrators see the size of the stored files and the space left on the data disk. Either can be **Unknown**. |
 | **Last good backup** | Only for administrators, if [Gantry makes backups](../../BACKUP_AND_DR.md#let-gantry-make-them). If the last one failed, an alert at the top says why. |
 | **Files waiting** | Only there when files wait to be scanned |
 | **Sandbox** | **On**, or in red **Off: files are opened in the server itself** |
@@ -48,6 +49,14 @@ If Gantry sends mails and no administrator has an email address for them, an ale
 
 The YARA scanner is built in and always on. [Services](services.md) says how often each service ran and failed.
 
+### When a measurement is unknown
+
+![System status with storage used and free disk space unknown](../../assets/screenshots/24-storage-unknown.png)
+
+**0 B** means a measured zero. **Unknown** means Gantry could not get that reading. Check that the data volume is mounted, that the service can read its directories, and that the host reports free space. Check the actual free space on the host before taking more files. Choose **Refresh** after repairs. Gantry caches a successful storage total for up to 30 seconds and retries a failed measurement on the next request.
+
+On upgrade, allow `null` for `storage_bytes` and `disk` in the administrator response. An unavailable Prometheus gauge is absent. Alert on missing samples separately from low space. The readiness probe can report `disk: "unknown"` even when the database and filestore are reachable. See [Health and metrics](../API_REFERENCE.md#12-system-audit-log-siem-sinks-health-and-metrics).
+
 ## Connections
 
 ### Web gateway (ICAP)
@@ -63,6 +72,8 @@ Below are the address, the CDR policy, and how many requests came in, were clean
 Only there if the gateway runs (`--smtp-bind`). It says where mail goes, whether it arrives and leaves encrypted, and how many messages were delivered unchanged, delivered with something removed, held, and turned away since the last start. **Last problem** says why the newest mail did not arrive, if it was not held. Only administrators see that.
 
 ### Results go to
+
+On upgrade, include `submission_failed` in event filters for failed analyses. These events carry verdict `error`, CEF message ID `SUBMISSION_FAILED` and Elastic `event.outcome` of `failure`. The score is not a verdict. Marking and score filters still apply, so a destination with a positive minimum score can miss a failure with score zero. Completed analyses continue to use `submission_completed`, including those with service errors. Check the saved submission for the service count. Existing deliveries are not rewritten.
 
 Send verdicts, alerts, and the audit log to a SIEM such as Sentinel, Splunk, or Elastic. For administrators.
 

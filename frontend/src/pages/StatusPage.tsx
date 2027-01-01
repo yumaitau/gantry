@@ -246,6 +246,7 @@ export function StatusPage() {
       const res = await systemApi.status();
       setStatus(res);
     } catch (err) {
+      setStatus(null);
       toast.error(err instanceof Error ? err.message : 'Failed to fetch system status');
     } finally {
       setLoading(false);
@@ -538,13 +539,17 @@ export function StatusPage() {
       {shown === 'health' && (
         <>
       <dl className="g-surface px-4 py-4 flex flex-wrap gap-x-10 gap-y-3 text-xs [&_dt]:text-[11px] [&_dt]:text-[var(--color-muted)]">
-        <Fact name="Version">{status?.version}</Fact>
-        <Fact name="Running for">{formatUptime(status?.uptime_secs)}</Fact>
-        {status?.storage_bytes != null && (
-          <Fact name="Storage">
-            {bytesToSize(status.storage_bytes)}
-            {status.disk && `, ${bytesToSize(status.disk.free_bytes)} free`}
-          </Fact>
+        <Fact name="Version">{status?.version ?? 'Unknown'}</Fact>
+        <Fact name="Running for">{status ? formatUptime(status.uptime_secs) : 'Unknown'}</Fact>
+        {isAdmin && (
+          <>
+            <Fact name="Storage used">
+              {status?.storage_bytes == null ? 'Unknown' : bytesToSize(status.storage_bytes)}
+            </Fact>
+            <Fact name="Free disk space">
+              {status?.disk == null ? 'Unknown' : bytesToSize(status.disk.free_bytes)}
+            </Fact>
+          </>
         )}
         {status?.backups && (
           <Fact name="Last good backup">

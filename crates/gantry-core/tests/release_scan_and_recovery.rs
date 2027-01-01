@@ -558,6 +558,7 @@ async fn restart_resumes_interrupted_submissions_and_fails_unrecoverable_ones() 
     };
 
     let engine = open_engine(dir.path());
+    let mut live = engine.events().subscribe_live();
     assert_eq!(engine.recover_interrupted_submissions().unwrap(), 3);
 
     // Someone may start waiting before the submission has been picked up again.
@@ -574,6 +575,31 @@ async fn restart_resumes_interrupted_submissions_and_fails_unrecoverable_ones() 
     assert!(gone.metadata["gantry.failure_reason"].contains("no longer stored"));
     let crashed = wait_until_finished(&engine, &crashing).await;
     assert_eq!(crashed.state, SubmissionState::Error);
+
+    let mut failures = 0;
+    while failures < 2 {
+        let event = tokio::time::timeout(Duration::from_secs(5), live.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let gantry_models::LiveEvent::SubmissionCompleted(sub) = &event else {
+            continue;
+        };
+        if sub.sid != missing && sub.sid != crashing {
+            continue;
+        }
+        assert_eq!(sub.state, SubmissionState::Error);
+        let export = gantry_core::SinkEvent::from_live_event(&event, Some(engine.db())).unwrap();
+        assert_eq!(export.submission_id, sub.sid);
+        assert_eq!(export.event_type, "submission_failed");
+        assert_eq!(export.verdict, "error");
+        let ecs = gantry_core::sinks::format_ecs_document(&export);
+        assert_eq!(ecs["event"]["outcome"], "failure");
+        let cef = gantry_core::sinks::format_cef_line(&export);
+        assert!(cef.contains("SUBMISSION_FAILED"));
+        assert!(cef.contains("outcome=error"));
+        failures += 1;
+    }
 
     assert_eq!(engine.recover_interrupted_submissions().unwrap(), 0);
 }

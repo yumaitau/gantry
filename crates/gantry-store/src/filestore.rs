@@ -800,15 +800,13 @@ impl BlobStore for LocalFileStore {
 }
 
 fn dir_size_bytes(root: &Path) -> StoreResult<u64> {
-    if !root.exists() {
-        return Ok(0);
-    }
     let mut total: u64 = 0;
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let entries = match std::fs::read_dir(&dir) {
             Ok(e) => e,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            // Shards can disappear during cleanup. A missing store is not an empty store.
+            Err(e) if dir != root && e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(StoreError::Io(e)),
         };
         for entry in entries {
@@ -834,13 +832,41 @@ fn dir_size_bytes(root: &Path) -> StoreResult<u64> {
                 {
                     continue;
                 }
-                if let Ok(meta) = entry.metadata() {
-                    total = total.saturating_add(meta.len());
+                match entry.metadata() {
+                    Ok(meta) => total = total.saturating_add(meta.len()),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(e) => return Err(StoreError::Io(e)),
                 }
             }
         }
     }
     Ok(total)
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn a_partial_directory_total_is_never_a_measurement() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let store = tempfile::tempdir().unwrap();
+    let root = store.path();
+    std::fs::write(root.join("visible"), b"abc").unwrap();
+    let shard = root.join("shard");
+    std::fs::create_dir(&shard).unwrap();
+    let file = shard.join("hidden");
+    std::fs::write(&file, b"xyz").unwrap();
+    // The directory can be listed, but looking up a file needs search permission.
+    std::fs::set_permissions(&shard, std::fs::Permissions::from_mode(0o400)).unwrap();
+    let can_stat = file.metadata().is_ok();
+    let bytes = dir_size_bytes(root);
+    std::fs::set_permissions(&shard, std::fs::Permissions::from_mode(0o700)).unwrap();
+    if can_stat {
+        // A privileged test runner can still read both files.
+        assert_eq!(bytes.unwrap(), 6);
+    } else {
+        assert!(bytes.is_err());
+    }
+    assert_eq!(dir_size_bytes(root).unwrap(), 6);
 }
 
 #[cfg(test)]

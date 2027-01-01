@@ -131,7 +131,8 @@ All REST API endpoints return the Assemblyline v4 JSON envelope (unless serving 
 
 - `GET  /healthz` *(unauthenticated)* -> liveness probe (`{ status: "ok", version }`)
 - `GET  /api/v4/openapi.json` *(unauthenticated)* -> OpenAPI 3.1.0 specification (95 paths, 112 operations; it does not cover every router path)
-- `GET  /api/v4/system/status/` -> `{ status, version, uptime_secs, metrics, services_summary, queue_depth, storage_bytes, counts }`
+- `GET  /readyz` reports `disk` as `ok`, `low`, `full` or `unknown`. Readiness depends on the datastore and filestore.
+- `GET  /api/v4/system/status/` returns `status`, `version`, `uptime_secs`, `services_summary` and `counts`. Administrators also see `metrics`, `queue_depth`, `storage_bytes` and `disk`. Unavailable storage and disk readings are independently null. The corresponding gauges are absent from `/metrics` until measurable.
 - `GET  /api/v4/system/icap/` -> live RFC 3507 ICAP gateway status and counters
 - `GET  /api/v4/system/smtp/` -> mail gateway status and counters
 - `GET  /api/v4/system/classification/` -> `ClassificationDefinition`
@@ -171,3 +172,5 @@ All REST API endpoints return the Assemblyline v4 JSON envelope (unless serving 
   `{ type: "start" | "result" | "error" | "file_extracted" | "completed", sid, sha256?, service?, score?, key?, submission?, message? (error), parent_sha256? and name? (file_extracted) }`
 - `GET /api/v4/ws/events` -> global live stream for dashboard/alerts/submissions:
   `{ type: "submission_created" | "submission_completed" | "alert_created" | "alert_updated" | "heartbeat", payload }`
+
+A `completed` or `submission_completed` frame ends an analysis. Check the submission's `state` for `error` and its `error_count` for service failures. SIEM destinations receive [`submission_failed`](reference/console/status.md#results-go-to) on analysis failure. STIX downloads and TIP pushes return HTTP 409 until the submission has state `completed`.

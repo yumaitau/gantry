@@ -149,7 +149,7 @@ export function DashboardPage() {
                       className="g-row-hover cursor-pointer"
                     >
                       <td className="px-4 py-2.5 whitespace-nowrap">
-                        <VerdictBadge score={sub.max_score} compact />
+                        {sub.state === 'completed' ? <VerdictBadge score={sub.max_score} compact /> : '—'}
                       </td>
                       <td className="px-4 py-2.5 max-w-[260px]">
                         <div className="flex items-center gap-3">

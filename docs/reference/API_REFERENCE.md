@@ -4825,6 +4825,7 @@ curl -sS -X POST "https://gantry.example/api/v4/intel/tip" \
 - `404 "Submission '<sid>' not found"`
 - `403 "Insufficient classification clearance"`
 - `403 "Outbound TIP push blocked: submission '<sid>' classification '<c>' is restricted for external transmission"`
+- `409` if the analysis is still running or failed. Wait for completion or scan again.
 - `400 "TIP push failed: <e>"`. Examples of `<e>`:
   - `Outbound push is disabled on TIP connector '<id>'` (also returned when the connector is disabled)
   - `TAXII 2.1 connector is pull-only; use OpenCTI or MISP for outbound push (or GET /api/v4/intel/stix/submission/{sid} to export a STIX 2.1 bundle)`
@@ -4854,6 +4855,7 @@ curl -sS -X POST "https://gantry.example/api/v4/intel/tip" \
   - anything else: clear
 
 **Errors:** `404 "Submission '<sid>' not found"`; `403 "Insufficient classification clearance"`.
+A running or failed submission returns `409`. Wait for completion or scan again.
 **Behaviour notes:** There is no egress block; this is a local download.
 
 #### `GET /api/v4/intel/stix/alert/{id}`
@@ -7473,11 +7475,13 @@ curl -fsS https://gantry.example/healthz
 
 #### `GET /readyz`
 **Auth:** None.
-**Purpose:** Readiness probe. Checks that the SQLite datastore answers a ping and that the filestore root directory exists.
+**Purpose:** Readiness probe. Checks that the SQLite datastore answers a ping and that Gantry can open the filestore root directory.
 **Path parameters / Query parameters / Request body:** None.
 **Response:** Raw JSON, not enveloped.
-- 200: `{ "status": "ready", "version": "…", "datastore": "ok", "filestore": "ok", "disk": "ok"|"low"|"full" }`
+- 200: `{ "status": "ready", "version": "…", "datastore": "ok", "filestore": "ok", "disk": "ok"|"low"|"full"|"unknown" }`
 - 503: `{ "status": "not_ready", "version": "…", "datastore": "ok"|"error", "filestore": "ok"|"error", "disk": … }`
+
+`"disk": "unknown"` means the host could not report capacity. Check the volume on the host. Disk capacity alone does not change the HTTP status. A missing or unreadable filestore root gives 503.
 
 With `"disk": "full"`, Gantry takes no new files. It is still `200`, because a new start would not help, and an administrator has to be able to sign in.
 
@@ -7497,8 +7501,8 @@ curl -fsS -o /dev/null -w '%{http_code}\n' https://gantry.example/readyz
 | Metric | Type | Labels | Source |
 |---|---|---|---|
 | `gantry_uptime_seconds` | gauge | none | Engine uptime |
-| `gantry_storage_bytes` | gauge | none | Filestore total bytes (cached 30 s) |
-| `gantry_disk_free_bytes`, `gantry_disk_size_bytes` | gauge | none | Room left on the disk with the data, and its size |
+| `gantry_storage_bytes` | gauge | none | Filestore total bytes. Successful readings are cached for 30 s. Omitted if unavailable. |
+| `gantry_disk_free_bytes`, `gantry_disk_size_bytes` | gauge | none | Room left on the disk with the data, and its size. Omitted if unavailable. |
 | `gantry_certificate_not_after_seconds` | gauge | `used_for`: `web`, `mail`, `icap` | When the TLS certificate runs out, in Unix time |
 | `gantry_malware_definitions_age_seconds` | gauge | none | Age of the definitions of ClamAV. Missing if ClamAV is not used, or did not say |
 | `gantry_transfers_waiting` | gauge | `for` | Transfers that wait for a `decision`, approved mails that wait for the mail server (`mail_server`), and those that Gantry has given up (`mail_given_up`) |
@@ -7572,7 +7576,8 @@ curl -fsS https://gantry.example/metrics
 | `metrics` | object | `{ active_submissions, external_queue_depth, live_subscribers, active_submission_channels }` |
 | `services_summary` | array | `{ name, stage, category, enabled, version, is_external, runs, errors, avg_ms }` |
 | `queue_depth` | integer | |
-| `storage_bytes` | integer | Cached 30 s |
+| `storage_bytes` | integer or null | Filestore size in bytes. Successful readings are cached for 30 s. Null if unreadable, zero if empty. |
+| `disk` | object or null | `{ free_bytes, total_bytes, is_low, is_full }`. Null if the host cannot report capacity. |
 | `counts` | object | `SystemCounts`: `submissions, files, results, errors, alerts, workflows, services, heuristics, signatures, badlist, safelist, users, sessions, ontologies` |
 
 *Non-administrator:* `{ status, version, uptime_secs, services_summary, counts }`.
@@ -8776,6 +8781,8 @@ Both endpoints are plain `GET` routes with axum's `WebSocketUpgrade` extractor (
 | `error` | `sid`, `sha256`, `service`, `key`, `message` |
 | `file_extracted` | `sid`, `parent_sha256`, `sha256`, `name`, `service` |
 | `completed` | `sid`, `submission` (a full `Submission` object) |
+
+Both this frame and the global `submission_completed` event indicate a terminal state. Read the enclosed submission. A state of `error` means analysis failed. A state of `completed` with `error_count > 0` means the score may be partial. A service `error` frame alone does not end the analysis.
 
 Example frames:
 ```json

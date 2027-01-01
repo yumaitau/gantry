@@ -498,3 +498,64 @@ async fn approvers_read_that_only_an_administrator_can_release_a_file_wherever_t
     }
     assert_eq!(list["items"].as_array().unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn storage_distinguishes_an_unreadable_directory_from_an_empty_one() {
+    let server = Server::new();
+    let admin = server.person("operator", true);
+    let root = server.state.filestore().root();
+    let saved = root.with_file_name("saved");
+    std::fs::rename(root, &saved).unwrap();
+    for missing in [true, false] {
+        if !missing {
+            std::fs::write(root, b"not a directory").unwrap();
+        }
+        let (code, body) = server
+            .call(&admin, "get", "/api/v4/system/status", &Value::Null)
+            .await;
+        assert_eq!(code, 200);
+        assert_eq!(reply(&body).get("storage_bytes"), Some(&Value::Null));
+        let (code, metrics) = server.call(&admin, "get", "/metrics", &Value::Null).await;
+        assert_eq!(code, 200);
+        assert!(metrics.contains("gantry_uptime_seconds "));
+        assert!(!metrics.contains("gantry_storage_bytes"));
+        let (code, _) = server.call("", "get", "/readyz", &Value::Null).await;
+        assert_eq!(code, 503);
+    }
+
+    // No failed reading should mask the first good measurement.
+    std::fs::remove_file(root).unwrap();
+    std::fs::rename(saved, root).unwrap();
+    let (code, metrics) = server.call(&admin, "get", "/metrics", &Value::Null).await;
+    assert_eq!(code, 200);
+    assert!(metrics.lines().any(|line| line == "gantry_storage_bytes 0"));
+    let (_, body) = server
+        .call(&admin, "get", "/api/v4/system/status", &Value::Null)
+        .await;
+    assert_eq!(reply(&body)["storage_bytes"], 0);
+    let (_, body) = server
+        .call(
+            &server.person("reader", false),
+            "get",
+            "/api/v4/system/status",
+            &Value::Null,
+        )
+        .await;
+    assert!(reply(&body).get("storage_bytes").is_none());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn readiness_does_not_call_an_unmeasured_disk_healthy() {
+    let server = Server::new();
+    let data = server.state.data_dir();
+    let parent = tempfile::tempdir_in(data.parent().unwrap()).unwrap();
+    let saved = parent.path().join("offline");
+    std::fs::rename(&data, &saved).unwrap();
+    let (code, body) = server.call("", "get", "/readyz", &Value::Null).await;
+    std::fs::rename(saved, data).unwrap();
+    assert_eq!(code, 503);
+    let ready: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(ready["disk"], "unknown");
+    assert_eq!(ready["filestore"], "error");
+}

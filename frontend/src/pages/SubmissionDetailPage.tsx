@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -468,10 +468,19 @@ export function SubmissionDetailPage() {
   const [selectedSha, setSelectedSha] = useState<string | null>(routeSha ?? null);
   const [selectedName, setSelectedName] = useState<string | undefined>(undefined);
 
+  // Compare with the last response applied. A slow read can still update the
+  // page even if another poll has already started.
+  const requestId = useRef(0);
+  const lastResponse = useRef(0);
+  const watching = useRef<string | null>(null);
+
   const loadFull = useCallback(async () => {
     if (!sid) return;
+    const request = ++requestId.current;
     try {
       const data = await submissionApi.getFull(sid);
+      if (request < lastResponse.current) return;
+      lastResponse.current = request;
       setFull(data);
       setError(null);
       setSelectedSha((prev) => {
@@ -482,34 +491,48 @@ export function SubmissionDetailPage() {
         return root;
       });
     } catch (err) {
+      if (request < lastResponse.current) return;
+      lastResponse.current = request;
       setError(err instanceof Error ? err.message : 'Failed to load submission');
     } finally {
-      setLoading(false);
+      if (request === lastResponse.current) setLoading(false);
     }
   }, [sid]);
 
   useEffect(() => {
     setLoading(true);
+    setFull(null);
+    watching.current = null;
     void loadFull();
+    return () => { lastResponse.current = ++requestId.current; };
   }, [loadFull]);
 
-  // Connect live WebSocket while submission is still analyzing
+  // A final frame can also mean failure. Use the same saved result for
+  // WebSocket refreshes and polling, and stay quiet when opening history.
+  const submission = full?.submission;
+  useEffect(() => {
+    if (!submission || submission.sid !== sid) return;
+    if (submission.state === 'submitted') {
+      watching.current = sid;
+      return;
+    }
+    if (watching.current !== sid) return;
+    watching.current = null;
+    if (submission.state === 'error') {
+      toast.error('Analysis failed for ' + sid);
+    } else if (submission.error_count > 0) {
+      toast.info('Analysis incomplete for ' + sid);
+    } else if (submission.state === 'completed') {
+      toast.success('Analysis completed for ' + sid);
+    }
+  }, [submission, sid, toast]);
+
   const wsPath =
-    sid && full?.submission.state === 'submitted'
+    sid && submission?.sid === sid && submission.state === 'submitted'
       ? `/api/v4/ws/submission/${encodeURIComponent(sid)}`
       : null;
 
-  const onWsEvent = useCallback(
-    (evt: SubmissionWsEvent) => {
-      if (evt.type === 'completed') {
-        toast.success(`Analysis completed for ${evt.sid}`);
-      }
-      void loadFull();
-    },
-    [loadFull, toast]
-  );
-
-  useWebSocket<SubmissionWsEvent>(wsPath, onWsEvent);
+  useWebSocket<SubmissionWsEvent>(wsPath, loadFull);
 
   // Fallback polling every 3s while submitted in case WS frames are missed
   useEffect(() => {
@@ -625,25 +648,26 @@ export function SubmissionDetailPage() {
         <header className="g-surface p-4 lg:p-5 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
             <div className="flex max-[390px]:flex-col items-start gap-4 min-w-0 flex-1">
-              {/* Crisp Verdict Score Block */}
-              <div
-                className="rounded-[4px] border px-3.5 py-2.5 min-w-[84px] sm:min-w-[120px] text-center shrink-0"
-                style={{
-                  backgroundColor: vStyle.bg,
-                  borderColor: vStyle.rule,
-                  color: vStyle.fg,
-                }}
-              >
+              {sub.state === 'completed' && (
                 <div
-                  className="text-2xl font-bold tabular-nums leading-none tracking-tight"
-                  style={{ fontFamily: 'var(--font-display)' }}
+                  className="rounded-[4px] border px-3.5 py-2.5 min-w-[84px] sm:min-w-[120px] text-center shrink-0"
+                  style={{
+                    backgroundColor: vStyle.bg,
+                    borderColor: vStyle.rule,
+                    color: vStyle.fg,
+                  }}
                 >
-                  {sub.max_score}
+                  <div
+                    className="text-2xl font-bold tabular-nums leading-none tracking-tight"
+                    style={{ fontFamily: 'var(--font-display)' }}
+                  >
+                    {sub.max_score}
+                  </div>
+                  <div className="text-xs mt-1.5 font-medium whitespace-nowrap">
+                    {vStyle.label}
+                  </div>
                 </div>
-                <div className="text-xs mt-1.5 font-medium whitespace-nowrap">
-                  {vStyle.label}
-                </div>
-              </div>
+              )}
 
               <div className="min-w-0 max-w-full flex-1 space-y-1.5">
                 <div className="flex flex-wrap items-center gap-3">
@@ -684,12 +708,14 @@ export function SubmissionDetailPage() {
                   <button type="button" onClick={() => downloadJsonFile(`gantry-submission-${sub.sid}.json`, full)}>
                     All results (JSON)
                   </button>
-                  <a
-                    href={`/api/v4/intel/stix/submission/${encodeURIComponent(sub.sid)}`}
-                    download={`gantry-${sub.sid}.stix.json`}
-                  >
-                    Threat intelligence (STIX 2.1)
-                  </a>
+                  {sub.state === 'completed' && (
+                    <a
+                      href={`/api/v4/intel/stix/submission/${encodeURIComponent(sub.sid)}`}
+                      download={`gantry-${sub.sid}.stix.json`}
+                    >
+                      Threat intelligence (STIX 2.1)
+                    </a>
+                  )}
                   <button type="button" onClick={() => void handleExportOntology()}>
                     Ontology
                   </button>
@@ -707,6 +733,12 @@ export function SubmissionDetailPage() {
             </div>
           </div>
 
+          {sub.state === 'error' && (
+            <p role="alert" className="text-sm text-[var(--verdict-critical)]">
+              Analysis failed. Scan the file again before relying on any results.
+              If it fails again, ask an administrator to check the server log for this submission ID.
+            </p>
+          )}
           {sub.state === 'submitted' && (
             <div className="w-full h-1 rounded-[2px] bg-[var(--color-paper-3)] overflow-hidden">
               <div
@@ -753,6 +785,7 @@ export function SubmissionDetailPage() {
                   selectedSha.slice(0, 16)
                 }
                 fileInfo={selectedFileInfo}
+                analysisComplete={sub.state === 'completed'}
                 results={selectedResults}
                 errors={selectedErrors}
                 onSelectFile={(sha) => {

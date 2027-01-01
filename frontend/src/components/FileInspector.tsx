@@ -198,6 +198,7 @@ export function FileInspector({
   sha256,
   fileName,
   fileInfo,
+  analysisComplete,
   results,
   errors,
   onSelectFile,
@@ -205,6 +206,7 @@ export function FileInspector({
   sha256: string;
   fileName?: string;
   fileInfo?: FileInfo;
+  analysisComplete: boolean;
   results: AnalysisResult[];
   errors: AnalysisError[];
   onSelectFile?: (sha256: string) => void;
@@ -392,7 +394,7 @@ export function FileInspector({
               <h3 className="text-sm font-bold text-[var(--color-ink)] [overflow-wrap:anywhere]">
                 {fileName || sha256}
               </h3>
-              <VerdictBadge score={totalScore} compact />
+              {analysisComplete && sortedResults.length > 0 && <VerdictBadge score={totalScore} compact />}
             </div>
             <p className="text-xs text-[var(--color-muted)] mt-1" title={fileType}>
               {fileInfo?.magic || fileType}
@@ -478,7 +480,7 @@ export function FileInspector({
         <div className="space-y-3">
           {sortedResults.length === 0 ? (
             <p className="g-surface px-4 py-6 text-center text-xs text-[var(--color-muted)]">
-              No service has looked at this file yet.
+              No service results are available for this file.
             </p>
           ) : (
             <>

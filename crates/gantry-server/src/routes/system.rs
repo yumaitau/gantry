@@ -30,7 +30,7 @@ use crate::two_administrators::{agreed, Change};
 
 const STORAGE_BYTES_CACHE_TTL: Duration = Duration::from_secs(30);
 
-async fn cached_filestore_total_bytes(state: &AppState) -> u64 {
+async fn cached_filestore_total_bytes(state: &AppState) -> Option<u64> {
     static CACHE: OnceLock<tokio::sync::Mutex<HashMap<PathBuf, (u64, Instant)>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| tokio::sync::Mutex::new(HashMap::new()));
     let root = state.filestore().root().to_path_buf();
@@ -40,17 +40,17 @@ async fn cached_filestore_total_bytes(state: &AppState) -> u64 {
         let guard = cache.lock().await;
         if let Some(&(bytes, ts)) = guard.get(&root) {
             if now.duration_since(ts) < STORAGE_BYTES_CACHE_TTL {
-                return bytes;
+                return Some(bytes);
             }
         }
     }
 
-    let bytes = state.filestore().total_bytes().await.unwrap_or(0);
+    let bytes = state.filestore().total_bytes().await.ok()?;
     let mut guard = cache.lock().await;
     // Prune stale entries to keep the cache bounded.
     guard.retain(|_, (_, ts)| Instant::now().duration_since(*ts) < STORAGE_BYTES_CACHE_TTL * 4);
     guard.insert(root, (bytes, Instant::now()));
-    bytes
+    Some(bytes)
 }
 
 fn validate_cef_syslog_host(host: &str, port: u16) -> ApiResult<()> {
@@ -151,14 +151,13 @@ pub async fn readyz(State(state): State<AppState>) -> Response {
     let db_ok = tokio::task::spawn_blocking(move || db.ping().is_ok())
         .await
         .unwrap_or(false);
-    let fs_ok = tokio::fs::try_exists(state.filestore().root())
-        .await
-        .unwrap_or(false);
+    let fs_ok = tokio::fs::read_dir(state.filestore().root()).await.is_ok();
     // A full disk is no reason to start again, or to keep administrators out who could make room.
     let disk = match DiskSpace::at(&state.data_dir()) {
         Some(disk) if disk.is_full => "full",
         Some(disk) if disk.is_low => "low",
-        _ => "ok",
+        Some(_) => "ok",
+        None => "unknown",
     };
     if db_ok && fs_ok {
         (
@@ -230,11 +229,13 @@ pub async fn prometheus_metrics(
     out.push_str("# TYPE gantry_uptime_seconds gauge\n");
     out.push_str(&format!("gantry_uptime_seconds {uptime}\n"));
 
-    out.push_str(
-        "# HELP gantry_storage_bytes Total bytes stored in content-addressed filestore.\n",
-    );
-    out.push_str("# TYPE gantry_storage_bytes gauge\n");
-    out.push_str(&format!("gantry_storage_bytes {storage_bytes}\n"));
+    if let Some(storage_bytes) = storage_bytes {
+        out.push_str(
+            "# HELP gantry_storage_bytes Total bytes stored in content-addressed filestore.\n",
+        );
+        out.push_str("# TYPE gantry_storage_bytes gauge\n");
+        out.push_str(&format!("gantry_storage_bytes {storage_bytes}\n"));
+    }
 
     if let Some(disk) = DiskSpace::at(&state.data_dir()) {
         out.push_str("# HELP gantry_disk_free_bytes Room left on the disk with the data.\n");
