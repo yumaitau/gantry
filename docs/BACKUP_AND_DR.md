@@ -57,7 +57,11 @@ GANTRY_BACKUP_KEEP=30             # older ones are deleted; 0 keeps all
 - The entry in the audit log has `sums_sha256`, the digest of `SHA256SUMS`. If the log goes to a SIEM, you can see there whether somebody changed a backup and its digests: `sha256sum SHA256SUMS` must give the same.
 - The folder is still on the same machine, or connected to it. [Take the backups off the machine](#take-it-off-the-machine) too, to a place where nobody can change them.
 
-### Every hour with systemd
+### Every 45 minutes with systemd
+
+The first backup is due five minutes after boot. Each subsequent backup is due 45 minutes after the previous start. This timer only creates local backups. Arrange [offsite copying](#take-it-off-the-machine) and verification separately. For a one-hour RPO, allow at most 15 minutes for scheduling delays, capture, copying and verification combined.
+
+`Persistent=true` applies only to `OnCalendar` timers. After downtime, check the age of the latest verified offsite copy before accepting new work.
 
 ```ini
 # /etc/systemd/system/gantry-backup.service
@@ -73,11 +77,11 @@ ExecStart=/usr/local/bin/gantry --data-dir /var/lib/gantry --backup /var/backups
 ```ini
 # /etc/systemd/system/gantry-backup.timer
 [Unit]
-Description=Back up Gantry every hour
+Description=Back up Gantry every 45 minutes
 
 [Timer]
-OnCalendar=hourly
-Persistent=true
+OnBootSec=5min
+OnUnitActiveSec=45min
 
 [Install]
 WantedBy=timers.target
@@ -171,8 +175,12 @@ For a larger 550 MB store (21,700 transfers, 157 MB SQLite database), backup too
 Gantry runs on **one active server**. Keep a second host ready with the same build, configuration and scanner data, its own empty data directory and Gantry stopped. Keep Helm at one replica. Promotion is manual.
 
 1. **Prepare.** Agree with the service owner on maximum outage (RTO) and data loss (RPO). Schedule encrypted copies outside the primary failure domain. Record capture times, backup manifest digests, signing identity, accepted transfer IDs and times, revocations and receiver acknowledgements independently of the primary. Assign a recovery lead and a separate key custodian.
-2. **Start the clock at loss of service.** Block traffic, storage access, jobs, deliveries and automatic restart on the old server. Confirm independently that it cannot write or send. A timeout alone proves nothing. If isolation is uncertain, leave the standby stopped.
-3. **Choose a recovery point.** Check the capture time against the outage time and compare the manifest with the independent record. Run `--verify-backup` on the standby. If no verified copy meets the agreed limit, stop and escalate to the service owner. [Restore](#4-check-and-restore) the newest suitable copy and install the corresponding keys. Keep clients, scheduled work and external destinations isolated throughout validation.
+2. **Start the clock at loss of service.** Block traffic, storage access, jobs, deliveries and automatic restart on the old server. Confirm independently that it cannot write or send and record when isolation was confirmed. A timeout alone proves nothing. If isolation is uncertain, leave the standby stopped.
+3. **Choose a recovery point.** The primary may have accepted writes after clients lost contact. Measure the interval from capture to the later of confirmed isolation and the last independently recorded accepted write. If the write record is incomplete, use confirmed isolation. Evidence of writes after isolation means you must stop and recheck isolation.
+
+   Compare the manifest with the independent record and run `--verify-backup` on the standby. Inspect `missing_files` in the printed manifest even if verification passes. Match each entry to a documented deletion. If any entry is unexplained or no verified copy meets the agreed RPO, stop and escalate to the service owner before restoring.
+
+   [Restore](#4-check-and-restore) the newest suitable copy and install the corresponding keys. Keep clients, scheduled work and external destinations isolated throughout validation.
 4. **Reconcile before routing.** Check the audit chain, signer, restored bytes and receipts. Reapply access changes since capture and prove revoked access fails. Check held files stay unavailable. Compare missing IDs, incomplete scans, approvals, deliveries and channel sequences with independent records. Hold uncertain work for review. A missing acknowledgement alone is insufficient reason to resend.
 5. **Test the route.** Switch a test client, sign in, retrieve a newly approved file, verify its receipt and confirm a new held file cannot be downloaded. Stop the clock. Record elapsed time, backup age, missing IDs and the interval between the last recovered and last accepted transfer. Obtain sign-off on any loss before reopening normal traffic and delivery.
 6. **If checks fail, keep traffic stopped.** Isolate the replacement before considering a return to the old server. Once the replacement has accepted writes, treat it as authoritative. Reconcile outstanding work and rebuild the old host as a standby from a fresh verified backup. Never combine two diverged databases.
@@ -190,7 +198,7 @@ To repeat the exercise, release one file and take a backup. Wait 16 seconds, sub
 | Restore and isolated checks complete | 1.701 s |
 | Fresh client sign-in, release and hold checks complete | **1.977 s** |
 
-Both backups passed integrity checks in 13 ms combined. The drill rejected the 16.882-second-old copy and selected the 0.832-second-old copy. Restore took 8 ms and startup to readiness took 72 ms. These durations are included in the elapsed times above.
+Both backups passed integrity checks in 13 ms combined. At outage onset the copies were 16.882 s and 0.832 s old. Adding the 1.304 s to confirmed isolation gives approximately 18.186 s and 2.136 s respectively. The older copy exceeded the 15-second limit at both points. The drill used the newer copy. Restore took 8 ms and startup to readiness took 72 ms. These durations are included in the elapsed times above.
 
 **Three of four accepted transfers returned.** Both restored releases matched their original bytes and signed receipts. The held download returned HTTP 403. The fourth transfer returned HTTP 404. Its acceptance came **0.492 seconds** after the last recovered acceptance. The restored account was active again. The drill reapplied the revocation and confirmed sign-in failed before the client test.
 
@@ -209,6 +217,8 @@ gantry --verify-backup /var/backups/gantry/gantry-20261225T030000Z
 ```
 
 This reads every file and compares it with its digest, checks the database, and checks the hash chain of the audit log. It needs no key and changes nothing. It exits with `0` if the backup can be restored and with `1` if not, and says what is wrong. Run it on the copy that you would restore from.
+
+A successful check can still report files already missing at capture. Inspect `missing_files` in the printed manifest and confirm each deletion against independent records. Stop and escalate any unexplained gap before restoring.
 
 The digests find damage. They do not prove who made the backup: somebody who can write to it can also write new digests. Keep backups where the administrators of Gantry cannot change them, or sign them.
 
