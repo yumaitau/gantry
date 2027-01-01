@@ -39,6 +39,18 @@ test('a verdict filter finds what is not on the first page', async ({ page }) =>
   await expect(table.getByText(`hay-${mark}`).first()).toBeVisible();
 });
 
+test('verdict filters only request completed submissions', async ({ page }) => {
+  await page.goto('/submissions');
+  const filters = page.getByRole('group', { name: 'Filter by verdict' });
+  await expect(page.getByRole('table')).toBeVisible();
+  for (const name of ['Info', 'Safe', 'Suspicious', 'Malicious', 'All']) {
+    const next = page.waitForRequest(request => new URL(request.url()).pathname === '/api/v4/submission/');
+    await filters.getByRole('button', { name, exact: true }).click();
+    const query = new URL((await next).url()).searchParams.get('query') ?? '';
+    expect(query.includes('state:completed'), name).toBe(name !== 'All');
+  }
+});
+
 test('a tab of the search shows that kind of record', async ({ page }) => {
   await send(page, 'facet.txt', `Facet ${Date.now()}`);
   await page.goto('/search?q=*');

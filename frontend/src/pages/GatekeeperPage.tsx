@@ -90,6 +90,7 @@ interface GatekeeperDecision {
 
 interface GatekeeperEvalResponse {
   decision: GatekeeperDecision;
+  dlp_requested: boolean;
   output_base64?: string | null;
   filename?: string;
 }
@@ -418,7 +419,7 @@ function normalizeGatekeeperEval(raw: unknown, fallbackFilename: string): Gateke
         ? obj.filename
         : fallbackFilename;
 
-  return { decision, output_base64: outputBase64, filename };
+  return { decision, dlp_requested: obj.dlp_requested !== false, output_base64: outputBase64, filename };
 }
 
 function normalizeDlpScan(raw: unknown, fallbackFilename: string): DlpScanResponse {
@@ -790,11 +791,10 @@ function GatekeeperProfilesTab({
     return map;
   }, [evalResult]);
 
-  const evaluatedProfile = profiles.find((profile) => profile.name === evalResult?.decision.profile_name);
   const hasGaps = evalResult?.decision.stages.some((it) =>
     ['partial', 'unreadable', 'failed', 'incomplete', 'error', 'busy'].includes(it.status) ||
     (it.status === 'skipped' && (it.stage === 'vuln_sbom' ||
-      (it.stage === 'proactive_dlp' && evaluatedProfile?.dlp_mode !== 'off')))
+      (it.stage === 'proactive_dlp' && evalResult.dlp_requested)))
   );
   const verdictMeta = evalResult ? getGatekeeperVerdictMeta(evalResult.decision.final_action, Boolean(hasGaps)) : null;
 

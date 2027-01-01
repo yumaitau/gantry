@@ -53,7 +53,9 @@ export function SubmissionsPage() {
   const load = useCallback(async () => {
     setLoading(true);
     const clause = VERDICT_FILTERS.find((f) => f.id === verdictFilter)?.clause;
-    const query = [activeQuery && `(${activeQuery})`, clause].filter(Boolean).join(' AND ');
+    const query = [activeQuery && `(${activeQuery})`, clause && 'state:completed', clause]
+      .filter(Boolean)
+      .join(' AND ');
     try {
       const res = await submissionApi.list({
         query: query || undefined,

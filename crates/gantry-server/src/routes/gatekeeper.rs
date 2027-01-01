@@ -461,6 +461,7 @@ pub async fn evaluate(
 
     ok(json!({
         "decision": eval.decision,
+        "dlp_requested": profile.dlp_mode != DlpGateMode::Off,
         "dlp": eval.dlp_report,
         "cdr": eval.cdr_report,
         "sbom": eval.sbom_report,

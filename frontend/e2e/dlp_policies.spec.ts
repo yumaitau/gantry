@@ -115,10 +115,18 @@ test('partial checks stay visible with zero findings and in the downloaded inven
 });
 
 test('a requested but skipped policy leaves a gap in an allowed result', async ({ page }) => {
+  // The profile list can be newer than the settings used for this decision.
+  await page.route('**/api/v4/gatekeeper/profile', async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    for (const profile of json.api_response.items) profile.dlp_mode = 'off';
+    await route.fulfill({ response, json });
+  });
   await page.route('**/api/v4/gatekeeper/evaluate?*', async route => {
     const response = await route.fetch();
     const json = await response.json();
     const result = json.api_response;
+    expect(result.dlp_requested).toBe(true);
     const dlp = result.decision.stages.find((it: { stage: string }) => it.stage === 'proactive_dlp');
     Object.assign(dlp, { status: 'skipped', detail: "DLP policy 'default' is turned off" });
     await route.fulfill({ response, json });
