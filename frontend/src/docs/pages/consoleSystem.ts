@@ -600,7 +600,7 @@ export const PAGES: DocPage[] = [
         steps: [
           {
             title: 'Click Continue with your provider',
-            body: 'There is one button for each provider that an administrator has set up under Users → Single sign-on. Gantry opens the provider’s own sign-in page.',
+            body: 'There is one button for each provider that an administrator has set up under Users → Single sign-on. Gantry uses the tenant ID to open the Microsoft sign-in page.',
           },
           {
             title: 'Sign in there',
@@ -610,7 +610,7 @@ export const PAGES: DocPage[] = [
         callout: {
           tone: 'info',
           title: 'If it does not work',
-          body: '"You do not have access to Gantry" means you have no usable account here, so ask an administrator. "Single sign-on did not work" covers everything else, and the reason is in the audit log under `auth.saml.callback`.',
+          body: 'If you see "Check the Entra ID SAML configuration and signing certificate", ask an administrator to check the connection and `auth.saml.start` in the audit log. If Microsoft sends you back to Gantry, check `auth.saml.callback` for verification errors or `auth.saml.login` for account decisions.',
         },
       },
       {
@@ -1259,7 +1259,7 @@ export const PAGES: DocPage[] = [
           },
           {
             title: 'Save and test in a private window or separate browser profile',
-            body: 'Keep a local administrator signed in for recovery. Start from Gantry and verify the roles and clearance. For failures, check auth.saml.callback and auth.saml.login in the audit log.',
+            body: 'Keep a local administrator signed in for recovery. Start from Gantry and verify the roles and clearance. For failures, check auth.saml.start, auth.saml.callback and auth.saml.login in the audit log.',
           },
         ],
       },

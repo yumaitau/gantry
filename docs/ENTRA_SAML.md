@@ -4,9 +4,14 @@ Gantry accepts SAML 2.0 from a Microsoft Entra ID public-cloud tenant. Start on 
 
 ## Before upgrading
 
-Verify a local administrator can sign in and keep that session open. If two administrators must agree, test two local administrators before upgrading so each can approve the other’s work. Back up Gantry. Existing OpenID Connect, OAuth and obsolete SAML settings become inactive. An administrator can remove them after testing the replacement. Record the group mappings before you upgrade.
+The first start after 0.1.5 disables previous sign-in connections, ends sessions for their users, discards pending requests and revokes those users’ API keys. Local accounts keep their credentials. Schedule the change with anyone who needs to replace an automation key.
 
-Gantry identifies people by the connection, tenant issuer and immutable Entra object ID. It never links by email or username. On the first start after 0.1.5, Gantry ends sessions, discards pending requests and revokes API keys for accounts linked to the previous provider. Back up first. Tell owners of automated jobs to replace these keys after migration. Local accounts are unaffected. Keep the same Gantry username and audit history by following the steps below. If access is lost, use the local administrator and follow the [rollback instructions](admin/deployment-guide.md#update-and-go-back).
+1. Back up Gantry and record the existing group mappings. Verify that you can sign in locally with an administrator account, including its second factor. If two administrators must agree, verify two local accounts.
+2. Before upgrading production, rehearse on an isolated test installation of the new build with its own HTTPS origin and Entra test application. Follow the [setup steps](#configure-the-enterprise-application) below. Keep the local administrator signed in. In a private browser profile, sign in with an assigned test user and verify the expected roles and clearance.
+3. On the test installation, disable the Entra connection. In a fresh browser profile, sign in locally and open **System → Users → Single sign-on**. Re-enable the connection and obtain a second approval if required. If either sign-in fails, [resolve the problem](#troubleshooting) before upgrading production.
+4. After upgrading, sign in locally, configure the production connection and [move existing accounts](#move-existing-accounts). Remove retired connections only after checking the replacement.
+
+Gantry identifies people by the connection, tenant issuer and immutable Entra object ID. It never links by email or username. Link each account explicitly to preserve its Gantry username and audit history. If access is lost, use the local administrator and follow the [rollback instructions](admin/deployment-guide.md#update-and-go-back).
 
 ## Configure the enterprise application
 

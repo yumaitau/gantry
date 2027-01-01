@@ -48,6 +48,27 @@ test.describe('Sign-in page', () => {
     await expect(page.getByRole('button', { name: 'Continue with Agency ID' })).toBeEnabled();
   });
 
+  test('a failed SAML start shows the configuration error and leaves local admin access available', async ({ page }) => {
+    const message = 'Check the Entra ID SAML configuration and signing certificate';
+    await offerProvider(page);
+    await page.route('**/api/v4/auth/saml/entra/authorize', (route) =>
+      route.fulfill({
+        status: 400,
+        json: { api_response: null, api_error_message: message, api_status_code: 400 },
+      })
+    );
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continue with Agency ID' }).click();
+    await expect(page.getByRole('alert')).toContainText(message);
+    await expect(page.getByRole('button', { name: 'Continue with Agency ID' })).toBeEnabled();
+
+    await page.unroute('**/api/v4/auth/sso/providers');
+    await signIn(page);
+    await page.goto('/admin/users');
+    await page.getByRole('tab', { name: 'Single sign-on' }).click();
+    await expect(page.getByRole('button', { name: 'Add provider' })).toBeEnabled();
+  });
+
   test('explains a failed single sign-on, once', async ({ page }) => {
     await offerProvider(page);
     await page.goto('/?sso_error=no_account');

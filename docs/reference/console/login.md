@@ -36,7 +36,7 @@ From top to bottom:
 | **Recovery code** | text | Placeholder `XXXX-XXXX-XXXX` | Blank: "Enter one of your single-use recovery codes." | Trimmed and sent as `recovery_code`. The server ignores spaces, hyphens and letter case. Each code works once. |
 | **Use recovery code** / **Use 6-digit code** | link button | Starts on the 6-digit code | — | Switches the MFA field type and clears the code and any error. |
 | **Sign in** / **Verify and sign in** | submit | Shows **Signing in…** and is disabled while the request runs | See flows | `POST /api/v4/auth/login/` with `{ user, password, totp_code? , recovery_code? }`, then `GET /api/v4/user/whoami/`. |
-| **Continue with `<provider>`** | button | One for each enabled provider | `The identity provider could not be reached…` if its issuer URL does not answer | `GET /api/v4/auth/saml/{id}/authorize`, then opens the provider's sign-in page. |
+| **Continue with `<provider>`** | button | One for each enabled provider | `Check the Entra ID SAML configuration and signing certificate` if Gantry cannot prepare the SAML request | `GET /api/v4/auth/saml/{id}/authorize`, then opens the provider's sign-in page. |
 | Theme toggle | button | — | — | Switches light/dark theme (stored in `localStorage` `gantry.theme`). |
 | **Documentation** | link | — | — | Opens `/docs` without signing in. |
 
@@ -98,11 +98,11 @@ These appear in the red error box exactly as the server returns them (`crates/ga
 
 An administrator first sets up a provider on [Users](users.md#single-sign-on).
 
-1. Click **Continue with `<provider>`**. Gantry looks up the provider's sign-in address and opens it.
-2. Sign in there.
+1. Click **Continue with `<provider>`**. Gantry uses the configured tenant ID to open Microsoft’s sign-in page. If you see `Check the Entra ID SAML configuration and signing certificate` before that page opens, ask an administrator to check the tenant ID, public HTTPS origin, certificate validity and server clock. Failed starts appear under `auth.saml.start` in the audit log.
+2. Sign in with your assigned Microsoft Entra ID account.
 3. The provider sends you back to Gantry, which checks its reply, sets your roles and clearance from your groups, and opens the console.
-   - `Your organisation signed you in, but you do not have access to Gantry…`: you have no Gantry account and the provider is not set to create one, your account is disabled, or a local account already has your name.
-   - `Single sign-on did not work…`: anything else, including cancelling at the provider. Check [audit reasons](../../ENTRA_SAML.md#troubleshooting) under `auth.saml.start`, `auth.saml.callback` or `auth.saml.login`.
+   - `Your organisation signed you in, but you do not have access to Gantry…` means an administrator needs to review your account. Check `auth.saml.login` for the reason, including any [pending account migration](../../ENTRA_SAML.md#move-existing-accounts).
+   - If you see `Single sign-on did not work…`, start again from Gantry. If it happens again, ask an administrator to check [audit reasons](../../ENTRA_SAML.md#troubleshooting) under `auth.saml.callback`.
 
 ### Being signed out
 
