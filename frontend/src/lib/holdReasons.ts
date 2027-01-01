@@ -42,3 +42,20 @@ export const STAGE_NAMES: Record<string, string> = {
   deep_cdr: 'Cleaning',
   vuln_sbom: 'Vulnerabilities',
 };
+
+/** Zero describes the whole file only when the check finished. */
+export function findingCount(
+  stages: { stage: string; status: string }[],
+  check: 'proactive_dlp' | 'vuln_sbom',
+  count: number | null,
+): string {
+  const status = stages.find((it) => it.stage === check)?.status;
+  if (status === 'partial') return count ? `Partial check · ${count} found` : 'Partial check';
+  if (status === 'skipped') return 'Skipped';
+  if (status === 'unreadable') return count ? `Data unreadable · ${count} found` : 'Data unreadable';
+  if (status === 'failed' || status === 'error') return 'Check failed';
+  if (status === 'busy' || status === 'incomplete') return 'Incomplete';
+  if (!status || count === null) return 'Unknown';
+  if (count > 0) return `${count} found`;
+  return status === 'pass' ? 'None found' : 'See check details';
+}

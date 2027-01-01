@@ -17,7 +17,6 @@ use gantry_models::{
 };
 use gantry_services::dlp::{DlpAction, DlpPolicy};
 use gantry_services::external_intel::is_tlp_red;
-use gantry_services::sbom_vuln::add_local_advisories;
 use gantry_services::threat_feeds::{
     fetch_metadefender_status, lookup_metadefender_ioc, parse_malwarebazaar_sha256_feed,
     parse_threatfox_json_feed, parse_yara_bundle,
@@ -695,6 +694,12 @@ pub async fn scan_dlp(
     let final_filename = file.name.unwrap_or_else(|| "upload.txt".to_string());
     let mut policy =
         policies::dlp_policy(state.db(), settings.policy.as_deref().unwrap_or("default"))?;
+    if !policy.enabled {
+        return Err(ApiError::BadRequest(format!(
+            "DLP policy '{}' is turned off. Choose an enabled policy to search this file.",
+            policy.name
+        )));
+    }
     let redact_requested = settings.redact.unwrap_or(false);
 
     if redact_requested {
@@ -771,8 +776,7 @@ pub async fn assess_sbom(
 
     let (bytes, file_type, sha256) = identified(bytes, &task_filename).await?;
     let packages = checks::packages(bytes, &file_type, &task_filename, &sha256).await;
-    let mut report = packages.map_err(as_api_error)?.report;
-    add_local_advisories(&mut report);
+    let (report, _) = packages.map_err(as_api_error)?.assess();
 
     ok(json!({
         "filename": final_filename,

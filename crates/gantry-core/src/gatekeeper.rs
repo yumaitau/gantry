@@ -127,7 +127,7 @@ fn note_data_in_copy(
     dlp_policy: &DlpPolicy,
 ) {
     let (status, why) = match looked {
-        Ok(found) => {
+        Ok(mut found) => {
             let is_refused = |it: &gantry_services::dlp::DlpFinding| {
                 matches!(it.action_taken, DlpAction::Block | DlpAction::Redact)
             };
@@ -138,6 +138,7 @@ fn note_data_in_copy(
             // What is only reported counts as well: a transfer policy can ask for files that have none.
             if count > done.decision.dlp_matches && !done.decision.redacted {
                 done.decision.dlp_matches = count;
+                found.truncated |= was_partial;
                 done.dlp_report = Some(found);
             }
             if !is_refused && !is_partial {
@@ -306,6 +307,36 @@ impl GatekeeperEvalOutput {
     /// Whether the file was only stopped because there was too much to do. It can be sent again.
     pub fn was_busy(&self) -> bool {
         self.decision.stages.iter().any(|it| it.status == BUSY)
+    }
+}
+
+impl Packages {
+    /// Keep the same inspection limits on the profile, standalone report and downloaded inventory.
+    pub fn assess(self) -> (SbomVulnReport, Option<String>) {
+        let Self {
+            mut report,
+            problem,
+        } = self;
+        if let Some(reason) = problem
+            .as_ref()
+            .filter(|_| !report.truncated || report.warnings.is_empty())
+        {
+            report.warnings.push(reason.clone());
+        }
+        let unread = add_local_advisories(&mut report);
+        let problem = problem
+            .or_else(|| {
+                (!report.components.is_empty() && !unread.is_empty()).then(|| unread.join(" "))
+            })
+            .or_else(|| {
+                report
+                    .truncated
+                    .then(|| "it is too large, or it lists too many".to_string())
+            });
+        if problem.is_some() {
+            report.note_incomplete();
+        }
+        (report, problem)
     }
 }
 
@@ -651,6 +682,15 @@ fn evaluate_stages_1_to_3(
                 .to_string(),
                 detail: reason,
             });
+        } else if rep.truncated {
+            stages.push(GatekeeperStageOutcome {
+                stage: "proactive_dlp".to_string(),
+                status: "partial".to_string(),
+                detail: format!(
+                    "Only part of the file was searched for sensitive data. Matches in the part checked: {}",
+                    rep.total_matches
+                ),
+            });
         } else if rep.total_matches > 0 {
             stages.push(GatekeeperStageOutcome {
                 stage: "proactive_dlp".to_string(),
@@ -663,6 +703,13 @@ fn evaluate_stages_1_to_3(
                 status: "pass".to_string(),
                 detail: "Nothing found".to_string(),
             });
+        }
+        if rep.truncated {
+            if let Some(stage) = stages.last_mut().filter(|it| it.status != "partial") {
+                stage
+                    .detail
+                    .push_str(". The search for sensitive data was incomplete.");
+            }
         }
         dlp_report = Some(rep);
     } else {
@@ -852,36 +899,42 @@ fn finalize_stages_4_and_5(
     // ------------------------------------------------------------------------
     // Stage 5: File-Based Vulnerability Assessment & CycloneDX SBOM Gate
     // ------------------------------------------------------------------------
-    let was_busy = packages
-        .as_ref()
-        .is_err_and(|why| *why == NotAnswered::Busy);
-    let (sbom_rep, archive_problem) = match packages {
-        Ok(Packages {
-            mut report,
-            problem,
-        }) => {
-            let has_more = report.truncated;
-            let unread = add_local_advisories(&mut report);
-            let has_unread = !report.components.is_empty() && !unread.is_empty();
-            let problem = problem
-                .or_else(|| has_unread.then(|| unread.join(" ")))
-                .or_else(|| has_more.then(|| "it is too large, or it lists too many".to_string()));
-            (Some(report), problem)
+    let was_busy = matches!(packages, Err(NotAnswered::Busy));
+    let (sbom_rep, archive_problem, coverage, summary) = match packages {
+        Ok(packages) => {
+            let (report, problem) = packages.assess();
+            let (status, mut detail) = match &problem {
+                Some(reason) if report.truncated => {
+                    ("partial", format!("Package check incomplete: {reason}"))
+                }
+                Some(reason) => (
+                    "unreadable",
+                    format!("The archive or vulnerability data could not be read: {reason}"),
+                ),
+                None => ("pass", packages_and_vulnerabilities(&report)),
+            };
+            if problem.is_some() && !report.vulnerabilities.is_empty() {
+                detail.push_str(&format!(
+                    ". Known vulnerabilities found: {}",
+                    report.vulnerabilities.len()
+                ));
+            }
+            (Some(report), problem, status, detail)
         }
-        Err(why) => (None, Some(why.to_string())),
+        Err(why) => {
+            let status = if was_busy { "skipped" } else { "failed" };
+            (
+                None,
+                Some(why.to_string()),
+                status,
+                format!("Package check {status}: {why}"),
+            )
+        }
     };
     let vulnerabilities = sbom_rep
         .as_ref()
         .map_or(&[][..], |it| it.vulnerabilities.as_slice());
     let cve_count = vulnerabilities.len();
-    let summary = match &sbom_rep {
-        Some(report) => packages_and_vulnerabilities(report),
-        None => format!(
-            "Packages were not looked for: {}",
-            archive_problem.as_deref().unwrap_or_default()
-        ),
-    };
-
     if profile.cve_gate != CveSeverityGate::None {
         let blocking_cves: Vec<&str> = vulnerabilities
             .iter()
@@ -936,7 +989,7 @@ fn finalize_stages_4_and_5(
     } else {
         state.stages.push(GatekeeperStageOutcome {
             stage: "vuln_sbom".to_string(),
-            status: "pass".to_string(),
+            status: coverage.to_string(),
             detail: summary,
         });
     }
@@ -1373,10 +1426,8 @@ fn packages_and_vulnerabilities(report: &SbomVulnReport) -> String {
     };
     let packages = report.components.len();
     let mut said = Vec::new();
-    if report.truncated {
-        said.push("Its list of packages is too long to check all of it.".to_string());
-    } else if packages == 0 {
-        return "It lists no software packages".to_string();
+    if packages == 0 {
+        return "Gantry identified no packages in a supported format".to_string();
     }
     let vulnerabilities = &report.vulnerabilities;
     let without_severity = vulnerabilities
@@ -1570,6 +1621,53 @@ mod tests {
             .find(|s| s.stage == "deep_cdr")
             .expect("deep_cdr stage");
         assert_eq!(cdr_stage.status, "unsupported");
+    }
+
+    #[test]
+    fn optional_package_checks_describe_what_ran_without_changing_the_decision() {
+        let file = b"ordinary text";
+        for gate in [CveSeverityGate::None, CveSeverityGate::High] {
+            let mut profile = GatekeeperProfile::preset_default();
+            profile.cve_gate = gate;
+            profile.cdr_enabled = false;
+            profile.dlp_mode = DlpGateMode::Off;
+            let packages = || packages_in(file, "text/plain", "note.txt", "");
+            let mut partial = packages();
+            partial.report.truncated = true;
+            let mut unreadable = packages();
+            unreadable.problem = Some("Could not read the archive".into());
+            for (answer, expected) in [
+                (Ok(packages()), "pass"),
+                (Err(NotAnswered::Busy), "skipped"),
+                (Err(NotAnswered::Stopped("worker stopped".into())), "failed"),
+                (Ok(partial), "partial"),
+                (Ok(unreadable), "unreadable"),
+            ] {
+                let ident = identify_bytes_with_name(file, Some("note.txt"));
+                let mut state = evaluate_stages_1_to_3(
+                    file,
+                    "note.txt",
+                    ident,
+                    0,
+                    &profile,
+                    &DlpPolicy::preset_default(),
+                    None,
+                );
+                let out = finalize_stages_4_and_5(&mut state, 0, &profile, None, answer);
+                let stage = out.decision.stages.last().unwrap();
+                let allowed = gate == CveSeverityGate::None || expected == "pass";
+                assert_eq!(out.decision.allowed, allowed, "{expected}");
+                assert_eq!(out.output_bytes.is_some(), allowed);
+                if allowed {
+                    assert_eq!(stage.status, expected, "{}", stage.detail);
+                } else {
+                    assert!(matches!(
+                        stage.status.as_str(),
+                        "busy" | "blocked" | "quarantined"
+                    ));
+                }
+            }
+        }
     }
 
     #[test]

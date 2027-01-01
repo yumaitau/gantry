@@ -202,6 +202,29 @@ pub struct SbomVulnReport {
     pub remarks: Vec<String>,
 }
 
+impl SbomVulnReport {
+    /// An inventory can still be useful when it is incomplete. Keep that limit with the export.
+    pub fn note_incomplete(&mut self) {
+        if let Some(metadata) = self
+            .cyclonedx_json
+            .get_mut("metadata")
+            .filter(|m| m.is_object())
+        {
+            let marker = json!({"name": "gantry:package_check", "value": "incomplete"});
+            let props = &mut metadata["properties"];
+            if props.is_null() {
+                *props = json!([]);
+            }
+            if let Some(properties) = props
+                .as_array_mut()
+                .filter(|items| !items.contains(&marker))
+            {
+                properties.push(marker);
+            }
+        }
+    }
+}
+
 // ============================================================================
 // 2. Package URL (PURL) Builder & Pure-Rust Component Extractors
 // ============================================================================
@@ -2976,7 +2999,7 @@ pub fn assess_bytes_sbom_vuln(
     let highest_severity = vulnerabilities.iter().map(|v| v.severity).max();
     let cyclonedx_json = build_cyclonedx_sbom(filename, sha256, &components);
 
-    SbomVulnReport {
+    let mut report = SbomVulnReport {
         components,
         vulnerabilities,
         highest_severity,
@@ -2984,7 +3007,11 @@ pub fn assess_bytes_sbom_vuln(
         truncated: extracted.truncated,
         warnings: extracted.warnings,
         remarks: Vec::new(),
+    };
+    if report.truncated {
+        report.note_incomplete();
     }
+    report
 }
 
 /// Look the components of a report up in the advisories that this server is set up to use: the file
@@ -3012,6 +3039,9 @@ pub async fn add_configured_advisories(report: &mut SbomVulnReport, classificati
         report
             .remarks
             .retain(|remark| !about_the_data.contains(remark));
+    }
+    if !report.warnings.is_empty() && !report.truncated {
+        report.note_incomplete();
     }
 }
 

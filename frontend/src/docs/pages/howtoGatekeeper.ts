@@ -318,6 +318,8 @@ export const PAGES: DocPage[] = [
         id: 'try-a-file',
         heading: 'Try a file',
         paragraphs: [
+          'Partial means only part of the file was checked. Zero matches cover only that part. Obtain a complete copy and check it again. Required checks still apply.',
+          'For optional package checks, retry Skipped when workers are free. For Failed, check worker health. For Unreadable, check the archive and advisory data. An incomplete inventory carries `gantry:package_check` set to `incomplete` in the CycloneDX metadata.',
           'If sensitive data was found and the file may leave with it, the result says so. **Download clean output** or **Download redacted output** has the file as it would leave. The table below says what each check did: **File type**, **Threat score**, **Sensitive data**, **Cleaning**, and **Vulnerabilities**.',
         ],
         steps: [
@@ -331,7 +333,7 @@ export const PAGES: DocPage[] = [
         table: {
           headers: ['Result', 'Meaning'],
           rows: [
-            { cells: ['**Allowed**', 'Nothing had to be changed'] },
+            { cells: ['**Allowed**', 'The profile permits the file. Read the checks below for any gaps.'] },
             { cells: ['**Cleaned**', 'It can leave without what was taken out'] },
             { cells: ['**Held**', 'A reviewer has to decide about it'] },
             { cells: ['**Blocked**', 'The reasons are listed below'] },

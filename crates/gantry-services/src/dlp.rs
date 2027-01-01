@@ -4562,6 +4562,10 @@ fn build_dlp_service_output(
     file_name: &str,
 ) -> ServiceOutput {
     let mut out = ResultBuilder::new();
+    if report.truncated {
+        out.add_section(SectionBuilder::new("Partial search for sensitive data")
+            .text("Only part of the file was checked. Review the original before relying on these results."));
+    }
     if report.findings.is_empty() {
         return out.build();
     }
@@ -5282,6 +5286,15 @@ mod tests {
         assert!(out_opt.is_none());
         assert_eq!(report.total_matches, 1);
         assert_eq!(report.findings[0].action_taken, DlpAction::Block);
+    }
+
+    #[test]
+    fn a_partial_search_with_no_matches_still_has_a_result_section() {
+        let mut report = DlpReport::empty("default");
+        report.truncated = true;
+        let output = build_dlp_service_output(report, None, "report.txt");
+        assert_eq!(output.sections.len(), 1);
+        assert_eq!(output.total_score(), 0);
     }
 
     #[tokio::test]

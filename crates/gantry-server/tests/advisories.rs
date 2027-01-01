@@ -162,7 +162,11 @@ async fn imported_advisories_are_used_everywhere_and_damaged_ones_hold_files() {
         "{stage}"
     );
     let stage = evaluate(&server, &user, "default", LOCK_FILE).await;
-    assert_eq!(stage["status"], "pass");
+    assert_eq!(stage["status"], "unreadable");
+    assert_eq!(
+        report["cyclonedx_json"]["metadata"]["properties"][0]["value"],
+        "incomplete"
+    );
     assert!(
         stage["detail"]
             .as_str()

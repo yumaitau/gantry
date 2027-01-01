@@ -341,6 +341,8 @@ SFTP and SMB servers, S3, Azure Blob, and SharePoint are set up through the [API
 
 ## Report
 
+The file details and the partner report keep [inspection limits](gatekeeper.md#read-the-checks-before-relying-on-a-result) even when the policy allowed the transfer. In the signed JSON and CSV, read `sensitive_data` and `package_check` for exceptions. The CSV adds `package_check` at the end. A blank field means there is no recorded exception. Earlier records may lack this information.
+
 For auditors and administrators. **Partner** and the two dates give all files that went out to somebody in that time: when, by whom, the markings, who decided and why, the links, and when the partner downloaded them. **Partner** takes several names with semicolons between them. Names that files also went to in these days, and that are not in the report, stand above the table: click one to look for it as well. **Spreadsheet (CSV)** and **Signed report** save it, and **Public key** saves the key to check the signature with. [Guide 12](../../guides/12-monthly-log-check-and-audit.md#show-what-went-to-a-partner) goes through it.
 
 Not in the console: receipts, the status of one transfer, and the monthly report (`/api/v4/transfer/quarantine/{id}/receipt`, `/api/v4/transfer/status/{id}`, `/api/v4/transfer/report/monthly`). The [API reference](../API_REFERENCE.md) has all fields and messages.

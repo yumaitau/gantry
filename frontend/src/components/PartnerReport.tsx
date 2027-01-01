@@ -32,6 +32,7 @@ interface Line {
   links: Array<{ id: string; partner: string; made_by: string; made_by_name: string | null; made_at: string; taken_at: string[]; broke_off_at: string[] }>;
   misfits: string[];
   sensitive_data: string | null;
+  package_check: string | null;
 }
 
 interface Answer {
@@ -295,6 +296,9 @@ export function PartnerReport({ about = '', onOpen }: { about?: string; onOpen: 
                         {line.outcome}
                         {line.sensitive_data && (
                           <div className="text-[var(--verdict-suspicious)]">Sensitive data: {line.sensitive_data}</div>
+                        )}
+                        {line.package_check && (
+                          <div className="text-[var(--verdict-suspicious)]">Package check: {line.package_check}</div>
                         )}
                         {line.misfits.map((it) => (
                           <div key={it} className="font-medium text-[var(--verdict-critical)]">

@@ -47,12 +47,28 @@ Four profiles come with Gantry:
 
 | Result | Meaning |
 | --- | --- |
-| **Allowed** | Nothing had to be changed |
+| **Allowed** | The profile permits the file. Read the checks below for any gaps. |
 | **Cleaned** | It can leave without what was taken out |
 | **Held** | A reviewer has to decide about it |
 | **Blocked** | The reasons are listed below |
 
-If sensitive data was found and the file may leave with it, the result says so. **Download clean output** or **Download redacted output** has the file as it would leave. The table below says what each check did: **File type**, **Threat score**, **Sensitive data**, **Cleaning**, and **Vulnerabilities**.
+If sensitive data was found and the file may leave with it, the result says so. **Download clean output** or **Download redacted output** has the file as it would leave. When a check has gaps, the button for an unchanged file reads **Download output**. The table below says what each check did: **File type**, **Threat score**, **Sensitive data**, **Cleaning**, and **Vulnerabilities**.
+
+### Read the checks before relying on a result
+
+**Allowed** is a policy decision. A count covers only what Gantry could inspect. The default profile follows the selected DLP policy and sets **Vulnerabilities** to **None (report only)**. Gantry still looks for packages with this setting.
+
+| Check result | What happened | What to do |
+| --- | --- | --- |
+| **Pass** | The check finished under the selected rules. Only recognised formats and available advisories are covered. | Read the findings and any notes on the age or scope of the data. |
+| **Partial** | Gantry reached a limit or could read only part of the file. A count of zero covers the part checked. | Obtain a complete copy or split the material into supported files and check each again. |
+| **Skipped** | The profile omitted the check, the DLP policy was off, or all package workers were busy. | Check the reason. Choose an enabled policy or retry when a worker is free. |
+| **Failed** | The optional package worker stopped without returning a report. | Check worker health and retry. If it happens again, have an administrator investigate. |
+| **Unreadable** | Gantry could not read the archive or configured vulnerability data. | Verify the archive or replace the advisory data, then rerun the check. |
+
+A profile can permit a file with gaps in optional checks. **It has no sensitive data** still requires a complete search with no matches. With a vulnerability threshold, an incomplete package check still stops the file or asks for a retry. Review the transfer decision separately from the profile result.
+
+**After upgrading**, existing rules and saved transfers stay as they were. Earlier records may lack these distinctions. Check the original file again for fresh evidence before relying on an older zero count. No new setting is required.
 
 ### Make or change a profile
 
@@ -111,6 +127,10 @@ Transfer policies that ask for **It has no sensitive data** hold a file for anyt
 
 The result says how much was found, and whether the policy blocks the file. The table has the rule, where it was found, and the match, with most of it hidden. **Show result** shows a short text with the data blacked out, and **Download** saves it.
 
+**Partial search** means the rest of the file remains unchecked. A disabled policy cannot run a standalone search. Choose an enabled one on the **Sensitive data** tab.
+
+![Partial search with zero matches in the part checked](../../assets/screenshots/21-partial-search.png)
+
 ## Vulnerabilities
 
 1. Choose **Upload file**, for a lock file, an archive, or a Windows program, or **Paste manifest**. If you paste, the **Filename** says which kind it is, such as `package-lock.json`.
@@ -119,6 +139,10 @@ The result says how much was found, and whether the policy blocks the file. The 
 **Vulnerabilities** has the advisories, with the installed version and the one that fixes it. **Packages** has everything that was found, and can be narrowed. **Download as CycloneDX** saves the list as a software bill of materials (`sbom.cdx.json`).
 
 Gantry reads the lock files of npm, Yarn, pnpm, Python (pip, Poetry, uv, PDM, Pipenv), Cargo, Go, Maven, Composer, Bundler, NuGet, and Gradle. It checks them against advisories that it has with it, and needs no connection to the internet. If it does not know the format, the lists are empty.
+
+A partial package list can help identify known risks. An empty list cannot establish that an unrecognised format contains no packages. When the inventory or advisory check is incomplete, the CycloneDX download carries `gantry:package_check` with value `incomplete` in `metadata.properties`. Check the warnings in Gantry for the reason.
+
+![Package check after an interrupted archive upload](../../assets/screenshots/22-package-check.png)
 
 ## Threat feeds
 

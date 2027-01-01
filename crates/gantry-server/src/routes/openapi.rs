@@ -121,7 +121,10 @@ fn gatekeeper_and_transfer_paths() -> Value {
             "post": {
                 "tags": ["Gatekeeper, DLP & SBOM"],
                 "summary": "Run pure-Rust Proactive DLP detection or inline redaction",
-                "responses": { "200": { "description": "Masked DlpReport and optional redacted_base64" } }
+                "responses": {
+                    "200": { "description": "Masked DlpReport and optional redacted_base64. Check report.truncated before interpreting the count." },
+                    "400": { "description": "Invalid request or disabled DLP policy" }
+                }
             }
         },
         "/api/v4/sbom/assess": {

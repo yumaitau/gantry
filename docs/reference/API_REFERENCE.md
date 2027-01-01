@@ -4433,7 +4433,8 @@ Query values take precedence. The default filename is `upload.txt`.
 - `500` when the scan task fails
 
 **Behaviour notes:**
-- A policy with `enabled: false` returns an empty report.
+- A policy with `enabled: false` now returns HTTP 400. Choose an enabled policy. Gatekeeper profiles still skip a disabled DLP policy.
+- When `report.truncated` is true, the match count covers only what was checked. A zero count cannot establish a complete search.
 - `masked_match` never contains the raw value. Values of 8 characters or fewer become `[REDACTED]`; 9–12 characters keep the first 2 and last 2; longer values keep the first 4 and last 4. PEM private keys become `[REDACTED PRIVATE KEY]`.
 - There is no audit-log entry.
 
@@ -5170,7 +5171,9 @@ All four presets have `verify_true_type: true` and `cdr_enabled: true`.
 
 **Stage names:** `true_type`, `malware_scan`, `proactive_dlp`, `deep_cdr`, `vuln_sbom`.
 
-**Status values emitted:** `pass`, `warn`, `blocked`, `quarantined`, `skipped`, `redacted`, `sanitized`, `unsupported`, `error`.
+**Status values emitted:** `pass`, `warn`, `blocked`, `quarantined`, `skipped`, `redacted`, `sanitized`, `unsupported`, `error`, `busy`, `incomplete`, `partial`, `failed`, `unreadable`.
+
+Read `status` and `detail` before interpreting `dlp_matches` or `cve_count`. Report-only DLP and package checks use `partial` for a limited search. Optional package checks use `skipped` when busy, `failed` when the worker stops and `unreadable` for an archive or advisory read error. A profile can permit a file with these results. Required checks retain their blocking and retry behaviour. See [operator actions](console/gatekeeper.md#read-the-checks-before-relying-on-a-result).
 
 #### DLP policy object
 `DlpPolicy` (`gantry-services/src/dlp.rs:140-158`):
@@ -5179,7 +5182,7 @@ All four presets have `verify_true_type: true` and `cdr_enabled: true`.
 |---|---|---|---|
 | `name` | string | **required** | |
 | `description` | string | `""` | |
-| `enabled` | bool | true | `false` produces an empty report |
+| `enabled` | bool | true | `false` skips the profile stage and prevents a standalone scan |
 | `secrets_action` | DlpAction | `detect` | |
 | `financial_action` | DlpAction | `detect` | Card numbers and IBANs |
 | `business_numbers_action` | DlpAction | the same as `financial_action` | ABNs, ACNs, and BSBs |
@@ -5216,7 +5219,7 @@ All four presets have `verify_true_type: true` and `cdr_enabled: true`.
 - `components[]`: `{ name, version, ecosystem, purl, source_path, supplier? }`
 - `vulnerabilities[]`: `{ advisory_id, package, ecosystem, installed_version, fixed_version?, severity, summary, source_path, purl }`
 - `highest_severity`: `unknown` | `low` | `medium` | `high` | `critical` | `null`
-- `cyclonedx_json`: a CycloneDX 1.5 document
+- `cyclonedx_json`: a CycloneDX 1.5 document. An incomplete check adds `{"name":"gantry:package_check","value":"incomplete"}` to `metadata.properties`.
 - `truncated` (bool)
 - `warnings[]`: omitted when empty
 
@@ -6533,6 +6536,8 @@ curl -sS -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
 | `sign` | bool | no | `false` | |
 
 **Response:** the same envelope as the monthly report: `{ format, content_type, total, above_clearance, records_since, other_names, payload, signature }`. `above_clearance` is how many transfers were left out because the caller is not cleared for them. With `format=csv&sign=true`, the table is followed by an empty line and by rows that say what was looked for, the period, who made the report and when, since when there are records, how many files were left out, and the other names. `other_names` has everybody else that files went to in these days, with the number of files: one of them can be the same partner under another name. `records_since` is when the records of this Gantry begin. All three are in the signed JSON too. In a line, `sent_by_name`, `links[].made_by_name`, and `decisions[].name` are the full names that belonged to the accounts then, or null. The signature is over the exact bytes of `payload`: save it with `jq -j`, because `jq -r` adds a new line.
+
+The signed lines include `sensitive_data` and `package_check` for reported exceptions, including partial searches. CSV appends `package_check` as the last column. Older reports can omit it. A missing note gives no assurance of completeness.
 
 Audit action `transfer.report.partner`.
 

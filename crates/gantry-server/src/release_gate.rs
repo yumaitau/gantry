@@ -6,8 +6,8 @@
 
 use gantry_core::{ContentInspectionReport, GatekeeperEvalOutput, ReleaseScan};
 use gantry_models::{
-    CdrPolicy, DirectionalEvalResult, DirectionalPolicy, GatekeeperProfile, QuarantineReason,
-    QuarantineStatus,
+    CdrPolicy, CveSeverityGate, DirectionalEvalResult, DirectionalPolicy, GatekeeperProfile,
+    QuarantineReason, QuarantineStatus,
 };
 use gantry_services::dlp::DlpPolicy;
 use gantry_store::Datastore;
@@ -133,7 +133,7 @@ pub(crate) fn unfinished_stages(gatekeeper: &GatekeeperEvalOutput) -> Vec<&'stat
 }
 
 /// Whether the Gatekeeper lets the file go, and each of its stages ended in a way that allows that.
-fn lets_it_go(gatekeeper: &GatekeeperEvalOutput) -> bool {
+fn lets_it_go(gatekeeper: &GatekeeperEvalOutput, rules: &Rules) -> bool {
     let decision = &gatekeeper.decision;
     let is_fine = |(name, fine): &(&str, &[&str])| {
         let mut stages = decision
@@ -141,7 +141,18 @@ fn lets_it_go(gatekeeper: &GatekeeperEvalOutput) -> bool {
             .iter()
             .filter(|it| it.stage == *name)
             .peekable();
-        stages.peek().is_some() && stages.all(|it| fine.contains(&it.status.as_str()))
+        stages.peek().is_some()
+            && stages.all(|it| {
+                // Only advisory checks may leave gaps. Required checks still need their usual outcomes.
+                fine.contains(&it.status.as_str())
+                    || match (*name, it.status.as_str()) {
+                        ("proactive_dlp", "partial") => !rules.policy.require_dlp_clean,
+                        ("vuln_sbom", "partial" | "unreadable" | "skipped" | "failed") => {
+                            rules.profile.cve_gate == CveSeverityGate::None
+                        }
+                        _ => false,
+                    }
+            })
     };
     decision.allowed && STAGES.iter().all(is_fine)
 }
@@ -165,7 +176,7 @@ pub(crate) fn rule(
     let revoked =
         scan.relied_on_acceptance && !matches!(state.db().without_antivirus(), Ok(Some(_)));
     let goes = !revoked
-        && lets_it_go(gatekeeper)
+        && lets_it_go(gatekeeper, rules)
         && scan.complete
         && !scan.known_malware
         && scan.hold_reason.is_none()

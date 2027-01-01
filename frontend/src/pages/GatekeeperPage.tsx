@@ -14,7 +14,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { STAGE_NAMES } from '../lib/holdReasons';
+import { findingCount, STAGE_NAMES } from '../lib/holdReasons';
 import { Tabs } from '../components/Tabs';
 import { apiRequest, revisionOf } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -83,8 +83,8 @@ interface GatekeeperDecision {
   blocked_reasons: string[];
   true_type: TrueTypeCheckResult;
   threat_score: number;
-  dlp_matches: number;
-  cve_count: number;
+  dlp_matches: number | null;
+  cve_count: number | null;
   stages: GatekeeperStageOutcome[];
 }
 
@@ -106,6 +106,7 @@ interface DlpFinding {
 }
 
 interface DlpReport {
+  truncated: boolean;
   policy_name: string;
   blocked: boolean;
   redacted: boolean;
@@ -146,6 +147,7 @@ interface VulnFinding {
 }
 
 interface SbomVulnReport {
+  truncated: boolean;
   components: SbomComponent[];
   vulnerabilities: VulnFinding[];
   highest_severity?: CveSeverity | null;
@@ -377,9 +379,12 @@ function normalizeGatekeeperEval(raw: unknown, fallbackFilename: string): Gateke
     obj.decision && typeof obj.decision === 'object' ? obj.decision : obj
   ) as Partial<GatekeeperDecision>;
 
+  if (!decisionObj.final_action || typeof decisionObj.allowed !== 'boolean' || !Array.isArray(decisionObj.stages)) {
+    throw new Error('Gantry did not return a complete decision. Run the check again.');
+  }
   const decision: GatekeeperDecision = {
     profile_name: String(decisionObj.profile_name ?? 'default'),
-    final_action: (decisionObj.final_action ?? 'allow') as GatekeeperAction,
+    final_action: decisionObj.final_action,
     allowed: Boolean(decisionObj.allowed),
     sanitized: Boolean(decisionObj.sanitized),
     redacted: Boolean(decisionObj.redacted),
@@ -392,9 +397,9 @@ function normalizeGatekeeperEval(raw: unknown, fallbackFilename: string): Gateke
       mismatch: false,
     },
     threat_score: typeof decisionObj.threat_score === 'number' ? decisionObj.threat_score : 0,
-    dlp_matches: typeof decisionObj.dlp_matches === 'number' ? decisionObj.dlp_matches : 0,
-    cve_count: typeof decisionObj.cve_count === 'number' ? decisionObj.cve_count : 0,
-    stages: Array.isArray(decisionObj.stages) ? decisionObj.stages : [],
+    dlp_matches: typeof decisionObj.dlp_matches === 'number' ? decisionObj.dlp_matches : null,
+    cve_count: typeof decisionObj.cve_count === 'number' ? decisionObj.cve_count : null,
+    stages: decisionObj.stages,
   };
 
   const outputBase64 =
@@ -422,11 +427,15 @@ function normalizeDlpScan(raw: unknown, fallbackFilename: string): DlpScanRespon
     obj.report && typeof obj.report === 'object' ? obj.report : obj
   ) as Partial<DlpReport>;
 
+  if (typeof repObj.total_matches !== 'number' || typeof repObj.truncated !== 'boolean') {
+    throw new Error('The sensitive data report was incomplete. Run the check again.');
+  }
   const report: DlpReport = {
+    truncated: repObj.truncated,
     policy_name: String(repObj.policy_name ?? 'default'),
     blocked: Boolean(repObj.blocked),
     redacted: Boolean(repObj.redacted),
-    total_matches: typeof repObj.total_matches === 'number' ? repObj.total_matches : 0,
+    total_matches: repObj.total_matches,
     findings: Array.isArray(repObj.findings) ? repObj.findings : [],
     highest_severity: (repObj.highest_severity ?? null) as DlpSeverity | null,
   };
@@ -450,14 +459,18 @@ function normalizeSbomReport(raw: unknown): SbomVulnReport {
     obj.report && typeof obj.report === 'object' ? obj.report : obj
   ) as Partial<SbomVulnReport>;
 
+  if (
+    !Array.isArray(rep.components) || !Array.isArray(rep.vulnerabilities) ||
+    typeof rep.truncated !== 'boolean' || !rep.cyclonedx_json || rep.cyclonedx_json.bomFormat !== 'CycloneDX'
+  ) {
+    throw new Error('The package report was incomplete. Run the check again.');
+  }
   return {
-    components: Array.isArray(rep.components) ? rep.components : [],
-    vulnerabilities: Array.isArray(rep.vulnerabilities) ? rep.vulnerabilities : [],
+    truncated: rep.truncated,
+    components: rep.components,
+    vulnerabilities: rep.vulnerabilities,
     highest_severity: (rep.highest_severity ?? null) as CveSeverity | null,
-    cyclonedx_json:
-      rep.cyclonedx_json && typeof rep.cyclonedx_json === 'object'
-        ? (rep.cyclonedx_json as Record<string, unknown>)
-        : { bomFormat: 'CycloneDX', specVersion: '1.5', components: [] },
+    cyclonedx_json: rep.cyclonedx_json,
     warnings: Array.isArray(rep.warnings) ? rep.warnings : [],
     remarks: Array.isArray(rep.remarks) ? rep.remarks : [],
   };
@@ -484,7 +497,7 @@ function getActionTone(action: string): { dot: string; text: string } {
   if (a === 'sanitize' || a === 'sanitized' || a === 'redact' || a === 'redacted') {
     return { dot: 'var(--color-teal)', text: 'text-[var(--color-teal)]' };
   }
-  if (a === 'detect' || a === 'warn' || a === 'quarantine' || a === 'quarantined' || a === 'suspicious') {
+  if (['partial', 'failed', 'unreadable', 'incomplete', 'detect', 'warn', 'quarantine', 'quarantined', 'suspicious'].includes(a)) {
     return { dot: 'var(--verdict-suspicious)', text: 'text-[var(--verdict-suspicious)]' };
   }
   if (a === 'block' || a === 'blocked' || a === 'malicious' || a === 'blocked_tlp') {
@@ -529,7 +542,17 @@ function StatusIndicator({
   );
 }
 
-function getGatekeeperVerdictMeta(action: GatekeeperAction) {
+function getGatekeeperVerdictMeta(action: GatekeeperAction, hasGaps: boolean) {
+  if (hasGaps && (action === 'allow' || action === 'sanitize')) {
+    return {
+      label: action === 'allow' ? 'Allowed' : 'Cleaned',
+      headline: 'The profile allows this file with gaps in the checks. Review the details below.',
+      border: 'border-[var(--verdict-suspicious-rule)]',
+      bg: 'bg-[var(--verdict-suspicious-bg)]',
+      text: 'text-[var(--verdict-suspicious)]',
+      Icon: AlertTriangle,
+    };
+  }
   switch (action) {
     case 'allow':
       return {
@@ -767,7 +790,11 @@ function GatekeeperProfilesTab({
     return map;
   }, [evalResult]);
 
-  const verdictMeta = evalResult ? getGatekeeperVerdictMeta(evalResult.decision.final_action) : null;
+  const hasGaps = evalResult?.decision.stages.some((it) =>
+    ['partial', 'unreadable', 'failed', 'incomplete', 'error', 'busy'].includes(it.status) ||
+    (it.stage === 'vuln_sbom' && it.status === 'skipped')
+  );
+  const verdictMeta = evalResult ? getGatekeeperVerdictMeta(evalResult.decision.final_action, Boolean(hasGaps)) : null;
 
   return (
     <div className="space-y-5">
@@ -1350,7 +1377,7 @@ function GatekeeperProfilesTab({
                         {verdictMeta.label}
                       </span>
                       <span className="text-xs text-[var(--color-ink)]">
-                        {evalResult.decision.dlp_matches > 0 &&
+                        {(evalResult.decision.dlp_matches ?? 0) > 0 &&
                         !evalResult.decision.redacted &&
                         evalResult.decision.allowed
                           ? 'The sensitive data that was found is still in the file.'
@@ -1378,17 +1405,15 @@ function GatekeeperProfilesTab({
                       <span>
                         Sensitive data{' '}
                         <strong className="font-medium text-[var(--color-ink)]">
-                          {evalResult.decision.dlp_matches}
+                          {findingCount(evalResult.decision.stages, 'proactive_dlp', evalResult.decision.dlp_matches)}
                         </strong>
                       </span>
-                      {evalResult.decision.cve_count > 0 && (
-                        <span>
-                          Vulnerabilities{' '}
-                          <strong className="font-medium text-[var(--color-ink)]">
-                            {evalResult.decision.cve_count}
-                          </strong>
-                        </span>
-                      )}
+                      <span>
+                        Vulnerabilities{' '}
+                        <strong className="font-medium text-[var(--color-ink)]">
+                          {findingCount(evalResult.decision.stages, 'vuln_sbom', evalResult.decision.cve_count)}
+                        </strong>
+                      </span>
                     </div>
 
                     {evalResult.decision.blocked_reasons.length > 0 && (
@@ -1413,7 +1438,7 @@ function GatekeeperProfilesTab({
                     className="g-btn-primary shrink-0"
                   >
                     <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    Download {evalResult.decision.redacted ? 'redacted' : 'clean'} output
+                    Download {evalResult.decision.redacted ? 'redacted output' : hasGaps ? 'output' : 'clean output'}
                   </button>
                 )}
               </div>
@@ -1429,8 +1454,8 @@ function GatekeeperProfilesTab({
                         </th>
                         <td className="py-2 pr-6 whitespace-nowrap">
                           <StatusIndicator
-                            label={formatSnakeLabel(outcome?.status ?? 'skipped')}
-                            tone={getActionTone(outcome?.status ?? 'skipped')}
+                            label={formatSnakeLabel(outcome?.status ?? 'unknown')}
+                            tone={getActionTone(outcome?.status ?? 'unknown')}
                           />
                         </td>
                         <td className="w-full py-2 text-[var(--color-ink-2)]">{outcome?.detail}</td>
@@ -1561,7 +1586,11 @@ function ProactiveDlpTab({
       const normalized = normalizeDlpScan(raw, targetName);
       setScanResult(normalized);
 
-      if (normalized.report.blocked) {
+      if (normalized.report.truncated) {
+        toast.error(normalized.report.blocked
+          ? 'File blocked. The sensitive data search was incomplete.'
+          : 'Only part of the file was checked for sensitive data.');
+      } else if (normalized.report.blocked) {
         toast.error(
           `DLP blocked "${targetName}" (${normalized.report.total_matches} sensitive match(es))`
         );
@@ -1902,9 +1931,11 @@ function ProactiveDlpTab({
             <div className="space-y-4 pt-4 border-t border-[var(--color-rule)]">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-[13px] font-semibold text-[var(--color-ink)]">
-                  {scanResult.report.total_matches === 0
-                    ? 'Nothing found'
-                    : `${scanResult.report.total_matches} found`}
+                  {scanResult.report.truncated
+                    ? `Partial search · ${scanResult.report.total_matches} found in the part checked`
+                    : scanResult.report.total_matches === 0
+                      ? 'Nothing found'
+                      : `${scanResult.report.total_matches} found`}
                   {scanResult.report.blocked && (
                     <span className="text-[var(--verdict-critical)]">, and the file is blocked</span>
                   )}
@@ -2069,6 +2100,10 @@ function SbomVulnTab() {
 
       const normalized = normalizeSbomReport(raw);
       setReport(normalized);
+      if (normalized.truncated || normalized.warnings.length) {
+        toast.error('The package check returned warnings. Review them before using the inventory.');
+        return;
+      }
       toast.success(
         `${counted(normalized.components.length, 'package', 'packages')}, ${counted(normalized.vulnerabilities.length, 'known vulnerability', 'known vulnerabilities')}`
       );
@@ -2267,6 +2302,11 @@ function SbomVulnTab() {
               </button>
             </div>
 
+            {(report.truncated || report.warnings.length > 0) && (
+              <p className="px-4 pt-3 text-xs font-semibold text-[var(--verdict-suspicious)]">
+                {report.truncated ? 'Partial package check' : 'Package check with warnings'}
+              </p>
+            )}
             {report.warnings.length + report.remarks.length > 0 && (
               <ul className="px-4 py-3 border-b border-[var(--color-rule)] text-xs space-y-1 text-[var(--verdict-suspicious)]">
                 {[...report.warnings, ...report.remarks].map((line) => (
@@ -2276,9 +2316,11 @@ function SbomVulnTab() {
             )}
             {report.vulnerabilities.length === 0 ? (
               <div className="px-4 py-6 text-xs text-[var(--color-ink-2)]">
-                {report.components.length === 0
-                  ? 'The file lists no packages.'
-                  : 'None of the packages has a vulnerability that Gantry knows.'}
+                {report.truncated || report.warnings.length > 0
+                  ? 'No vulnerabilities reported in the part checked. Review the warnings before relying on this result.'
+                  : report.components.length === 0
+                    ? 'Gantry identified no packages in a supported format.'
+                    : 'No matching vulnerabilities found in the data checked.'}
               </div>
             ) : (
               <div className="overflow-x-auto">

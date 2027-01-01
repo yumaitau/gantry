@@ -95,8 +95,9 @@ struct Line {
     links: Vec<Link>,
     sha256: String,
     sha256_of_copy: Option<String>,
-    /// What the search for sensitive data said, if it found any. It says so too if the rules let that go.
+    /// Findings and incomplete checks, even if the rules let the file go.
     sensitive_data: Option<String>,
+    package_check: Option<String>,
     /// What does not fit the audit log. It is empty if all does.
     misfits: Vec<String>,
 }
@@ -428,6 +429,7 @@ fn lines(
                 links: vec![link],
                 sha256_of_copy: None,
                 sensitive_data: None,
+                package_check: None,
                 misfits: Vec::new(),
             });
         }
@@ -568,16 +570,17 @@ fn line(
         links,
         sha256: item.sha256.clone(),
         sha256_of_copy: item.clean_sha256.clone(),
-        sensitive_data: sensitive_data(&item.gatekeeper_summary),
+        sensitive_data: inspection_note(&item.gatekeeper_summary, "proactive_dlp"),
+        package_check: inspection_note(&item.gatekeeper_summary, "vuln_sbom"),
         misfits: what_was_changed(state, item)?,
     })
 }
 
-/// What the search for sensitive data said, if it found any.
-fn sensitive_data(summary: &Value) -> Option<String> {
+/// Keep the findings and limits of each check even when the file could leave.
+fn inspection_note(summary: &Value, name: &str) -> Option<String> {
     let mut stages = summary["stages"].as_array()?.iter();
-    let looked = stages.find(|it| it["stage"] == "proactive_dlp")?;
-    let is_clean = matches!(looked["status"].as_str(), Some("pass" | "skipped") | None);
+    let looked = stages.find(|it| it["stage"] == name)?;
+    let is_clean = matches!(looked["status"].as_str(), Some("pass") | None);
     let said = looked["detail"].as_str().filter(|_| !is_clean)?;
     Some(said.to_string())
 }
@@ -587,7 +590,7 @@ fn in_csv(lines: &[Line]) -> String {
     let mut csv = String::from(
         "sent_at_utc,file,left_as,marking,released_as,from,to,outcome,sent_by,purpose,released_at_utc,decisions,link_for,\
          link_made_by,link_made_at_utc,taken_at_utc,broke_off_at_utc,transfer_id,sha256,sha256_of_copy,misfits,sensitive_data,\
-         sent_by_name,link_made_by_name\n",
+         sent_by_name,link_made_by_name,package_check\n",
     );
     let time = |at: &DateTime<Utc>| at.format("%Y-%m-%d %H:%M:%S").to_string();
     let times = |all: &[DateTime<Utc>]| all.iter().map(time).collect::<Vec<_>>().join("; ");
@@ -643,6 +646,7 @@ fn in_csv(lines: &[Line]) -> String {
                 line.sensitive_data.clone().unwrap_or_default(),
                 line.sent_by_name.clone().unwrap_or_default(),
                 of_link(&|it| it.made_by_name.clone().unwrap_or_default()),
+                line.package_check.clone().unwrap_or_default(),
             ];
             let fields: Vec<String> = fields.iter().map(|it| csv_escape_field(it)).collect();
             csv.push_str(&fields.join(","));

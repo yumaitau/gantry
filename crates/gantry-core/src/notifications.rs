@@ -149,7 +149,7 @@ pub fn remediation_steps_for_reasons(reasons: &[QuarantineReason]) -> Vec<String
         }
     }
     if steps.is_empty() {
-        steps.push("It passed all checks.".to_string());
+        steps.push("Review the recorded checks under Transfers.".to_string());
     }
     steps
 }

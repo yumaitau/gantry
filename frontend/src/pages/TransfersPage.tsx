@@ -35,7 +35,7 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { classificationChoices } from '../lib/classification';
 import { bytesToSize, formatRelativeTime, formatTimestamp, inWords, truncateHash } from '../lib/format';
-import { holdReasons, STAGE_NAMES } from '../lib/holdReasons';
+import { findingCount, holdReasons, STAGE_NAMES } from '../lib/holdReasons';
 import { hasRole } from '../lib/roles';
 import { sendFile } from '../lib/sendFile';
 import { RunningChecks } from '../components/RunningChecks';
@@ -130,6 +130,7 @@ interface TransferQuarantineItem {
   needs_administrator: boolean;
   /** What was found, in words */
   sensitive_data: string | null;
+  package_check: string | null;
   /** Who can let it go while it waits. Nobody can if the policy never allows it. */
   who_can_release: 'approver' | 'administrator' | 'nobody' | null;
   /** Whether a link for a partner can be made of it. */
@@ -206,8 +207,8 @@ interface TransferSubmitOutcome {
   remediation: string[];
   redacted: boolean;
   threat_score: number;
-  dlp_matches: number;
-  cve_count: number;
+  dlp_matches: number | null;
+  cve_count: number | null;
   output_base64: string | null;
 }
 
@@ -329,11 +330,11 @@ function isCleaningSkipped(item: Record<string, unknown>): boolean {
   return all.some((it) => it.stage === 'deep_cdr' && it.status === 'skipped');
 }
 
-/** What the search for sensitive data found, also if the rules let the file go. */
-function sensitiveData(item: Record<string, unknown>): string | null {
+/** What a check found or could not inspect, even when the file could leave. */
+function inspectionNote(item: Record<string, unknown>, name: string): string | null {
   const { stages } = asRecord(item.gatekeeper_summary);
   const all = Array.isArray(stages) ? stages.map(asRecord) : [];
-  const looked = all.find((it) => it.stage === 'proactive_dlp' && it.status !== 'pass' && it.status !== 'skipped');
+  const looked = all.find((it) => it.stage === name && it.status !== 'pass');
   return looked ? asNullableString(looked.detail) : null;
 }
 
@@ -367,7 +368,8 @@ function normalizeQuarantineItem(raw: unknown): TransferQuarantineItem {
     reopen_until: asNullableString(o.reopen_until),
     rejected_days: asNumber(o.rejected_days, 0),
     password_removed: asRecord(o.gatekeeper_summary).password_removed === true,
-    sensitive_data: sensitiveData(o),
+    sensitive_data: inspectionNote(o, 'proactive_dlp'),
+    package_check: inspectionNote(o, 'vuln_sbom'),
     links: Array.isArray(o.links) ? (o.links as PartnerLink[]) : null,
     earlier_decisions: decisions(o.earlier_decisions),
     sha256: asString(o.sha256, asString(o.file_sha256, '')),
@@ -415,7 +417,7 @@ function normalizeTransferSubmitOutcome(
   const o = asRecord(raw);
   const tx = asRecord(o.transfer);
   const dir = asRecord(o.directional);
-  const gk = asRecord(o.gatekeeper ?? o.gatekeeper_decision);
+  const gk = asRecord(o.gatekeeper ?? o.gatekeeper_decision ?? tx.gatekeeper_summary);
 
   const rawStages = Array.isArray(gk.stages)
     ? gk.stages
@@ -426,7 +428,7 @@ function normalizeTransferSubmitOutcome(
     const so = asRecord(s);
     return {
       stage: asString(so.stage, 'stage'),
-      status: asString(so.status, 'pass'),
+      status: asString(so.status, 'unknown'),
       detail: asString(so.detail, ''),
     };
   });
@@ -472,8 +474,8 @@ function normalizeTransferSubmitOutcome(
     remediation: asStringArray(o.remediation_steps),
     redacted: asBoolean(gk.redacted, false),
     threat_score: asNumber(gk.threat_score, 0),
-    dlp_matches: asNumber(gk.dlp_matches, 0),
-    cve_count: asNumber(gk.cve_count, 0),
+    dlp_matches: typeof gk.dlp_matches === 'number' ? gk.dlp_matches : null,
+    cve_count: typeof gk.cve_count === 'number' ? gk.cve_count : null,
     output_base64: asNullableString(o.clean_base64 ?? o.output_base64),
   };
 }
@@ -1520,6 +1522,12 @@ function QuarantineQueueTab({
                     <div className="col-span-2">
                       <dt className="text-[var(--color-muted)]">Sensitive data</dt>
                       <dd className="font-medium text-[var(--verdict-suspicious)]">{selectedItem.sensitive_data}</dd>
+                    </div>
+                  )}
+                  {selectedItem.package_check && (
+                    <div className="col-span-2">
+                      <dt className="text-[var(--color-muted)]">Package check</dt>
+                      <dd className="font-medium text-[var(--verdict-suspicious)]">{selectedItem.package_check}</dd>
                     </div>
                   )}
                   {selectedItem.expires_at && (
@@ -2600,7 +2608,7 @@ function DirectionalTransferTab({
               <div className="space-y-2 text-xs text-[var(--color-ink-2)]">
                 {outcome.outcome === 'released' && (
                   <p>
-                    It passed the checks, but nobody has got it yet. A partner gets it by a link.{' '}
+                    The policy allowed this file. Nobody has received it yet. A partner gets it by a link.{' '}
                     {hasApproverRole ? (
                       <>
                         Click <strong>Open transfer</strong>, and then <strong>Share with a partner</strong>.
@@ -2652,21 +2660,18 @@ function DirectionalTransferTab({
                 <div>
                   <dt className="text-[var(--color-muted)]">Sensitive data</dt>
                   <dd className="text-[var(--color-ink)] tabular-nums">
-                    {outcome.dlp_matches === 0
-                      ? 'None found'
-                      : `${outcome.dlp_matches} found${!outcome.redacted ? '' : outcome.outcome === 'released' ? ' and blacked out' : ', and blacked out in the copy that a reviewer can release'}`}
+                    {findingCount(outcome.stages, 'proactive_dlp', outcome.dlp_matches)}
+                    {outcome.redacted && (outcome.outcome === 'released' ? ' and blacked out' : ', and blacked out in the copy that a reviewer can release')}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-[var(--color-muted)]">Cleaned</dt>
                   <dd className="text-[var(--color-ink)]">{outcome.sanitized ? 'Yes' : 'No'}</dd>
                 </div>
-                {outcome.cve_count > 0 && (
-                  <div>
-                    <dt className="text-[var(--color-muted)]">Vulnerabilities</dt>
-                    <dd className="text-[var(--color-ink)] tabular-nums">{outcome.cve_count}</dd>
-                  </div>
-                )}
+                <div>
+                  <dt className="text-[var(--color-muted)]">Vulnerabilities</dt>
+                  <dd className="text-[var(--color-ink)] tabular-nums">{findingCount(outcome.stages, 'vuln_sbom', outcome.cve_count)}</dd>
+                </div>
               </dl>
 
               {outcome.reasons.length > 0 && (

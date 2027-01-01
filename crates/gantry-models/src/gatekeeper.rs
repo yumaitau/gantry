@@ -322,7 +322,8 @@ impl GatekeeperProfile {
 pub struct GatekeeperStageOutcome {
     /// Pipeline stage name: `"true_type"`, `"malware_scan"`, `"proactive_dlp"`, `"deep_cdr"`, `"vuln_sbom"`.
     pub stage: String,
-    /// Stage status: `"pass"`, `"sanitized"`, `"redacted"`, `"warn"`, `"blocked"`, `"quarantined"`, `"skipped"`.
+    /// A partial search or an optional package check can report partial, skipped, failed
+    /// or unreadable. Only the overall decision says whether the file may leave.
     pub status: String,
     pub detail: String,
 }

@@ -1106,13 +1106,15 @@ fn content_problems(report: &ContentInspectionReport) -> Vec<String> {
 
 fn has_failed(eval: &GatekeeperEvalOutput, stage: &str) -> bool {
     let mut stages = eval.decision.stages.iter();
-    stages.any(|it| it.stage == stage && is_failure(&it.status))
+    stages.any(|it| it.stage == stage && is_failure(&it.stage, &it.status))
 }
 
-fn is_failure(status: &str) -> bool {
+fn is_failure(stage: &str, status: &str) -> bool {
     !matches!(
-        status,
-        "pass" | "skipped" | "warn" | "sanitized" | "redacted"
+        (stage, status),
+        (_, "pass" | "skipped" | "warn" | "sanitized" | "redacted")
+            | ("proactive_dlp", "partial")
+            | ("vuln_sbom", "partial" | "unreadable" | "failed")
     )
 }
 
@@ -1128,7 +1130,7 @@ fn gatekeeper_problems(eval: &GatekeeperEvalOutput) -> Vec<String> {
         .decision
         .stages
         .iter()
-        .filter(|it| is_failure(&it.status));
+        .filter(|it| is_failure(&it.stage, &it.status));
     let stages = stages.map(|it| format!("check: {} {}", it.stage, it.status));
     let not_cleaned = has_failed(eval, "deep_cdr").then(|| NOT_CLEANED.to_string());
     let checks: Vec<String> = checks.chain(stages).chain(not_cleaned).collect();

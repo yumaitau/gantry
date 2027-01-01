@@ -2225,7 +2225,9 @@ async fn check_and_send(
             classification: item.classification.clone(),
             target_classification: item.target_classification.clone(),
             summary: match item.status {
-                QuarantineStatus::ApprovedReleased => "It passed all checks.".to_string(),
+                QuarantineStatus::ApprovedReleased => {
+                    "The transfer policy allowed this file.".to_string()
+                }
                 QuarantineStatus::Rejected => {
                     "The policy does not let it go, and nobody can approve it.".to_string()
                 }
@@ -5647,7 +5649,7 @@ async fn receive_share_upload(
     };
     let news = match quarantine_id {
         Some(_) => "It is held, and a reviewer has to look at it. You made the link, so that has to be somebody else.",
-        None => "It passed the checks, and is released. You can download it.",
+        None => "The transfer policy allowed the file. You can download it.",
     };
     let link = match share.folder_label.trim() {
         "" => "your link".to_string(),
