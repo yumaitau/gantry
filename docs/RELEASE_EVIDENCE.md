@@ -1,8 +1,28 @@
-# What was tested for versions 0.1.0 to 0.1.4
+# What was tested for versions 0.1.0 to 0.1.5
 
 ## Console layout under review
 
 On 1 January 2027 we used a local Gantry server and Chromium to compare the console at 1440, 1024 and 390 px, check reflow at 360 and 720 px (equivalent to 200% zoom on a 1440 px window), and check light and dark contrast. [Browser tests](../frontend/e2e/finding_things.spec.ts) cover filter layout, keyboard focus, selection, export scope, failed requests and the visibility of denied and failed audit outcomes at 390 and 1024 px. The pictures use synthetic data, with simulated responses for refusal, unfinished checks, a scanner outage, undelivered mail and an unscanned file. These are display checks. They do not establish how well a scanner detects threats.
+
+## 0.1.5
+
+On 1 January 2027 we checked [commit `2eb3299`](https://github.com/yumaitau/gantry/commit/2eb32994f87dca66a9f0dec426a34c27ddad3246) and the [published 0.1.5 files](https://github.com/yumaitau/gantry/releases/tag/v0.1.5). The installation tests used synthetic accounts and files in an isolated ARM64 Linux environment.
+
+| What we checked | What we saw |
+| :--- | :--- |
+| [Main CI](https://github.com/yumaitau/gantry/actions/runs/53112443180) and local checks | All six jobs passed in both runs. Locally, 1,386 Rust tests passed and two were ignored. All 130 Chromium tests passed in a separate run. |
+| [Release workflow](https://github.com/yumaitau/gantry/actions/runs/53116993287) | The AMD64 and ARM64 builds passed the startup, sandbox and image scan checks. |
+| [Published files](RELEASES.md#check-what-you-downloaded) | Cosign verified the image and checksum signatures. The signed image digest matched the release notes. All five downloads listed in the checksum file matched, and GitHub attested that the release workflow built them from the tagged commit. The component list included Rust packages. |
+| Offline bundles | All 107 checksums in each bundle matched. Both program archives matched the separate downloads. Both Helm charts passed lint. The bundled image configurations matched the registry for each architecture. We loaded the ARM64 image and compared its layers with the registry image. They matched. |
+| [Linux service](../packaging/test/systemd.sh) | We installed the ARM64 archive on AlmaLinux 10 with networking disabled. The service recovered from an interrupted update. When a replacement failed to start, the installer reported the failure and kept the previous working program as `gantry.previous`. |
+
+### Upgrade and rollback
+
+All 103 [end-to-end checks](../packaging/test/end-to-end.py) passed using the published images. We populated 0.1.4, stopped it and copied its data. We ran 0.1.5 on the original data, then ran 0.1.4 on the saved copy.
+
+After both the upgrade and the rollback, all four users could sign in, the released PDF matched byte for byte and the held file still awaited review. The analysis record was present and the audit log verified. We started 0.1.5 again and approved the held file. The remaining checks covered permissions, mail delivery, mail and antivirus outages, process interruption, backup and restore, and a full disk.
+
+The rollback used a backup taken before the upgrade. We did not test running 0.1.4 on data written by 0.1.5, repeat the published installation tests locally on AMD64 or use production services.
 
 ## 0.1.4
 
