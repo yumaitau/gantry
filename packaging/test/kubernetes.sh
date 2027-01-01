@@ -66,7 +66,18 @@ use() { # use <scheme> [option for curl]...: sign in through the Service
   # Not with k: then the shell around it would get the signal below, and not kubectl.
   kubectl --context "kind-$cluster" -n gantry port-forward service/gantry 18443:8080 > "$work/forward.log" 2>&1 &
   forward=$!
-  for _ in $(seq 20); do curl -fs "$@" "$scheme://localhost:18443/healthz" > /dev/null && break; sleep 1; done
+  ready=0
+  for _ in $(seq 30); do
+    if curl -fs "$@" "$scheme://localhost:18443/healthz" > /dev/null 2>&1; then
+      ready=1
+      break
+    fi
+    sleep 1
+  done
+  if [ "$ready" -ne 1 ]; then
+    echo "port-forward to service/gantry did not become ready" >&2
+    return 1
+  fi
   sh "$here/smoke.sh" "$scheme://localhost:18443" $password "$@"
   kill $forward
   wait $forward 2> /dev/null || true
@@ -82,9 +93,38 @@ upgrade() { h upgrade gantry "$chart" -f "$work/values.yaml" --wait --timeout 3m
 
 echo "--- a wrong setting, repaired by an upgrade"
 h install gantry "$chart" -f "$work/values.yaml" --set settings.GANTRY_CLASSIFICATION_PRESET=wrong > /dev/null
-# Nothing can be waited for that the cluster has not made yet.
-for _ in $(seq 60); do k get pod gantry-0 > /dev/null 2>&1 && break; sleep 1; done
-k wait pod/gantry-0 --for=jsonpath='{.status.containerStatuses[0].restartCount}'=1 --timeout=90s
+# Wait for the StatefulSet controller to create the pod and for WaitForFirstConsumer PVC binding.
+pod_created=0
+for _ in $(seq 90); do
+  if k get pod gantry-0 > /dev/null 2>&1; then
+    pod_created=1
+    break
+  fi
+  sleep 1
+done
+if [ "$pod_created" -ne 1 ]; then
+  echo "pod/gantry-0 was not created within 90s" >&2
+  exit 1
+fi
+k wait pvc/gantry-data --for=jsonpath='{.status.phase}'=Bound --timeout=120s
+restarted=0
+for _ in $(seq 120); do
+  restarts=$(k get pod gantry-0 -o jsonpath='{.status.containerStatuses[0].restartCount}' 2> /dev/null || true)
+  case "$restarts" in
+    ''|*[!0-9]*) ;;
+    *)
+      if [ "$restarts" -ge 1 ]; then
+        restarted=1
+        break
+      fi
+      ;;
+  esac
+  sleep 1
+done
+if [ "$restarted" -ne 1 ]; then
+  echo "pod/gantry-0 did not restart on invalid setting within 120s" >&2
+  exit 1
+fi
 upgrade
 use http
 k exec gantry-0 -- /usr/local/bin/gantry --sandbox-selftest | grep '"seccomp_supported":true' > /dev/null
