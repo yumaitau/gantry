@@ -83,6 +83,75 @@ fn project_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
     archive.finish().unwrap().into_inner()
 }
 
+// Use the same framing as the production parser process. Check the handoff
+// across two processes so no in-memory archive state can mask a missing lock.
+fn package_worker(name: &str, bytes: &[u8], temp: Value) -> Value {
+    use std::process::{Command, Stdio};
+    let hashes = gantry_identify::compute_digests(bytes);
+    let now = chrono::Utc::now();
+    let metadata = json!({
+        "service_name": "VulnSbom", "sid": "worker-test", "file_name": name,
+        "sha256": hashes.sha256, "depth": 0, "max_depth": 3, "deep_scan": false,
+        "service_params": {}, "temp_data": temp, "timeout_secs": 15,
+        "file_info": {
+            "sha256": hashes.sha256, "sha1": hashes.sha1, "md5": hashes.md5,
+            "type": if name.ends_with(".zip") { "archive/zip" } else { "text/json" },
+            "size": bytes.len(), "seen_first": now, "seen_last": now
+        }
+    });
+    let mut worker = Command::new(env!("CARGO_BIN_EXE_gantry"))
+        .arg("--parser-worker")
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = worker.stdin.take().unwrap();
+    for part in [serde_json::to_vec(&metadata).unwrap().as_slice(), bytes] {
+        stdin.write_all(&(part.len() as u32).to_be_bytes()).unwrap();
+        stdin.write_all(part).unwrap();
+    }
+    drop(stdin);
+    let output = worker.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", output.status);
+    let (size, payload) = output.stdout.split_at(4);
+    assert_eq!(
+        u32::from_be_bytes(size.try_into().unwrap()) as usize,
+        payload.len()
+    );
+    let mut response: Value = serde_json::from_slice(payload).unwrap();
+    response["SbomReport"].take()
+}
+
+#[test]
+fn parser_worker_uses_the_folder_lock_only_for_an_unambiguous_manifest() {
+    let manifest = br#"{"dependencies":{"lodash":"^4.17.15"}}"#;
+    let fixed = br#"{"packages":{"node_modules/lodash":{"version":"4.17.21"}}}"#;
+    let other = br#"{"packages":{"node_modules/lodash":{"version":"4.17.16"}}}"#;
+    let digest = gantry_identify::compute_digests(manifest).sha256;
+    let files = [
+        ("app/package.json", manifest.as_slice()),
+        ("app/package-lock.json", fixed.as_slice()),
+        ("other/package.json", manifest.as_slice()),
+        ("other/package-lock.json", other.as_slice()),
+    ];
+    let report = package_worker("app.zip", &project_zip(&files[..2]), json!({}));
+    let lock = &report[1][&digest];
+    assert_eq!(lock, &json!({"lodash": "4.17.21"}));
+    let child = package_worker(
+        "app_package.json",
+        manifest,
+        json!({(gantry_services::sbom_vuln::NPM_LOCK_KEY): lock}),
+    );
+    assert_eq!(child[0]["components"][0]["version"], "4.17.21");
+    assert_eq!(child[0]["vulnerabilities"], json!([]));
+    for members in [&files[..3], &files[..]] {
+        let result = package_worker("both.zip", &project_zip(members), json!({}));
+        assert_eq!(result[0]["truncated"], false);
+        assert_eq!(result[1], Value::Null);
+    }
+}
+
 fn split_project(lock: &str) -> Vec<u8> {
     let mut archive = tar::Builder::new(Vec::new());
     let mut header = tar::Header::new_gnu();
@@ -124,6 +193,18 @@ async fn check_package_transfers(server: &Server, admin: &str) {
         ])
     };
     let locked = project("4.17.21");
+    let fixed = br#"{"packages":{"node_modules/lodash":{"version":"4.17.21"}}}"#;
+    let affected = br#"{"packages":{"node_modules/lodash":{"version":"4.17.16"}}}"#;
+    let folder = project_zip(&[
+        ("my-app/package.json", manifest),
+        ("my-app/package-lock.json", fixed),
+    ]);
+    let two_folders = project_zip(&[
+        ("my-app/package.json", manifest),
+        ("my-app/package-lock.json", fixed),
+        ("other/package.json", manifest),
+        ("other/package-lock.json", affected),
+    ]);
     // One change per pair, so another advisory cannot explain a hold.
     let fixed_lock = LOCK_FILE.replace("1.2.3", "2.0.0");
     let flat = project_zip(&[("package-lock.json", fixed_lock.as_bytes())]);
@@ -155,6 +236,8 @@ async fn check_package_transfers(server: &Server, admin: &str) {
             "blocked",
         ),
         ("locked.zip", locked, true, "pass"),
+        ("folder.zip", folder, true, "pass"),
+        ("two-folders.zip", two_folders, false, "blocked"),
         ("package.json", manifest.to_vec(), false, "blocked"),
         ("vulnerable.zip", project("4.17.16"), false, "blocked"),
         ("incompatible.zip", project("5.1.0"), false, "blocked"),
@@ -204,7 +287,7 @@ async fn check_package_transfers(server: &Server, admin: &str) {
             "damaged.tar.gz" => Some("GZIP stream could not be decompressed"),
             "broken-lock.zip" => Some("package-lock.json"),
             "affected.tar.gz" => Some("GHSA-made-up"),
-            "vulnerable.zip" => Some("CVE-2021-23337"),
+            "vulnerable.zip" | "two-folders.zip" => Some("CVE-2021-23337"),
             _ => None,
         };
         if let Some(reason) = reason {

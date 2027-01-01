@@ -18,7 +18,8 @@ Microsoft Entra ID SAML replaces all previous SSO connections. Local accounts an
 
 ### Changed
 
-- Package reports identify nested archives that still need inspection and account for gzip members under one extraction limit. For supported npm ranges the report uses a compatible direct version from the adjacent lock file. See [inspection policies](docs/reference/console/gatekeeper.md#upgrading-inspection-policies).
+- **Existing installations with a required package check may hold more transfers after upgrading.** This includes JAR or WAR files containing libraries and ZIP files containing compressed logs or web assets such as `app.js.gz`. The report names the uninspected member. Extract it in an approved environment and submit the contents separately, or ask the sender for a flat archive. Test representative files against your [inspection policies](docs/reference/console/gatekeeper.md#upgrading-inspection-policies) before upgrading.
+- Package inspection checks all gzip members under one extraction limit. For supported npm ranges it uses a compatible direct version from the lock file in the same directory.
 
 ## [0.1.5] - 2027-01-01
 

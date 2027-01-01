@@ -1341,7 +1341,12 @@ impl Dispatcher {
             // package.json by digest, never by filename alone.
             if let Some(serde_json::Value::Object(mut locks)) = resolved {
                 for child in work_queue.iter_mut().skip(first_child) {
-                    if child.file_name == "package.json" {
+                    // Extract flattens directories with underscores.
+                    let name = child.file_name.to_ascii_lowercase();
+                    if name == "package.json"
+                        || name.ends_with("/package.json")
+                        || name.ends_with("_package.json")
+                    {
                         child.npm_lock = locks.remove(&child.sha256);
                     }
                 }

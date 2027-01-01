@@ -1432,8 +1432,11 @@ fn matches_npm_range(spec: &str, installed: &str) -> bool {
 struct ExtractionState {
     unfixed: usize,
     npm_ranges: HashMap<String, Vec<NpmDeclaration>>,
-    manifest_sha: Option<String>,
-    resolved: BTreeMap<String, String>,
+    // A child may be renamed or deduplicated by the extractor. Resolve its
+    // versions by directory first, then hand them over by content digest.
+    manifest_sha: HashMap<String, String>,
+    lock_digests: HashMap<String, HashSet<[u8; 32]>>,
+    resolved: HashMap<String, BTreeMap<String, String>>,
     // Directory, package name, then the direct installed versions for that name.
     npm_locks: HashMap<String, HashMap<String, HashSet<String>>>,
     components: Vec<SbomComponent>,
@@ -1455,13 +1458,48 @@ impl ExtractionState {
 
     fn read_member(&mut self, container: &str, name: &str, kind: ManifestKind, data: &[u8]) {
         let src = format_embedded_source_path(container, name);
-        if src == format!("{container}!/package.json") {
-            if self.manifest_sha.is_some() {
-                self.mark_truncated("More than one root package.json in archive");
+        let directory = src.rsplit_once('/').map_or("", |(dir, _)| dir);
+        if kind == ManifestKind::PackageLockJson {
+            self.lock_digests
+                .entry(directory.to_owned())
+                .or_default()
+                .insert(Sha256::digest(data).into());
+        } else if kind == ManifestKind::PackageJson {
+            let digest = hex::encode(Sha256::digest(data));
+            if self
+                .manifest_sha
+                .insert(directory.to_owned(), digest)
+                .is_some()
+            {
+                self.mark_truncated("More than one package.json in the same directory");
             }
-            self.manifest_sha = Some(hex::encode(Sha256::digest(data)));
         }
         read_manifest(self, kind, data, &src);
+    }
+
+    fn child_locks(&self) -> Option<Value> {
+        if self.truncated || self.resolved.is_empty() {
+            return None;
+        }
+        // One digest can represent several folders. Never choose one folder's
+        // versions when another has a different lock or no lock at all.
+        let mut first = HashMap::new();
+        let mut ambiguous = HashSet::new();
+        for (dir, digest) in &self.manifest_sha {
+            let other = *first.entry(digest).or_insert(dir);
+            if self.lock_digests.get(dir) != self.lock_digests.get(other) {
+                ambiguous.insert(digest);
+            }
+        }
+        let mut locks = serde_json::Map::new();
+        for (digest, dir) in first {
+            if !ambiguous.contains(digest) {
+                if let Some(versions) = self.resolved.get(dir) {
+                    locks.insert(digest.clone(), json!(versions));
+                }
+            }
+        }
+        (!locks.is_empty()).then_some(Value::Object(locks))
     }
 
     fn member_manifest(&mut self, name: &str) -> Option<ManifestKind> {
@@ -1959,7 +1997,14 @@ fn extract_components_with_status(
     let mut state = ExtractionState::default();
 
     // 1. Direct standalone manifest by filename
-    if let Some(kind) = classify_manifest_path(filename) {
+    // Extract flattens folder separators to underscores. Only a digest-bound
+    // handoff identifies such a renamed child as an npm manifest.
+    let manifest = if inherited.is_some() {
+        Some(ManifestKind::PackageJson)
+    } else {
+        classify_manifest_path(filename)
+    };
+    if let Some(kind) = manifest {
         let src = if filename.is_empty() {
             "manifest".to_string()
         } else {
@@ -2029,7 +2074,6 @@ fn extract_components_with_status(
 
     // Resolve after the last manifest, regardless of container order. Keep
     // exact declarations and transitive components even when their names match.
-    let root = format!("{filename}!");
     let mut replaced = HashSet::new();
     for (directory, declarations) in &state.npm_ranges {
         for declaration in declarations {
@@ -2043,16 +2087,16 @@ fn extract_components_with_status(
                     let installed = versions.iter().next().unwrap();
                     if matches_npm_range(&declaration.spec, installed) {
                         replaced.insert(index);
-                        if directory == &root {
-                            state
-                                .resolved
-                                .insert(declaration.name.clone(), installed.clone());
-                        }
+                        state
+                            .resolved
+                            .entry(directory.clone())
+                            .or_default()
+                            .insert(declaration.name.clone(), installed.clone());
                     } else {
                         state.unfixed += 1;
                     }
                 }
-                (Some(index), None) if filename == "package.json" => {
+                (Some(index), None) if inherited.is_some() => {
                     // Keep the child component and check the installed version against
                     // all advisories again. An unmatched range retains its lower bound.
                     let installed = inherited
@@ -3369,6 +3413,7 @@ fn assess_with_lock(
     inherited: Option<&Value>,
 ) -> (SbomVulnReport, Option<Value>) {
     let extracted = extract_components_with_status(bytes, file_type, filename, inherited);
+    let lock = extracted.child_locks();
     let unfixed_dependencies = extracted.unfixed;
     let components = extracted.components;
     let builtin_db = OfflineVulnDb::builtin();
@@ -3401,10 +3446,6 @@ fn assess_with_lock(
         }
         report.warnings.push(notice);
     }
-    let lock = extracted
-        .manifest_sha
-        .filter(|_| !report.truncated && !extracted.resolved.is_empty())
-        .map(|sha| json!({(sha): extracted.resolved}));
     (report, lock)
 }
 
@@ -4166,6 +4207,37 @@ mod tests {
             .vulnerabilities
             .iter()
             .any(|v| v.advisory_id == "CVE-2021-23337"));
+    }
+
+    #[test]
+    fn inventory_child_locks_are_independent_of_member_order_and_folder_names() {
+        let manifest = br#"{"dependencies":{"one":"^1.0.0"}}"#;
+        let second = br#"{"dependencies":{"two":"~2.0.0"}}"#;
+        let lock = br#"{"packages":{"node_modules/one":{"version":"1.2.0"}}}"#;
+        let changed = br#"{"name":"other","packages":{"node_modules/one":{"version":"1.2.0"}}}"#;
+        let lock_two = br#"{"packages":{"node_modules/two":{"version":"2.0.1"}}}"#;
+        let digest = |data: &[u8]| hex::encode(Sha256::digest(data));
+        let first = digest(manifest);
+        let other = digest(second);
+        for (sibling, shared) in [(lock.as_slice(), true), (changed.as_slice(), false)] {
+            let files = [
+                ("a/package.json", manifest.as_slice()),
+                ("a/package-lock.json", lock.as_slice()),
+                ("b/package-lock.json", sibling),
+                ("b/package.json", manifest.as_slice()),
+                ("package.json", second.as_slice()),
+                ("package-lock.json", lock_two.as_slice()),
+            ];
+            let mut reversed = files;
+            reversed.reverse();
+            for order in [files, reversed] {
+                let (_, locks) =
+                    assess_with_lock(&build_test_zip(&order), "", "app.zip", "", None, None);
+                let locks = locks.unwrap();
+                assert_eq!(locks[&other]["two"], "2.0.1");
+                assert_eq!(locks.get(&first).is_some(), shared);
+            }
+        }
     }
 
     #[test]
