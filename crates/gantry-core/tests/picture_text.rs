@@ -142,8 +142,7 @@ fn markings_in_scanned_pdfs_are_found() {
                 fax::Color::White
             }
         });
-        fax.encode_line(line, u16::try_from(width).unwrap())
-            .unwrap();
+        fax.encode_line(line, width).unwrap();
     }
     let fax = fax.finish().unwrap().finish();
 

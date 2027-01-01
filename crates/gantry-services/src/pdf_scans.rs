@@ -92,7 +92,7 @@ impl Page {
                 true => fax::Color::White,
                 false => fax::Color::Black,
             });
-            encoder.encode_line(dots, width).ok()?;
+            encoder.encode_line(dots, u32::from(width)).ok()?;
         }
         let data = encoder.finish().ok()?.finish();
         let again = open_fax(&data, self.width, self.height, &FaxKind::default(), None).ok()?;
