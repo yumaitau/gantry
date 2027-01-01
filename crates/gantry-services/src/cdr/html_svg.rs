@@ -273,6 +273,9 @@ fn normalize_uri_for_scheme_check(raw: &str) -> String {
 /// `application/xml`, `application/rdf+xml`, `text/xsl`, `application/ecmascript`, `text/css`, etc.).
 /// True for URIs that run script or load an active document when followed.
 pub(super) fn is_script_uri(raw: &str) -> bool {
+    if !raw.as_bytes().iter().any(|&b| b == b':' || b == b'&') {
+        return false;
+    }
     let norm = normalize_uri_for_scheme_check(raw);
     [
         "javascript:",
@@ -355,8 +358,16 @@ pub(super) fn remote_host(raw: &str) -> Option<String> {
 /// Where an attribute loads something from as soon as the file is opened, or, for `ping`, without a
 /// word when somebody follows the link.
 fn loaded_from(tag: &str, attribute: &str, value: &str) -> Option<String> {
-    let local = xml_local_name(attribute);
-    match local.as_str() {
+    let raw_local = attribute.rsplit(':').next().unwrap_or(attribute);
+    if raw_local.len() > 12 || !raw_local.is_ascii() {
+        return None;
+    }
+    let mut buf = [0u8; 12];
+    for (dst, &src) in buf.iter_mut().zip(raw_local.as_bytes()) {
+        *dst = src.to_ascii_lowercase();
+    }
+    let local = std::str::from_utf8(&buf[..raw_local.len()]).ok()?;
+    match local {
         "src" | "poster" | "background" | "dynsrc" | "lowsrc" | "ping" | "data" | "manifest" => {
             remote_host(value)
         }
@@ -376,12 +387,18 @@ fn loaded_from(tag: &str, attribute: &str, value: &str) -> Option<String> {
 /// Text with tags in it, without the attributes that load something from the internet. Also says how
 /// many there were, and adds where they lead to `hosts`.
 pub(super) fn without_remote_attributes(text: &str, hosts: &mut BTreeSet<String>) -> (String, u32) {
+    // A remote attribute requires `=` and a scheme/host/entity separator (`:`, `/`, `\`, or `&`).
+    let bytes = text.as_bytes();
+    if !bytes.contains(&b'=')
+        || !bytes
+            .iter()
+            .any(|&b| matches!(b, b':' | b'/' | b'\\' | b'&'))
+    {
+        return (text.to_string(), 0);
+    }
     let (mut out, mut copied, mut count) = (String::with_capacity(text.len()), 0, 0u32);
     for (at, _) in text.match_indices('<') {
-        let is_tag = text
-            .as_bytes()
-            .get(at + 1)
-            .is_some_and(u8::is_ascii_alphabetic);
+        let is_tag = bytes.get(at + 1).is_some_and(u8::is_ascii_alphabetic);
         if at < copied || !is_tag {
             continue;
         }
@@ -389,7 +406,9 @@ pub(super) fn without_remote_attributes(text: &str, hosts: &mut BTreeSet<String>
             continue;
         };
         for attr in &tag.attrs {
-            let value = attr.value.unwrap_or_default();
+            let Some(value) = attr.value else {
+                continue;
+            };
             if let Some(host) = loaded_from(&tag.local_name, attr.name, value) {
                 hosts.insert(host);
                 count = count.saturating_add(1);

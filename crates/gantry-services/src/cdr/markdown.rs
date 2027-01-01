@@ -276,20 +276,35 @@ fn without_script_links(text: &str) -> (String, u32) {
 /// Read the tag after a `<` as the HTML standard says to, and tell whether it could run something
 /// and how many bytes it has. A tag that is too long to read counts as active.
 fn read_tag(tag: &str, effort: usize) -> (bool, usize) {
+    #[inline]
+    fn is_space(b: u8) -> bool {
+        matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0C)
+    }
+    #[inline]
+    fn scan_until(bytes: &[u8], from: usize, limit: usize, stop: impl Fn(u8) -> bool) -> usize {
+        if from >= limit {
+            return limit;
+        }
+        match bytes[from..limit].iter().position(|&b| stop(b)) {
+            Some(n) => from + n,
+            None => limit,
+        }
+    }
+
     let bytes = tag.as_bytes();
-    let is_space = |b: u8| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0C);
-    let until = |from: usize, stop: &dyn Fn(u8) -> bool| {
-        let length = bytes[from..].iter().take(effort).position(|b| stop(*b));
-        length.map_or(bytes.len().min(from.saturating_add(effort)), |n| from + n)
-    };
-    let mut at = until(0, &|b| is_space(b) || matches!(b, b'/' | b'>'));
-    let name = tag[..floor(tag, at)].to_ascii_lowercase();
+    let limit = bytes.len().min(effort);
+    let mut at = scan_until(bytes, 0, limit, |b| is_space(b) || matches!(b, b'/' | b'>'));
+    let tag_name = &tag[..floor(tag, at)];
     // `<javascript:x()>` is a link in Markdown.
-    if ACTIVE.contains(&name.as_str()) || is_script_uri(&name) {
+    if ACTIVE
+        .iter()
+        .any(|active| active.eq_ignore_ascii_case(tag_name))
+        || is_script_uri(tag_name)
+    {
         return (true, at);
     }
     loop {
-        at = until(at, &|b| !is_space(b) && b != b'/');
+        at = scan_until(bytes, at, limit, |b| !is_space(b) && b != b'/');
         if at >= effort {
             return (true, at);
         }
@@ -298,27 +313,39 @@ fn read_tag(tag: &str, effort: usize) -> (bool, usize) {
         }
         let start = at;
         // An equals sign at the start belongs to the name.
-        at = until(at + 1, &|b| is_space(b) || matches!(b, b'/' | b'>' | b'='));
-        let name = tag[floor(tag, start)..floor(tag, at)].to_ascii_lowercase();
-        let after = until(at, &|b| !is_space(b));
+        at = scan_until(bytes, at + 1, limit, |b| {
+            is_space(b) || matches!(b, b'/' | b'>' | b'=')
+        });
+        let name = &tag[floor(tag, start)..floor(tag, at)];
+        let after = scan_until(bytes, at, limit, |b| !is_space(b));
         let mut value = "";
         let has_value = bytes.get(after) == Some(&b'=');
         if has_value {
-            let start = until(after + 1, &|b| !is_space(b));
+            let start = scan_until(bytes, after + 1, limit, |b| !is_space(b));
             let quote = bytes
                 .get(start)
                 .copied()
                 .filter(|b| matches!(b, b'"' | b'\''));
             let (from, to) = match quote {
-                Some(quote) => (start + 1, until(start + 1, &|b| b == quote)),
-                None => (start, until(start, &|b| is_space(b) || b == b'>')),
+                Some(quote) => (
+                    start + 1,
+                    scan_until(bytes, start + 1, limit, |b| b == quote),
+                ),
+                None => (
+                    start,
+                    scan_until(bytes, start, limit, |b| is_space(b) || b == b'>'),
+                ),
             };
             value = &tag[floor(tag, from)..floor(tag, to)];
             at = (to + usize::from(quote.is_some())).min(bytes.len());
         }
-        let runs = has_value && name.starts_with("on");
-        let is_style = name == "style" && is_dangerous_style(value);
-        if runs || is_style || name == "srcdoc" || is_script_uri(value) {
+        let runs = has_value && name.len() >= 2 && name.as_bytes()[..2].eq_ignore_ascii_case(b"on");
+        let is_style = name.eq_ignore_ascii_case("style") && is_dangerous_style(value);
+        if runs
+            || is_style
+            || name.eq_ignore_ascii_case("srcdoc")
+            || (!value.is_empty() && is_script_uri(value))
+        {
             return (true, at);
         }
     }
