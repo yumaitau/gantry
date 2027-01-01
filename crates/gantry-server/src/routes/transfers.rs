@@ -7842,7 +7842,7 @@ pub async fn put_sso_provider(
     p.origin = p.origin.trim().trim_end_matches('/').to_owned();
     p.tenant_id = p.tenant_id.trim().to_ascii_lowercase();
     p.signing_certificate = p.signing_certificate.trim().to_owned();
-    crate::entra::Entra::new(&p).map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    crate::entra::Entra::validate_settings(&p).map_err(|e| ApiError::BadRequest(e.to_string()))?;
 
     for (group, roles) in &p.role_mappings {
         let is_known = |role: &&String| {
@@ -8271,13 +8271,11 @@ async fn complete_saml_login(
                 }
                 u.name = verified.display_name.clone();
                 u.groups = verified.groups.clone();
-                if !provider.role_mappings.is_empty() {
-                    u.roles = mapped_roles.clone();
-                    u.is_admin = is_admin;
-                }
-                if !provider.clearance_mappings.is_empty() {
-                    u.classification = normalized_clearance.clone();
-                }
+                // Entra accounts take their access from the current assignments,
+                // including when the last mapping has been removed.
+                u.roles = mapped_roles.clone();
+                u.is_admin = is_admin;
+                u.classification = normalized_clearance.clone();
                 u.last_login = Some(Utc::now());
                 access_reduced = access_was_reduced(&before, u, state.markings());
                 if access_reduced {

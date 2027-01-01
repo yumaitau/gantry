@@ -389,6 +389,52 @@ async fn browser_post_redirects_home_with_a_working_session_and_clears_the_bindi
 }
 
 #[tokio::test]
+async fn a_changed_upn_keeps_the_link_and_removing_the_last_mapping_resets_access() {
+    let (_dir, app, admin) = setup_gantry_app().await;
+    let idp = mock();
+    let group = "f72a3353-69ab-4bd0-81be-86e25e2c3ab1";
+    let mut provider = settings();
+    provider["role_mappings"] = json!({(group): ["admin"]});
+    provider["clearance_mappings"] = json!({(group): "PROTECTED"});
+    assert_eq!(
+        send(&app, put_json(CONFIG, &admin, &provider)).await.0,
+        StatusCode::OK
+    );
+
+    let (status, _, body) = sign_in(&app, &idp, json!({"groups":[group]})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["api_response"]["is_admin"], true);
+    assert_eq!(body["api_response"]["classification"], "PROTECTED");
+
+    let mut no_mappings = settings();
+    no_mappings["allow_jit_provisioning"] = json!(false);
+    assert_eq!(
+        send(&app, put_json(CONFIG, &admin, &no_mappings)).await.0,
+        StatusCode::OK
+    );
+    let renamed =
+        json!({"groups":[group], "preferred_username":"jo_example.org#EXT#@agency.example"});
+    let (status, _, body) = sign_in(&app, &idp, renamed).await;
+    assert_eq!(status, StatusCode::OK);
+    let account = &body["api_response"];
+    assert_eq!(account["username"], "jo");
+    assert_eq!(account["roles"], json!(["user"]));
+    assert_eq!(account["is_admin"], false);
+    let markings = ClassificationEngine::new(au_pspf_ism_config()).unwrap();
+    assert_eq!(account["classification"], markings.unrestricted());
+
+    // A new guest cannot choose a local account name via an unsupported UPN.
+    assert_eq!(
+        send(&app, put_json(CONFIG, &admin, &settings())).await.0,
+        StatusCode::OK
+    );
+    let guest = json!({"sub":TENANT, "preferred_username":"guest#EXT#@agency.example"});
+    let (status, _, body) = sign_in(&app, &idp, guest).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["api_response"]["username"], TENANT);
+}
+
+#[tokio::test]
 async fn other_providers_and_directory_sync_cannot_be_turned_on() {
     let (_dir, app, admin) = setup_gantry_app().await;
     for kind in ["saml", "oauth2", "oidc", "okta", ""] {

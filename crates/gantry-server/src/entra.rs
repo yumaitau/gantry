@@ -50,6 +50,15 @@ fn guid(value: &str) -> Result<Uuid> {
 
 impl Entra {
     pub fn new(p: &SsoProviderConfig) -> Result<Self> {
+        ensure!(p.enabled, "This connection is disabled");
+        Self::from_settings(p, SystemTime::now())
+    }
+
+    pub fn validate_settings(p: &SsoProviderConfig) -> Result<()> {
+        Self::from_settings(p, SystemTime::now()).map(|_| ())
+    }
+
+    fn from_settings(p: &SsoProviderConfig, now: SystemTime) -> Result<Self> {
         ensure!(p.kind == KIND, "Only Microsoft Entra ID SAML is supported");
         let tenant = guid(&p.tenant_id)
             .context("Enter the Microsoft Entra directory (tenant) ID as a GUID")?;
@@ -84,10 +93,11 @@ impl Entra {
         let cert =
             x509_cert::Certificate::from_der(&der).context("Invalid SAML signing certificate")?;
         let validity = cert.tbs_certificate().validity();
-        let now = SystemTime::now();
+        // An expired certificate must not prevent an administrator from switching off SSO.
         ensure!(
-            validity.not_before.to_system_time() <= now
-                && now < validity.not_after.to_system_time(),
+            !p.enabled
+                || (validity.not_before.to_system_time() <= now
+                    && now < validity.not_after.to_system_time()),
             "The SAML signing certificate is outside its validity period"
         );
         let issuer = format!("https://sts.windows.net/{tenant}/");
@@ -174,18 +184,18 @@ impl Entra {
         } else {
             name
         };
-        let username = if login.is_empty() {
-            object.to_string()
-        } else {
+        // Guest UPNs may contain '#'. The account name is only a suggestion for
+        // provisioning. An existing link always resolves by issuer and object ID.
+        let username = if !login.is_empty()
+            && login.len() <= 64
+            && login
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-@".contains(&b))
+        {
             login.to_ascii_lowercase()
+        } else {
+            object.to_string()
         };
-        ensure!(
-            username.len() <= 64
-                && username
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._-@".contains(&b)),
-            "Invalid account name"
-        );
         let display = single(DISPLAY)?;
         let display_name = if display.is_empty() {
             &username
@@ -208,5 +218,32 @@ impl Entra {
             groups,
             second_factor,
         })
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/support/entra.rs"]
+mod fixture;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_connection_can_be_switched_off_after_its_certificate_expires() {
+        let mut provider: SsoProviderConfig = serde_json::from_value(serde_json::json!({
+            "id": "agency", "name": "Agency", "kind": KIND, "enabled": true,
+            "tenant_id": fixture::TENANT, "origin": "https://gantry.example.org",
+            "signing_certificate": fixture::SIGNER.0,
+        }))
+        .unwrap();
+        let later = SystemTime::now() + std::time::Duration::from_secs(7 * 86400);
+        assert!(Entra::new(&provider).is_ok());
+        assert!(Entra::from_settings(&provider, later).is_err());
+        provider.enabled = false;
+        assert!(Entra::from_settings(&provider, later).is_ok());
+        assert!(Entra::new(&provider).is_err());
+        provider.enabled = true;
+        assert!(Entra::from_settings(&provider, later).is_err());
     }
 }

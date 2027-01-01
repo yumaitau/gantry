@@ -472,6 +472,10 @@ export function SingleSignOn() {
               Roles and clearance from groups
             </summary>
             <div className="mt-4 space-y-4">
+              <p className="text-xs text-[var(--color-ink-2)]">
+                Each Entra sign-in replaces roles and clearance, including manual changes.
+                With no matching groups, the account gets the user role and lowest clearance.
+              </p>
               <MappingRowsEditor
                 title="Roles"
                 valuePlaceholder="approver, admin"
