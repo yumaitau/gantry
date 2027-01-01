@@ -22,7 +22,7 @@ The public page reports checks with qpdf and Poppler for PDFs, oletools for Offi
 
 Use the [gauntlet](../scripts/cdr-gauntlet.py) for a new scorecard on a buyer's files. It uses its own fixtures and checks. Its total cannot reproduce the 23-case benchmark. Keep the benchmark harness separate. It has external service integrations.
 
-1. Use an isolated Linux test installation and an authorised test account. Record the Git commit or release digest, policy, platform and enabled services. Use the site's normal secret manager to supply `GANTRY_API_KEY` to the process. Keep credentials out of the command line and logs.
+1. Use an isolated Linux test installation and an authorised test account. Record the Git commit or release digest, the settings of the `default` policy, platform and enabled services. The gauntlet uses only `default` for the supplied corpus. It has no option to select a named pilot policy. Use the site's normal secret manager to supply `GANTRY_API_KEY` to the process. Keep credentials out of the command line and logs.
 2. Provide Python 3, Pillow, openpyxl, LibreOffice (`soffice`), Poppler (`pdfinfo` and `pdftoppm`) and `unzip`. Record versions. Work in a disposable environment without sensitive material. Check the available tools and any skipped measurements before interpreting the result.
 3. From the repository root, put approved, non-sensitive samples in a fresh `pilot-files` directory. Include a known-good document of each required type. Keep a private list of expected outcomes and input hashes. Use a fresh output path outside that directory.
 
@@ -32,8 +32,14 @@ python3 scripts/cdr-gauntlet.py --url http://127.0.0.1:8080 \
   --corpus-dir ./pilot-files --json-out ./pilot-scorecard.json
 ```
 
-4. Check the exit status, individual rows and console output. The script also runs built-in cases and a parser-worker check. It skips empty files and files over 50 MiB in the supplied folder and ignores hidden filenames. Reconcile the inventory to the `Corpus` rows. A refusal can pass the safety check. Record it as a refusal and separately decide whether a reader needed that file. A passing row may also say `NOT COMPARED`. For supplied Office and PDF files the script checks page counts and visually compares only the first page. ZIP checks cover unpacking. There is no minimum similarity score. Review all pages and contents that matter to the workflow. The second pass checks a clean verdict. Compare hashes separately for byte identity.
-5. Save the scorecard, skipped cases, checksums and settings together. Compare the results after an update and after restoring the previous build. If a required check was interrupted or unavailable, record it as incomplete and rerun it before acceptance. Keep customer filenames and results private.
+4. Check the exit status, individual rows and console output. The script also runs built-in cases and a parser-worker check. It skips empty files and files over 50 MiB in the supplied folder and ignores hidden filenames. Reconcile the inventory to the `Corpus` rows. A refusal can pass the safety check. Record it as a refusal and separately decide whether a reader needed that file. A passing row may also say `NOT COMPARED`. For supplied Office and PDF files the script checks page counts and visually compares only the first page. ZIP checks cover unpacking. There is no minimum similarity score. The second pass checks for a clean verdict. The scorecard retains neither output. The first-pass files are temporary and the script discards the second-pass bytes.
+5. For a named policy, manual review or a byte comparison, run a separate check on the same approved samples.
+
+   - Use an authenticated `POST /api/v4/cdr/protect/?policy={policy}&name={filename}&format=json` with the URL-encoded policy and filename and the file bytes as `application/octet-stream`. Record the policy and outcome.
+   - For a successful clean or sanitised result, decode `api_response.sanitized_base64` into a restricted test directory outside the corpus. Repeat with those bytes and the returned `api_response.report.sanitized_filename` (or the original name if absent). Keep both outputs separately.
+   - Review all relevant pages and contents against the original. Compare SHA-256 hashes of the two outputs if byte identity matters. Record a refusal or missing output separately and delete the copies according to the test retention policy.
+
+6. Save the scorecard, skipped cases, checksums and settings together. Compare the results after an update and after restoring the previous build. If a required check was interrupted or unavailable, record it as incomplete and rerun it before acceptance. Keep customer filenames and results private.
 
 ## Brief for an independent laboratory
 

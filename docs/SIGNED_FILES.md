@@ -73,9 +73,12 @@ Gantry passes over MD5 and SHA-1, because two different files can be made with t
 
 ## What receivers get
 
-Recipients of a rebuilt copy cannot verify the sender's signature on it. Fetch Gantry's signed receipt with `GET /api/v4/transfer/quarantine/{id}/receipt`. Submit the returned receipt under the `receipt` field to `POST /api/v4/transfer/receipt/verify` and require `valid` to be true. The `manifest.source_signatures` field is omitted when empty.
+A rebuilt copy no longer carries the original file signature. Gantry’s signed release receipt records the input and output hashes. It omits `manifest.source_signatures` when there are no source signatures.
 
-Cleaning changes files, so a list of checksums does not match the cleaned files any more. Receivers can compare those with `output_sha256` in the receipt.
+1. After release, an authorised submitter, sponsor, approver, auditor or effective administrator with the required clearance can fetch `GET /api/v4/transfer/quarantine/{id}/receipt`. Take the receipt object from `api_response`. If the recipient cannot fetch it directly, an authorised participant can send that object through an approved channel.
+2. When verifying another agency’s receipt, obtain the sending agency’s public signing key through an independent trusted channel. Do not take the key from the receipt itself. Without an explicit key, the receiving server uses its own agency key.
+3. On the receiving server, sign in and send `POST /api/v4/transfer/receipt/verify` with the receipt object in `receipt` and the trusted sender key in `trusted_public_key_pem`. Include the released bytes as `file_base64` to verify the file as well.
+4. Require `api_response.valid` to be true. An HTTP 200 response alone does not establish validity. If you supplied the file, also require `api_response.file_verified` to be true. Otherwise compare the released file’s SHA-256 digest with `manifest.output_sha256` in the verified receipt.
 
 If a contract has to keep its signature, keep the signed file where it was made, and send the cleaned one for reading.
 

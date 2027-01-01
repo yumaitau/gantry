@@ -236,6 +236,16 @@ async fn check_package_transfers(server: &Server, admin: &str) {
             "blocked",
         ),
         ("locked.zip", locked, true, "pass"),
+        (
+            "ambiguous.zip",
+            project_zip(&[
+                ("app/package.json", manifest),
+                ("app/package-lock.json", fixed),
+                ("app/npm-shrinkwrap.json", br#"{"packages":{}}"#),
+            ]),
+            false,
+            "blocked",
+        ),
         ("folder.zip", folder, true, "pass"),
         ("two-folders.zip", two_folders, false, "blocked"),
         ("package.json", manifest.to_vec(), false, "blocked"),
@@ -287,7 +297,7 @@ async fn check_package_transfers(server: &Server, admin: &str) {
             "damaged.tar.gz" => Some("GZIP stream could not be decompressed"),
             "broken-lock.zip" => Some("package-lock.json"),
             "affected.tar.gz" => Some("GHSA-made-up"),
-            "vulnerable.zip" | "two-folders.zip" => Some("CVE-2021-23337"),
+            "vulnerable.zip" | "two-folders.zip" | "ambiguous.zip" => Some("CVE-2021-23337"),
             _ => None,
         };
         if let Some(reason) = reason {

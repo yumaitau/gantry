@@ -541,6 +541,15 @@ async fn portal_uploads_need_an_independent_decision_and_stay_with_one_client() 
         if reason.is_none() {
             assert_eq!((code, content.as_str()), (200, text));
         } else {
+            let rejected = db.get_quarantine_item(id).unwrap().unwrap();
+            assert_eq!(
+                rejected.status,
+                gantry_models::QuarantineStatus::Rejected,
+                "{name}"
+            );
+            let decision = rejected.approvals.last().expect("recorded rejection");
+            assert_eq!(decision.action, "reject", "{name}");
+            assert_eq!(decision.reviewer, "reviewer", "{name}");
             assert!(code >= 400, "{name}");
         }
     }

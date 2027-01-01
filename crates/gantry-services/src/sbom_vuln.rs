@@ -2076,6 +2076,16 @@ fn extract_components_with_status(
     // exact declarations and transitive components even when their names match.
     let mut replaced = HashSet::new();
     for (directory, declarations) in &state.npm_ranges {
+        // Merging per-package versions loses omissions. A shrinkwrap that
+        // omits a package cannot confirm the adjacent lock's version.
+        if state
+            .lock_digests
+            .get(directory)
+            .is_some_and(|locks| locks.len() > 1)
+        {
+            state.unfixed += declarations.len();
+            continue;
+        }
         for declaration in declarations {
             let versions = state
                 .npm_locks
@@ -4207,6 +4217,35 @@ mod tests {
             .vulnerabilities
             .iter()
             .any(|v| v.advisory_id == "CVE-2021-23337"));
+    }
+
+    #[test]
+    fn conflicting_sibling_locks_keep_the_estimate_and_withhold_child_versions() {
+        let manifest = br#"{"dependencies":{"lodash":"^4.17.15"}}"#;
+        let fixed = br#"{"packages":{"node_modules/lodash":{"version":"4.17.21"}}}"#;
+        let empty = br#"{"packages":{}}"#;
+        for (lock, shrinkwrap) in [(fixed.as_slice(), empty.as_slice()), (empty, fixed)] {
+            let files = [
+                ("app/package.json", manifest.as_slice()),
+                ("app/package-lock.json", lock),
+                ("app/npm-shrinkwrap.json", shrinkwrap),
+            ];
+            let (report, handoff) =
+                assess_with_lock(&build_test_zip(&files), "", "app.zip", "", None, None);
+            assert_eq!(report.unfixed_dependencies, 1);
+            assert!(!report.truncated);
+            assert!(handoff.is_none());
+            for version in ["4.17.15", "4.17.21"] {
+                assert!(report
+                    .components
+                    .iter()
+                    .any(|c| c.name == "lodash" && c.version == version));
+            }
+            assert!(report
+                .vulnerabilities
+                .iter()
+                .any(|v| v.advisory_id == "CVE-2021-23337"));
+        }
     }
 
     #[test]

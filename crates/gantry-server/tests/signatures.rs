@@ -88,6 +88,25 @@ async fn a_transfer_says_who_signed_the_file() {
         "{checked}"
     );
 
+    // A receiver with its own signing identity needs the sender's trusted key.
+    let receiver = Server::new();
+    let recipient = receiver.person("recipient", false);
+    for (trusted, valid) in [
+        (None, false),
+        (Some(server.state.signing_key.public_key_pem()), true),
+    ] {
+        let (status, checked) = call(
+            &receiver,
+            &recipient,
+            "post",
+            "receipt/verify",
+            json!({ "receipt": receipt, "trusted_public_key_pem": trusted }),
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(checked["valid"], valid);
+    }
+
     let mut changed = SIGNED.to_vec();
     let at = SIGNED.windows(6).position(|w| w == b"12,000").unwrap();
     changed[at] = b'9';

@@ -82,7 +82,8 @@ flowchart TD
   - Identical schema migrations and `access_lvl` classification filtering.
   - Serialised `audit_log` hash-chain appends using `SELECT ... FOR UPDATE` on a single-row `audit_chain_head` table inside the same transaction.
   - Transactional `diode_channels` sequence increments and atomic TOTP replay-step updates (`user_mfa`).
-  - Shared one-use sign-in state, `sessions`, `idempotency_keys`, and `siem_dlq` tables (already persisted in SQL, so they become multi-node automatically).
+  - Gantry already stores pending Entra SAML requests in the SQL table `oidc_states` (a historical name). Move it, `sessions`, `idempotency_keys` and `siem_dlq` to the shared database and test atomic consumption across nodes.
+  - [Passkey challenges](../crates/gantry-server/src/passkeys.rs) live in a process-local map. Before routing sign-in requests across nodes, share that state with its expiry and client binding. Verify that a second node can consume a challenge exactly once and that replay fails on either node.
 
 ### Phase 2: Shared `BlobStore` Implementation
 
