@@ -69,7 +69,12 @@ Found a weakness? [Tell us in private](SECURITY.md).
 - [**Email**](docs/EMAIL.md) — How to put Gantry in front of Exchange, Microsoft 365, or another mail server, what happens to each message, and how to try it.
 - [**Kubernetes**](docs/KUBERNETES.md) — The Helm chart: installation, keys, network rules, updates, backups, and what to do if it does not start.
 - [**Linux Service & Installation Without a Network**](docs/LINUX_AND_OFFLINE.md) — Gantry as a service with systemd, and how to bring it into a network without internet and check it there.
-- [**Enterprise & Government Readiness Audit**](docs/ENTERPRISE_READINESS_AUDIT.md) — What is missing and what is in place for government and enterprise use, checked against the code.
+- [**Enterprise & Government Readiness Audit**](docs/ENTERPRISE_READINESS_AUDIT.md): What is missing and what is in place for government and enterprise use, checked against the code.
+- [**30-Day Pilot Pack**](docs/PILOT_PACK.md): Scripted clean install (`scripts/pilot-install.sh`), automated acceptance checks, weekly evaluation plan, and go/no-go success measures.
+- [**Hardening Guide & Operator Runbook**](docs/HARDENING_AND_RUNBOOK.md): Production hardening settings, upgrades, backups, cryptographic key rotation, and Microsoft Sentinel SIEM setup.
+- [**SAML & Active Directory via OIDC Broker**](docs/SSO_SAML_AD_BROKER.md): Step-by-step broker configuration for Microsoft Entra ID, Keycloak (LDAPS and SAML 2.0), and AD FS.
+- [**High-Availability Architecture Design**](docs/HA_ARCHITECTURE_DESIGN.md): Why Gantry v0.1.x runs on a single server, warm-standby recovery with `scripts/backup-restore-drill.sh`, and the multi-node HA roadmap.
+- [**Penetration Test Preparation Pack**](docs/PENTEST_PREP.md): Attack surface inventory, threat-model priorities, test account matrix, and engagement scoping checklist.
 - [**ISM Controls Matrix**](docs/ISM_CONTROLS_MATRIX.md) — 85 controls of the Australian Information Security Manual: what Gantry does for each, what it does not, and what is up to you.
 
 ---

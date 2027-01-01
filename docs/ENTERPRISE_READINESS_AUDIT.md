@@ -18,15 +18,15 @@ Gantry can be evaluated and piloted now, on a single server. These three things 
 
 | Gap | Detail |
 | :--- | :--- |
-| Penetration test and IRAP assessment | Both need accredited assessors. The [ISM controls matrix](ISM_CONTROLS_MATRIX.md) and `scripts/generate-assurance-bundle.sh` give them a starting point. |
-| High availability | One SQLite writer and one local file store (`LocalFileStore` is the only `BlobStore`). Live events, rate limits, and sign-in throttling are held in memory. Several servers would need a shared database, shared storage, and a shared queue. |
-| Recovery is manual | Gantry can make a [backup](BACKUP_AND_DR.md) every day by itself, and check it (`GANTRY_BACKUP_DIR`). A copy on another machine, the restore (`--restore`), and the move to a new server are for the administrator. |
+| Penetration test and IRAP assessment | Both need accredited assessors. The [ISM controls matrix](ISM_CONTROLS_MATRIX.md), the [penetration test preparation pack](PENTEST_PREP.md), and `scripts/generate-assurance-bundle.sh` give them a starting point. |
+| High availability | One SQLite writer and one local file store (`LocalFileStore` is the only `BlobStore`). Live events, rate limits, and sign-in throttling are held in memory. Several servers would need a shared database, shared storage, and a shared queue; see the [high-availability architecture design](HA_ARCHITECTURE_DESIGN.md) for the planned migration path. |
+| Recovery is manual | Gantry can make a [backup](BACKUP_AND_DR.md) every day by itself, and check it (`GANTRY_BACKUP_DIR`). Offsite copies, restore (`--restore`), and failover to a warm-standby server are operator procedures. [`scripts/backup-restore-drill.sh`](../scripts/backup-restore-drill.sh) provides a repeatable restore-time drill. |
 
 ### Likely to be raised
 
 | Gap | Detail |
 | :--- | :--- |
-| SAML and LDAP | Not available. An identity provider that speaks OpenID Connect can stand in front of either. |
+| SAML and LDAP | Not built in natively. An identity provider that speaks OpenID Connect can stand in front of either; see [SAML 2.0 and Active Directory via an OIDC broker](SSO_SAML_AD_BROKER.md) for Entra ID, Keycloak, and AD FS guides. |
 | Phishing-resistant MFA | Local accounts can use [passkeys](PASSKEYS.md) since 28 December 2026, but nobody has tried them with a physical security key or a phone yet. There are no smart cards. Single sign-on can require them at the identity provider. |
 | MFA and single sign-on | `GANTRY_REQUIRE_MFA` relies on the identity provider for people who use single sign-on. If the provider's tokens do not say that a second factor was used, an administrator has to vouch for it. |
 | Bootstrap password | A generated one has to be changed at the first sign-in. One given as `GANTRY_ADMIN_PASSWORD` does not, because scripts may sign in with it. |
@@ -59,4 +59,5 @@ Gantry can be evaluated and piloted now, on a single server. These three things 
 | Backups | One each day, checked, with a mail to the administrators if one fails | No: `GANTRY_BACKUP_DIR` |
 | Australian content | PSPF and ISM markings and caveats; ABN, ACN, BSB, TFN, Medicare, and passport numbers | Markings: `--classification-preset au-pspf-ism` |
 | Supply chain | Image scanning, component list, and build provenance in CI; pinned actions; licence and advisory checks | Yes |
-| Evidence | Formal proofs of the core rules, fuzzing of the file parsers, and tests of every release path | — |
+| Evidence | Formal proofs of the core rules, fuzzing of the file parsers, and tests of every release path | Always on |
+| Pilot and operations | [30-day pilot pack](PILOT_PACK.md) with scripted clean install, [hardening guide and operator runbook](HARDENING_AND_RUNBOOK.md) (including Microsoft Sentinel SIEM setup), and [vulnerability disclosure policy](../SECURITY.md) | Docs and scripts included |
