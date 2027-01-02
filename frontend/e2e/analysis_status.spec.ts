@@ -99,4 +99,6 @@ test('storage and disk measurements can be unavailable independently', async ({ 
   await page.getByRole('button', { name: 'Refresh', exact: true }).first().click();
   await expect(page.getByText('Free disk space').locator('..')).toContainText('4.0 GB');
   await expect(page.getByText('Storage used').locator('..')).toContainText('Unknown');
+  // An answer to an earlier request can have satisfied the lines above. The last one must not be cut off.
+  await page.unrouteAll({ behavior: 'wait' });
 });
