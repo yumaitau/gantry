@@ -1265,7 +1265,8 @@ export const PAGES: DocPage[] = [
         heading: 'Edit an account',
         paragraphs: [
           'Click the pencil. **New password (optional)** can stay empty.',
-          'The last active administrator cannot lose the role: `This is the only active administrator; promote another user first`.',
+          'The last active administrator cannot lose the role: `This is the only active administrator; promote another user first`. The last one who signs in without Entra ID cannot lose it either, be turned off or be deleted. Make another one first, with a password.',
+          '**End link** is for somebody who has another object ID in Entra ID now, or if the wrong person was linked. Nobody can sign in with the account until you link it again or give it a password.',
         ],
         callout: {
           tone: 'warn',
@@ -1330,7 +1331,7 @@ export const PAGES: DocPage[] = [
           },
           {
             title: 'Save the connection and review retired accounts',
-            body: 'Verify the user object ID in the correct tenant. Choose the existing account and enabled connection and select Link account. Obtain approval when required. Accounts that got a password instead are in the list too. Linking ends that password, their passkeys and codes. Disable leavers in Gantry too. Entra alone does not end existing Gantry sessions or API keys. New users must wait until every active retired account has been reviewed.',
+            body: 'Verify the user object ID in the correct tenant. Choose the existing account and enabled connection and select Link account. Obtain approval when required. Accounts that got a password instead are in the list too. Linking ends that password, their passkeys and codes. Link them before you let accounts be created at the first sign-in, or they get a second one. Disable leavers in Gantry too. Entra alone does not end existing Gantry sessions or API keys. New users must wait until every active retired account has been reviewed.',
           },
           {
             title: 'Save and test in a private window or separate browser profile',
@@ -1345,6 +1346,7 @@ export const PAGES: DocPage[] = [
         bullets: [
           '`GET /api/v4/user/list`, `GET`, `POST`, `DELETE /api/v4/user/{username}`: accounts. With `create_only: true`, an existing account is not changed (`409`).',
           '`DELETE /api/v4/user/{username}/mfa`: reset the second factor',
+          '`DELETE /api/v4/user/{username}/sign-on`: end the link to Entra ID',
           '`GET /api/v4/auth/sso/providers`, `PUT`, `DELETE /api/v4/auth/sso/providers/{id}`: providers',
         ],
       },

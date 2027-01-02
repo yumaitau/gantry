@@ -123,6 +123,7 @@ Go through this list before you let people in:
 | **Does not answer, so files are held** | Gantry cannot reach the antivirus. Start the engine or correct its address. |
 | Single sign-on does not work | Open **System → Status → Audit log**, and type `auth.saml`. The entry has the reason. |
 | `This is the only active administrator; promote another user first` | Create another administrator first. |
+| `This is the only administrator who can sign in when Entra ID fails. Make another one first, with a password` | Create another administrator with a password first. |
 | `Another administrator has to approve this change.` | Two administrators are on. Ask the other one to open **System → Changes**. |
 
 Two limits: people who can change server settings or files of the server do not need a second administrator. And Gantry does not connect to Active Directory by itself. Use single sign-on for that.

@@ -295,7 +295,18 @@ test('an account without its provider can get a password', async ({ page }) => {
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('Signs in through single sign-on');
   await expect(dialog.getByLabel('New password (optional)')).toHaveCount(0);
-  await page.keyboard.press('Escape');
+  let ended = false;
+  await page.route(/\/api\/v4\/user\/entra-sam\/sign-on$/, (route) => {
+    ended = route.request().method() === 'DELETE';
+    return route.fulfill(envelope({ success: true }));
+  });
+  await dialog.getByRole('button', { name: 'End link' }).click();
+  const ending = page.getByRole('dialog', { name: 'End the link to Entra ID?' });
+  await expect(ending).toContainText('Nobody can sign in with the account until you link it again');
+  expect(ended).toBe(false);
+  await ending.getByRole('button', { name: 'End link' }).click();
+  await expect.poll(() => ended).toBe(true);
+  await expect(dialog).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Edit okta-jo' }).click();
   await expect(dialog).toContainText('This person cannot sign in now');

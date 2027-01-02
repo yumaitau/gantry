@@ -34,6 +34,8 @@ const THINGS: Array<[string, string]> = [
 function titleOf({ action, kind }: WaitingChange): string {
   if (action === 'user.mfa.reset') return 'Reset the two-factor authentication of';
   if (action === 'user.passkey_code') return 'Make a code for a passkey for';
+  if (action === 'sso.link') return 'Link to Entra ID:';
+  if (action === 'sso.unlink') return 'End the link to Entra ID of';
   if (action === 'safelist.enable') return 'Turn on safelist entry';
   const thing = THINGS.find(([start]) => action.startsWith(start))?.[1] ?? action;
   if (action.endsWith('.reset')) return `Bring back the shipped ${thing}`;
@@ -78,6 +80,12 @@ const LABELS: Record<string, Record<string, string>> = {
     roles: 'Roles',
     two_factor_authentication: 'Two-factor authentication',
     can_add_a_passkey_with_a_code: 'Can add a passkey with a code, for a day',
+    is_signed_out: 'Signed out everywhere',
+  },
+  'sso.unlink': {
+    single_sign_on: 'Signs in with Entra ID',
+    is_admin: 'Administrator',
+    roles: 'Roles',
     is_signed_out: 'Signed out everywhere',
   },
   'siem.sink': {

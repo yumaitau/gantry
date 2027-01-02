@@ -8032,6 +8032,8 @@ pub async fn link_account(
                 &subject,
                 &nobody_knows,
             )?;
+            // Somebody else can have asked for a change with the password that ended.
+            forget_those_of(&state, &username);
             ok(json!({"username":username, "linked":true}))
         }
     };

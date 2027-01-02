@@ -369,25 +369,7 @@ pub async fn save_user(
                 // other as the one that remains.
                 let _admin_guard = ADMIN_CHANGE_LOCK.lock().await;
                 if change.is_admin == Some(false) || change.is_active == Some(false) {
-                    let users = state.db().list_users()?;
-                    let gone = state.db().retired_sign_ons()?;
-                    let is_active_admin = |u: &User| u.is_admin && u.is_active;
-                    // Nobody can sign in with an account whose connection is gone.
-                    let can_administer = |u: &User| {
-                        is_active_admin(u) && gone.iter().all(|(name, _)| *name != u.username)
-                    };
-                    let target_is_admin = users
-                        .iter()
-                        .any(|u| u.username == uname && is_active_admin(u));
-                    let another_remains = users
-                        .iter()
-                        .any(|u| u.username != uname && can_administer(u));
-                    if target_is_admin && !another_remains {
-                        return Err(ApiError::Conflict(
-                            "This is the only active administrator; promote another user first"
-                                .to_string(),
-                        ));
-                    }
+                    state.db().administrator_remains_without(uname)?;
                 }
 
                 let is_own = caller.user.username == uname;
@@ -858,6 +840,7 @@ pub async fn delete_user(
             let _admin_guard = ADMIN_CHANGE_LOCK.lock().await;
             // Decisions stay with the name of the account. Whoever reads them later has to know who that was.
             let name = state.db().get_user(&username)?.map(|user| user.name);
+            state.db().administrator_remains_without(&username)?;
             let deleted = state.db().delete_user(&username)?;
             if !deleted {
                 return Err(ApiError::NotFound(format!("User '{username}' not found")));
@@ -925,6 +908,55 @@ pub async fn reset_user_mfa(
                 json!({ "mfa_removed": removed, "passkeys_removed": passkeys }),
             );
             ok(json!({ "success": true, "mfa_removed": removed, "passkeys_removed": passkeys }))
+        }
+    };
+    agreed(&state, &admin, now, |_| Ok(Some(change)), work).await
+}
+
+/// `DELETE /api/v4/user/{username}/sign-on`: end the link to Entra ID. Afterwards nobody can sign in with the
+/// account until it is linked again or gets a password.
+pub async fn end_sign_on(
+    State(state): State<AppState>,
+    AdminUser(admin): AdminUser,
+    Path(username): Path<String>,
+) -> ApiResult<ApiJson<Value>> {
+    let missing = || ApiError::NotFound(format!("User '{username}' not found"));
+    let user = state.db().get_user(&username)?.ok_or_else(missing)?;
+    if admin.username == username {
+        return Err(ApiError::Conflict(
+            "Another administrator has to end your own link".to_string(),
+        ));
+    }
+    let not_linked = || ApiError::Conflict("This account is not linked to Entra ID".to_string());
+    if !state.db().is_linked_to_entra(&username)? {
+        return Err(not_linked());
+    }
+    let shown = |user: &User, is_linked: bool| {
+        json!({
+            "single_sign_on": is_linked, "is_signed_out": !is_linked,
+            "is_admin": user.is_admin, "roles": user.roles,
+        })
+    };
+    let change = change_of_account("sso.unlink", &username, shown(&user, false))
+        .compares_only(&["single_sign_on", "is_admin"]);
+    let now = {
+        let (db, name) = (state.db().clone(), username.clone());
+        move || {
+            let is_linked = db.is_linked_to_entra(&name)?;
+            let user = db.get_user(&name)?;
+            Ok(user.map_or(Value::Null, |user| shown(&user, is_linked)))
+        }
+    };
+    let work = {
+        let (state, admin) = (state.clone(), admin.clone());
+        async move {
+            let _admin_guard = ADMIN_CHANGE_LOCK.lock().await;
+            state.db().administrator_remains_without(&username)?;
+            if !state.db().end_sign_on(&admin.username, &username)? {
+                return Err(not_linked());
+            }
+            revoke_what_they_set_up(&state, &username, None);
+            ok(json!({ "success": true }))
         }
     };
     agreed(&state, &admin, now, |_| Ok(Some(change)), work).await

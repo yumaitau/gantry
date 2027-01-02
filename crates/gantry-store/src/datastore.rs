@@ -1172,6 +1172,32 @@ pub(crate) fn insert_session(conn: &rusqlite::Connection, session: &Session) -> 
     Ok(())
 }
 
+fn is_linked_to_entra(conn: &rusqlite::Connection, username: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM oidc_identities WHERE username = ?1 AND protocol = 'entra_saml')",
+        [username],
+        |row| row.get(0),
+    )
+}
+
+/// Whether no other active administrator has an account of Gantry itself. `username` is one who has.
+fn is_last_local_admin(conn: &rusqlite::Connection, username: &str) -> StoreResult<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM users WHERE username = ?1 AND is_admin = 1 AND is_active = 1)
+         AND NOT EXISTS(SELECT 1 FROM users u WHERE u.username <> ?1 AND u.is_admin = 1 AND u.is_active = 1
+             AND NOT EXISTS(SELECT 1 FROM oidc_identities i WHERE i.username = u.username))",
+        [username],
+        |row| row.get(0),
+    )?)
+}
+
+fn only_local_admin() -> StoreError {
+    StoreError::Conflict(
+        "This is the only administrator who can sign in when Entra ID fails. Make another one first, with a password"
+            .into(),
+    )
+}
+
 /// Take all keys for programs from an account. Returns how many there were.
 pub(crate) fn clear_api_keys(conn: &rusqlite::Connection, username: &str) -> StoreResult<usize> {
     let deleted_indexed = conn.execute(
@@ -4489,11 +4515,7 @@ impl Datastore {
         if user.password_hash != orig_password {
             // A form can have been open since before the account was linked. The password would be a second way
             // in, past the second factor of Entra ID and past the day on which somebody leaves.
-            let is_linked = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM oidc_identities WHERE username = ?1 AND protocol = 'entra_saml')",
-                [username],
-                |r| r.get::<_, bool>(0),
-            )?;
+            let is_linked = is_linked_to_entra(&tx, username)?;
             if is_linked && matches!(password_from, Some(Some(_))) {
                 return Err(StoreError::Conflict(
                     "This account signs in with Entra ID, so it gets no password".to_string(),
@@ -5486,6 +5508,21 @@ impl Datastore {
         )?)
     }
 
+    /// Refuse if nobody could administer Gantry without this account: nobody at all, or nobody once Entra ID
+    /// fails, because the others all sign in with it. Then a restart would not help either.
+    pub fn administrator_remains_without(&self, username: &str) -> StoreResult<()> {
+        if self.is_last_active_admin(username)? {
+            return Err(StoreError::Conflict(
+                "This is the only active administrator; promote another user first".into(),
+            ));
+        }
+        let is_local = !self.has_oidc_identity(username)?;
+        if is_local && is_last_local_admin(&*self.conn()?, username)? {
+            return Err(only_local_admin());
+        }
+        Ok(())
+    }
+
     /// Only administrators may list accounts that still need a directory decision.
     pub fn retired_sign_ons(&self) -> StoreResult<Vec<(String, bool)>> {
         let conn = self.conn()?;
@@ -5524,6 +5561,10 @@ impl Datastore {
             || StoreError::Conflict("Check the retired account, provider and object ID".into());
         self.write_with_entry(actor, "sso.link", username, "success",
             serde_json::json!({"provider_id": provider.id, "tenant_id": provider.tenant_id, "subject":subject}), |tx| {
+                // Somebody can have got a second account at their first sign-in, which was deleted since. Its
+                // name stays blocked, so nobody comes back in with it.
+                tx.execute("DELETE FROM oidc_identities WHERE issuer=?1 AND subject=?2
+                    AND username NOT IN (SELECT username FROM users)", [issuer, subject])?;
                 let ok = tx.query_row("SELECT
                     EXISTS(SELECT 1 FROM users WHERE username=?1 AND is_active=1)
                     AND EXISTS(SELECT 1 FROM sso_providers WHERE id=?2 AND updated_at=?3 AND enabled=1)
@@ -5536,15 +5577,8 @@ impl Datastore {
                     return Err(conflict());
                 }
                 // Without Microsoft, somebody still has to be able to put things right.
-                let is_last_local = retired == 0 && tx.query_row("SELECT
-                    EXISTS(SELECT 1 FROM users WHERE username=?1 AND is_admin=1)
-                    AND NOT EXISTS(SELECT 1 FROM users u WHERE u.username<>?1 AND u.is_admin=1 AND u.is_active=1
-                        AND NOT EXISTS(SELECT 1 FROM oidc_identities i WHERE i.username=u.username))",
-                    [username], |r| r.get::<_,bool>(0))?;
-                if is_last_local {
-                    return Err(StoreError::Conflict(
-                        "This is the only administrator with an account of Gantry itself. Make another one first".into(),
-                    ));
+                if retired == 0 && is_last_local_admin(tx, username)? {
+                    return Err(only_local_admin());
                 }
                 tx.execute("UPDATE users SET password_hash=?2 WHERE username=?1", [username, no_password])?;
                 for table in ["user_mfa", "passkeys", "passkey_codes", "password_changes_due", "passwords_given"] {
@@ -5557,6 +5591,47 @@ impl Datastore {
                 Ok(true)
             })?;
         Ok(())
+    }
+
+    /// End the link to Entra ID, for example because the person has another object ID now. The account stays
+    /// among the retired ones until it is linked again or gets a password: nobody can sign in with it, and it
+    /// does not count as an administrator. Returns `false` if it has no link.
+    pub fn end_sign_on(&self, actor: &str, username: &str) -> StoreResult<bool> {
+        let link = self
+            .conn()?
+            .query_row(
+                "SELECT provider_id, issuer, subject FROM oidc_identities
+                 WHERE username = ?1 AND protocol = 'entra_saml'",
+                [username],
+                |r| Ok([r.get::<_, String>(0)?, r.get(1)?, r.get(2)?]),
+            )
+            .optional()?;
+        let Some([provider, issuer, subject]) = link else {
+            return Ok(false);
+        };
+        let detail =
+            serde_json::json!({ "provider_id": provider, "issuer": issuer, "subject": subject });
+        let entry =
+            self.write_with_entry(actor, "sso.unlink", username, "success", detail, |tx| {
+                // The person in Entra ID is free again, for the right account.
+                let now = fmt_dt(Utc::now());
+                let ended = tx.execute(
+                    "UPDATE oidc_identities SET protocol = 'oidc', subject = ?5
+                 WHERE provider_id = ?1 AND issuer = ?2 AND subject = ?3 AND username = ?4
+                     AND protocol = 'entra_saml'",
+                    params![
+                        provider,
+                        issuer,
+                        subject,
+                        username,
+                        format!("ended:{username}:{now}")
+                    ],
+                )?;
+                tx.execute("DELETE FROM sessions WHERE username = ?1", [username])?;
+                clear_api_keys(tx, username)?;
+                Ok(ended > 0)
+            })?;
+        Ok(entry.is_some())
     }
 
     /// Look up the local Gantry username bound to an Entra SAML `(provider_id, issuer, subject)` tuple.
@@ -5586,6 +5661,11 @@ impl Datastore {
             params![username],
             |r| r.get(0),
         )?)
+    }
+
+    /// Whether somebody signs in to this account with Entra ID. Not for one whose sign-in was retired.
+    pub fn is_linked_to_entra(&self, username: &str) -> StoreResult<bool> {
+        Ok(is_linked_to_entra(&*self.conn()?, username)?)
     }
 
     /// Atomically allocate the next monotonic outbound sequence number (`>= 1`) for a diode channel.

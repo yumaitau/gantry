@@ -47,7 +47,7 @@ Gantry identifies people by the connection, tenant issuer and immutable Entra ob
 3. Copy **Identifier (Entity ID)** and **Reply URL (ACS)** from Gantry into **Basic SAML Configuration**. For a connection named Agency these are `https://gantry.example.org/saml/agency` and `https://gantry.example.org/api/v4/auth/saml/acs`. The identifier is an audience, not a page. Leave request signature verification off. Gantry initiates the request over HTTP-Redirect and accepts the answer by HTTP-POST.
 4. Under **SAML Certificates**, choose **Sign SAML response and assertion** and **SHA-256**. Download the active **Certificate (Base64)** and paste its public contents into Gantry. Never upload a private key. Before the certificate expires, schedule a change window to switch the active certificate and replace the pin in Gantry. You can switch off a connection after expiry. Install a valid certificate before enabling it again. Saving the connection invalidates pending sign-ins.
 5. For group mappings, open **Attributes & Claims → Add a group claim** in Entra. Send group object IDs in the standard groups claim. Enter the same GUIDs under **Roles and clearance from groups** in Gantry. If you choose **Groups assigned to the application**, assign the mapped groups to the application and make each user a direct member. Entra omits nested memberships in this mode. [Check the filter](https://learn.microsoft.com/en-us/entra/identity/hybrid/connect/how-to-connect-fed-group-claims) before switching existing accounts.
-6. Enable **Create an account when someone first signs in** only for approved assignments. With provisioning off, only identities already linked through this connection can sign in. An unmapped new account gets the user role and lowest clearance.
+6. Enable **Create an account when someone first signs in** only for approved assignments, and only after you [linked the existing accounts](#move-existing-accounts), also those that got a password meanwhile. Otherwise these people get a second account at their first sign-in. With provisioning off, only identities already linked through this connection can sign in. An unmapped new account gets the user role and lowest clearance.
 7. Select **This provider always asks for a second factor** only if Conditional Access enforces MFA for every assigned user. Otherwise Gantry requires a signed multiple-authentication claim to count the session as MFA.
 8. Save and obtain a second administrator’s approval when required. Keep the local administrator signed in. Open a private window or a separate browser profile, start at Gantry, choose the new button, and verify the account, groups, roles and clearance. Test an unassigned account and confirm the local administrator still works.
 
@@ -67,11 +67,33 @@ The console selects **People can sign in with this provider** for a new connecti
 
 **Accounts that got a password meanwhile** are in the same list, with **Has a password**. They need no review and hold nobody up. You can leave them as they are, or link them in the same way. Linking ends their password, passkeys, authenticator codes, sessions and API keys, so that Entra ID is the only way in. Gantry refuses to link the last active administrator who has an account of Gantry itself. Somebody has to be able to come in when Microsoft cannot be reached.
 
+They do not pause the creation of accounts. **So link them before you turn on Create an account when someone first signs in**, or the person gets a second account at the first sign-in, and linking the right one answers with a conflict. If that happened, delete the second account in **Users** and link the right one. What was sent with the second account stays under its name, and that name cannot be used again.
+
 An account that is linked to Entra ID gets no password from an administrator, also not from a form or a waiting change that is older than the link. Gantry then says `This account signs in with Entra ID, so it gets no password`.
 
 ![Selecting a retired account and its Entra object in Gantry](assets/screenshots/27-entra-migration.png)
 
-If you linked the wrong person, disable the account in Gantry immediately, review the audit log and restore the verified backup or contact support. A second link cannot overwrite an active binding. Use the pre-upgrade backup when rolling back.
+Use the pre-upgrade backup when rolling back.
+
+## When a link stops working
+
+Gantry knows a person by the connection, the tenant and the object ID in Entra ID. If one of them changes, they cannot get into their account any more, and Gantry does not guess who they are. A second link never replaces one that is there. End the old one first:
+
+| What happened | What to do |
+| --- | --- |
+| The person was deleted in Entra ID and made again, and has a new object ID | End the link, and link the new object ID |
+| You entered the wrong person | End the link at once. Check in the audit log whether somebody signed in with the account. Then link the right person |
+| The connection was removed and made again under another name | Make it again with the name from before, and the links work again. Or end and link each account |
+| You moved to another tenant | End and link each account |
+| The person is to sign in without Entra ID from now on | End the link, and [give the account a password](#without-entra-id) |
+
+1. Sign in as another administrator than the person, with an account of Gantry itself if Entra ID does not work.
+2. Open **System → Users**, choose the person, and choose **End link**. If two administrators must agree, the other one has to approve it.
+3. They are signed out, their API keys are deleted, their share links stop working, and workflows that they made are turned off. The account keeps its name, roles and history, and has **Cannot sign in** in the list.
+4. [Link it again](#move-existing-accounts) under **Single sign-on**, or give it a password.
+5. Check the entry `sso.unlink` in the audit log. It names the old connection and object ID.
+
+Do step 4 soon. As long as an active account has no sign-in, Gantry creates no new accounts at a first sign-in, so that this person does not get a second one. If the person has left, disable the account instead.
 
 ## Without Entra ID
 
@@ -89,7 +111,7 @@ If you set up Entra ID later, [link the account then](#move-existing-accounts). 
 
 ## Recovery and staff departures
 
-Keep a working local administrator. Inactivity and role-review jobs preserve the last active local administrator. If a group change would demote the only active administrator, Gantry refuses sign-in and records `last_administrator`. Restore the assignment in Entra, then create or restore a local administrator before removing it again.
+**Keep a working local administrator.** If Entra ID cannot be reached, or the certificate of the connection has expired, nobody else can sign in, and a restart does not change that. So Gantry does not let you turn off, demote or delete the last active administrator who signs in without Entra ID, and does not link that account either: `This is the only administrator who can sign in when Entra ID fails`. Make another one first, with a password. Gantry cannot know whether somebody still has the password, so try it now and then. Inactivity and role-review jobs preserve the last active local administrator as well. If a group change would demote the only active administrator, Gantry refuses sign-in and records `last_administrator`. Restore the assignment in Entra, then create or restore a local administrator before removing it again.
 
 Blocking someone in Entra or removing their assignment does not end their current Gantry sessions or API keys. Disable their Gantry account in **Users** as part of the same departure procedure. Check that access has ended and review any automation the account owned.
 
@@ -131,9 +153,9 @@ Start a fresh sign-in from Gantry within ten minutes and allow the browser’s s
 | `mismatched_browser_binding_cookie` | Another sign-in began in the same browser meanwhile, for example in a second tab. Close the other tabs and start again |
 | `provider_unavailable` | The connection is disabled, removed or a retired one. Check it under **System → Users → Single sign-on**, then reload the sign-in page |
 | `jit_provisioning_disabled` | Nobody is linked to this Entra user, and accounts are not created at the first sign-in. [Link the existing account](#move-existing-accounts) if it is a retired one. Otherwise turn on **Create an account when someone first signs in** if everyone assigned may have an account |
-| `local_account_collision_blocked` | The name belongs to another account or to a deleted one, is `admin`, or this Entra user is already linked through another connection. Gantry never joins them by name. Use the other connection, or send a different `name` claim for this person |
+| `local_account_collision_blocked` | The name belongs to another account or to a deleted one, is `admin`, or this Entra user is already linked through another connection. Gantry never joins them by name. Use the other connection, [end the link and link again](#when-a-link-stops-working), or send a different `name` claim for this person |
 | `account_disabled` | The account is disabled in Gantry. Find out why, and enable it under **System → Users** only if the person may come in |
-| `linked_user_missing` | The linked account was deleted in Gantry, and its name cannot be used again. If the person may still come in, give them a local account with another name |
+| `linked_user_missing` | The linked account was deleted in Gantry, and its name cannot be used again. If the person may still come in, give them a local account with another name, or link them to another account from a retired connection |
 | `last_administrator` | The groups would take the role from the only active administrator. [Restore the assignment](#recovery-and-staff-departures) |
 | `rate_limited` | More than 300 sign-ins began from one address within a minute. Wait a minute. If everyone comes through a proxy, name it in `GANTRY_TRUSTED_PROXIES` |
 

@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The new version does not start while an OpenID Connect sign-in is in use.** It names the connections, changes nothing, and the version from before still starts with the same data. Set `GANTRY_RETIRE_OIDC_SIGN_IN=true` when you are ready. It refuses even then if no local administrator would be left, or fewer than two where two administrators must agree.
 - Setting a password for an account of a retired sign-in turns it into an account of Gantry itself, with its name, roles and history. [The steps](docs/ENTRA_SAML.md#without-entra-id). It can still be linked to Entra ID later, which ends the password, passkeys and codes. The last active administrator with an account of Gantry itself cannot be linked.
+- **The last active administrator who signs in without Entra ID cannot be turned off, demoted or deleted.** Otherwise nobody could get in when Entra ID fails. Make another one first, with a password.
+- **End link** in the account of somebody who signs in with Entra ID ends the link, for example when they have another object ID. The account can then be linked again or get a password. [When a link stops working](docs/ENTRA_SAML.md#when-a-link-stops-working).
+- Linking an account drops the changes that it asked for and that still wait for another administrator. An Entra user whose second account was deleted can be linked to the right one.
 - An account that is linked to Entra ID gets no password from an administrator any more, also not from a form or a waiting change that is older than the link. The API answers 409.
 - An administrator whose sign-in was retired no longer counts as the other one who remains when the last administrator is turned off or loses the role.
 - An invalid `GANTRY_ICAP_UPLOAD_CLASSIFICATION` stops the start only where it has an effect: with a web gateway address and an upload policy.

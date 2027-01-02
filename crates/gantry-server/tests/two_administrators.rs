@@ -232,6 +232,11 @@ async fn changes(two: &Two) -> Vec<(&'static str, String, Value)> {
                 "username":"old-account", "tenant_id":entra::TENANT, "object_id":"7315dbe6-5118-43c8-a166-9cc67670ae56"
             }),
         ),
+        (
+            "delete",
+            "/api/v4/user/old-account/sign-on".into(),
+            json!({}),
+        ),
         ("delete", "/api/v4/auth/sso/providers/sso".into(), json!({})),
         ("post", "/api/v4/intel/tip".into(), platform),
         ("delete", "/api/v4/intel/tip/ti".into(), json!({})),
@@ -1193,6 +1198,35 @@ async fn a_change_is_not_made_after_somebody_else_chose_the_password() {
         status == 409 && why.contains("in the meantime"),
         "{status} {why}"
     );
+}
+
+/// Somebody else can have asked with the password that the link ends.
+#[tokio::test]
+async fn linking_drops_what_was_asked_for_with_the_password() {
+    let two = Two::new();
+    let bob = two.server.person("bob", true);
+    let conn = rusqlite::Connection::open(two.server.database()).unwrap();
+    conn.execute_batch("INSERT INTO former_sign_ons VALUES ('bob', '2026-01-01T00:00:00Z')")
+        .unwrap();
+    for (method, path, body) in changes(&two).await {
+        if path.ends_with("/providers/sso") && method == "put" {
+            let id = two.ask(method, &path, &body).await;
+            assert_eq!(two.decide(&two.eve, &id, true).await.0, 200);
+        }
+    }
+    let policy = json!({ "description": "From a thief" });
+    let path = "/api/v4/cdr/policy/strict";
+    let asked = two.ask_as(&bob, "put", path, &policy).await;
+    let link = json!({
+        "username": "bob", "tenant_id": entra::TENANT,
+        "object_id": "7315dbe6-5118-43c8-a166-9cc67670ae56",
+    });
+    let path = "/api/v4/auth/sso/providers/sso/link";
+    let id = two.ask("post", path, &link).await;
+    let (status, why) = two.decide(&two.eve, &id, true).await;
+    assert_eq!(status, 200, "{why}");
+    assert_eq!(two.waiting().await, json!([]));
+    assert_eq!(two.decide(&two.eve, &asked, true).await.0, 404);
 }
 
 /// The password for somebody whose sign-in went away with an upgrade also needs two.

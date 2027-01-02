@@ -814,6 +814,14 @@ fn transfer_share_and_identity_paths() -> Value {
                 "responses": { "200": { "description": "`removed`" }, "404": { "description": "No such passkey" } }
             }
         },
+        "/api/v4/user/{username}/sign-on": {
+            "delete": {
+                "tags": ["Authentication & Users"],
+                "summary": "End the link of an account to Entra ID (admin)",
+                "parameters": [{ "name": "username", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "`success`" }, "202": { "description": "Waits for another administrator" }, "409": { "description": "No link, the own account, or the only active administrator" } }
+            }
+        },
         "/api/v4/user/{username}/passkey-code": {
             "post": {
                 "tags": ["Authentication & Users"],
