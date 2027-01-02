@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write small, valid starting files for the fuzz targets into fuzz/seeds/<target>/."""
-import base64, io, pathlib, re, struct, zipfile, zlib
+import base64, gzip, io, pathlib, re, struct, tarfile, zipfile, zlib
 
 HERE = pathlib.Path(__file__).parent
 NAMES = re.findall(r'"a\.(\w+)"', (HERE / "src/lib.rs").read_text())
@@ -134,8 +134,115 @@ for target in ("cdr", "scan", "markings", "dlp", "unpack"):
 (seeds / "icap").mkdir(parents=True, exist_ok=True)
 (seeds / "icap/form").write_bytes(icap % len(http) + http + b"%x\r\n%s\r\n0; ieof\r\n\r\n" % (len(form), form))
 (seeds / "icap/json").write_bytes(icap % len(json_http) + json_http + b"%x\r\n%s\r\n0; ieof\r\n\r\n" % (len(json), json))
-print("wrote", sum(1 for f in seeds.rglob("*") if f.is_file()), "seeds")
 (seeds / "ai_models").mkdir(parents=True, exist_ok=True)
 for model in (HERE / "../crates/gantry-services/tests/fixtures/ai_models").iterdir():
     if model.suffix != ".py":
         (seeds / "ai_models" / model.name).write_bytes(model.read_bytes())
+
+CORE = HERE.parent / "crates/gantry-core/tests/fixtures"
+SERVICES = HERE.parent / "crates/gantry-services/tests/fixtures"
+
+
+def add(target, name, data):
+    (seeds / target).mkdir(parents=True, exist_ok=True)
+    (seeds / target / name).write_bytes(data)
+
+
+def tests(folder, *kinds):
+    """The files of the tests in a folder, without the scripts that made them."""
+    found = [f for f in sorted(folder.iterdir()) if f.suffix[1:] in kinds]
+    assert found, f"{folder} has no {kinds}"
+    return [(f.name, f.read_bytes()) for f in found]
+
+
+# These targets take a file as it is.
+for target, folder, kinds in [
+    ("media", SERVICES / "media", ("mp4", "mov", "m4a", "mp3", "wav", "webm", "mkv", "ogg", "flac", "heic", "avif")),
+    ("signatures", SERVICES / "signatures", ("pdf", "eml")),
+    ("geopackage", SERVICES / "maps", ("gpkg",)),
+    ("fuzz_pdf_cdr", REAL, ("pdf",)),
+    ("fuzz_ooxml_cdr", REAL, ("docx", "xlsx", "odt")),
+    ("fuzz_image_cdr", CORE / "pictures", ("gif", "png", "webp", "jpg")),
+]:
+    for name, data in tests(folder, *kinds):
+        add(target, name, data)
+for target, kinds in [
+    ("fuzz_pdf_cdr", ("pdf",)),
+    ("fuzz_ooxml_cdr", ("docx", "docm", "xlsx", "pptx", "odt")),
+    ("fuzz_image_cdr", ("png", "gif", "bmp")),
+    ("fuzz_html_svg_cdr", ("html", "svg")),
+    ("fuzz_archive_cdr", ("zip",)),
+    ("fuzz_decrypt", ("zip", "pdf", "docx")),
+]:
+    for kind in kinds:
+        add(target, kind, FILES[kind])
+add("fuzz_html_svg_cdr", "xml", b'<?xml version="1.0"?><a b="c">d<!-- e --></a>')
+add("fuzz_archive_cdr", "gz", gzip.compress(page, mtime=0))
+packed = io.BytesIO()
+with tarfile.open(fileobj=packed, mode="w") as tar:
+    entry = tarfile.TarInfo("a.html")
+    entry.size = len(page)
+    tar.addfile(entry, io.BytesIO(page))
+add("fuzz_archive_cdr", "tar", packed.getvalue())
+add("fuzz_decrypt", "password.docx", (SERVICES / "hidden_text/office/password.docx").read_bytes())
+add("fuzz_structured_data", "xml", b'<root><item id="1">a</item></root>')
+add("fuzz_structured_data", "json", b'{"a":[1,2.5,null,true],"b":{"c":"d"}}')
+add("fuzz_structured_data", "csv", b'id,name\n1,"a, b"\n2,=c\n')
+for n, marking in enumerate(["TLP:AMBER+STRICT", "OFFICIAL: Sensitive", "PROTECTED//CABINET", "SECRET//AUSTEO", "TOP SECRET"]):
+    add("fuzz_markings_parser", str(n), marking.encode())
+
+# In these, the first byte or bytes say what the rest is. See the target for what each means.
+for settings in (0, 1):
+    for name, data in tests(SERVICES / "tiffs", "tif"):
+        add("tiffs", f"{settings}-{name}", bytes([settings]) + data)
+for n, kind in enumerate(("shp", "shx", "dbf")):
+    for name, data in tests(SERVICES / "maps", kind):
+        add("maps", name, bytes([n]) + data)
+add("maps", "kml", b'\x03<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>a</name><NetworkLink><Link><href>http://a.example/b</href></Link></NetworkLink><Placemark><Point><coordinates>149,-35</coordinates></Point></Placemark></Document></kml>')
+add("maps", "html", b"\x04" + page)
+add("maps", "md", b"\x05# a\n![b](http://a.example/c.png)\n[d](http://a.example)\n")
+add("maps", "svg", b"\x06" + FILES["svg"])
+add("cad", "ifc", b"\x02#1=IFCPROJECT('a',$,'PROTECTED',$,$,$,$,$,$);")
+add("cad", "dxf", b"\x030\nTEXT\n8\n0\n10\n1.0\n20\n1.0\n40\n2.5\n1\nPROTECTED")
+for name, data in tests(SERVICES / "scans", "jb2"):
+    add("scans", name, bytes([1, 75, 105, 0]) + data)
+letters = (SERVICES / "scans/letters.sym").read_bytes(), (SERVICES / "scans/letters.jb2").read_bytes()
+# The third byte after the kind says at which 256th the shared part ends, so that part is filled up to there.
+share = -(-len(letters[0]) * 256 // sum(map(len, letters)))
+add("scans", "shared", bytes([2, 75, 105, share]) + b"".join(letters))
+for name, data in tests(SERVICES / "scans", "j2k", "jp2"):
+    add("scans", name, bytes([3, 4, 4, 0]) + data)
+add("scans", "fax", bytes([0, 1, 1, 0]) + b"\x00\x10\x01\x00\x10\x01")
+for name, data in tests(CORE / "pictures", "gif", "png", "webp", "jpg", "tif"):
+    # A file, which starts at the third byte.
+    add("pictures", name, bytes([0, 1]) + data)
+    add("office_pictures", name, b"\x03" + data)
+add("pictures", "raw", bytes([1, 1, 1, 1, 3, 2]) + bytes(range(27)))
+add("pictures", "inline", bytes([2, 1, 1, 8 + 1, 3, 2]) + zlib.compress(bytes(range(27))))
+add("office_pictures", "rtf", b"\x00\\pngblip " + png().hex().encode() + b"}}")
+add("old_office", "word", b"\x00" + b"\xec\xa5\xc1\x00" + b"\0" * 600)
+add("old_office", "excel", b"\x01" + bytes.fromhex("0908100000060500") + b"\0" * 12 + bytes.fromhex("0a000000"))
+add("old_office", "mail", b"\x04" + b"\0" * 32 + b"<p>PROTECTED</p>".ljust(32))
+for name in ("text_like_a_code_1.png", "text_like_a_code_2.png"):
+    add("qr_codes", name, bytes([NAMES.index("png")]) + (SERVICES / "scans" / name).read_bytes())
+add("qr_codes", "code.tif", bytes([NAMES.index("png")]) + (SERVICES / "tiffs/code.png").read_bytes())
+add("qr_codes", "html", bytes([NAMES.index("html")]) + page)
+
+
+def tnef(*attributes):
+    """What stands in a winmail.dat after its first four bytes: a key, and attributes with a checksum each."""
+    out = b"\x01\x00"
+    for level, tag, value in attributes:
+        out += struct.pack("<BII", level, tag, len(value)) + value + struct.pack("<H", sum(value) & 0xFFFF)
+    return out
+
+
+add("winmail", "file", tnef(
+    (1, 0x00089006, struct.pack("<I", 0x00010000)), (1, 0x00018004, b"PROTECTED\0"), (1, 0x0002800C, b"Hello\0"),
+    (2, 0x00069002, bytes(14)), (2, 0x00018010, b"a.csv\0"), (2, 0x0006800F, b"a,b\n1,2\n")))
+
+# A target without a seed finds little, and a run of it says little.
+targets = {f.stem for f in (HERE / "fuzz_targets").glob("*.rs")}
+without = sorted(t for t in targets if not (seeds / t).is_dir())
+assert not without, f"no seeds for {without}"
+print("wrote", sum(1 for f in seeds.rglob("*") if f.is_file()), "seeds for", len(targets), "targets")

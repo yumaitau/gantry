@@ -50,3 +50,21 @@ Require separate counts for usable outputs, refusals, unsupported cases, errors 
 ## Continuous checks
 
 Parser fuzzing remains manual. The current release checks do not establish continuous coverage. A scheduled run needs a bounded execution budget and a private place for diagnostic files with an owner and a retention period. Do not publish raw crash inputs or customer material in the public repository. Until that is in place, record scheduled coverage as outstanding.
+
+To run a fuzz target by hand, use a checkout of its own, a nightly Rust toolchain and `cargo-fuzz`:
+
+```sh
+(cd frontend && npm ci && npm run build)
+python3 fuzz/make_seeds.py
+mkdir -p fuzz/corpus/media ~/gantry-fuzz-private/media
+cargo +nightly fuzz run media fuzz/corpus/media fuzz/seeds/media -- \
+  -max_total_time=300 -rss_limit_mb=2048 -timeout=15 -print_funcs=0 \
+  -artifact_prefix="$HOME/gantry-fuzz-private/media/"
+```
+
+- `cargo +nightly fuzz list` names all targets. `make_seeds.py` writes small valid files for each of them, made by the script or taken from the tests of this repository. It fails if a target has none, because a target that turns most input away at once would report no crash without having read anything.
+- Keep `-print_funcs=0`. Otherwise the fuzzer looks up the name of each function that it reaches for the first time. On macOS that took nearly all of the time in our test, so most targets made fewer than a hundred runs in 50 seconds.
+- **Compare the number of runs with the number of starting files.** A run that made only a few more has read those files once and tried almost nothing new.
+- Record the commit, the toolchain, the time for each target, the number of runs and the coverage (`cov`) at the end. A target that did not build, made no runs or was interrupted is not checked. It has not passed.
+- No crash within a set time is no proof that there is none. It says only how far this run got.
+- Keep what the fuzzer writes outside of the checkout, as above. Report a crash as described in [SECURITY.md](../SECURITY.md), and not in a public issue.

@@ -11,3 +11,9 @@ frontend/test-results/
 frontend/playwright-report/
 benchmarks/
 __pycache__/
+# Input that stopped a fuzzer, which must not become public.
+/crash-*
+/oom-*
+/timeout-*
+/slow-unit-*
+/leak-*

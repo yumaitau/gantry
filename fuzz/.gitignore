@@ -3,3 +3,8 @@ corpus
 artifacts
 coverage
 seeds
+/crash-*
+/oom-*
+/timeout-*
+/slow-unit-*
+/leak-*

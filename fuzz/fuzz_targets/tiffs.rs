@@ -6,6 +6,7 @@ use gantry_services::protect_bytes;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
+    gantry_fuzz::let_qr_library_panic();
     let [settings, data @ ..] = data else {
         return;
     };
