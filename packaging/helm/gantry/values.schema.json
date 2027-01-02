@@ -198,22 +198,19 @@
         "from": {
           "type": "array",
           "items": {
-            "type": "object",
-            "minProperties": 1
+            "$ref": "#/$defs/networkPolicyPeer"
           }
         },
         "icapFrom": {
           "type": "array",
           "items": {
-            "type": "object",
-            "minProperties": 1
+            "$ref": "#/$defs/networkPolicyPeer"
           }
         },
         "smtpFrom": {
           "type": "array",
           "items": {
-            "type": "object",
-            "minProperties": 1
+            "$ref": "#/$defs/networkPolicyPeer"
           }
         },
         "egress": {
@@ -235,8 +232,7 @@
             "to": {
               "type": "array",
               "items": {
-                "type": "object",
-                "minProperties": 1
+                "$ref": "#/$defs/networkPolicyPeer"
               }
             }
           }
@@ -373,6 +369,57 @@
     },
     "podSecurityContext": {
       "type": "object"
+    }
+  },
+  "$defs": {
+    "labelSelector": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "matchLabels": {
+          "type": ["object", "null"],
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "matchExpressions": {
+          "type": ["array", "null"],
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key", "operator"],
+            "properties": {
+              "key": { "type": "string", "minLength": 1 },
+              "operator": { "enum": ["In", "NotIn", "Exists", "DoesNotExist"] },
+              "values": {
+                "type": ["array", "null"],
+                "items": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "networkPolicyPeer": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "ipBlock": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cidr"],
+          "properties": {
+            "cidr": { "type": "string", "minLength": 1 },
+            "except": {
+              "type": ["array", "null"],
+              "items": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "namespaceSelector": { "$ref": "#/$defs/labelSelector" },
+        "podSelector": { "$ref": "#/$defs/labelSelector" }
+      }
     }
   }
 }

@@ -784,6 +784,63 @@ async function main() {
     await earlier.screenshot({ path: path.join(OUT_DIR, '29-drives-search.png') });
     console.log('Captured 29-drives-search.png');
 
+    // 30 - Who may connect on Status -> Connections (Helm NetworkPolicy posture + alert banner)
+    const peerAccess = await context.newPage();
+    await peerAccess.setViewportSize({ width: 1440, height: 820 });
+    await peerAccess.route(/\/api\/v4\/system\/status\/?$/, async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.api_response.network_access = {
+        http: {
+          enabled: true,
+          bind: '0.0.0.0:8080',
+          loopback_only: false,
+          policy: 'network_policy',
+          peer_rules: null,
+          enforced_by_gantry: false,
+          enforcement_verified: false,
+          open_to_reachable_clients: false,
+          setting_hint: 'networkPolicy.from',
+        },
+        icap: {
+          enabled: true,
+          bind: '0.0.0.0:1344',
+          loopback_only: false,
+          policy: 'open',
+          peer_rules: null,
+          enforced_by_gantry: false,
+          enforcement_verified: false,
+          open_to_reachable_clients: true,
+          setting_hint: 'networkPolicy.icapFrom',
+        },
+        smtp: {
+          enabled: true,
+          bind: '0.0.0.0:2525',
+          loopback_only: false,
+          policy: 'open',
+          peer_rules: null,
+          enforced_by_gantry: false,
+          enforcement_verified: false,
+          open_to_reachable_clients: true,
+          setting_hint: 'networkPolicy.smtpFrom',
+        },
+      };
+      await route.fulfill({ response, json });
+    });
+    await peerAccess.goto(`${BASE_URL}/status?tab=connections`, { waitUntil: 'networkidle' });
+    await peerAccess.locator('section[aria-labelledby="who-may-connect"]').waitFor();
+    await peerAccess.getByRole('alert').filter({ hasText: 'networkPolicy.icapFrom' }).waitFor();
+    await peerAccess.waitForTimeout(300);
+    // The sections below have the addresses of this demo, which are not those of the cluster above.
+    const table = await peerAccess.locator('section[aria-labelledby="who-may-connect"]').boundingBox();
+    await peerAccess.screenshot({
+      path: path.join(OUT_DIR, '30-who-may-connect.png'),
+      clip: { x: 0, y: 0, width: 1440, height: Math.ceil(table.y + table.height + 12) },
+    });
+    await peerAccess.unrouteAll({ behavior: 'ignoreErrors' });
+    await peerAccess.close();
+    console.log('Captured 30-who-may-connect.png');
+
     await browser.close();
   } finally {
     srv.kill('SIGTERM');

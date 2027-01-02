@@ -7418,9 +7418,26 @@ curl -fsS https://gantry.example/metrics
 | `queue_depth` | integer | |
 | `storage_bytes` | integer or null | Filestore size in bytes. Successful readings are cached for 30 s. Null if unreadable, zero if empty. |
 | `disk` | object or null | `{ free_bytes, total_bytes, is_low, is_full }`. Null if the host cannot report capacity. |
+| `no_auth` | bool | Administrator-only. `true` if authentication is off (`--no-auth`). |
+| `metrics_public` | bool | Administrator-only. `true` if `/metrics` can be read without signing in (`--metrics-public`). |
+| `network_access` | object | Administrator-only peer-access visibility `{ http, icap, smtp }` (see below). Omitted for non-administrators and API keys without `E`/`C`. |
 | `counts` | object | `SystemCounts`: `submissions, files, results, errors, alerts, workflows, services, heuristics, signatures, badlist, safelist, users, sessions, ontologies` |
 
-*Non-administrator:* `{ status, version, uptime_secs, services_summary, counts }`.
+*`network_access` (`http`, `icap`, `smtp` — each a `ServiceNetworkAccess` object, effective administrators only):*
+
+| Key | Type | Notes |
+|---|---|---|
+| `enabled` | bool | Whether the listener is active (`false` when disabled). |
+| `bind` | string or null | Resolved socket listen address (e.g. `"127.0.0.1:8080"`, `"0.0.0.0:1344"`), or `null` when disabled. |
+| `loopback_only` | bool | `true` only when `bind` is a loopback socket address (`127.0.0.0/8`, `[::1]`) or strictly `localhost:<port>`. |
+| `policy` | string | One of `"disabled"`, `"loopback"`, `"network_open"`, `"open"`, `"policy_disabled"`, `"unrestricted_rule"`, `"network_policy"`. |
+| `peer_rules` | integer or `null` | Positive peer rule count when supplied via `network_policy:<N>`, or `null` when omitted (such as Helm's zero-restart `network_policy` value) or not applicable. |
+| `enforced_by_gantry` | bool | `true` only for `"loopback"` (OS socket bind); `false` for all external policies and non-loopback binds. |
+| `enforcement_verified` | bool | `true` only for `"loopback"`; always `false` for external policies (`"network_policy"`), because Gantry cannot verify whether the cluster network plugin enforces `NetworkPolicy`. It is about the socket alone: behind a reverse proxy or `tailscale serve`, everybody who reaches the proxy reaches a loopback listener too. |
+| `open_to_reachable_clients` | bool | `true` for enabled listeners in `"network_open"`, `"open"`, `"policy_disabled"`, or `"unrestricted_rule"` state. `false` with `"network_policy"` means only that rules are configured, and not that access is restricted: see `enforcement_verified`. |
+| `setting_hint` | string or null | Setting to configure (`"networkPolicy.from"`, `"networkPolicy.icapFrom"`, `"networkPolicy.smtpFrom"`, `"networkPolicy.enabled"`, `"GANTRY_BIND"`, `"GANTRY_ICAP_BIND"`, `"GANTRY_SMTP_BIND"`, or `null`). |
+
+*Non-administrator:* `{ status, version, uptime_secs, services_summary, counts }` (`network_access` is omitted).
 - `services_summary` entries omit `runs`, `errors` and `avg_ms`.
 - `counts` comes from `system_counts_for_clearance`, which counts only records whose classification the caller can access when markings enforcement is on.
 - `users` and `sessions` are forced to `0`.

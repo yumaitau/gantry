@@ -27,6 +27,7 @@ pub mod kept_uploads;
 pub mod look_back;
 pub mod many_files;
 pub mod master_key;
+pub mod network_access;
 mod notices;
 pub(crate) mod partner_stops;
 pub mod passkeys;
@@ -76,6 +77,9 @@ pub use health::{run_healthcheck, HealthSocket};
 pub use icap::{
     load_icap_tls_acceptor, serve_icap, serve_icap_with_options, IcapMetrics, IcapOptions,
     IcapStatus, IcapTlsConfig, IcapUploadPolicy,
+};
+pub use network_access::{
+    NetworkAccessStatus, PeerPolicySetting, ServiceKind, ServiceNetworkAccess,
 };
 pub use smtp_gateway::{
     serve_smtp_gateway, SmtpGatewayConfig, SmtpGatewayMetrics, SmtpGatewayStatus, SmtpTls,

@@ -45,8 +45,9 @@ service:
   port: 8080
   annotations: {}
 
-# Checks and cleans files for web proxies. Whoever reaches the port can use it, without a password:
-# say in networkPolicy.icapFrom who may.
+# Checks and cleans files for web proxies. ICAP has no sign-in: every client that can reach the
+# port can use it. Keep networkPolicy.enabled true and name your web proxies in
+# networkPolicy.icapFrom.
 icap:
   enabled: false
   service:
@@ -54,7 +55,10 @@ icap:
     port: 1344
     annotations: {}
 
-# Checks and cleans mail between two mail servers. It needs GANTRY_SMTP_UPSTREAM in the settings.
+# Checks and cleans mail between two mail servers. It needs GANTRY_SMTP_UPSTREAM and
+# GANTRY_SMTP_ALLOWED_DOMAINS in settings. SMTP accepts mail without signing in: every client that
+# can reach the port can send mail to the gateway. Keep networkPolicy.enabled true and name your
+# mail servers in networkPolicy.smtpFrom.
 smtp:
   enabled: false
   service:
@@ -70,11 +74,18 @@ ingress:
   tlsSecret: ""
 
 networkPolicy:
+  # Installs a NetworkPolicy for Gantry. Setting this to false removes all ingress and egress
+  # restrictions for HTTP, ICAP, SMTP, and outbound traffic. Enforcement requires a cluster network
+  # plugin that enforces NetworkPolicy (such as Calico or Cilium).
   enabled: true
-  # Who may connect, as NetworkPolicy peers. An empty list means everybody who reaches the cluster's
-  # network.
+  # Who may connect to each service, as Kubernetes NetworkPolicyPeer entries.
+  # An empty list (or a wildcard rule such as 0.0.0.0/0, ::/0, or namespaceSelector: {}) leaves
+  # that port open to every client that can reach the cluster network.
+  # HTTP console and API (port 8080):
   from: []
+  # ICAP web proxy gateway (port 1344, when icap.enabled is true; no sign-in):
   icapFrom: []
+  # SMTP mail gateway (port 2525, when smtp.enabled is true; no sign-in):
   smtpFrom: []
   # Where Gantry may connect to, as NetworkPolicy egress rules. Apart from the name servers below,
   # nothing is allowed: add your identity provider, SIEM, antivirus, and mail server.

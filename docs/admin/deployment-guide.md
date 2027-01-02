@@ -144,8 +144,8 @@ docker pull ghcr.io/yumaitau/gantry:0.1.5
 
 1. Check that the cluster has disks (not NFS), and a network plugin that enforces network policies.
 2. Put the image into your registry, and the first password and the keys into Secrets.
-3. Write `gantry-values.yaml`, and list under `networkPolicy.egress` what Gantry may connect to.
-4. Install the chart, and wait until the pod is ready.
+3. Write `gantry-values.yaml`: keep `networkPolicy.enabled: true`, list who may connect under `networkPolicy.from` (and `networkPolicy.icapFrom` and `networkPolicy.smtpFrom` if ICAP or SMTP is enabled, without wildcard rules such as `0.0.0.0/0` or an empty `namespaceSelector`), and list under `networkPolicy.egress` what Gantry may connect to.
+4. Install the chart, wait until the pod is ready, and check **System → Status → Connections → Who may connect**. Gantry cannot check whether the cluster network plugin enforces `NetworkPolicy`, so confirm enforcement directly in the cluster.
 
 The [Kubernetes guide](../KUBERNETES.md) has the commands. **If the node fails, Gantry does not move by itself.** Somebody has to make sure that the old node is off. Practise that.
 
@@ -164,7 +164,7 @@ The [Kubernetes guide](../KUBERNETES.md) has the commands. **If the node fails, 
 
 ![In the way of mail](../client/images/07-deployment-mail.png)
 
-Set up one of the variants above first, and see that it works. Then follow the [email guide](../EMAIL.md). Start with a domain or a group of people for tests, and look at what is held each day before you turn it on for everybody.
+Set up one of the variants above first, and see that it works. Then follow the [email guide](../EMAIL.md). Start with a domain or a group of people for tests, and look at what is held each day before you turn it on for everybody. Mail servers connect to SMTP without a Gantry login password, so check **System → Status → Connections → Who may connect** and restrict access with a firewall, loopback, or `networkPolicy.smtpFrom`.
 
 ## Variant 6: behind a web proxy
 
@@ -175,7 +175,7 @@ GANTRY_ICAP_BIND=0.0.0.0:1344
 GANTRY_ICAP_UPLOAD_POLICY=<your policy>    # without it, uploads are not checked for markings or data
 ```
 
-The [ICAP guide](../ICAP_MFT_INTEROP.md) has the configuration of proxies. Let only the proxy reach the port. Tell the proxy to block, and not to let through, when Gantry does not answer.
+The [ICAP guide](../ICAP_MFT_INTEROP.md) has the configuration of proxies. Let only the proxy reach the port (restrict with a firewall, loopback, or `networkPolicy.icapFrom`, and try it from another computer). Tell the proxy to block, and not to let through, when Gantry does not answer.
 
 ## Without internet
 
@@ -199,6 +199,7 @@ Do not let files through before all of this is done.
 | Your files survive | [Use your own](../ACCEPTANCE_TEST.md#4-use-your-own-files) |
 | Outages hold files | [Take the antivirus away](../ACCEPTANCE_TEST.md#5-take-the-antivirus-away) |
 | Nothing else is open | Scan the machine from the internet, the DMZ, and inside |
+| Who may connect | Open **System → Status → Connections → Who may connect**. It shows the addresses and what Helm passed on, but no firewall or proxy. So also try each port from a computer that should not reach it: the connection has to fail |
 | Logs arrive | Sign in with a wrong password, and find it in the SIEM |
 | It can be restored | [Lose the server](../ACCEPTANCE_TEST.md#8-lose-the-server) |
 | People know what to do | Approvers have held, approved, and rejected a file |
@@ -217,7 +218,7 @@ Then write down the version, the settings, and the results, and who accepted the
 2. Try it on the test installation.
 3. Make a backup, and wait until it is complete.
 4. Install the new version. Gantry is away for the time of a restart. Mail servers wait and try again.
-5. Look at `/readyz` and **Status**, and repeat the first three checks above.
+5. Look at `/readyz` and **Status** (including **Connections → Who may connect**), and repeat the first three checks above.
 
 **To go back,** install the older version and restore the backup from before. An older version may not start with a database that a newer one has changed. What happened since the backup is lost then: tell people, and send files again.
 

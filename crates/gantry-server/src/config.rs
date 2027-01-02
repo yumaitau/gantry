@@ -18,6 +18,13 @@ pub struct ServerConfig {
     #[arg(long, env = "GANTRY_BIND", default_value = "127.0.0.1:8080")]
     pub bind: String,
 
+    /// External ingress peer policy reported for the HTTP listener (`open`, `policy_disabled`,
+    /// `unrestricted_rule`, `network_policy`, or `network_policy:<N>` where N >= 1). Set by the
+    /// Helm chart or orchestrator to describe external network rules; Gantry does not enforce IP
+    /// filtering from this setting.
+    #[arg(long, env = "GANTRY_HTTP_PEER_POLICY")]
+    pub http_peer_policy: Option<String>,
+
     /// Optional PEM certificate chain path to enable native HTTPS TLS 1.3 on `--bind`.
     #[arg(long, env = "GANTRY_TLS_CERT")]
     pub tls_cert: Option<PathBuf>,
@@ -238,6 +245,13 @@ pub struct ServerConfig {
     #[arg(long, env = "GANTRY_ICAP_BIND")]
     pub icap_bind: Option<String>,
 
+    /// External ingress peer policy reported for the ICAP listener (`open`, `policy_disabled`,
+    /// `unrestricted_rule`, `network_policy`, or `network_policy:<N>` where N >= 1). Set by the
+    /// Helm chart or orchestrator to describe external network rules; Gantry does not enforce IP
+    /// filtering from this setting.
+    #[arg(long, env = "GANTRY_ICAP_PEER_POLICY")]
+    pub icap_peer_policy: Option<String>,
+
     /// Default CDR policy applied to ICAP requests without an explicit `?policy=<name>` parameter.
     #[arg(long, env = "GANTRY_ICAP_POLICY", default_value = "default")]
     pub icap_policy: String,
@@ -263,6 +277,13 @@ pub struct ServerConfig {
     /// Optional socket address to bind the native SMTP Email Gateway relay (e.g. `0.0.0.0:2525`).
     #[arg(long, env = "GANTRY_SMTP_BIND")]
     pub smtp_bind: Option<String>,
+
+    /// External ingress peer policy reported for the SMTP listener (`open`, `policy_disabled`,
+    /// `unrestricted_rule`, `network_policy`, or `network_policy:<N>` where N >= 1). Set by the
+    /// Helm chart or orchestrator to describe external network rules; Gantry does not enforce IP
+    /// filtering from this setting.
+    #[arg(long, env = "GANTRY_SMTP_PEER_POLICY")]
+    pub smtp_peer_policy: Option<String>,
 
     /// Upstream SMTP smart host (`host:port`, e.g. Exchange relay) to forward clean/rebuilt emails to.
     #[arg(long, env = "GANTRY_SMTP_UPSTREAM")]
@@ -548,6 +569,49 @@ mod tests {
                 (
                     "GANTRY_SMTP_UPSTEAM".to_string(),
                     "GANTRY_SMTP_UPSTREAM".to_string()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn peer_policy_flags_parse_and_typos_are_detected() {
+        let config = read(&[
+            "--http-peer-policy",
+            "network_policy:2",
+            "--icap-peer-policy=open",
+            "--smtp-peer-policy",
+            "policy_disabled",
+        ])
+        .unwrap();
+        assert_eq!(config.http_peer_policy.as_deref(), Some("network_policy:2"));
+        assert_eq!(config.icap_peer_policy.as_deref(), Some("open"));
+        assert_eq!(config.smtp_peer_policy.as_deref(), Some("policy_disabled"));
+
+        let variables = [
+            "GANTRY_HTTP_PEER_POLICY",
+            "GANTRY_ICAP_PEER_POLICY",
+            "GANTRY_SMTP_PEER_POLICY",
+            "GANTRY_HTTP_PEER_POLCY",
+            "GANTRY_ICAP_PEER_POLCY",
+            "GANTRY_SMTP_PEER_POLCY",
+        ]
+        .map(|it| (it.into(), "open".into()));
+        let found = misspelt_settings(variables);
+        assert_eq!(
+            found,
+            [
+                (
+                    "GANTRY_HTTP_PEER_POLCY".to_string(),
+                    "GANTRY_HTTP_PEER_POLICY".to_string()
+                ),
+                (
+                    "GANTRY_ICAP_PEER_POLCY".to_string(),
+                    "GANTRY_ICAP_PEER_POLICY".to_string()
+                ),
+                (
+                    "GANTRY_SMTP_PEER_POLCY".to_string(),
+                    "GANTRY_SMTP_PEER_POLICY".to_string()
                 ),
             ]
         );

@@ -602,12 +602,45 @@ export interface PaginatedResponse<T> {
   facets?: Record<string, Record<string, number> | Array<{ value: string; count: number }>>;
 }
 
+export type ServicePeerPolicy =
+  | 'disabled'
+  | 'loopback'
+  | 'network_open'
+  | 'open'
+  | 'policy_disabled'
+  | 'unrestricted_rule'
+  | 'network_policy';
+
+export interface ServiceNetworkAccess {
+  enabled: boolean;
+  bind: string | null;
+  loopback_only: boolean;
+  policy: ServicePeerPolicy;
+  peer_rules: number | null;
+  enforced_by_gantry: boolean;
+  enforcement_verified: boolean;
+  open_to_reachable_clients: boolean;
+  setting_hint: string | null;
+}
+
+export interface NetworkAccessStatus {
+  http: ServiceNetworkAccess;
+  icap: ServiceNetworkAccess;
+  smtp: ServiceNetworkAccess;
+}
+
 export interface SystemStatusResponse {
   status: string;
   version: string;
   uptime_secs: number;
   sandbox_mode?: string;
   seccomp_supported?: boolean;
+  /** Who may connect to HTTP, ICAP, and SMTP. Administrators only. */
+  network_access?: Partial<NetworkAccessStatus>;
+  /** True when authentication is disabled (--no-auth). Administrators only. */
+  no_auth?: boolean;
+  /** True when /metrics is publicly readable (--metrics-public). Administrators only. */
+  metrics_public?: boolean;
   /** Audit log entries that could not be written since start-up. Administrators only. */
   audit_write_failures?: number;
   /** Whether the newest entry could be written. */

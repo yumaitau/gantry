@@ -869,6 +869,9 @@ pub async fn system_status(
             "antivirus": crate::scanners::antivirus(&state)?,
             "strict_without_address": crate::scanners::ScannerSettings::of(&state).strict_without_address(),
             "notices_reach_no_administrator": crate::notices::reach_no_administrator(&state)?,
+            "no_auth": state.no_auth,
+            "metrics_public": state.metrics_public,
+            "network_access": &state.network_access,
             "counts": counts,
         }))
     } else {

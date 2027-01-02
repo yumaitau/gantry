@@ -90,6 +90,16 @@ resources: { requests: { cpu: 100m, memory: 256Mi } }
 YAML
 
 upgrade() { h upgrade gantry "$chart" -f "$work/values.yaml" --wait --timeout 3m "$@" > /dev/null; }
+check_pod_env() { # check_pod_env <NAME=VALUE>...
+  env_out=$(k get pod gantry-0 -o jsonpath='{range .spec.containers[0].env[*]}{.name}={.value}{"\n"}{end}')
+  for pair in "$@"; do
+    printf '%s\n' "$env_out" | grep -qx "$pair" || {
+      echo "expected pod env $pair, got:" >&2
+      printf '%s\n' "$env_out" >&2
+      exit 1
+    }
+  done
+}
 
 echo "--- a wrong setting, repaired by an upgrade"
 h install gantry "$chart" -f "$work/values.yaml" --set settings.GANTRY_CLASSIFICATION_PRESET=wrong > /dev/null
@@ -127,6 +137,12 @@ if [ "$restarted" -ne 1 ]; then
 fi
 upgrade
 use http
+k get networkpolicy gantry -o jsonpath='{.spec.ingress[*].ports[*].port}' | grep -qx 'http'
+if [ -n "$(k get networkpolicy gantry -o jsonpath='{.spec.ingress[*].from}')" ]; then
+  echo "default NetworkPolicy unexpectedly restricts ingress peers" >&2
+  exit 1
+fi
+check_pod_env GANTRY_HTTP_PEER_POLICY=open GANTRY_ICAP_PEER_POLICY= GANTRY_SMTP_PEER_POLICY=
 k exec gantry-0 -- /usr/local/bin/gantry --sandbox-selftest | grep '"seccomp_supported":true' > /dev/null
 
 echo "--- an image that does not exist, repaired by a rollback"
@@ -147,6 +163,30 @@ ingress: { enabled: true, tlsSecret: gantry-tls }
 settings: { GANTRY_SMTP_UPSTREAM: "mail:25", GANTRY_SMTP_ALLOWED_DOMAINS: agency.example, GANTRY_API_RATE_LIMIT_RPM: 1000000 }
 YAML
 h install gantry "$chart" -f "$work/values.yaml" --wait --timeout 3m > /dev/null
+use https --cacert "$work/tls.crt"
+k get networkpolicy gantry -o jsonpath='{.spec.ingress[*].ports[*].port}' | grep -qx 'http icap smtp'
+if [ -n "$(k get networkpolicy gantry -o jsonpath='{.spec.ingress[*].from}')" ]; then
+  echo "open NetworkPolicy unexpectedly restricts ingress peers" >&2
+  exit 1
+fi
+check_pod_env GANTRY_HTTP_PEER_POLICY=open GANTRY_ICAP_PEER_POLICY=open GANTRY_SMTP_PEER_POLICY=open
+
+echo "--- network policy peers, restricted by an upgrade"
+cat >> "$work/values.yaml" <<'YAML'
+networkPolicy:
+  from:
+    - namespaceSelector:
+        matchLabels: { kubernetes.io/metadata.name: ingress-nginx }
+  icapFrom:
+    - ipBlock: { cidr: 10.20.0.10/32 }
+  smtpFrom:
+    - ipBlock: { cidr: 10.20.0.20/32 }
+YAML
+upgrade
+check_pod_env GANTRY_HTTP_PEER_POLICY=network_policy GANTRY_ICAP_PEER_POLICY=network_policy GANTRY_SMTP_PEER_POLICY=network_policy
+k get networkpolicy gantry -o jsonpath='{.spec.ingress[0].ports[0].port} {.spec.ingress[0].from}' | grep -q '^http .*ingress-nginx'
+k get networkpolicy gantry -o jsonpath='{.spec.ingress[1].ports[0].port} {.spec.ingress[1].from}' | grep -q '^icap .*10\.20\.0\.10/32'
+k get networkpolicy gantry -o jsonpath='{.spec.ingress[2].ports[0].port} {.spec.ingress[2].from}' | grep -q '^smtp .*10\.20\.0\.20/32'
 use https --cacert "$work/tls.crt"
 
 echo "--- backups, turned on later"

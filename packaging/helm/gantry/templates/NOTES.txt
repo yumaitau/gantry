@@ -1,3 +1,14 @@
+{{- $httpPolicy := include "gantry.peerPolicy" (dict "enabled" .Values.networkPolicy.enabled "peers" .Values.networkPolicy.from) -}}
+{{- $icapPolicy := "" -}}
+{{- if .Values.icap.enabled -}}
+{{- $icapPolicy = include "gantry.peerPolicy" (dict "enabled" .Values.networkPolicy.enabled "peers" .Values.networkPolicy.icapFrom) -}}
+{{- end -}}
+{{- $smtpPolicy := "" -}}
+{{- if .Values.smtp.enabled -}}
+{{- $smtpPolicy = include "gantry.peerPolicy" (dict "enabled" .Values.networkPolicy.enabled "peers" .Values.networkPolicy.smtpFrom) -}}
+{{- end -}}
+{{- $hasRestricted := or (eq $httpPolicy "network_policy") (eq $icapPolicy "network_policy") (eq $smtpPolicy "network_policy") -}}
+{{- $hasExternalService := or (ne .Values.service.type "ClusterIP") (and .Values.icap.enabled (ne .Values.icap.service.type "ClusterIP")) (and .Values.smtp.enabled (ne .Values.smtp.service.type "ClusterIP")) -}}
 Gantry {{ .Chart.AppVersion }} is being started. Wait until it is ready:
 
   kubectl -n {{ .Release.Namespace }} rollout status statefulset/{{ include "gantry.name" . }}
@@ -10,9 +21,75 @@ Then open http{{ if .Values.tls.existingSecret }}s{{ end }}://localhost:8080 and
 
   kubectl -n {{ .Release.Namespace }} port-forward service/{{ include "gantry.name" . }} 8080:{{ .Values.service.port }}
 {{- end }}
-{{ if and .Values.networkPolicy.enabled (not .Values.networkPolicy.egress) }}
+
+Who may connect:
+  HTTP (console and API): {{ if eq $httpPolicy "policy_disabled" }}open (networkPolicy.enabled is false; no NetworkPolicy is installed){{ else if eq $httpPolicy "open" }}open to every client that can reach the cluster network (networkPolicy.from is empty){{ else if eq $httpPolicy "unrestricted_rule" }}open (networkPolicy.from contains a wildcard peer rule){{ else }}{{ len .Values.networkPolicy.from }} NetworkPolicy peer {{ if eq (len .Values.networkPolicy.from) 1 }}rule{{ else }}rules{{ end }} in networkPolicy.from (requires CNI enforcement){{ end }}
+{{- if .Values.icap.enabled }}
+  ICAP (web proxy gateway): {{ if eq $icapPolicy "policy_disabled" }}open (networkPolicy.enabled is false; no NetworkPolicy is installed){{ else if eq $icapPolicy "open" }}open to every client that can reach the cluster network (networkPolicy.icapFrom is empty){{ else if eq $icapPolicy "unrestricted_rule" }}open (networkPolicy.icapFrom contains a wildcard peer rule){{ else }}{{ len .Values.networkPolicy.icapFrom }} NetworkPolicy peer {{ if eq (len .Values.networkPolicy.icapFrom) 1 }}rule{{ else }}rules{{ end }} in networkPolicy.icapFrom (requires CNI enforcement){{ end }}
+{{- end }}
+{{- if .Values.smtp.enabled }}
+  SMTP (mail gateway): {{ if eq $smtpPolicy "policy_disabled" }}open (networkPolicy.enabled is false; no NetworkPolicy is installed){{ else if eq $smtpPolicy "open" }}open to every client that can reach the cluster network (networkPolicy.smtpFrom is empty){{ else if eq $smtpPolicy "unrestricted_rule" }}open (networkPolicy.smtpFrom contains a wildcard peer rule){{ else }}{{ len .Values.networkPolicy.smtpFrom }} NetworkPolicy peer {{ if eq (len .Values.networkPolicy.smtpFrom) 1 }}rule{{ else }}rules{{ end }} in networkPolicy.smtpFrom (requires CNI enforcement){{ end }}
+{{- end }}
+{{- if $hasRestricted }}
+  Enforcement requires a cluster network plugin that enforces NetworkPolicy (such as Calico or
+  Cilium); the chart cannot verify enforcement.
+{{- end }}
+{{- if .Values.ingress.enabled }}
+  Ingress is enabled: networkPolicy.from restricts which cluster pods reach port 8080, not end
+  clients behind the Ingress controller. Restrict client access at the Ingress controller or load
+  balancer too.
+{{- end }}
+{{- if $hasExternalService }}
+  A Service uses LoadBalancer or NodePort: default externalTrafficPolicy (Cluster) can rewrite
+  external client addresses to a node IP, so a NetworkPolicy allowing node CIDRs or relying on
+  source IPs may not filter external clients. Restrict access at the load balancer or firewall too.
+{{- end }}
+{{ if not .Values.networkPolicy.enabled }}
+{{- $disabledServices := "HTTP" -}}
+{{- $disabledFields := "networkPolicy.from" -}}
+{{- if and .Values.icap.enabled .Values.smtp.enabled -}}
+{{- $disabledServices = "HTTP, ICAP (without signing in), and SMTP (without signing in)" -}}
+{{- $disabledFields = "networkPolicy.from, networkPolicy.icapFrom, and networkPolicy.smtpFrom" -}}
+{{- else if .Values.icap.enabled -}}
+{{- $disabledServices = "HTTP and ICAP (without signing in)" -}}
+{{- $disabledFields = "networkPolicy.from and networkPolicy.icapFrom" -}}
+{{- else if .Values.smtp.enabled -}}
+{{- $disabledServices = "HTTP and SMTP (without signing in)" -}}
+{{- $disabledFields = "networkPolicy.from and networkPolicy.smtpFrom" -}}
+{{- end }}
+* networkPolicy.enabled is false: no NetworkPolicy is installed. Every client that can reach the
+  cluster network can connect to {{ $disabledServices }},
+  and outbound traffic is not restricted. Set networkPolicy.enabled=true and name allowed peers in
+  {{ $disabledFields }}.
+{{- else }}
+{{- if eq $httpPolicy "open" }}
+* Every client that can reach the HTTP port can connect to the console and API. Name allowed peers
+  in networkPolicy.from.
+{{- else if eq $httpPolicy "unrestricted_rule" }}
+* networkPolicy.from contains a wildcard peer rule (such as a /0 CIDR or empty namespaceSelector),
+  which leaves the HTTP port open to the console and API. Replace it with specific peers in
+  networkPolicy.from.
+{{- end }}
+{{- if and .Values.icap.enabled (eq $icapPolicy "open") }}
+* Every client that can reach the ICAP port can use it without signing in. Name your web proxies in
+  networkPolicy.icapFrom.
+{{- else if and .Values.icap.enabled (eq $icapPolicy "unrestricted_rule") }}
+* networkPolicy.icapFrom contains a wildcard peer rule (such as a /0 CIDR or empty
+  namespaceSelector), which leaves the ICAP port open without signing in. Replace it with your web
+  proxies in networkPolicy.icapFrom.
+{{- end }}
+{{- if and .Values.smtp.enabled (eq $smtpPolicy "open") }}
+* Every client that can reach the SMTP port can send mail to the gateway without signing in. Name
+  your mail servers in networkPolicy.smtpFrom.
+{{- else if and .Values.smtp.enabled (eq $smtpPolicy "unrestricted_rule") }}
+* networkPolicy.smtpFrom contains a wildcard peer rule (such as a /0 CIDR or empty
+  namespaceSelector), which leaves the SMTP port open without signing in. Replace it with your mail
+  servers in networkPolicy.smtpFrom.
+{{- end }}
+{{- if not .Values.networkPolicy.egress }}
 * Gantry can connect only to name servers. Add your identity provider, SIEM, antivirus, and
   mail server to networkPolicy.egress.
+{{- end }}
 {{- end }}
 {{- if not .Values.backup.enabled }}
 * No backups are made. Set backup.enabled, or back up the volume another way.
@@ -24,7 +101,4 @@ Then open http{{ if .Values.tls.existingSecret }}s{{ end }}://localhost:8080 and
 {{- if and .Values.ingress.enabled (not (hasKey .Values.settings "GANTRY_TRUSTED_PROXIES")) }}
 * Set GANTRY_TRUSTED_PROXIES in the settings to the addresses of your Ingress controller. Until then,
   everybody shares one limit for wrong passwords.
-{{- end }}
-{{- if and .Values.icap.enabled (or (not .Values.networkPolicy.enabled) (not .Values.networkPolicy.icapFrom)) }}
-* Everybody who reaches the ICAP port can use it. Name your web proxies in networkPolicy.icapFrom.
 {{- end }}

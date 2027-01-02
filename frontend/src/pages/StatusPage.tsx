@@ -16,11 +16,14 @@ import type {
   AvHealthResponse,
   AvTestResponse,
   IcapStatus,
+  NetworkAccessStatus,
+  ServiceNetworkAccess,
   SmtpStatus,
   SinkStatus,
   SystemStatusResponse,
 } from '../api/types';
 import { bytesToSize, formatRelativeTime, formatTimestamp, formatUptime } from '../lib/format';
+import { isPeerAccessKnown } from '../lib/peerAccess';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { AuditLog } from '../components/AuditLog';
@@ -110,6 +113,115 @@ function formatSinkKind(kind: string): { label: string } {
   };
 }
 
+type PeerServiceKey = keyof NetworkAccessStatus;
+
+const PEER_SERVICES: Array<{ key: PeerServiceKey; label: string; defaultHint: string }> = [
+  { key: 'http', label: 'Web and API (HTTP)', defaultHint: 'networkPolicy.from' },
+  { key: 'icap', label: 'Web gateway (ICAP)', defaultHint: 'networkPolicy.icapFrom' },
+  { key: 'smtp', label: 'Mail gateway (SMTP)', defaultHint: 'networkPolicy.smtpFrom' },
+];
+
+function peerHint(defaultHint: string, service: ServiceNetworkAccess): string {
+  const hint = service.setting_hint?.trim();
+  if (hint && hint !== 'networkPolicy.enabled') return hint;
+  return defaultHint;
+}
+
+function describePeerAccess(
+  key: PeerServiceKey,
+  defaultHint: string,
+  service: Partial<ServiceNetworkAccess> | undefined
+): { address: string; who: string; whoTone: string; check: ReactNode } {
+  if (!isPeerAccessKnown(service)) {
+    return {
+      address: service?.bind ?? '—',
+      who: 'Unknown',
+      whoTone: 'text-[var(--verdict-critical)] font-medium',
+      check: 'Gantry did not say who may connect. Reload the page, and check that the console and the server have the same version.',
+    };
+  }
+  if (!service.enabled || service.policy === 'disabled') {
+    return {
+      address: '—',
+      who: 'Off',
+      whoTone: 'text-[var(--color-muted)]',
+      check: '—',
+    };
+  }
+
+  const address = service.bind ?? '—';
+  const hint = peerHint(defaultHint, service);
+
+  switch (service.policy) {
+    case 'loopback':
+      return {
+        address,
+        who: 'Only this machine (loopback)',
+        whoTone: 'text-[var(--color-ink)]',
+        check: 'If a reverse proxy is in front, check who may reach the proxy.',
+      };
+    case 'network_open':
+      return {
+        address,
+        who: 'Every client that can reach this address',
+        whoTone:
+          key === 'http'
+            ? 'text-[var(--verdict-suspicious)] font-medium'
+            : 'text-[var(--verdict-critical)] font-medium',
+        check:
+          'Gantry does not filter client IP addresses. Restrict access with a firewall, reverse proxy, or Kubernetes NetworkPolicy.',
+      };
+    case 'open':
+      return {
+        address,
+        who: 'Every client that can reach the service (empty peer list)',
+        whoTone: 'text-[var(--verdict-critical)] font-medium',
+        check: (
+          <>
+            Add allowed clients to <code>{hint}</code>.
+          </>
+        ),
+      };
+    case 'policy_disabled':
+      return {
+        address,
+        who: 'Every client that can reach the service (NetworkPolicy is off)',
+        whoTone: 'text-[var(--verdict-critical)] font-medium',
+        check: (
+          <>
+            Set <code>networkPolicy.enabled</code> to <code>true</code> and add allowed clients to{' '}
+            <code>{hint}</code>.
+          </>
+        ),
+      };
+    case 'unrestricted_rule':
+      return {
+        address,
+        who: 'Every client that can reach the service (wildcard peer rule)',
+        whoTone: 'text-[var(--verdict-critical)] font-medium',
+        check: (
+          <>
+            Replace wildcard rules (such as <code>0.0.0.0/0</code> or an empty{' '}
+            <code>namespaceSelector</code>) in <code>{hint}</code>.
+          </>
+        ),
+      };
+    case 'network_policy': {
+      const who =
+        service.peer_rules != null && service.peer_rules > 0
+          ? `Configured in NetworkPolicy (${service.peer_rules === 1 ? '1 rule' : `${service.peer_rules} rules`}, cluster enforcement not checked)`
+          : 'Configured in NetworkPolicy (cluster enforcement not checked)';
+      return {
+        address,
+        who,
+        whoTone: 'text-[var(--color-ink)]',
+        check:
+          'Gantry cannot check how wide the rules are, whether another NetworkPolicy allows more, or whether the cluster network plugin enforces them.',
+      };
+    }
+  }
+}
+
 function Fact({ name, children }: { name: string; children: ReactNode }) {
   return (
     <div>
@@ -189,6 +301,7 @@ export function StatusPage() {
     isAdmin || (user?.roles ?? []).some((role) => role.toLowerCase() === 'auditor');
   const toast = useToast();
   const [status, setStatus] = useState<SystemStatusResponse | null>(null);
+  const [hasStatusFailed, setHasStatusFailed] = useState(false);
   const [icap, setIcap] = useState<IcapStatus | null>(null);
   const [smtp, setSmtp] = useState<SmtpStatus | null>(null);
   const [avHealth, setAvHealth] = useState<AvHealthResponse | null>(null);
@@ -245,8 +358,10 @@ export function StatusPage() {
     try {
       const res = await systemApi.status();
       setStatus(res);
+      setHasStatusFailed(false);
     } catch (err) {
       setStatus(null);
+      setHasStatusFailed(true);
       toast.error(err instanceof Error ? err.message : 'Failed to fetch system status');
     } finally {
       setLoading(false);
@@ -532,7 +647,7 @@ export function StatusPage() {
         )}
       </div>
 
-      <SystemProblems status={status} onChanged={() => void refreshAll()} />
+      <SystemProblems status={status} isAdmin={isAdmin} hasFailed={isAdmin && hasStatusFailed} onChanged={() => void refreshAll()} />
 
       <Tabs label="System status" tabs={tabs} selected={shown} onSelect={setTab} />
 
@@ -616,6 +731,45 @@ export function StatusPage() {
 
       {shown === 'connections' && (
         <>
+      {isAdmin && (status || hasStatusFailed) && (
+        <section className="g-surface overflow-hidden" aria-labelledby="who-may-connect">
+          <div className="g-panel-header">
+            <h2 id="who-may-connect" className="text-[13px] font-semibold text-[var(--color-ink)]">
+              Who may connect
+            </h2>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="g-list w-full min-w-[640px] text-xs text-left border-collapse">
+              <thead>
+                <tr className="border-b border-[var(--color-rule)] text-[11px] font-medium text-[var(--color-muted)]">
+                  <th scope="col" className="px-4 py-2 font-medium">Service</th>
+                  <th scope="col" className="px-4 py-2 font-medium">Address</th>
+                  <th scope="col" className="px-4 py-2 font-medium">Who may connect</th>
+                  <th scope="col" className="px-4 py-2 font-medium">What to check</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--color-rule)]">
+                {PEER_SERVICES.map(({ key, label, defaultHint }) => {
+                  const row = describePeerAccess(key, defaultHint, status?.network_access?.[key]);
+                  return (
+                    <tr key={key} className="align-top">
+                      <td className="px-4 py-2.5 whitespace-nowrap font-medium text-[var(--color-ink)]">
+                        {label}
+                      </td>
+                      <td className="px-4 py-2.5 whitespace-nowrap font-mono tabular-nums text-[var(--color-ink-2)]">
+                        {row.address}
+                      </td>
+                      <td className={`px-4 py-2.5 ${row.whoTone}`}>{row.who}</td>
+                      <td className="px-4 py-2.5 text-[var(--color-ink-2)]">{row.check}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       {icap?.enabled && (
         <section className="g-surface overflow-hidden" aria-labelledby="web-gateway">
           <div className="px-4 py-4 space-y-3 text-xs">

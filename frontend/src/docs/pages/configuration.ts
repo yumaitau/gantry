@@ -51,6 +51,7 @@ export const PAGES: DocPage[] = [
         heading: 'Core server options',
         table: t(FLAG_HEADERS, [
           ['`--bind`', '`GANTRY_BIND`', 'Socket address `host:port`', '`127.0.0.1:8080`', 'HTTP/WebSocket listen address (HTTPS when native TLS is configured).'],
+          ['`--http-peer-policy`', '`GANTRY_HTTP_PEER_POLICY`', '`open`, `policy_disabled`, `unrestricted_rule`, `network_policy`, or `network_policy:<N>`', 'Unset (derived from `--bind`)', 'External ingress peer policy reported for HTTP in start-up logs and administrator status. Set by the Helm chart; does not enforce IP filtering inside Gantry.'],
           ['`--data-dir`', '`GANTRY_DATA_DIR`', 'Directory path', '`./data`', 'Root for `gantry.db`, `filestore/`, keys and transfer folders. Created if missing, mode `0700` on Unix.'],
           ['`--admin-password`', '`GANTRY_ADMIN_PASSWORD`', 'String', 'Unset', 'Password for the `admin` account when it is created (see First boot below).'],
           ['`--no-auth`', '`GANTRY_NO_AUTH`', 'Flag / `true`, `false`', '`false`', 'Disables authentication. Every request is treated as `admin`, including `/metrics` and `/api/v1/service/*`.'],
@@ -613,6 +614,7 @@ GANTRY_SINK_HOSTNAME=gantry-01`,
         heading: 'Built-in ICAP CDR server',
         table: t(FLAG_HEADERS, [
           ['`--icap-bind`', '`GANTRY_ICAP_BIND`', 'Socket address', 'Unset (ICAP off)', 'Address for the RFC 3507 ICAP server.'],
+          ['`--icap-peer-policy`', '`GANTRY_ICAP_PEER_POLICY`', '`open`, `policy_disabled`, `unrestricted_rule`, `network_policy`, or `network_policy:<N>`', 'Unset (derived from `--icap-bind`)', 'External ingress peer policy reported for ICAP in start-up logs and administrator status. Set by the Helm chart; does not enforce IP filtering inside Gantry.'],
           ['`--icap-policy`', '`GANTRY_ICAP_POLICY`', 'CDR policy name', '`default`', 'Policy for requests without `?policy=<name>`.'],
           ['`--icap-upload-policy`', '`GANTRY_ICAP_UPLOAD_POLICY`', 'Transfer policy name', 'Unset (uploads are not checked)', 'Policy whose markings, caveats, dirty words, and DLP rules apply to files that leave through ICAP. Without it, uploads are only scanned for malware and rebuilt.'],
           ['`--icap-upload-classification`', '`GANTRY_ICAP_UPLOAD_CLASSIFICATION`', 'Classification', 'Lowest level', 'Classification of where uploads go. Files that are marked higher are blocked.'],
@@ -642,6 +644,7 @@ GANTRY_ICAP_TLS_KEY=/etc/gantry/tls/icaps-privkey.pem`,
         heading: 'Built-in SMTP email gateway',
         table: t(FLAG_HEADERS, [
           ['`--smtp-bind`', '`GANTRY_SMTP_BIND`', 'Socket address', 'Unset (gateway off)', 'Address for the SMTP relay listener.'],
+          ['`--smtp-peer-policy`', '`GANTRY_SMTP_PEER_POLICY`', '`open`, `policy_disabled`, `unrestricted_rule`, `network_policy`, or `network_policy:<N>`', 'Unset (derived from `--smtp-bind`)', 'External ingress peer policy reported for SMTP in start-up logs and administrator status. Set by the Helm chart; does not enforce IP filtering inside Gantry.'],
           ['`--smtp-upstream`', '`GANTRY_SMTP_UPSTREAM`', '`host:port`', 'Unset', 'Smart host to which clean or rebuilt messages are forwarded.'],
           ['`--smtp-policy`', '`GANTRY_SMTP_POLICY`', 'Directional transfer policy name', '`external-exchange`', 'Directional policy applied to each message.'],
           ['`--smtp-allowed-domains`', '`GANTRY_SMTP_ALLOWED_DOMAINS`', 'Comma-separated domains, or `*`', 'Unset', 'Recipient domains the gateway accepts. Needed if other computers can reach the gateway.'],

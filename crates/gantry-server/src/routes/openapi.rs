@@ -1284,8 +1284,41 @@ fn system_and_cdr_paths() -> Value {
         "/api/v4/system/status": {
             "get": {
                 "tags": ["System & ICAP"],
-                "summary": "System metrics, service stats, queue depth, and datastore counts",
-                "responses": { "200": { "description": "System status" } }
+                "summary": "System metrics, service stats, queue depth, datastore counts, and (for effective administrators) listener peer-access status",
+                "responses": {
+                    "200": {
+                        "description": "System status wrapped in `ApiEnvelope`. Effective administrators also receive `network_access` (`NetworkAccessStatus`) reporting HTTP, ICAP, and SMTP listener peer visibility; non-administrators do not receive `network_access`.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "api_response": {
+                                            "type": "object",
+                                            "properties": {
+                                                "status": { "type": "string" },
+                                                "version": { "type": "string" },
+                                                "uptime_secs": { "type": "integer" },
+                                                "no_auth": {
+                                                    "type": "boolean",
+                                                    "description": "Administrator-only: true when authentication is disabled (--no-auth)."
+                                                },
+                                                "metrics_public": {
+                                                    "type": "boolean",
+                                                    "description": "Administrator-only: true when Prometheus /metrics is readable without signing in (--metrics-public)."
+                                                },
+                                                "network_access": {
+                                                    "$ref": "#/components/schemas/NetworkAccessStatus",
+                                                    "description": "Administrator-only peer-access visibility for HTTP, ICAP, and SMTP listeners. Omitted for non-administrators."
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         },
         "/api/v4/system/smtp": {
@@ -1898,6 +1931,61 @@ fn component_schemas() -> Value {
                 "api_error_message": { "type": "string" },
                 "api_server_version": { "type": "string" },
                 "api_status_code": { "type": "integer" }
+            }
+        },
+        "ServiceNetworkAccess": {
+            "type": "object",
+            "required": [
+                "enabled",
+                "bind",
+                "loopback_only",
+                "policy",
+                "peer_rules",
+                "enforced_by_gantry",
+                "enforcement_verified",
+                "open_to_reachable_clients",
+                "setting_hint"
+            ],
+            "properties": {
+                "enabled": { "type": "boolean" },
+                "bind": { "type": ["string", "null"] },
+                "loopback_only": { "type": "boolean" },
+                "policy": {
+                    "type": "string",
+                    "enum": [
+                        "disabled",
+                        "loopback",
+                        "network_open",
+                        "open",
+                        "policy_disabled",
+                        "unrestricted_rule",
+                        "network_policy"
+                    ]
+                },
+                "peer_rules": {
+                    "type": ["integer", "null"],
+                    "minimum": 1,
+                    "description": "Positive peer rule count when supplied via `network_policy:<N>`, or null when omitted (such as Helm's zero-restart `network_policy` value) or not applicable."
+                },
+                "enforced_by_gantry": { "type": "boolean" },
+                "enforcement_verified": {
+                    "type": "boolean",
+                    "description": "True only for loopback binds enforced by the OS socket bind; always false for externally declared policies (`network_policy`). It is about the socket alone: whoever reaches a reverse proxy in front of a loopback listener reaches Gantry too."
+                },
+                "open_to_reachable_clients": {
+                    "type": "boolean",
+                    "description": "False with `network_policy` means only that rules are configured, and not that access is restricted. See `enforcement_verified`."
+                },
+                "setting_hint": { "type": ["string", "null"] }
+            }
+        },
+        "NetworkAccessStatus": {
+            "type": "object",
+            "required": ["http", "icap", "smtp"],
+            "properties": {
+                "http": { "$ref": "#/components/schemas/ServiceNetworkAccess" },
+                "icap": { "$ref": "#/components/schemas/ServiceNetworkAccess" },
+                "smtp": { "$ref": "#/components/schemas/ServiceNetworkAccess" }
             }
         },
         "IcapStatus": {

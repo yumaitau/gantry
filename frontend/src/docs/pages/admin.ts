@@ -19,6 +19,7 @@ export const PAGES: DocPage[] = [
           'Choose the classification scheme before first boot with the environment variable `GANTRY_CLASSIFICATION_PRESET` (`tlp` or `au_pspf_ism`). It cannot be changed once classified data exists.',
           'Consider `GANTRY_REQUIRE_MFA=true`, `GANTRY_ISM_PASSWORD_POLICY=true` and `GANTRY_ENCRYPT_AT_REST=true`, and keep the master key and signing key outside the data volume.',
           'Set `GANTRY_LOG_FORMAT=json` and send results to a SIEM: System → Status → Connections → Add destination.',
+          'Check **System → Status → Connections → Who may connect** to see what Gantry knows about who can reach HTTP, ICAP, and SMTP. Then try each port from a computer that should not reach it, because Gantry sees only its own listener and what Helm passes on. It does not see firewalls or proxies. ICAP and SMTP accept connections without a login password, so bind them to loopback or restrict clients with a firewall or Kubernetes `NetworkPolicy` (`networkPolicy.from`, `networkPolicy.icapFrom`, `networkPolicy.smtpFrom` with `networkPolicy.enabled: true`). Gantry cannot verify whether the cluster network plugin enforces `NetworkPolicy`.',
         ],
         callout: {
           tone: 'info',
@@ -99,7 +100,7 @@ docker exec gantry /usr/local/bin/gantry --healthcheck`,
         id: 'deploy-kubernetes-linux',
         heading: 'Deploy on Kubernetes, or as a service on Linux',
         paragraphs: [
-          'The Helm chart in `packaging/helm/gantry` runs Gantry as one pod without any rights. Passwords come from a Secret that you make. **The pod can connect only to name servers** until you list your identity provider, SIEM, antivirus, and mail server in `networkPolicy.egress`. The volume has to be a disk: the database can be damaged on NFS and SMB.',
+          'The Helm chart in `packaging/helm/gantry` runs Gantry as one pod without any rights. Passwords come from a Secret that you make. **The pod can connect only to name servers** until you list your identity provider, SIEM, antivirus, and mail server in `networkPolicy.egress`. Keep `networkPolicy.enabled: true`, list allowed inbound clients in `networkPolicy.from` (and `networkPolicy.icapFrom` / `networkPolicy.smtpFrom` when ICAP or SMTP is enabled, without wildcard rules), and check **System → Status → Connections → Who may connect** after installing (Gantry cannot check whether the cluster network plugin enforces `NetworkPolicy`). The volume has to be a disk: the database can be damaged on NFS and SMB.',
           'On a Linux machine with systemd, `install.sh` from the release archive sets Gantry up under an account of its own. The same script updates it, and leaves settings and data as they are.',
           'Each release also has an archive with everything for a network without internet. `docs/KUBERNETES.md` and `docs/LINUX_AND_OFFLINE.md` have the steps.',
         ],
@@ -133,7 +134,7 @@ helm install gantry packaging/helm/gantry -n gantry --set existingSecret=gantry 
           },
           {
             title: 'Monitor health and the audit log (System → Status)',
-            body: '`/healthz` is liveness. `/readyz` returns 200 when the database answers and the filestore exists, otherwise 503 (it is rate limited). `/metrics` is Prometheus exposition and needs authentication unless `GANTRY_METRICS_PUBLIC=true`. Status has a tab for whether the antivirus engines answer (Health), one for the gateways and where results go (Connections), and one for the audit log.',
+            body: '`/healthz` is liveness. `/readyz` returns 200 when the database answers and the filestore exists, otherwise 503 (it is rate limited). `/metrics` is Prometheus exposition and needs authentication unless `GANTRY_METRICS_PUBLIC=true`. Status has a tab for whether the antivirus engines answer (Health), one for who may connect, the gateways, and where results go (Connections), and one for the audit log.',
             actionLabel: 'Open System status',
             actionTo: '/status',
           },
@@ -232,6 +233,7 @@ gantry --data-dir /data --verify-audit-log`,
         heading: 'RFC 3507 ICAP gateway (proxies and mail relays)',
         paragraphs: [
           'The ICAP server is off unless `--icap-bind` / `GANTRY_ICAP_BIND` is set; there is no default port. `--icap-policy` / `GANTRY_ICAP_POLICY` (default `default`) sets the CDR policy for requests without `?policy=`, and must name an existing policy or start-up stops. The service path is ignored: the method (REQMOD or RESPMOD) and the `policy` query parameter decide what happens.',
+          'ICAP accepts connections without a login password. Bind it to loopback or restrict clients with a firewall or `networkPolicy.icapFrom`, and look at **System → Status → Connections → Who may connect**.',
         ],
         code: {
           label: 'Example ICAP configuration and URIs',

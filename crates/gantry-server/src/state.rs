@@ -17,6 +17,7 @@ use crate::enterprise_auth::ApiRateLimiter;
 use crate::error::{ApiError, ApiResult};
 use crate::icap::{IcapMetrics, IcapStatus, IcapUploadPolicy};
 use crate::look_back::DEFAULT_LOOK_BACK_DAYS;
+use crate::network_access::NetworkAccessStatus;
 use crate::passkeys::Passkeys;
 use crate::passwords::{PasswordRules, ISM_LEAST_CHARS};
 use crate::routes::transfer_checks::TransferChecks;
@@ -141,6 +142,8 @@ pub struct AppState {
     pub changes: Arc<Changes>,
     /// Backups that Gantry makes by itself.
     pub backups: Option<Arc<Backups>>,
+    /// Peer-access visibility for HTTP, ICAP, and SMTP listeners.
+    pub network_access: NetworkAccessStatus,
 }
 
 fn data_dir_of(engine: &GantryEngine) -> PathBuf {
@@ -212,6 +215,7 @@ impl AppState {
             two_administrators: false,
             changes: Arc::default(),
             backups: None,
+            network_access: NetworkAccessStatus::default(),
         }
     }
 
@@ -294,6 +298,11 @@ impl AppState {
 
     pub fn with_backups(mut self, backups: Option<Backups>) -> Self {
         self.backups = backups.map(Arc::new);
+        self
+    }
+
+    pub fn with_network_access(mut self, network_access: NetworkAccessStatus) -> Self {
+        self.network_access = network_access;
         self
     }
 

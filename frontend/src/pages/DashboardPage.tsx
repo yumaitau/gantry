@@ -25,6 +25,7 @@ export function DashboardPage() {
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [status, setStatus] = useState<SystemStatusResponse | null>(null);
+  const [hasStatusFailed, setHasStatusFailed] = useState(false);
   const isAdmin = Boolean(user?.is_admin);
   const [dragOver, setDragOver] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -51,7 +52,14 @@ export function DashboardPage() {
 
   // A full disk or an old certificate is no alert about a file, and nobody opens Status every morning.
   const lookAtStatus = useCallback(() => {
-    if (isAdmin) systemApi.status().then(setStatus, () => undefined);
+    if (!isAdmin) return;
+    systemApi.status().then(
+      (found) => {
+        setStatus(found);
+        setHasStatusFailed(false);
+      },
+      () => setHasStatusFailed(true)
+    );
   }, [isAdmin]);
   useEffect(() => {
     lookAtStatus();
@@ -109,7 +117,7 @@ export function DashboardPage() {
         </div>
       </div>
 
-      <SystemProblems status={status} onChanged={lookAtStatus} />
+      <SystemProblems status={status} isAdmin={isAdmin} hasFailed={hasStatusFailed} onChanged={lookAtStatus} />
 
       <WhatWaits waiting={waiting} />
 

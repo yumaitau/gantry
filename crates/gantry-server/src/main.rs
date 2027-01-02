@@ -18,8 +18,9 @@ use gantry_server::{
     build_router, cdr_sandbox, check_worker, connector_scheduler, load_http_tls_acceptor,
     load_icap_tls_acceptor, load_smtp_tls_acceptor, run_healthcheck, seccomp,
     serve_icap_with_options, serve_smtp_gateway, spawn_connector_scheduler, use_only_tls13,
-    AppState, IcapMetrics, IcapOptions, IcapRuntimeConfig, IcapUploadPolicy, RustlsTcpListener,
-    ServerConfig, SmtpGatewayConfig, SmtpGatewayMetrics, SmtpTls, TlsPeerAddr, TrustedProxies,
+    AppState, IcapMetrics, IcapOptions, IcapRuntimeConfig, IcapUploadPolicy, NetworkAccessStatus,
+    PeerPolicySetting, RustlsTcpListener, ServerConfig, SmtpGatewayConfig, SmtpGatewayMetrics,
+    SmtpTls, TlsPeerAddr, TrustedProxies,
 };
 use gantry_services::cdr::{CdrExecutionRunner, CdrSanitizerService};
 use gantry_services::outbound_proxy::use_outbound_proxy;
@@ -385,6 +386,30 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
         )
     })?;
     preset.activate();
+    let http_peer_policy = cfg
+        .http_peer_policy
+        .as_deref()
+        .map(PeerPolicySetting::parse)
+        .transpose()
+        .map_err(|err| {
+            anyhow::anyhow!("invalid --http-peer-policy (GANTRY_HTTP_PEER_POLICY): {err}")
+        })?;
+    let icap_peer_policy = cfg
+        .icap_peer_policy
+        .as_deref()
+        .map(PeerPolicySetting::parse)
+        .transpose()
+        .map_err(|err| {
+            anyhow::anyhow!("invalid --icap-peer-policy (GANTRY_ICAP_PEER_POLICY): {err}")
+        })?;
+    let smtp_peer_policy = cfg
+        .smtp_peer_policy
+        .as_deref()
+        .map(PeerPolicySetting::parse)
+        .transpose()
+        .map_err(|err| {
+            anyhow::anyhow!("invalid --smtp-peer-policy (GANTRY_SMTP_PEER_POLICY): {err}")
+        })?;
     if cfg.accept_new_master_key {
         warn!("--accept-new-master-key is set; remove it once Gantry has started");
     }
@@ -750,6 +775,13 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
         let smtp_listener = TcpListener::bind(smtp_bind)
             .await
             .with_context(|| format!("failed to bind SMTP Email Gateway on {smtp_bind}"))?;
+        let smtp_local_addr = smtp_listener.local_addr()?;
+        anyhow::ensure!(
+            !allowed_recipient_domains.is_empty() || smtp_local_addr.ip().to_canonical().is_loopback(),
+            "GANTRY_SMTP_ALLOWED_DOMAINS is not set, and {smtp_bind} resolved to {smtp_local_addr}, which others can reach. \
+             Name your domains, such as agency.gov.au, or set it to * if Gantry has to pass on mail to every domain"
+        );
+        let smtp_local = smtp_local_addr.to_string();
         let mut smtp_shutdown_rx = shutdown_tx.subscribe();
         let smtp_metrics = smtp_metrics.clone();
         let smtp_cfg = SmtpGatewayConfig {
@@ -762,7 +794,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
             allowed_recipient_domains,
             connections_each: cfg.smtp_connections_each,
         };
-        smtp_running = Some((smtp_bind.to_string(), smtp_cfg.clone()));
+        smtp_running = Some((smtp_local, smtp_cfg.clone()));
         let smtp_engine = engine.clone();
         Some(tokio::spawn(async move {
             let shutdown_fut = async move {
@@ -900,14 +932,6 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     .with_backups(backups)
     .with_two_administrators(cfg.two_administrators)
     .with_trusted_proxies(trusted_proxies);
-    if let Some((bind, config)) = smtp_running {
-        state = state.with_smtp_gateway(bind, config, smtp_metrics);
-    }
-    state.db().keep_rejected_for(cfg.rejected_days);
-    state.db().keep_transfers_for(cfg.transfer_days);
-    state.db().keep_shares_for(cfg.look_back_days);
-    let app = build_router(state.clone());
-
     let listener = TcpListener::bind(&cfg.bind)
         .await
         .with_context(|| format!("failed to bind TCP listener on {}", cfg.bind))?;
@@ -925,6 +949,26 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
             "SECURITY WARNING: --no-auth is enabled on a non-loopback address; all network callers have full administrator privileges!"
         );
     }
+
+    let http_local = local_addr.to_string();
+    let network_access = NetworkAccessStatus::new(
+        Some(&http_local),
+        http_peer_policy,
+        icap_config.bind.as_deref(),
+        icap_peer_policy,
+        smtp_running.as_ref().map(|(bind, _)| bind.as_str()),
+        smtp_peer_policy,
+    );
+    state = state.with_network_access(network_access.clone());
+    if let Some((bind, config)) = smtp_running {
+        state = state.with_smtp_gateway(bind, config, smtp_metrics);
+    }
+    state.db().keep_rejected_for(cfg.rejected_days);
+    state.db().keep_transfers_for(cfg.transfer_days);
+    state.db().keep_shares_for(cfg.look_back_days);
+    let app = build_router(state.clone());
+
+    network_access.log_startup_summary();
 
     if !cfg.cdr_sandbox || !seccomp::is_seccomp_supported() {
         warn!(

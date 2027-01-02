@@ -1,6 +1,6 @@
 # System status
 
-> Route: `/status` (tabs: `?tab=connections`, `?tab=audit`) · Source: `frontend/src/pages/StatusPage.tsx`, `frontend/src/components/AuditLog.tsx` · Access: any signed-in user; destinations for results and tests are for administrators, the audit log for administrators and auditors
+> Route: `/status` (tabs: `?tab=connections`, `?tab=audit`) · Source: `frontend/src/pages/StatusPage.tsx`, `frontend/src/components/AuditLog.tsx` · Access: any signed-in user; **Who may connect**, destinations for results and tests are for administrators, the audit log for administrators and auditors
 
 ![System status](../../assets/screenshots/06-siem-status.png)
 
@@ -11,12 +11,14 @@ See whether Gantry and its scanners work, what other systems it is connected to,
 | Tab | What it has | Who |
 | --- | --- | --- |
 | **Health** | The server, antivirus engines, and threat intelligence | Everybody. Administrators also see storage, waiting files, the sandbox, and details of the engines, and can test them. |
-| **Connections** | The web and mail gateways, where results go, and addresses for programs | Everybody. **Results go to** is for administrators. |
+| **Connections** | Who may connect, the web and mail gateways, where results go, and addresses for programs | Everybody. **Who may connect** and **Results go to** are for administrators. |
 | **Audit log** | Who did what | Administrators, and auditors with the highest clearance |
 
 **Health** and **Connections** reload every 10 seconds.
 
 If entries are missing from the audit log, an alert at the top says how many. The server log says what is missing. "The audit log cannot be written to, so no files are released." most often means that the disk of the server is full.
+
+If an enabled service is open to any client that can reach it — because `networkPolicy.enabled` is `false`, a Helm peer list (`networkPolicy.from`, `networkPolicy.icapFrom`, `networkPolicy.smtpFrom`) is empty, a wildcard rule allows all clients, or the web (ICAP) or mail (SMTP) gateway listens on a non-loopback address without a peer list — an alert at the top of **Overview** and **Status** names the affected services and settings and links to **Connections**. An HTTP listener bound to a non-loopback address without Kubernetes `NetworkPolicy` metadata (such as inside Docker Compose behind a host loopback port bind) is shown under **Who may connect** without triggering an alert banner on **Overview**.
 
 ## Health
 
@@ -60,6 +62,29 @@ On upgrade, allow `null` for `storage_bytes` and `disk` in the administrator res
 A missing or unreadable filestore root causes `/readyz` to return HTTP 503. The supplied Helm chart runs the same check for readiness and liveness. Kubernetes stops sending traffic to the unready pod and restarts the container after ten consecutive liveness failures, about five minutes at 30-second intervals. Check the volume mount and service permissions before restarting it manually. Unknown disk capacity alone does not trigger a restart.
 
 ## Connections
+
+### Who may connect
+
+![Who may connect on System status](../../assets/screenshots/30-who-may-connect.png)
+
+For administrators. Lists **Web and API (HTTP)**, **Web gateway (ICAP)**, and **Mail gateway (SMTP)** with their bind address, who may connect, and what to check.
+
+| Policy (`network_access.*.policy`) | What **Who may connect** shows | Alert banner on **Overview** and **Status** | What to check |
+| --- | --- | --- | --- |
+| `disabled` | **Off** | No | — |
+| `loopback` | **Only this machine (loopback)** | No | If a reverse proxy is in front, check who may reach the proxy. |
+| `network_open` | **Every client that can reach this address** | Yes for ICAP and SMTP (they accept connections without a login password), and for non-loopback HTTP when `--no-auth` or `GANTRY_METRICS_PUBLIC=true` is set; no for authenticated HTTP alone | Gantry does not filter client IP addresses. Restrict access with a firewall, reverse proxy, or Kubernetes `NetworkPolicy`. |
+| `open` | **Every client that can reach the service (empty peer list)** | Yes | Add allowed clients to `networkPolicy.from`, `networkPolicy.icapFrom`, or `networkPolicy.smtpFrom`. |
+| `policy_disabled` | **Every client that can reach the service (NetworkPolicy is off)** | Yes | Set `networkPolicy.enabled` to `true` and add allowed clients to the peer list for each enabled service. |
+| `unrestricted_rule` | **Every client that can reach the service (wildcard peer rule)** | Yes | Replace wildcard rules (such as `0.0.0.0/0` or an empty `namespaceSelector`) in the peer list. |
+| `network_policy` | **Configured in NetworkPolicy (cluster enforcement not checked)** (or with rule count when supplied) | Only for HTTP with `--no-auth` or `GANTRY_METRICS_PUBLIC=true` | Gantry cannot check how wide the rules are, whether another `NetworkPolicy` allows more, or whether the cluster network plugin enforces them. |
+| missing, or not known to the console | **Unknown** | Yes | Reload the page, and check that the console and the server have the same version. |
+
+If the status cannot be read at all, **Overview** and **Status** say so and offer **Try again**. No alert about a problem then means nothing.
+
+**Cluster enforcement is not checked.** When a service shows **Configured in NetworkPolicy**, Gantry only reports the peer rules configured for it and cannot verify whether the cluster's network plugin (CNI) enforces `NetworkPolicy` objects. Confirm enforcement directly in the cluster (for example with Calico or Cilium).
+
+On upgrade, `GET /api/v4/system/status` adds the optional administrator-only `network_access` object (`http`, `icap`, `smtp`). Clients that read `/api/v4/system/status` as non-administrators should treat `network_access` as optional. After upgrading a Helm deployment, check **Status → Connections** and set `networkPolicy.enabled: true` together with explicit peer rules in `networkPolicy.from`, `networkPolicy.icapFrom`, and `networkPolicy.smtpFrom` rather than empty lists or wildcard rules.
 
 ### Web gateway (ICAP)
 
@@ -152,7 +177,7 @@ To check that nobody altered the log, or to export it, use `GET /api/v4/system/a
 
 ## API
 
-- `GET /api/v4/system/status`, `/api/v4/system/icap`, `/api/v4/system/smtp`, `/api/v4/av/health`: for everybody, with less for those who are not administrators
+- `GET /api/v4/system/status`, `/api/v4/system/icap`, `/api/v4/system/smtp`, `/api/v4/av/health`: for everybody, with less for those who are not administrators (`network_access` is included in `/api/v4/system/status` for administrators only)
 - `POST /api/v4/av/test`: test an engine
 - `GET`, `POST /api/v4/system/sinks`, `DELETE /api/v4/system/sinks/{id}`, `POST /api/v4/system/sinks/{id}/test`: destinations. The API also takes `sourcetype` and `source` for Splunk, and `token_url` for Defender.
 - `GET /api/v4/system/audit?limit=&offset=&action=&text=`: the audit log

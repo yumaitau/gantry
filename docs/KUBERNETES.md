@@ -85,17 +85,115 @@ Store both files somewhere that does not depend on the cluster. **If the master 
 
 - The pod follows the *restricted* [Pod Security Standard](https://kubernetes.io/docs/concepts/security/pod-security-standards/): no root, no capabilities, a file system that cannot be written to, and the system calls of the default seccomp profile. Gantry's own [sandbox](reference/CONFIGURATION.md#7-parser-and-cdr-sandbox) works inside of that.
 - It gets no token for the Kubernetes API.
-- **It can connect only to the cluster's name servers** until you list your identity provider, SIEM, antivirus, and mail server in `networkPolicy.egress`. This and `networkPolicy.from` need a network plugin that enforces network policies, such as Calico or Cilium. Name servers usually pass questions on to the outside, so this does not stop everything that could leave that way.
+- **It can connect only to the cluster's name servers** until you list your identity provider, SIEM, antivirus, and mail server in `networkPolicy.egress`. This and the ingress rules in [Who may connect](#who-may-connect) need a network plugin that enforces `NetworkPolicy`, such as Calico or Cilium. Name servers usually pass questions on to the outside, so this does not stop everything that could leave that way.
 - If the cluster hides the addresses of mail servers, all of them share the 20 connections that one address may have. Set `externalTrafficPolicy: Local` on the Service, or `GANTRY_SMTP_CONNECTIONS_EACH` to `0`.
-- Everybody who reaches the ports for ICAP and mail can use them. Say who may with `networkPolicy.icapFrom` and `smtpFrom`.
+- **By default, every reachable client can connect to every enabled port** (`networkPolicy.from`, `icapFrom`, and `smtpFrom` all start empty). Restrict them as described in [Who may connect](#who-may-connect).
+
+## Who may connect
+
+The chart installs a `NetworkPolicy` by default (`networkPolicy.enabled: true`), but all three ingress peer lists start empty so that new and upgraded installations do not lock out legitimate traffic unexpectedly:
+
+| Service | Value | Default | When the list is empty |
+| :--- | :--- | :--- | :--- |
+| HTTP (console and API, port 8080) | `networkPolicy.from` | `[]` | Every client that can reach the cluster network can connect to the console and API. |
+| ICAP (web proxy gateway, port 1344, when `icap.enabled` is `true`) | `networkPolicy.icapFrom` | `[]` | Every client that can reach the ICAP port can use it **without signing in**. |
+| SMTP (mail gateway, port 2525, when `smtp.enabled` is `true`) | `networkPolicy.smtpFrom` | `[]` | Every client that can reach the SMTP port can send mail to the gateway **without signing in**. |
+
+Setting `networkPolicy.enabled: false` removes the `NetworkPolicy` altogether, leaving HTTP, ICAP, SMTP, and all outbound egress unrestricted.
+
+At install and upgrade time, Helm prints a **Who may connect** summary and warns for every enabled service that is open, disabled, or matched by a wildcard rule. The chart also passes the effective peer policy into Gantry (`GANTRY_HTTP_PEER_POLICY`, and `GANTRY_ICAP_PEER_POLICY` / `GANTRY_SMTP_PEER_POLICY` when enabled) so status views show the same state. Do not set those variables under `settings`: the chart computes them from `networkPolicy` and refuses manual overrides.
+
+### Cluster CNI enforcement is required
+
+Kubernetes stores `NetworkPolicy` objects even in clusters whose network plugin ignores them (Flannel on its own, for example). Setting `networkPolicy.from`, `icapFrom`, `smtpFrom`, or `egress` **only blocks unlisted traffic if your cluster runs a network plugin that enforces `NetworkPolicy`, such as Calico or Cilium**. Neither Helm nor Gantry can verify CNI enforcement from inside the pod — confirm enforcement directly in your cluster (for instance, by verifying that an unlisted pod cannot reach Gantry).
+
+Kubernetes adds the rules of all `NetworkPolicy` objects together. If another policy in the namespace also selects Gantry's pod, a client that either of them allows can connect, and neither Helm nor Gantry reports it. `kubectl -n gantry get networkpolicy` lists them all.
+
+### Wildcard and broad peer rules
+
+A non-empty peer list still leaves a service open if any entry is a wildcard:
+
+- Any `/0` CIDR such as `0.0.0.0/0` or `::/0` (even with `except`, because the rest of the address family remains open), or two `/1` ranges that together cover an entire address family (`0.0.0.0/1` + `128.0.0.0/1`, or `::/1` + `8000::/1`).
+- An empty `namespaceSelector: {}` (including `{ matchLabels: {} }` or `{ matchExpressions: [] }`), even when paired with a `podSelector`, because any namespace in the cluster can self-label pods to match it.
+- A tautological `namespaceSelector` matching `kubernetes.io/metadata.name` with `operator: Exists`, which matches every namespace in Kubernetes 1.21+.
+
+The chart detects those wildcard rules and no others. Rules that are merely wide, such as four `/2` ranges or a `namespaceSelector` with only `NotIn` or `DoesNotExist`, count as configured rules, so read them through yourself. For a wildcard it warns in Helm notes, and reports `unrestricted_rule` instead of `network_policy`. One narrower selector is treated as a configured rule (`network_policy`) but still warrants care:
+
+- `podSelector: {}` alone (with no `namespaceSelector`) matches **every pod in Gantry's own namespace**, not other namespaces or external IPs. That is fine when Gantry runs in a dedicated `gantry` namespace, or can be narrowed with `podSelector.matchLabels` if other workloads share the namespace.
+
+### Ingress, LoadBalancer, and NodePort caveats
+
+`NetworkPolicy` restricts which cluster pods or source IP ranges can reach Gantry's pod ports — it does **not** restrict end clients behind an Ingress controller or an external load balancer:
+
+- When `ingress.enabled` is `true` and `networkPolicy.from` allows the Ingress controller namespace, configure IP allowlists or authentication controls at the Ingress controller or load balancer too.
+- When `service.type`, `icap.service.type`, or `smtp.service.type` is `LoadBalancer` or `NodePort`, Kubernetes defaults to `externalTrafficPolicy: Cluster`, which can SNAT external client addresses to a node IP. Restrict access at the load balancer or network firewall as well.
+
+### Impact on existing installations
+
+Upgrading to this chart does **not** drop traffic automatically. Existing installations with `networkPolicy.enabled: false` or empty `from`, `icapFrom`, or `smtpFrom` continue allowing reachable clients after upgrade while making that openness visible in Helm notes and Gantry status. Once a service has non-empty non-wildcard peer rules (`network_policy`), adding or removing individual peers updates only the `NetworkPolicy` object without restarting the pod. **The first rule for a service, and clearing its list again, restart Gantry once,** because the pod is told whether there are rules.
+
+Two cases need a look before the upgrade:
+
+- If `settings` has `GANTRY_ICAP_BIND` or `GANTRY_SMTP_BIND`, `helm upgrade` now refuses with `the chart sets this itself` and changes nothing. Remove the setting and turn on `icap.enabled` or `smtp.enabled`, which also adds the Service and the peer rules. **Gantry then listens on port 1344 for ICAP and 2525 for mail.** If you used another port, such as 11344, change your own Service and the proxies or mail servers behind it at the same time.
+- If one of them is in `existingSecret`, which the chart cannot read, the gateway goes on working. The Helm notes do not mention it, and the console shows it as open to every client that can reach it, whatever `networkPolicy` says. Move it to `icap.enabled` or `smtp.enabled` too.
+
+### Restrict each service
+
+1. Confirm your cluster's CNI enforces `NetworkPolicy` (such as Calico or Cilium).
+2. Identify the exact peers for each enabled service:
+   - **HTTP (`networkPolicy.from`)**: your Ingress controller namespace/pods, or the CIDR of a load balancer or reverse proxy in front of Gantry.
+   - **ICAP (`networkPolicy.icapFrom`)**: your web proxy pods (`namespaceSelector` + `podSelector`) or proxy IP CIDRs (`ipBlock.cidr`).
+   - **SMTP (`networkPolicy.smtpFrom`)**: your inbound mail relay pods or mail server IP CIDRs (`ipBlock.cidr`).
+3. Add those peers to `gantry-values.yaml`, keeping `networkPolicy.enabled: true`:
+
+   ```yaml
+   networkPolicy:
+     enabled: true
+     from:
+       - namespaceSelector:
+           matchLabels: { kubernetes.io/metadata.name: ingress-nginx }
+         podSelector:
+           matchLabels: { app.kubernetes.io/component: controller }
+     icapFrom:
+       - ipBlock: { cidr: 10.40.0.10/32 }   # web proxy
+     smtpFrom:
+       - ipBlock: { cidr: 10.50.0.20/32 }   # inbound mail relay
+   ```
+
+4. Apply the change. Gantry restarts if a service gets its first rule, so choose a quiet time:
+
+   ```bash
+   helm upgrade gantry packaging/helm/gantry --namespace gantry --values gantry-values.yaml --wait
+   ```
+
+5. Check the **Who may connect** section of the Helm output, inspect `kubectl -n gantry get networkpolicy gantry -o yaml`, confirm expected clients connect, and test that an unlisted client is blocked by the CNI.
+
+### Reverse a restriction if a needed peer is blocked
+
+If a legitimate client stops connecting after you add peer rules (for example, because a load balancer rewrites source IPs via SNAT or a pod label did not match):
+
+- **Reopen a single service** by clearing its peer list back to `[]` in `gantry-values.yaml` (`from: []`, `icapFrom: []`, or `smtpFrom: []`) and running `helm upgrade`, or override it directly on the command line:
+
+  ```bash
+  helm upgrade gantry packaging/helm/gantry --namespace gantry --values gantry-values.yaml \
+    --set-json 'networkPolicy.from=[]' --wait
+  ```
+
+  This restarts Gantry once. To open it without a restart, run `kubectl -n gantry edit networkpolicy gantry` and add the client there. The next `helm upgrade` can undo that, so add it to `gantry-values.yaml` too.
+
+- **Or roll back the release** if this upgrade only changed `networkPolicy` values (and did not upgrade Gantry's version or grow a volume — see [Update](#update)):
+
+  ```bash
+  helm rollback gantry -n gantry --wait
+  ```
 
 ## Web proxies and mail
 
-`icap.enabled` and `smtp.enabled` each add a Service, `gantry-icap` and `gantry-smtp`. Set their `service.type` to `LoadBalancer` for clients outside of the cluster. The gateways have more settings, such as [which policy checks uploads](ICAP_MFT_INTEROP.md#checking-outbound-files).
+`icap.enabled` and `smtp.enabled` each add a Service, `gantry-icap` and `gantry-smtp`. Set their `service.type` to `LoadBalancer` for clients outside of the cluster, and list who may connect in `networkPolicy.icapFrom` and `networkPolicy.smtpFrom` (see [Who may connect](#who-may-connect)). The gateways have more settings, such as [which policy checks uploads](ICAP_MFT_INTEROP.md#checking-outbound-files).
 
 ## Update
 
-[Make a backup](#back-up-and-restore), read the [changelog](../CHANGELOG.md) and the [0.1.4 upgrade checklist](admin/upgrade-to-0.1.4.md), then run `helm upgrade` with the new chart and the same values. Gantry stops for the time of a restart. It changes the database itself if it has to. **An older version may not start with a database that a newer one has changed**, so `helm rollback` alone may not be a way back: restore the backup too.
+[Make a backup](#back-up-and-restore), read the [changelog](../CHANGELOG.md) and the [0.1.4 upgrade checklist](admin/upgrade-to-0.1.4.md), then run `helm upgrade` with the new chart and the same values. Gantry stops for the time of a restart. Existing installations with empty `networkPolicy.from`, `icapFrom`, or `smtpFrom` (or `networkPolicy.enabled: false`) keep allowing reachable clients on upgrade rather than dropping traffic unexpectedly; review the **Who may connect** summary printed by Helm to tighten access when ready. It changes the database itself if it has to. **An older version may not start with a database that a newer one has changed**, so `helm rollback` alone may not be a way back: restore the backup too.
 
 **Backups can be turned on later,** and volumes can grow, if the storage class allows it: change the values and run `helm upgrade`. A volume cannot shrink, so keep the larger size in your values, and do not roll back to a release from before it grew. A claim that you named in `existingClaim` does not grow with the values: change its size with `kubectl -n gantry edit pvc`.
 
@@ -146,6 +244,7 @@ Try this before you need it.
 | `GANTRY_ADMIN_PASSWORD must be set` | The Secret has no entry with this name. |
 | `Refusing to load agency signing key … with overly permissive mode` | Something changed the permissions on the volume, for example a copy to a new one. Give the key the mode `0600` again. |
 | Gantry runs, but single sign-on, SIEM, or antivirus do not answer | Add them to `networkPolicy.egress`. If no name is found at all, your cluster has other name servers, for example a cache on each node: change `networkPolicy.dns`. |
+| Clients time out after restricting `networkPolicy.from`, `icapFrom`, or `smtpFrom` | Check pod/namespace labels and whether a load balancer rewrites client source IPs (`externalTrafficPolicy: Local`). To restore access while investigating, clear that peer list with `--set-json 'networkPolicy.from=[]'` (or `icapFrom`/`smtpFrom`) or see [Reverse a restriction](#reverse-a-restriction-if-a-needed-peer-is-blocked). |
 | Everybody is told to wait after a few wrong passwords | Set `GANTRY_TRUSTED_PROXIES` to the addresses of your Ingress controller. |
 
 ## OpenShift

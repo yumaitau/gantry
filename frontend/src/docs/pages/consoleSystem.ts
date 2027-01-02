@@ -686,7 +686,7 @@ export const PAGES: DocPage[] = [
         heading: 'Header',
         paragraphs: [
           'Title Overview, a Refresh button (its icon spins during the first load) and a Submit file button that opens `/submit`.',
-          'Approvers and administrators see above the lists what waits for them: files and mails to decide about, and approved mails that have not arrived.',
+          'Approvers and administrators see above the lists what waits for them: files and mails to decide about, and approved mails that have not arrived. Administrators also see system alerts at the top, including open peer access for HTTP, ICAP, or SMTP, missing antivirus, low disk space, expiring certificates, and audit log or backup problems.',
         ],
       },
       {
@@ -823,7 +823,7 @@ export const PAGES: DocPage[] = [
     group: 'Console reference',
     title: 'System status',
     summary:
-      'Whether Gantry and its scanners work, where results are sent, the addresses for programs, and the audit log.',
+      'Whether Gantry and its scanners work, who may connect to HTTP, ICAP, and SMTP, where results are sent, the addresses for programs, and the audit log.',
     primaryAction: { label: 'Open System status', to: '/status' },
     sections: [
       {
@@ -851,8 +851,8 @@ export const PAGES: DocPage[] = [
             {
               cells: [
                 '**Connections**',
-                'The web and mail gateways, where results go, and addresses for programs',
-                'Everybody. **Results go to** is for administrators.',
+                'Who may connect, the web and mail gateways, where results go, and addresses for programs',
+                'Everybody. **Who may connect** and **Results go to** are for administrators.',
               ],
             },
             { cells: ['**Audit log**', 'Who did what', 'Administrators, and auditors with the highest clearance'] },
@@ -934,6 +934,81 @@ export const PAGES: DocPage[] = [
             },
             { cells: ['OPSWAT MetaDefender Cloud', '`GANTRY_METADEFENDER_API_KEY`'] },
             { cells: ['VirusTotal', '`GANTRY_VT_API_KEY`'] },
+          ],
+        },
+      },
+      {
+        id: 'who-may-connect',
+        heading: 'Who may connect',
+        paragraphs: [
+          'For administrators, on the **Connections** tab. Shows the bind address, who may connect, and what to check for **Web and API (HTTP)**, **Web gateway (ICAP)**, and **Mail gateway (SMTP)**.',
+          'When an enabled service is open to any reachable client — because `networkPolicy.enabled` is `false`, a Helm peer list (`networkPolicy.from`, `networkPolicy.icapFrom`, `networkPolicy.smtpFrom`) is empty, a wildcard peer rule allows all clients, ICAP or SMTP listens on a non-loopback address without a peer list, or non-loopback HTTP runs with `--no-auth` or `GANTRY_METRICS_PUBLIC=true` — an alert banner appears at the top of **Overview** and **Status** and links to **Connections**. An authenticated non-loopback HTTP bind without Kubernetes `NetworkPolicy` metadata (such as inside Docker Compose behind a host loopback port bind) is shown here without an alert banner on **Overview**.',
+        ],
+        callout: {
+          tone: 'warn',
+          title: 'Cluster enforcement is not checked',
+          body: 'When a service shows **Configured in NetworkPolicy**, Gantry is only reporting the configured peer rules. Gantry cannot check whether the cluster network plugin enforces `NetworkPolicy`. Verify enforcement directly in the cluster.',
+        },
+        table: {
+          headers: ['Policy', 'What is shown', 'Alert banner', 'What to check'],
+          rows: [
+            { cells: ['`disabled`', '**Off**', 'No', '—'] },
+            {
+              cells: [
+                '`loopback`',
+                '**Only this machine (loopback)**',
+                'No',
+                'If a reverse proxy is in front, check who may reach the proxy.',
+              ],
+            },
+            {
+              cells: [
+                '`network_open`',
+                '**Every client that can reach this address**',
+                'Yes for ICAP and SMTP, and for non-loopback HTTP with `--no-auth` or `GANTRY_METRICS_PUBLIC=true`; no for authenticated HTTP alone',
+                'Gantry does not filter client IP addresses. Restrict access with a firewall, reverse proxy, or Kubernetes `NetworkPolicy`.',
+              ],
+            },
+            {
+              cells: [
+                '`open`',
+                '**Every client that can reach the service (empty peer list)**',
+                'Yes',
+                'Add allowed clients to `networkPolicy.from`, `networkPolicy.icapFrom`, or `networkPolicy.smtpFrom`.',
+              ],
+            },
+            {
+              cells: [
+                '`policy_disabled`',
+                '**Every client that can reach the service (NetworkPolicy is off)**',
+                'Yes',
+                'Set `networkPolicy.enabled` to `true` and add allowed clients to the peer list.',
+              ],
+            },
+            {
+              cells: [
+                '`unrestricted_rule`',
+                '**Every client that can reach the service (wildcard peer rule)**',
+                'Yes',
+                'Replace wildcard rules (such as `0.0.0.0/0` or an empty `namespaceSelector`) in the peer list.',
+              ],
+            },
+            {
+              cells: [
+                '`network_policy`',
+                '**Configured in NetworkPolicy (cluster enforcement not checked)** (or with rule count when supplied)',
+                'Only for HTTP with `--no-auth` or `GANTRY_METRICS_PUBLIC=true`',
+                'Gantry cannot check how wide the rules are, whether another `NetworkPolicy` allows more, or whether the cluster network plugin enforces them.',
+              ],
+            },
+            {
+              cells: [
+                'Missing, or not known to the console',
+                '**Unknown**',
+                'Yes',
+                'Reload the page, and check that the console and the server have the same version.',
+              ],
+            },
           ],
         },
       },
@@ -1102,7 +1177,7 @@ export const PAGES: DocPage[] = [
         id: 'api',
         heading: 'API',
         bullets: [
-          '`GET /api/v4/system/status`, `/api/v4/system/icap`, `/api/v4/system/smtp`, `/api/v4/av/health`: for everybody, with less for those who are not administrators',
+          '`GET /api/v4/system/status`, `/api/v4/system/icap`, `/api/v4/system/smtp`, `/api/v4/av/health`: for everybody, with less for those who are not administrators (`network_access` is included in `/api/v4/system/status` for administrators only)',
           '`POST /api/v4/av/test`: test an engine',
           '`GET`, `POST /api/v4/system/sinks`, `DELETE /api/v4/system/sinks/{id}`, `POST /api/v4/system/sinks/{id}/test`: destinations. The API also takes `sourcetype` and `source` for Splunk, and `token_url` for Defender.',
           '`GET /api/v4/system/audit?limit=&offset=&action=`: the audit log',

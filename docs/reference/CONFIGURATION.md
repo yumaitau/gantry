@@ -79,6 +79,7 @@ Source: `crates/gantry-server/src/config.rs`, `crates/gantry-server/src/main.rs`
 | Flag | Environment variable | Type / accepted values | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `--bind` | `GANTRY_BIND` | Socket address `host:port` | `127.0.0.1:8080` | HTTP/WebSocket listen address (HTTPS when §4 is configured). |
+| `--http-peer-policy` | `GANTRY_HTTP_PEER_POLICY` | `open`, `policy_disabled`, `unrestricted_rule`, `network_policy`, or `network_policy:<N>` (`N >= 1`) | Unset | External ingress peer policy reported for the HTTP listener (set by Helm or an orchestrator; informational only). |
 | `--data-dir` | `GANTRY_DATA_DIR` | Directory path | `./data` | Root for `gantry.db`, `filestore/`, keys and transfer folders (see §18). |
 | `--admin-password` | `GANTRY_ADMIN_PASSWORD` | String | Unset | Password for the `admin` account when it is created (see §3). |
 | `--no-auth` | `GANTRY_NO_AUTH` | Flag / `true`, `false` | `false` | Disables authentication. Every request is treated as `admin`. |
@@ -99,6 +100,27 @@ Source: `crates/gantry-server/src/config.rs`, `crates/gantry-server/src/main.rs`
 - The container image sets `GANTRY_BIND=0.0.0.0:8080`.
 - Security: on a single host behind a reverse proxy, keep the default loopback address so traffic cannot bypass the proxy.
 - Example: `GANTRY_BIND=0.0.0.0:8443`
+
+### Peer visibility settings (`--http-peer-policy`, `--icap-peer-policy`, `--smtp-peer-policy`)
+
+Source: `crates/gantry-server/src/network_access.rs`, `crates/gantry-server/src/config.rs`, `crates/gantry-server/src/main.rs`.
+
+| Flag | Environment variable | Default | Applies to |
+| :--- | :--- | :--- | :--- |
+| `--http-peer-policy` | `GANTRY_HTTP_PEER_POLICY` | Unset | HTTP / HTTPS listener (`--bind`) |
+| `--icap-peer-policy` | `GANTRY_ICAP_PEER_POLICY` | Unset | ICAP / ICAPS listener (`--icap-bind`, §9) |
+| `--smtp-peer-policy` | `GANTRY_SMTP_PEER_POLICY` | Unset | SMTP gateway listener (`--smtp-bind`, §10) |
+
+- **Who sets them:** intended to be set automatically by the Gantry Helm chart (or another orchestrator that manages external ingress rules). Standalone installations normally leave them unset, in which case Gantry derives visibility from whether each listener binds to a loopback address (`loopback`) or a non-loopback address (`network_open`).
+- **Allowed values (trimmed, case-insensitive):**
+  - `open` — external policy layer is enabled, but no peer allowlist rules are configured (open to all reachable clients).
+  - `policy_disabled` — external policy layer is disabled (for example `networkPolicy.enabled=false`).
+  - `unrestricted_rule` — external policy layer includes a wildcard peer rule matching all clients (such as `0.0.0.0/0`, `::/0`, or an empty `namespaceSelector: {}`).
+  - `network_policy` or `network_policy:<N>` — external Kubernetes `NetworkPolicy` configured with non-empty peer rules (optional positive count `N >= 1`; the Helm chart emits `network_policy` without a count so peer edits do not restart the pod).
+- **Fail-closed validation:** any other value — including `network_policy:0`, negative numbers, non-numeric text, or whitespace-only values — stops start-up with a clear error message, even if the corresponding listener (`--icap-bind` or `--smtp-bind`) is disabled. When a value is valid and its listener is disabled, `GET /api/v4/system/status` still reports `enabled: false, policy: "disabled"`.
+- **Limits (not enforced in-process):** these settings do **not** filter or block connections inside Gantry. Only a loopback socket bind is enforced and verified by Gantry (`enforced_by_gantry: true`, `enforcement_verified: true`). For `network_policy` / `network_policy:<N>`, Gantry always reports `enforced_by_gantry: false` and `enforcement_verified: false` because enforcement depends on the cluster's CNI network plugin.
+- **Start-up logs and status API:** enabled listeners that accept connections from all reachable clients (`network_open`, `open`, `policy_disabled`, `unrestricted_rule`) emit a start-up `WARN` log (never `ERROR`) naming the listener, resolved bind address, policy, and setting hint. Listeners reporting `network_policy` / `network_policy:<N>` emit an `INFO` log noting that enforcement is unverified. Effective administrators can inspect all three listeners via `network_access` in `GET /api/v4/system/status` (omitted for non-administrators).
+- **Upgrade behaviour:** adding or changing these settings never changes incoming HTTP, ICAP, or SMTP connection acceptance. Existing upgrades stay compatible while surfacing open listeners in logs and the administrator status view.
 
 ### `--data-dir` / `GANTRY_DATA_DIR`
 
@@ -759,6 +781,7 @@ Source: `crates/gantry-server/src/icap.rs`, `crates/gantry-server/src/main.rs` (
 | Flag | Environment variable | Type | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `--icap-bind` | `GANTRY_ICAP_BIND` | Socket address | Unset (ICAP off) | Address for the RFC 3507 ICAP server. |
+| `--icap-peer-policy` | `GANTRY_ICAP_PEER_POLICY` | `open`, `policy_disabled`, `unrestricted_rule`, `network_policy`, or `network_policy:<N>` (`N >= 1`) | Unset | External ingress peer policy reported for the ICAP listener (set by Helm or an orchestrator; informational only — see §2). |
 | `--icap-policy` | `GANTRY_ICAP_POLICY` | CDR policy name | `default` | Policy for requests without `?policy=<name>`. |
 | `--icap-upload-policy` | `GANTRY_ICAP_UPLOAD_POLICY` | Transfer policy name | Unset (uploads are not checked) | Policy whose markings, caveats, dirty words, and DLP rules apply to files that leave through ICAP. Without it, uploads are only scanned for malware and rebuilt. |
 | `--icap-upload-classification` | `GANTRY_ICAP_UPLOAD_CLASSIFICATION` | Classification | Lowest level | Classification of where uploads go. Files that are marked higher are blocked. |
@@ -772,7 +795,7 @@ Behaviour:
 - At request time, an unknown explicit `?policy=` returns ICAP `404 Service Not Found`. A database error returns `500`.
 - `--icap-tls-cert` and `--icap-tls-key` must be set together (`Both --icap-tls-cert and --icap-tls-key must be provided together`). When set, the ICAP port speaks TLS only. They are ignored if `--icap-bind` is unset.
 - ICAPS uses rustls safe default protocol versions. Client certificates are not requested.
-- The ICAP listener does not authenticate clients. Restrict it with network controls.
+- The ICAP listener does not authenticate clients. Restrict it with network controls. Setting `--icap-peer-policy` reports external ingress rules in start-up logs and `GET /api/v4/system/status` (see §2), without enforcing IP filtering inside Gantry. Its syntax is validated at start-up even when `--icap-bind` is unset; while ICAP is disabled, status still reports `enabled: false, policy: "disabled"`.
 - At most 100 concurrent connections. Over the limit, plain ICAP clients get `503 Service Unavailable`; TLS clients are dropped.
 - **To stop marked or sensitive files leaving,** set `--icap-upload-policy`. It has to name an existing transfer policy, or Gantry does not start. Without it, Gantry logs a warning. See [Checking outbound files](../ICAP_MFT_INTEROP.md#checking-outbound-files).
 - CDR runs under `--cdr-sandbox`.
@@ -796,6 +819,7 @@ Source: `crates/gantry-server/src/smtp_gateway.rs`, `crates/gantry-server/src/ma
 | Flag | Environment variable | Type | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `--smtp-bind` | `GANTRY_SMTP_BIND` | Socket address | Unset (gateway off) | Address for the SMTP relay listener. |
+| `--smtp-peer-policy` | `GANTRY_SMTP_PEER_POLICY` | `open`, `policy_disabled`, `unrestricted_rule`, `network_policy`, or `network_policy:<N>` (`N >= 1`) | Unset | External ingress peer policy reported for the SMTP listener (set by Helm or an orchestrator; informational only — see §2). |
 | `--smtp-upstream` | `GANTRY_SMTP_UPSTREAM` | `host:port` | Unset | Smart host to which clean or rebuilt messages are forwarded. |
 | `--smtp-policy` | `GANTRY_SMTP_POLICY` | Directional transfer policy name | `external-exchange` | Directional policy applied to each message. |
 | `--smtp-allowed-domains` | `GANTRY_SMTP_ALLOWED_DOMAINS` | Comma-separated domains, or `*` | Unset | Recipient domains the gateway accepts. Needed if other computers can reach the gateway. |
@@ -821,6 +845,7 @@ Behaviour:
 - Limits (fixed in code): 64 concurrent connections, 25 MiB per message, 100 recipients, 60-second I/O timeout, 10 minutes for one message to arrive, and 300 commands without a message.
 - CDR runs under `--cdr-sandbox`.
 - The container image exposes port `2525` for it.
+- Setting `--smtp-peer-policy` reports external ingress rules in start-up logs and `GET /api/v4/system/status` (see §2), without enforcing IP filtering inside Gantry. Its syntax is validated at start-up even when `--smtp-bind` is unset; while the mail gateway is disabled, status still reports `enabled: false, policy: "disabled"`.
 
 Example:
 
@@ -1483,7 +1508,9 @@ Counts: 35 server flags (30 with environment variables; 4 hidden internal flags)
 | `--outbound-proxy-except` / `GANTRY_OUTBOUND_PROXY_EXCEPT` | 2 |
 | `--healthcheck` | 8 |
 | `--help`, `--version` | 8 |
+| `--http-peer-policy` / `GANTRY_HTTP_PEER_POLICY` | 2 |
 | `--icap-bind` / `GANTRY_ICAP_BIND` | 9 |
+| `--icap-peer-policy` / `GANTRY_ICAP_PEER_POLICY` | 2, 9 |
 | `--icap-policy` / `GANTRY_ICAP_POLICY` | 9 |
 | `--icap-tls-cert` / `GANTRY_ICAP_TLS_CERT` | 9 |
 | `--icap-tls-key` / `GANTRY_ICAP_TLS_KEY` | 9 |
@@ -1518,6 +1545,7 @@ Counts: 35 server flags (30 with environment variables; 4 hidden internal flags)
 | `--sandbox-selftest`, `--sandbox-selftest-probe` | 7, 8 |
 | `--service-api-key` / `GANTRY_SERVICE_API_KEY` | 5 |
 | `--smtp-bind` / `GANTRY_SMTP_BIND` | 10 |
+| `--smtp-peer-policy` / `GANTRY_SMTP_PEER_POLICY` | 2, 10 |
 | `--smtp-classification` / `GANTRY_SMTP_CLASSIFICATION` | 10 |
 | `--smtp-policy` / `GANTRY_SMTP_POLICY` | 10 |
 | `--smtp-require-tls` / `GANTRY_SMTP_REQUIRE_TLS` | 10 |
