@@ -590,6 +590,7 @@ Nobody changes the rules alone, and somebody who gets into the account of one ad
 - The audit log has `change.ask`, `change.approve`, `change.refuse`, `change.withdraw`, `change.drop`, and `change.expire`. Entries about a change that somebody approved have `approved_by`.
 - Settings of the server, such as this one, are not covered. Whoever can change them, or the files of Gantry, needs nobody else. Keep that away from the people who administer Gantry in the console.
 - Together with `GANTRY_REQUIRE_MFA`, both need a second factor.
+- If others sign in with Entra ID, keep two administrators who do not. [What to do if only one can sign in](../ENTRA_SAML.md#recovery-and-staff-departures).
 - It does not work with `--no-auth`, and Gantry does not start then.
 - Example: `GANTRY_TWO_ADMINISTRATORS=true`
 

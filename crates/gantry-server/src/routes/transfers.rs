@@ -73,6 +73,7 @@ use crate::routes::user::{access_was_reduced, revoke_what_they_set_up, ADMIN_CHA
 use crate::smtp_gateway::with_extension_of;
 use crate::state::{AppState, SecondFactorFor};
 use crate::two_administrators::{agreed, forget_those_of, Change};
+use crate::unused_accounts::fewest_administrators;
 
 const IDEMPOTENCY_TTL_SECS: i64 = 86_400;
 const MAX_IDEMPOTENCY_KEY_LEN: usize = 128;
@@ -8028,9 +8029,9 @@ pub async fn link_account(
                 &actor,
                 &username,
                 &provider,
-                &issuer,
-                &subject,
+                (&issuer, &subject),
                 &nobody_knows,
+                fewest_administrators(&state),
             )?;
             // Somebody else can have asked for a change with the password that ended.
             forget_those_of(&state, &username);

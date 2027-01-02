@@ -50,7 +50,7 @@ Click the pencil. **New password (optional)** can stay empty.
 
 If a change takes something away or sets a password, Gantry asks first (**Save and sign out**): they are signed out everywhere, their API keys are deleted, their share links stop working, and workflows that they made are turned off.
 
-The last active administrator cannot lose the role: `This is the only active administrator; promote another user first`. Administrators who **Cannot sign in** do not count. The last one who signs in without Entra ID cannot lose the role either, be turned off or be deleted: `This is the only administrator who can sign in when Entra ID fails`. Make another one first, with a password.
+The last active administrator cannot lose the role: `This is the only active administrator; promote another user first`. Administrators who **Cannot sign in** do not count. The last one who signs in without Entra ID cannot lose the role either, be turned off or be deleted: `This is the only administrator who can sign in when Entra ID fails`. Make another one first, with a password. Where two administrators must agree, two of them have to remain.
 
 ### Confirm roles
 

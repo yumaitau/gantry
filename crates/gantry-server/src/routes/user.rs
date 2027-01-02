@@ -17,6 +17,7 @@ use crate::response::{ok, ApiJson};
 use crate::routes::transfers::caller_has_explicit_role;
 use crate::state::{AppState, SecondFactorFor};
 use crate::two_administrators::{agreed, forget_those_of, Change};
+use crate::unused_accounts::fewest_administrators;
 use crate::unused_accounts::{has_roles, roles_end_at};
 
 const MAX_USERNAME_BYTES: usize = 256;
@@ -369,7 +370,9 @@ pub async fn save_user(
                 // other as the one that remains.
                 let _admin_guard = ADMIN_CHANGE_LOCK.lock().await;
                 if change.is_admin == Some(false) || change.is_active == Some(false) {
-                    state.db().administrator_remains_without(uname)?;
+                    state
+                        .db()
+                        .administrator_remains_without(uname, fewest_administrators(&state))?;
                 }
 
                 let is_own = caller.user.username == uname;
@@ -840,7 +843,9 @@ pub async fn delete_user(
             let _admin_guard = ADMIN_CHANGE_LOCK.lock().await;
             // Decisions stay with the name of the account. Whoever reads them later has to know who that was.
             let name = state.db().get_user(&username)?.map(|user| user.name);
-            state.db().administrator_remains_without(&username)?;
+            state
+                .db()
+                .administrator_remains_without(&username, fewest_administrators(&state))?;
             let deleted = state.db().delete_user(&username)?;
             if !deleted {
                 return Err(ApiError::NotFound(format!("User '{username}' not found")));
@@ -951,7 +956,9 @@ pub async fn end_sign_on(
         let (state, admin) = (state.clone(), admin.clone());
         async move {
             let _admin_guard = ADMIN_CHANGE_LOCK.lock().await;
-            state.db().administrator_remains_without(&username)?;
+            state
+                .db()
+                .administrator_remains_without(&username, fewest_administrators(&state))?;
             if !state.db().end_sign_on(&admin.username, &username)? {
                 return Err(not_linked());
             }

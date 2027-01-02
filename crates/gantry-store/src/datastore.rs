@@ -1180,22 +1180,28 @@ fn is_linked_to_entra(conn: &rusqlite::Connection, username: &str) -> rusqlite::
     )
 }
 
-/// Whether no other active administrator has an account of Gantry itself. `username` is one who has.
-fn is_last_local_admin(conn: &rusqlite::Connection, username: &str) -> StoreResult<bool> {
-    Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM users WHERE username = ?1 AND is_admin = 1 AND is_active = 1)
-         AND NOT EXISTS(SELECT 1 FROM users u WHERE u.username <> ?1 AND u.is_admin = 1 AND u.is_active = 1
-             AND NOT EXISTS(SELECT 1 FROM oidc_identities i WHERE i.username = u.username))",
+/// Active administrators other than `username`: how many have an account of Gantry itself, and how many sign in
+/// with Entra ID.
+fn other_admins(conn: &rusqlite::Connection, username: &str) -> StoreResult<(usize, usize)> {
+    let (local, linked): (i64, i64) = conn.query_row(
+        "SELECT COALESCE(SUM(NOT EXISTS(SELECT 1 FROM oidc_identities i WHERE i.username = u.username)), 0),
+                COALESCE(SUM(EXISTS(SELECT 1 FROM oidc_identities i WHERE i.username = u.username
+                                    AND i.protocol = 'entra_saml')), 0)
+         FROM users u WHERE u.username <> ?1 AND u.is_admin = 1 AND u.is_active = 1",
         [username],
-        |row| row.get(0),
-    )?)
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    Ok((local.max(0) as usize, linked.max(0) as usize))
 }
 
-fn only_local_admin() -> StoreError {
-    StoreError::Conflict(
-        "This is the only administrator who can sign in when Entra ID fails. Make another one first, with a password"
-            .into(),
-    )
+/// Entra ID can fail, or its certificate expire. Without it, `needed` administrators have to be able to sign in.
+fn too_few_local_admins(needed: usize) -> StoreError {
+    let why = match needed {
+        1 => "This is the only administrator who can sign in when Entra ID fails. Make another one first, with a password",
+        _ => "Two administrators have to agree, and fewer than two others could sign in when Entra ID fails. \
+              Make another one first, with a password",
+    };
+    StoreError::Conflict(why.into())
 }
 
 /// Take all keys for programs from an account. Returns how many there were.
@@ -5508,17 +5514,22 @@ impl Datastore {
         )?)
     }
 
-    /// Refuse if nobody could administer Gantry without this account: nobody at all, or nobody once Entra ID
-    /// fails, because the others all sign in with it. Then a restart would not help either.
-    pub fn administrator_remains_without(&self, username: &str) -> StoreResult<()> {
+    /// Refuse if nobody could administer Gantry without this account: nobody at all, or too few once Entra ID
+    /// fails, because the others sign in with it. Then a restart would not help either. `needed` is 2 where two
+    /// have to agree: one who cannot sign in would still be waited for.
+    pub fn administrator_remains_without(&self, username: &str, needed: usize) -> StoreResult<()> {
         if self.is_last_active_admin(username)? {
             return Err(StoreError::Conflict(
                 "This is the only active administrator; promote another user first".into(),
             ));
         }
-        let is_local = !self.has_oidc_identity(username)?;
-        if is_local && is_last_local_admin(&*self.conn()?, username)? {
-            return Err(only_local_admin());
+        let is_local_admin = self
+            .get_user(username)?
+            .is_some_and(|u| u.is_admin && u.is_active)
+            && !self.has_oidc_identity(username)?;
+        let (local, linked) = other_admins(&*self.conn()?, username)?;
+        if is_local_admin && linked > 0 && local < needed {
+            return Err(too_few_local_admins(needed));
         }
         Ok(())
     }
@@ -5553,9 +5564,9 @@ impl Datastore {
         actor: &str,
         username: &str,
         provider: &SsoProviderConfig,
-        issuer: &str,
-        subject: &str,
+        (issuer, subject): (&str, &str),
         no_password: &str,
+        needed: usize,
     ) -> StoreResult<()> {
         let conflict =
             || StoreError::Conflict("Check the retired account, provider and object ID".into());
@@ -5576,9 +5587,13 @@ impl Datastore {
                 if !ok || retired + former == 0 {
                     return Err(conflict());
                 }
-                // Without Microsoft, somebody still has to be able to put things right.
-                if retired == 0 && is_last_local_admin(tx, username)? {
-                    return Err(only_local_admin());
+                // Without Microsoft, somebody still has to be able to put things right. Whoever moves from a
+                // retired connection could not do so before either, but would be waited for from now on.
+                let is_admin = tx.query_row("SELECT is_admin FROM users WHERE username=?1", [username],
+                    |r| r.get::<_,bool>(0))?;
+                let (local, _) = other_admins(tx, username)?;
+                if is_admin && local < needed && (retired == 0 || local > 0) {
+                    return Err(too_few_local_admins(needed));
                 }
                 tx.execute("UPDATE users SET password_hash=?2 WHERE username=?1", [username, no_password])?;
                 for table in ["user_mfa", "passkeys", "passkey_codes", "password_changes_due", "passwords_given"] {

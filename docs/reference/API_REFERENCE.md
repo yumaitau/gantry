@@ -958,7 +958,7 @@ curl -fsS -X POST https://gantry.example/api/v4/user/jsmith \
 **Behaviour notes:**
 - In one transaction, deletes the user's sessions, API keys, MFA record and related idempotency keys. It also revokes the user's shares and disables workflows they created.
 - Records a tombstone in `deleted_usernames`, so the name cannot be reused.
-- 409 for the last active administrator, and for the last one who does not sign in with Entra ID: `This is the only administrator who can sign in when Entra ID fails. Make another one first, with a password`. `POST /api/v4/user/{username}` answers the same if it would turn one of them off or take the role.
+- 409 for the last active administrator, and for the last one who does not sign in with Entra ID: `This is the only administrator who can sign in when Entra ID fails. Make another one first, with a password`. Where two administrators must agree and others sign in with Entra ID, two have to remain. `POST /api/v4/user/{username}` answers the same if it would turn one of them off or take the role.
 - Appends audit entry `user.delete`.
 
 #### `DELETE /api/v4/user/{username}/mfa`
@@ -7230,7 +7230,7 @@ See [configuration, migration and claim names](../ENTRA_SAML.md).
 - `DELETE /api/v4/auth/sso/providers/{id}` removes a connection. Administrator access is required.
 
 - The administrator response to `GET /api/v4/auth/sso/providers` includes `retired_accounts` with `username` and `active` for each pending account, and `former_accounts` in the same form for accounts whose retired connection was replaced by a password. Both can be linked. Other callers receive empty lists.
-- `POST /api/v4/auth/sso/providers/{id}/link` requires an administrator. Send the existing `username`, connection `tenant_id` and verified Entra user `object_id`. Returns 200 when linked, 202 while waiting for another administrator, 400 for invalid settings or 409 for an unavailable account or binding, and for the last active administrator with an account of Gantry itself. Linking ends the account's password, passkeys, authenticator codes, sessions and API keys, and changes that it asked for do not wait any more. Review the `sso.link` audit entry. [Upgrade procedure](../ENTRA_SAML.md#move-existing-accounts).
+- `POST /api/v4/auth/sso/providers/{id}/link` requires an administrator. Send the existing `username`, connection `tenant_id` and verified Entra user `object_id`. Returns 200 when linked, 202 while waiting for another administrator, 400 for invalid settings or 409 for an unavailable account or binding, and for the last active administrator with an account of Gantry itself, or the last two where two administrators must agree. Linking ends the account's password, passkeys, authenticator codes, sessions and API keys, and changes that it asked for do not wait any more. Review the `sso.link` audit entry. [Upgrade procedure](../ENTRA_SAML.md#move-existing-accounts).
 
 ### Start and finish sign-in
 

@@ -10,8 +10,8 @@ Gantry accepts SAML 2.0 from a Microsoft Entra ID public-cloud tenant. Start on 
 
 | You use | What to do |
 | --- | --- |
-| Only accounts of Gantry, with a password, a passkey or an authenticator code | Look at **System → Users → Single sign-on** in the version from before. If no connection is there, or all are off, there is nothing to do, and nobody notices a change. |
-| A connection that is on, but that nobody uses | Turn it off or delete it before the upgrade. The new version does not start while it is on. |
+| Only accounts of Gantry, with a password, a passkey or an authenticator code | Look at **System → Users → Single sign-on** in the version from before. If no connection is on, and nobody in the list of users has **Single sign-on** under **Signs in with**, there is nothing to do, and nobody notices a change. |
+| A connection that nobody uses any more, or that somebody only tried | In the version from before, turn it off or delete it, **and** make the accounts inactive that came through it. They have **Single sign-on** under **Signs in with** in the list of users, also if the connection was deleted. The new version does not start while such a connection is on or such an account is active. Or keep the accounts, and go on with the steps below. |
 | Microsoft Entra ID through OpenID Connect | Follow the steps below and set up the connection again, by SAML. |
 | Another provider | There is no connection to it in this version. Stay on 0.1.5, or [let these people sign in with accounts of Gantry](#without-entra-id) and a second factor. |
 
@@ -112,7 +112,16 @@ If you set up Entra ID later, [link the account then](#move-existing-accounts). 
 
 ## Recovery and staff departures
 
-**Keep a working local administrator.** If Entra ID cannot be reached, or the certificate of the connection has expired, nobody else can sign in, and a restart does not change that. So Gantry does not let you turn off, demote or delete the last active administrator who signs in without Entra ID, and does not link that account either: `This is the only administrator who can sign in when Entra ID fails`. Make another one first, with a password. Gantry cannot know whether somebody still has the password, so try it now and then. Inactivity and role-review jobs preserve the last active local administrator as well. If a group change would demote the only active administrator, Gantry refuses sign-in and records `last_administrator`. Restore the assignment in Entra, then create or restore a local administrator before removing it again.
+**Keep a working local administrator.** If Entra ID cannot be reached, or the certificate of the connection has expired, nobody else can sign in, and a restart does not change that. So Gantry does not let you turn off, demote or delete the last active administrator who signs in without Entra ID, and does not link that account either: `This is the only administrator who can sign in when Entra ID fails`. Make another one first, with a password. Gantry cannot know whether somebody still has the password, so try it now and then. Inactivity and role-review jobs preserve the last active local administrator as well.
+
+**Where [two administrators must agree](reference/console/changes.md), keep two of them.** Gantry still waits for an administrator who cannot sign in only because Entra ID fails, so one alone could not replace an expired certificate. Gantry refuses to link, turn off, demote or delete a local administrator if fewer than two would remain next to those who sign in with Entra ID. It cannot refuse when a group makes the second administrator at a sign-in, so check this yourself.
+
+If only one can sign in and every change waits:
+
+1. On the server, take `GANTRY_TWO_ADMINISTRATORS` out of the settings, and restart Gantry. Changes that wait are lost.
+2. Sign in with the local account. Repair the connection, for example with the new certificate, and make a second administrator with a password.
+3. Have the second one sign in once. Put `GANTRY_TWO_ADMINISTRATORS=true` back, and restart again.
+4. Write down who did this and why. During that time, one person could change everything. The audit log has each change, with one name. If a group change would demote the only active administrator, Gantry refuses sign-in and records `last_administrator`. Restore the assignment in Entra, then create or restore a local administrator before removing it again.
 
 Blocking someone in Entra or removing their assignment does not end their current Gantry sessions or API keys. Disable their Gantry account in **Users** as part of the same departure procedure. Check that access has ended and review any automation the account owned.
 

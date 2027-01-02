@@ -60,7 +60,7 @@ pub struct StartedWith<'a> {
 impl std::fmt::Display for OldSignIn {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let names = match self.connections.as_slice() {
-            [] => "connections that are turned off".to_string(),
+            [] => "connections that are off or were deleted".to_string(),
             names => names.join(", "),
         };
         write!(
@@ -79,6 +79,12 @@ impl std::fmt::Display for OldSignIn {
         match self.local_administrators.is_empty() {
             true => f.write_str("none. ")?,
             false => f.write_str(". ")?,
+        }
+        if self.connections.is_empty() {
+            f.write_str(
+                "If nobody needs these accounts, make them inactive in the version from before. \
+                 Its list of users has \"Single sign-on\" next to them. ",
+            )?;
         }
         f.write_str("Nothing was changed, and the version from before still starts with this data")
     }

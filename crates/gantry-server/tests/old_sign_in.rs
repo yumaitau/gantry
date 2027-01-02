@@ -207,6 +207,32 @@ fn a_connection_without_people_stops_an_upgrade_only_while_it_is_on() {
     starts(dir.path(), &[]);
 }
 
+/// An account that came through the connection stays when that is turned off or deleted. In the version from
+/// before, its person could come back with it. The guide says to make the account inactive as well.
+#[test]
+fn an_account_from_a_deleted_connection_stops_an_upgrade_while_it_is_active() {
+    let dir = tempfile::tempdir().unwrap();
+    old_data(dir.path(), &["boss"]);
+    let conn = rusqlite::Connection::open(dir.path().join("gantry.db")).unwrap();
+    for change in [
+        "UPDATE sso_providers SET enabled = 0",
+        "DELETE FROM sso_providers",
+    ] {
+        conn.execute_batch(change).unwrap();
+        let said = refused(dir.path(), &[]);
+        for part in [
+            "off or were deleted",
+            "sign in with it: 1",
+            "make them inactive in the version from before",
+        ] {
+            assert!(said.contains(part), "{part} is missing: {said}");
+        }
+    }
+    conn.execute_batch("UPDATE users SET is_active = 0 WHERE username = 'jo'")
+        .unwrap();
+    starts(dir.path(), &[]);
+}
+
 #[test]
 fn an_upgrade_leaves_somebody_who_can_sign_in() {
     for (locals, options, why) in [
