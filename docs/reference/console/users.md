@@ -50,7 +50,7 @@ Click the pencil. **New password (optional)** can stay empty.
 
 If a change takes something away or sets a password, Gantry asks first (**Save and sign out**): they are signed out everywhere, their API keys are deleted, their share links stop working, and workflows that they made are turned off.
 
-The last active administrator cannot lose the role: `This is the only active administrator; promote another user first`.
+The last active administrator cannot lose the role: `This is the only active administrator; promote another user first`. Administrators who **Cannot sign in** do not count.
 
 ### Confirm roles
 
@@ -69,6 +69,8 @@ Clearances with caveats or groups, and the groups of a user. Set them through th
 ## Single sign-on
 
 Microsoft Entra ID SAML is the only SSO option. Local accounts retain their keys. After an upgrade from 0.1.5 or older, Gantry does not start while an OpenID Connect sign-in is in use, until `GANTRY_RETIRE_OIDC_SIGN_IN=true` is set. That ends the sessions and revokes the API keys of the accounts that used it. [Review and link those accounts](../../ENTRA_SAML.md#move-existing-accounts) before provisioning new users.
+
+In the list of users, these accounts have **Cannot sign in**. Instead of linking one, you can [give it a password](../../ENTRA_SAML.md#without-entra-id). It can still be linked later, and then the password ends.
 
 ### Add a provider
 

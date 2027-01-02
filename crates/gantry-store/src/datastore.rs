@@ -4149,6 +4149,10 @@ impl Datastore {
             "DELETE FROM passwords_given WHERE username = ?1",
             params![username],
         )?;
+        tx.execute(
+            "DELETE FROM former_sign_ons WHERE username = ?1",
+            params![username],
+        )?;
         let transfer_prefix = format!("transfer:{username}:");
         let direct_prefix = format!("{username}:");
         tx.execute(
@@ -4482,13 +4486,31 @@ impl Datastore {
         if changed == 0 {
             return Ok(None);
         }
-        // Whoever gets a password signs in with an account of Gantry from now on. A link to a connection that
-        // is gone must not keep the account among those that nobody can sign in with.
         if user.password_hash != orig_password {
-            tx.execute(
+            // A form can have been open since before the account was linked. The password would be a second way
+            // in, past the second factor of Entra ID and past the day on which somebody leaves.
+            let is_linked = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM oidc_identities WHERE username = ?1 AND protocol = 'entra_saml')",
+                [username],
+                |r| r.get::<_, bool>(0),
+            )?;
+            if is_linked && matches!(password_from, Some(Some(_))) {
+                return Err(StoreError::Conflict(
+                    "This account signs in with Entra ID, so it gets no password".to_string(),
+                ));
+            }
+            // Whoever gets a password signs in with an account of Gantry from now on. A link to a connection that
+            // is gone must not keep the account among those that nobody can sign in with.
+            let ended = tx.execute(
                 "DELETE FROM oidc_identities WHERE username = ?1 AND protocol = 'oidc'",
                 [username],
             )?;
+            if ended > 0 {
+                tx.execute(
+                    "INSERT OR REPLACE INTO former_sign_ons (username, at) VALUES (?1, ?2)",
+                    params![username, fmt_dt(Utc::now())],
+                )?;
+            }
         }
 
         if user.api_keys != orig_keys {
@@ -5475,7 +5497,20 @@ impl Datastore {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Replace a retired link and record who authorised it in one transaction.
+    /// Accounts whose retired sign-in was replaced by a password. They can still be linked to Entra ID.
+    pub fn former_sign_ons(&self) -> StoreResult<Vec<(String, bool)>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT u.username, u.is_active FROM users u JOIN former_sign_ons f USING(username)
+             ORDER BY u.username",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Link an account to Entra ID that had a retired sign-in, and record who authorised it in one transaction.
+    /// From then on that is the only way in: its password, for which `no_password` is stored, its passkeys and
+    /// codes, its sessions and its API keys end.
     pub fn move_sign_on(
         &self,
         actor: &str,
@@ -5483,6 +5518,7 @@ impl Datastore {
         provider: &SsoProviderConfig,
         issuer: &str,
         subject: &str,
+        no_password: &str,
     ) -> StoreResult<()> {
         let conflict =
             || StoreError::Conflict("Check the retired account, provider and object ID".into());
@@ -5494,8 +5530,25 @@ impl Datastore {
                     AND NOT EXISTS(SELECT 1 FROM oidc_identities WHERE protocol='entra_saml'
                         AND (username=?1 OR (issuer=?4 AND subject=?5)))",
                     params![username,provider.id,fmt_dt(provider.updated_at),issuer,subject], |r| r.get::<_,bool>(0))?;
-                if !ok || tx.execute("DELETE FROM oidc_identities WHERE username=?1 AND protocol='oidc'", [username])? == 0 {
+                let retired = tx.execute("DELETE FROM oidc_identities WHERE username=?1 AND protocol='oidc'", [username])?;
+                let former = tx.execute("DELETE FROM former_sign_ons WHERE username=?1", [username])?;
+                if !ok || retired + former == 0 {
                     return Err(conflict());
+                }
+                // Without Microsoft, somebody still has to be able to put things right.
+                let is_last_local = retired == 0 && tx.query_row("SELECT
+                    EXISTS(SELECT 1 FROM users WHERE username=?1 AND is_admin=1)
+                    AND NOT EXISTS(SELECT 1 FROM users u WHERE u.username<>?1 AND u.is_admin=1 AND u.is_active=1
+                        AND NOT EXISTS(SELECT 1 FROM oidc_identities i WHERE i.username=u.username))",
+                    [username], |r| r.get::<_,bool>(0))?;
+                if is_last_local {
+                    return Err(StoreError::Conflict(
+                        "This is the only administrator with an account of Gantry itself. Make another one first".into(),
+                    ));
+                }
+                tx.execute("UPDATE users SET password_hash=?2 WHERE username=?1", [username, no_password])?;
+                for table in ["user_mfa", "passkeys", "passkey_codes", "password_changes_due", "passwords_given"] {
+                    tx.execute(&format!("DELETE FROM {table} WHERE username=?1"), [username])?;
                 }
                 tx.execute("INSERT INTO oidc_identities (provider_id, issuer, subject, username, created_at, protocol)
                     VALUES (?1, ?2, ?3, ?4, ?5, 'entra_saml')",params![provider.id,issuer,subject,username,fmt_dt(Utc::now())])?;

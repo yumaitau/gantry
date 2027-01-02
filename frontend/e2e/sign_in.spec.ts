@@ -239,6 +239,33 @@ test('an administrator confirms the existing account and the Entra object togeth
   await expect(page.getByText('alex · Needs review')).toHaveCount(0);
 });
 
+test('an account that got a password can still move to Entra ID', async ({ page }) => {
+  await signIn(page);
+  let linked: unknown;
+  await page.route('**/api/v4/auth/sso/providers', (route) => route.fulfill(envelope({
+    items: [{ id: 'agency', name: 'Agency', kind: 'entra_saml', tenant_id: 'a-tenant', enabled: true }],
+    retired_accounts: [],
+    former_accounts: linked ? [] : [{ username: 'okta-jo', active: true }],
+  })));
+  await page.route('**/api/v4/auth/sso/providers/agency/link', (route) => {
+    linked = route.request().postDataJSON();
+    return route.fulfill(envelope({ linked: true }));
+  });
+  await page.goto('/admin/users');
+  await page.getByRole('tab', { name: 'Single sign-on' }).click();
+  await expect(page.getByText('okta-jo · Has a password')).toBeVisible();
+  await expect(page.getByText('new accounts cannot be created')).toHaveCount(0);
+  await page.getByLabel('Existing account').selectOption('okta-jo');
+  await page.getByLabel('Entra connection').selectOption('agency');
+  await page.getByLabel('User object ID').fill('an-object');
+  await page.getByRole('button', { name: 'Link account' }).click();
+  const review = page.getByRole('dialog');
+  await expect(review).toContainText('only sign in with Entra ID. Their next sign-in');
+  await review.getByRole('button', { name: 'Link account' }).click();
+  await expect.poll(() => linked).toEqual({ username: 'okta-jo', tenant_id: 'a-tenant', object_id: 'an-object' });
+  await expect(page.getByText('Accounts from retired sign-in connections')).toHaveCount(0);
+});
+
 test('an account without its provider can get a password', async ({ page }) => {
   await signIn(page);
   await page.route(/\/api\/v4\/user\/list\/?(\?.*)?$/, async (route) => {

@@ -1195,6 +1195,42 @@ async fn a_change_is_not_made_after_somebody_else_chose_the_password() {
     );
 }
 
+/// The password for somebody whose sign-in went away with an upgrade also needs two.
+#[tokio::test]
+async fn two_agree_on_the_password_of_a_retired_account() {
+    let two = Two::new();
+    let db = two.server.engine.db();
+    let conn = rusqlite::Connection::open(two.server.database()).unwrap();
+    for name in ["sam", "kim"] {
+        two.server.person(name, false);
+        conn.execute(
+            "INSERT INTO oidc_identities (provider_id,issuer,subject,username,created_at)
+             VALUES ('okta','previous',?1,?1,'2026-01-01T00:00:00Z')",
+            [name],
+        )
+        .unwrap();
+    }
+    let password = json!({ "password": "three quiet otters" });
+    let sam = two.ask("post", "/api/v4/user/sam", &password).await;
+    let kim = two.ask("post", "/api/v4/user/kim", &password).await;
+    assert_eq!(db.retired_sign_ons().unwrap().len(), 2);
+    let (status, why) = two.decide(&two.eve, &sam, true).await;
+    assert_eq!(status, 200, "{why}");
+    assert_eq!(db.retired_sign_ons().unwrap(), [("kim".to_string(), true)]);
+    assert_eq!(db.former_sign_ons().unwrap(), [("sam".to_string(), true)]);
+    let changed = two.last("user.password_change");
+    assert_eq!(changed["detail"]["old_sign_in_ended"], true, "{changed}");
+
+    // Kim was linked while the other change waited.
+    conn.execute_batch("UPDATE oidc_identities SET protocol = 'entra_saml' WHERE username = 'kim'")
+        .unwrap();
+    let before = db.get_user("kim").unwrap().unwrap().password_hash;
+    let (status, why) = two.decide(&two.eve, &kim, true).await;
+    assert_eq!(status, 409, "{why}");
+    let kim = db.get_user("kim").unwrap().unwrap();
+    assert!(kim.password_hash == before);
+}
+
 /// Approving takes a while if another change is in front, and that one can take the role away.
 #[tokio::test]
 async fn an_approver_without_the_role_does_not_count() {

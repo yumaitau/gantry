@@ -370,13 +370,18 @@ pub async fn save_user(
                 let _admin_guard = ADMIN_CHANGE_LOCK.lock().await;
                 if change.is_admin == Some(false) || change.is_active == Some(false) {
                     let users = state.db().list_users()?;
+                    let gone = state.db().retired_sign_ons()?;
                     let is_active_admin = |u: &User| u.is_admin && u.is_active;
+                    // Nobody can sign in with an account whose connection is gone.
+                    let can_administer = |u: &User| {
+                        is_active_admin(u) && gone.iter().all(|(name, _)| *name != u.username)
+                    };
                     let target_is_admin = users
                         .iter()
                         .any(|u| u.username == uname && is_active_admin(u));
                     let another_remains = users
                         .iter()
-                        .any(|u| u.username != uname && is_active_admin(u));
+                        .any(|u| u.username != uname && can_administer(u));
                     if target_is_admin && !another_remains {
                         return Err(ApiError::Conflict(
                             "This is the only active administrator; promote another user first"

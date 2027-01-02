@@ -160,6 +160,32 @@ fn an_upgrade_stops_before_people_lose_their_sign_in() {
     // The setting is no longer needed, and does no harm.
     starts(dir.path(), &[]);
     starts(dir.path(), &["--retire-oidc-sign-in"]);
+
+    // Jo administers as well, but cannot sign in. That must not keep the way back in closed.
+    let db = Datastore::open(dir.path().join("gantry.db")).unwrap();
+    assert!(db.get_user("jo").unwrap().unwrap().is_admin);
+    assert!(db.get_user("admin").unwrap().is_none());
+    db.update_existing_user_atomic("boss", |user| {
+        user.is_active = false;
+        Ok(())
+    })
+    .unwrap();
+    starts(dir.path(), &[]);
+    assert!(db.get_user("admin").unwrap().is_some_and(|it| it.is_admin));
+}
+
+/// 0.1.5 did not look at it either. An upgrade must not stop because of what is left over in a file.
+#[test]
+fn a_setting_without_effect_stops_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let left_over = ["--icap-upload-classification", "nonsense"];
+    starts(dir.path(), &left_over);
+    let policy = ["--icap-upload-policy", "mistyped"];
+    starts(dir.path(), &[left_over, policy].concat());
+    let icap = ["--icap-bind", "127.0.0.1:0"];
+    starts(dir.path(), &[left_over, icap].concat());
+    let said = refused(dir.path(), &[left_over, icap, policy].concat());
+    assert!(said.contains("--icap-upload-classification"), "{said}");
 }
 
 #[test]
@@ -199,6 +225,9 @@ fn a_wrong_setting_ends_no_sign_in() {
     let before = content(dir.path());
     let in_use = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let taken = in_use.local_addr().unwrap().to_string();
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let twice = free.local_addr().unwrap().to_string();
+    drop(free);
     let inside = dir.path().join("backups");
     let icap = ["--icap-bind", "127.0.0.1:0"];
     let smtp = ["--smtp-bind", "127.0.0.1:0"];
@@ -217,6 +246,17 @@ fn a_wrong_setting_ends_no_sign_in() {
             "--icap-tls-key",
         ),
         (&["--icap-bind", &taken], "failed to bind"),
+        (
+            &[
+                "--icap-bind",
+                &twice,
+                smtp[0],
+                &twice,
+                "--smtp-upstream",
+                "mail:25",
+            ],
+            "failed to bind",
+        ),
         (&smtp, "--smtp-upstream"),
         (
             &[

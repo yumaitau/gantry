@@ -1330,7 +1330,7 @@ export const PAGES: DocPage[] = [
           },
           {
             title: 'Save the connection and review retired accounts',
-            body: 'Verify the user object ID in the correct tenant. Choose the existing account and enabled connection and select Link account. Obtain approval when required. Disable leavers in Gantry too. Entra alone does not end existing Gantry sessions or API keys. New users must wait until every active retired account has been reviewed.',
+            body: 'Verify the user object ID in the correct tenant. Choose the existing account and enabled connection and select Link account. Obtain approval when required. Accounts that got a password instead are in the list too. Linking ends that password, their passkeys and codes. Disable leavers in Gantry too. Entra alone does not end existing Gantry sessions or API keys. New users must wait until every active retired account has been reviewed.',
           },
           {
             title: 'Save and test in a private window or separate browser profile',

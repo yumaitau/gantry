@@ -205,7 +205,7 @@ export function AccountDialog({
             <p role="status" className="text-[11px] text-[var(--verdict-suspicious)]">
               This person cannot sign in now, because their single sign-on connection is no longer there. Link the
               account under Single sign-on, or set a password here. With a password it becomes an account of Gantry
-              itself.
+              itself, and can still be linked later.
             </p>
           )}
           {hasProvider && (

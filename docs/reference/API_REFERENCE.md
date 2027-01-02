@@ -884,7 +884,7 @@ The password hash is never serialised.
 |---|---|---|---|---|
 | `name` | string | No | username | |
 | `email` | string | No | null | A blank value sets null. Approvers who are not administrators cannot change their own: 403 |
-| `password` | string | **Yes on create** | — | At most 1024 bytes. An empty string means "no change". |
+| `password` | string | **Yes on create** | — | At most 1024 bytes. An empty string means "no change". For somebody else's account that is linked to Entra ID: 409 `This account signs in with Entra ID, so it gets no password` |
 | `current_password` | string | Required for non-administrator password changes | — | At most 1024 bytes. Verified whenever supplied alongside `password`, including by administrators. |
 | `classification` | string | No | Unrestricted marking | Administrator only. Normalised with auto-select markings suppressed. |
 | `roles` | string[] | No | `["administration"]` if `is_admin`, else `["submission_create","submission_view"]` | Administrator only |
@@ -7211,8 +7211,8 @@ See [configuration, migration and claim names](../ENTRA_SAML.md).
 - `PUT /api/v4/auth/sso/providers/{id}` requires an administrator. Send `id`, `name`, `tenant_id` (directory GUID), `origin` (public HTTPS origin), and `signing_certificate` (one public Base64 X.509 certificate). The only accepted kind is `entra_saml`. The flags `enabled`, `allow_jit_provisioning` and `enforces_mfa` default to false. Optional `role_mappings` and `clearance_mappings` map Entra group object IDs to lists of roles and individual markings. Saving invalidates outstanding requests.
 - `DELETE /api/v4/auth/sso/providers/{id}` removes a connection. Administrator access is required.
 
-- The administrator response to `GET /api/v4/auth/sso/providers` includes `retired_accounts` with `username` and `active` for each pending account. Other callers receive an empty list.
-- `POST /api/v4/auth/sso/providers/{id}/link` requires an administrator. Send the existing `username`, connection `tenant_id` and verified Entra user `object_id`. Returns 200 when linked, 202 while waiting for another administrator, 400 for invalid settings or 409 for an unavailable account or binding. Review the `sso.link` audit entry. [Upgrade procedure](../ENTRA_SAML.md#move-existing-accounts).
+- The administrator response to `GET /api/v4/auth/sso/providers` includes `retired_accounts` with `username` and `active` for each pending account, and `former_accounts` in the same form for accounts whose retired connection was replaced by a password. Both can be linked. Other callers receive empty lists.
+- `POST /api/v4/auth/sso/providers/{id}/link` requires an administrator. Send the existing `username`, connection `tenant_id` and verified Entra user `object_id`. Returns 200 when linked, 202 while waiting for another administrator, 400 for invalid settings or 409 for an unavailable account or binding, and for the last active administrator with an account of Gantry itself. Linking ends the account's password, passkeys, authenticator codes, sessions and API keys. Review the `sso.link` audit entry. [Upgrade procedure](../ENTRA_SAML.md#move-existing-accounts).
 
 ### Start and finish sign-in
 
