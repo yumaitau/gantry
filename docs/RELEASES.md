@@ -29,10 +29,13 @@ cosign verify --certificate-identity "$SIGNER" --certificate-oidc-issuer "$ISSUE
   "ghcr.io/yumaitau/gantry:$VERSION"
 
 # The files
+FILE="gantry-$VERSION-linux-amd64.tar.gz"
 cosign verify-blob --bundle SHA256SUMS.sigstore.json \
   --certificate-identity "$SIGNER" --certificate-oidc-issuer "$ISSUER" SHA256SUMS
-sha256sum --check --ignore-missing SHA256SUMS
+grep -F "  $FILE" SHA256SUMS | sha256sum --check -
 ```
+
+Put the name of the file that you downloaded into `FILE`, and repeat the last line for each other one. **Cosign has to say `Verified OK`, and the last line has to show the name of your file with `OK` behind it.** If there is no such line, the file was not checked: do not use it.
 
 `gh attestation verify <file> --repo yumaitau/gantry` shows which commit and workflow run a file was built from.
 

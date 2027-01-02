@@ -21,8 +21,11 @@ Gantry is a single-binary stateful appliance whose entire runtime state lives in
 
 ## 2. Make a Backup
 
+The installer does not make the folder for backups. Make it once, as root, and better on another disk than the data. Then make the backup:
+
 ```bash
-gantry --data-dir /var/lib/gantry --backup /var/backups/gantry
+install -d -m 0700 -o gantry -g gantry /var/backups/gantry
+sudo -u gantry gantry --data-dir /var/lib/gantry --backup /var/backups/gantry
 ```
 
 Gantry can keep running. The command makes a new directory, for example `/var/backups/gantry/gantry-20261225T030000Z`, and prints what is in it as JSON. It exits with `0` when the backup is complete. A backup that fails is removed and never gets its final name.
@@ -34,7 +37,7 @@ Gantry can keep running. The command makes a new directory, for example `/var/ba
 | `SHA256SUMS` | The digest of every file, in the format of `sha256sum`. You can check it without Gantry: `sha256sum -c SHA256SUMS` |
 | `backup.json` | Time, version, number of files, the head of the audit log, and the identifier of the master key that is needed |
 
-- **The keys are not in the backup.** Keep `gantry.master.key` and `agency_signing_key.pem` somewhere else.
+- **The keys are not in the backup.** Keep `gantry.master.key` and `agency_signing_key.pem` somewhere else. These are their names in the data folder. If your settings name other files, such as `/etc/gantry/master.key` and `/etc/gantry/signing.pem`, keep those.
 - **Later backups are small and quick.** Stored files never change, so files that are already in the newest backup in the same directory are not copied again. They share their disk space (hard links), and you can still delete any backup without damage to the others. This needs a file system with hard links; otherwise everything is copied.
 - **Run it as the user that Gantry runs as**, so that it can read the files. Only that user can read the backup.
 - **`missing_files`** in `backup.json` lists files that the database names but that were no longer stored. A few can be there if submissions were deleted during the backup.
@@ -45,9 +48,12 @@ Gantry can keep running. The command makes a new directory, for example `/var/ba
 Gantry makes backups by itself if you give it a folder. In containers that is the simplest way.
 
 ```bash
-GANTRY_BACKUP_DIR=/backups        # on another disk than the data
-GANTRY_BACKUP_EVERY_HOURS=24      # this is the default
-GANTRY_BACKUP_KEEP=30             # older ones are deleted; 0 keeps all
+# On another disk than the data
+GANTRY_BACKUP_DIR=/backups
+# This is the default
+GANTRY_BACKUP_EVERY_HOURS=24
+# Older ones are deleted; 0 keeps all
+GANTRY_BACKUP_KEEP=30
 ```
 
 - The first backup is made at the start if the newest one in the folder is older than that, so a restart makes none too many.
@@ -213,7 +219,7 @@ This single local run measures a scripted recovery with pre-staged data. It give
 ### Check a backup
 
 ```bash
-gantry --verify-backup /var/backups/gantry/gantry-20261225T030000Z
+sudo -u gantry gantry --verify-backup /var/backups/gantry/gantry-20261225T030000Z
 ```
 
 This reads every file and compares it with its digest, checks the database, and checks the hash chain of the audit log. It needs no key and changes nothing. It exits with `0` if the backup can be restored and with `1` if not, and says what is wrong. Run it on the copy that you would restore from.
@@ -233,14 +239,22 @@ install -d -m 0700 -o gantry -g gantry /var/lib/gantry
 # 2. Check and restore. The data directory must be empty; nothing is overwritten.
 sudo -u gantry gantry --data-dir /var/lib/gantry --restore /var/backups/gantry/gantry-20261225T030000Z
 
-# 3. Put the keys back from where you keep them (if you use key files)
+# 3. Put the keys back from where you keep them, if they were in the data folder. Otherwise see below.
 install -m 0600 -o gantry -g gantry /escrow/gantry.master.key /var/lib/gantry/gantry.master.key
 install -m 0600 -o gantry -g gantry /escrow/agency_signing_key.pem /var/lib/gantry/agency_signing_key.pem
 
 # 4. Check, and start
 sudo -u gantry gantry --data-dir /var/lib/gantry --verify-audit-log
 systemctl start gantry
-gantry --healthcheck
+
+# 5. After a few seconds: this ends without an error when Gantry is ready
+sudo -u gantry gantry --data-dir /var/lib/gantry --healthcheck
+```
+
+**If `/etc/gantry/gantry.env` has `GANTRY_MASTER_KEY_FILE` and `GANTRY_SIGNING_KEY_FILE`,** Gantry takes the keys from there and not from the data folder. Leave out step 3 if they are still in place. On a new machine, put them there instead, under the names in your settings:
+
+```bash
+install -m 0640 -o root -g gantry /escrow/master.key /escrow/signing.pem /etc/gantry/
 ```
 
 If the backup is encrypted, the command names the master key that is needed. The key files can also be in the data directory before you restore.
@@ -288,7 +302,7 @@ Compose puts the name of the project in front of the names of its volumes. `dock
 
 ### Post-Restore Verification Checklist
 1. `gantry --data-dir "$DATA_DIR" --verify-audit-log` exits `0` (the hash chain of the audit log is unbroken).
-2. `gantry --healthcheck` exits `0` (Gantry answers, and its database and filestore are there).
+2. `gantry --data-dir "$DATA_DIR" --healthcheck` exits `0`, run as the user that Gantry runs as (Gantry answers, and its database and filestore are there).
 3. `gantry --sandbox-selftest` exits `0` (the worker sandbox works, on Linux).
 4. Log in as an administrator, open **Clean & transfer → Policies** and **System → Status**, and run a test file through **Clean file**.
 5. Compare the restored audit log with your SIEM or separate records. Confirm that affected users have replaced their recovery codes and re-enrolled required sign-in methods. Check that revoked API keys are gone.

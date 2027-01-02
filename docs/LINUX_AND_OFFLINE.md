@@ -52,7 +52,7 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 ```
 
-**Update.** [Make a backup](BACKUP_AND_DR.md), then run `install.sh` from the new archive. It stops Gantry, replaces the program, and starts it again, also if something goes wrong. Then run it once more. It waits until Gantry is ready, and fails if it does not start. Settings and data stay. The program that was there before is `/usr/local/bin/gantry.previous`. An older version may not start with a database that a newer one has changed: to go back, restore the backup too.
+**Update.** [Make a backup](BACKUP_AND_DR.md), then run `install.sh` from the new archive. It stops Gantry, replaces the program, starts it again, and waits until it is ready. Once is enough. If the update breaks off, it starts Gantry again and says that you have to run it once more. If Gantry does not start, it says so and fails. Settings and data stay. The program that was there before is `/usr/local/bin/gantry.previous`. An older version may not start with a database that a newer one has changed. To go back, stop Gantry before you run the older `install.sh`, and restore the backup: [the steps](admin/deployment-guide.md#update-and-go-back).
 
 **Remove.** `systemctl disable --now gantry`, then delete `/etc/systemd/system/gantry.service`, `/usr/local/bin/gantry*`, `/usr/local/share/gantry`, `/var/cache/gantry`, and `/etc/gantry`. The data stays in `/var/lib/gantry` until you delete it.
 
@@ -68,21 +68,36 @@ If the signature has to be checked again on the other side, take the current key
 
 ```bash
 cosign trusted-root create --with-default-services --out trusted_root.json
+chmod 0644 trusted_root.json
 ```
+
+Cosign makes the file readable only for you. It has only public keys in it, so others may read it, and with the second line another account can use it on the other side.
 
 Take that file and Cosign itself over another way than the archive. Otherwise somebody who can change one can change both.
 
 ### 2. On the other side
 
+**Take `VERSION` from your own record of what you want to install,** and not from the names of the files that arrived. An older release has a right signature too. `ARCH` is `amd64` or `arm64`. As root, go to the folder with the files, here `/mnt/media`, and give the place of `trusted_root.json`, here `/root`:
+
 ```bash
 VERSION=0.1.5
-cosign verify-blob --bundle SHA256SUMS.sigstore.json --trusted-root trusted_root.json \
+ARCH=amd64
+cd /mnt/media
+cosign verify-blob --bundle SHA256SUMS.sigstore.json --trusted-root /root/trusted_root.json \
   --certificate-identity "https://github.com/yumaitau/gantry/.github/workflows/release.yml@refs/tags/v$VERSION" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
-sha256sum --check --ignore-missing SHA256SUMS
+grep -F "  gantry-$VERSION-offline-linux-$ARCH.tar" SHA256SUMS | sha256sum --check -
+```
 
-tar -xf "gantry-$VERSION-offline-linux-amd64.tar"
-cd "gantry-$VERSION-offline-linux-amd64"
+With these two files, Cosign 3 connects to nothing. It needs no `--offline`, which is deprecated.
+
+**Go on only if Cosign says `Verified OK`, and the last line is the name of your archive with `OK` behind it.** If there is no such line, the archive was not checked.
+
+Unpack it into a folder on a disk of the machine from which programs can run, such as `/root`. Removable media are often read-only, or mounted with `noexec`:
+
+```bash
+tar -xf "gantry-$VERSION-offline-linux-$ARCH.tar" -C /root
+cd "/root/gantry-$VERSION-offline-linux-$ARCH"
 sha256sum --check SHA256SUMS
 ```
 
@@ -93,10 +108,10 @@ sha256sum --check SHA256SUMS
 **With Docker or Podman:** load the image.
 
 ```bash
-docker load --input "gantry-$VERSION-image-linux-amd64.tar.gz"
+docker load --input "gantry-$VERSION-image-linux-$ARCH.tar.gz"
 ```
 
-**On Kubernetes:** load the image as well, copy it to your own registry, and install the chart from the archive with the address of your registry. [The guide](KUBERNETES.md) has the rest.
+**On Kubernetes:** first make the namespace, the Secret with the first password, and `gantry-values.yaml`, as in steps 1 and 2 of [the guide](KUBERNETES.md#install-it). Then load the image as well, copy it to your own registry, and install the chart from the archive with the address of your registry.
 
 ```bash
 docker tag "$(cat IMAGE)" registry.agency.internal/gantry:$VERSION

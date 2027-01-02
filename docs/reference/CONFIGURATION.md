@@ -668,7 +668,7 @@ systemctl start gantry
 - **Everything in the table above is encrypted again.** What was not encrypted before is encrypted as well. To encrypt older data with the key that you have, name that key: `--change-master-key /var/lib/gantry/gantry.master.key`.
 - **Gantry has to be stopped,** and the command checks that. Every stored file is read and written once, so the time depends on the disk.
 - **An interruption does no harm.** Run the same command again, and it goes on where it stopped. Until it has finished, Gantry does not start.
-- If the key is in the data directory, Gantry uses the new one from then on. The previous one is kept next to it as `gantry.master.key.<id>`. If you give the key with `GANTRY_MASTER_KEY` or `GANTRY_MASTER_KEY_FILE`, change that before you start Gantry.
+- If the key is in the data directory, Gantry uses the new one from then on. The previous one is kept next to it as `gantry.master.key.<id>`. If you give the key with `GANTRY_MASTER_KEY` or `GANTRY_MASTER_KEY_FILE`, change that before you start Gantry. The command needs the setting with the previous key as well, and does not read `gantry.env`: for the service, put `env GANTRY_MASTER_KEY_FILE=/etc/gantry/master.key` between `sudo -u gantry` and `gantry`.
 - **Keep the previous key as long as you keep backups from its time,** but not on this machine.
 - Files that cannot be read with the previous key either are listed and left as they are.
 - The audit log records the change (`storage.master_key.change`).
@@ -764,7 +764,7 @@ These flags run a task and exit instead of starting the server. They have no env
 Examples:
 
 ```bash
-gantry --healthcheck
+gantry --data-dir /data --healthcheck
 gantry --healthcheck https://gantry.example.gov.au:8443/readyz
 gantry --data-dir /data --verify-audit-log
 gantry --data-dir /data --backup /backups
@@ -1443,8 +1443,8 @@ GANTRY_SERVICE_API_KEY=replace-with-random-hex
 
 # Keys held outside the data directory
 GANTRY_ENCRYPT_AT_REST=true
-GANTRY_MASTER_KEY_FILE=/etc/gantry/keys/master.key
-GANTRY_SIGNING_KEY_FILE=/etc/gantry/keys/agency_signing_key.pem
+GANTRY_MASTER_KEY_FILE=/etc/gantry/master.key
+GANTRY_SIGNING_KEY_FILE=/etc/gantry/signing.pem
 
 # Sandbox (default, stated explicitly)
 GANTRY_CDR_SANDBOX=true
@@ -1465,7 +1465,7 @@ GANTRY_METADEFENDER_CORE_FAIL_CLOSED=true
 GANTRY_MDE_LOCAL_CMD=/usr/bin/mdatp
 GANTRY_MDE_LOCAL_FAIL_CLOSED=true
 
-# Offline vulnerability data (see section 14 for the sandbox limitation)
+# Advisories of your own, if you have any. Import those of OSV as ZIP files instead (section 14).
 GANTRY_OSV_BUNDLE_PATH=/var/lib/gantry/osv-bundle.json
 
 # Internal SIEM over TLS syslog

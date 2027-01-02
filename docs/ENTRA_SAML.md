@@ -2,6 +2,8 @@
 
 Gantry accepts SAML 2.0 from a Microsoft Entra ID public-cloud tenant. Start on the Gantry sign-in page. Local accounts keep their passwords, passkeys, authenticator codes and API keys.
 
+**The server needs no connection to Microsoft for this.** The browser goes to Microsoft at `login.microsoftonline.com` and brings the signed answer back to Gantry. So the browser of each person has to reach both. In a network where browsers cannot reach Microsoft, use local accounts with passkeys or authenticator codes.
+
 ## Before upgrading
 
 **Who is affected:** every installation where somebody signs in through **System → Users → Single sign-on** in 0.1.5 or older. Those connections use OpenID Connect and can point to any provider, such as Okta, Keycloak, Google or Entra ID. This version has none of them, also not for Entra ID. Only Microsoft Entra ID by SAML takes their place.
@@ -18,12 +20,12 @@ It goes on only after you set `GANTRY_RETIRE_OIDC_SIGN_IN=true` (or start it wit
 
 1. Back up Gantry and record the existing group mappings. Verify that you can sign in locally with an administrator account, including its second factor. If two administrators must agree, verify two local accounts.
 2. Before upgrading production, rehearse on an isolated test installation of the new build with its own HTTPS origin and Entra test application. Follow the [setup steps](#configure-the-enterprise-application) below. Keep the local administrator signed in. In a private browser profile, sign in with an assigned test user and verify the expected roles and clearance.
-3. On the test installation, disable the Entra connection. In a fresh browser profile, sign in locally and open **System → Users → Single sign-on**. Re-enable the connection and obtain a second approval if required. If either sign-in fails, [resolve the problem](#troubleshooting) before upgrading production.
+3. On the test installation, disable the Entra connection. In a fresh browser profile, sign in locally and open **System → Users → Single sign-on**. Re-enable the connection. If two administrators must agree, the second one has to approve both: disabling it and enabling it again. If either sign-in fails, [resolve the problem](#troubleshooting) before upgrading production.
 4. Install the new version on production with `GANTRY_RETIRE_OIDC_SIGN_IN=true` in its settings: `/etc/gantry/gantry.env` for the service, `.env` beside `docker-compose.yml`, or `settings` of the Helm chart.
 5. Sign in locally, configure the production connection and [move existing accounts](#move-existing-accounts). Remove retired connections only after checking the replacement.
 6. Take `GANTRY_RETIRE_OIDC_SIGN_IN` out of the settings. It has no effect any more, and the audit log has the entry `sso.retire` with the names of the connections.
 
-**To go back before step 4,** start the version from before. Nothing was changed. **After step 4,** install the version from before and [restore the backup](admin/deployment-guide.md#update-and-go-back) from step 1: the old sessions and keys cannot be brought back in another way.
+**To go back before step 4,** start the version from before. Nothing was changed. **After step 4,** go back to the version from before with the backup from step 1, [in the order given there](admin/deployment-guide.md#update-and-go-back): the old sessions and keys cannot be brought back in another way.
 
 Gantry identifies people by the connection, tenant issuer and immutable Entra object ID. It never links by email or username. Link each account explicitly to preserve its Gantry username and audit history. If access is lost, use the local administrator and follow the [rollback instructions](admin/deployment-guide.md#update-and-go-back).
 
@@ -49,7 +51,7 @@ The console selects **People can sign in with this provider** for a new connecti
 1. As a Gantry administrator, open **System → Users → Single sign-on**. Check **Accounts from retired sign-in connections**. Only administrators see this list. Removing an old connection does not remove the account or complete this step.
 2. For each person, verify their existing account against your identity records. In the correct Entra tenant open **Users**, select the person and copy their **Object ID**. Check the tenant and object with a second person. Do not use the application ID, email or group ID.
 3. Choose the **Existing account** and the enabled **Entra connection**. Paste the **User object ID**, choose **Link account** and check the confirmation. Local accounts, disabled accounts and already linked accounts are ineligible. If a user has left, disable them in **Users** instead.
-4. If two administrators must agree, have the other administrator review the username, tenant and object ID under **Changes**. Wait for approval. Verify the entry under **sso.link** in the audit log. Linking ends sessions and revokes any keys issued since upgrade. A conflict means the account or connection changed, or the object is already linked. Reload and verify ownership before retrying.
+4. If two administrators must agree, have the other administrator review the username, tenant and object ID under **Changes**. They see the change only if their clearance covers the clearance of the account. If nobody else has such a clearance, Gantry says `Another administrator has to approve this, and none has the clearance to see it`. Then raise the clearance of one of them first. With `GANTRY_REQUIRE_MFA`, both must have signed in with a second factor. Wait for approval. Verify the entry under **sso.link** in the audit log. Linking ends sessions and revokes any keys issued since upgrade. A conflict means the account or connection changed, or the object is already linked. Reload and verify ownership before retrying.
 5. Test in a private browser profile. Check the original username, roles, clearance and history. Replace affected automation keys and update their consumers. Repeat for each active account. Gantry pauses first-time account creation until the last active retired account is linked or disabled. Linked people can sign in throughout.
 
 ![Selecting a retired account and its Entra object in Gantry](assets/screenshots/27-entra-migration.png)
@@ -95,5 +97,15 @@ Start a fresh sign-in from Gantry within ten minutes and allow the browser’s s
 | `groups_incomplete` | Reduce the groups sent by Entra and check direct assignments |
 | `migration_pending` | Review remaining active accounts from the previous provider |
 | `structure`, `invalid_saml_response` | Check the application’s SAML settings and start a new request |
+| `missing_relay_state` | The answer does not belong to a sign-in that began at Gantry, for example after a click on the application in Microsoft’s portal. Start on the Gantry sign-in page |
+| `missing_browser_binding_cookie` | The browser did not send the cookie from the start of the sign-in. Open Gantry over HTTPS at exactly the origin of the connection, allow its cookies and start again |
+| `mismatched_browser_binding_cookie` | Another sign-in began in the same browser meanwhile, for example in a second tab. Close the other tabs and start again |
+| `provider_unavailable` | The connection is disabled, removed or a retired one. Check it under **System → Users → Single sign-on**, then reload the sign-in page |
+| `jit_provisioning_disabled` | Nobody is linked to this Entra user, and accounts are not created at the first sign-in. [Link the existing account](#move-existing-accounts) if it is a retired one. Otherwise turn on **Create an account when someone first signs in** if everyone assigned may have an account |
+| `local_account_collision_blocked` | The name belongs to another account or to a deleted one, is `admin`, or this Entra user is already linked through another connection. Gantry never joins them by name. Use the other connection, or send a different `name` claim for this person |
+| `account_disabled` | The account is disabled in Gantry. Find out why, and enable it under **System → Users** only if the person may come in |
+| `linked_user_missing` | The linked account was deleted in Gantry, and its name cannot be used again. If the person may still come in, give them a local account with another name |
+| `last_administrator` | The groups would take the role from the only active administrator. [Restore the assignment](#recovery-and-staff-departures) |
+| `rate_limited` | More than 300 sign-ins began from one address within a minute. Wait a minute. If everyone comes through a proxy, name it in `GANTRY_TRUSTED_PROXIES` |
 
 See [Microsoft’s SAML protocol reference](https://learn.microsoft.com/en-us/entra/identity-platform/single-sign-on-saml-protocol).

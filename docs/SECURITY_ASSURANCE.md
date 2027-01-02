@@ -58,12 +58,18 @@ The [deployment guide](admin/deployment-guide.md) has the steps, and drawings of
 What we suggest for files from the internet. Try the settings together before you rely on them.
 
 ```bash
-GANTRY_CDR_SANDBOX=true                       # the default; needs Linux
+# The default. Needs Linux.
+GANTRY_CDR_SANDBOX=true
 GANTRY_CLASSIFICATION_PRESET=au-pspf-ism
-GANTRY_CLAMD_ADDR=clamav.internal:3310        # better two engines of different makers
+# Better two engines of different makers
+GANTRY_CLAMD_ADDR=clamav.internal:3310
 GANTRY_CLAMAV_FAIL_CLOSED=true
-GANTRY_MASTER_KEY_FILE=/run/keys/gantry.key   # encrypts what is stored; not on the disk with the data
-GANTRY_TLS_CERT=/etc/gantry/tls/fullchain.pem # or a proxy in front, named in GANTRY_TRUSTED_PROXIES
+# The first key encrypts what is stored, the second signs receipts and bundles. Not in the data folder.
+GANTRY_ENCRYPT_AT_REST=true
+GANTRY_MASTER_KEY_FILE=/etc/gantry/master.key
+GANTRY_SIGNING_KEY_FILE=/etc/gantry/signing.pem
+# Or a proxy in front, named in GANTRY_TRUSTED_PROXIES
+GANTRY_TLS_CERT=/etc/gantry/tls/fullchain.pem
 GANTRY_TLS_KEY=/etc/gantry/tls/key.pem
 GANTRY_TLS_MIN_VERSION=1.3
 GANTRY_COOKIE_SECURE=true
@@ -72,10 +78,12 @@ GANTRY_TWO_ADMINISTRATORS=true
 GANTRY_ISM_PASSWORD_POLICY=true
 GANTRY_DISABLE_UNUSED_DAYS=45
 GANTRY_CONFIRM_ROLES_DAYS=365
-GANTRY_SYSLOG_ADDR=tls://logs.internal:6514   # the copy of the log elsewhere,
-GANTRY_SYSLOG_CA_PEM="..."                    # with the certificate of its authority
-GANTRY_SIEM_AUDIT_EVENTS=true                 # and the audit log in it
-GANTRY_BACKUP_DIR=/var/backups/gantry         # in a container, a folder that you mount
+# The copy of the log elsewhere, with the certificate of its authority, and the audit log in it
+GANTRY_SYSLOG_ADDR=tls://logs.internal:6514
+GANTRY_SYSLOG_CA_PEM="..."
+GANTRY_SIEM_AUDIT_EVENTS=true
+# In a container, a folder that you mount
+GANTRY_BACKUP_DIR=/var/backups/gantry
 
 # Only with the web gateway:
 GANTRY_ICAP_BIND=0.0.0.0:1344
@@ -83,10 +91,13 @@ GANTRY_ICAP_UPLOAD_POLICY=<your policy>
 # Only with the mail gateway:
 GANTRY_SMTP_BIND=0.0.0.0:2525
 GANTRY_SMTP_UPSTREAM=mail.internal:25
-GANTRY_SMTP_ALLOWED_DOMAINS=agency.gov.au     # Gantry does not start without it
+# Gantry does not start without this one.
+GANTRY_SMTP_ALLOWED_DOMAINS=agency.gov.au
 GANTRY_SMTP_POLICY=<your policy>
 ```
 
+- **Keep comments on lines of their own.** In `/etc/gantry/gantry.env`, systemd takes what stands behind a value as part of it.
+- **Install both keys before the first start,** and check that Gantry uses them: [steps 3 to 6](admin/deployment-guide.md#variant-1-one-server-in-a-dmz). If your vault can put the master key into memory at each start, such as `/run/keys`, name that path instead, and no disk of the server has it. Without the file, Gantry does not start. In a container, the files have [other paths and another owner](reference/CONFIGURATION.md#23-example-minimal-production-configuration).
 - **Use a policy of your own.** Allow only the kinds of files that people need, ask for approval, and turn **Urgent override** off. It is on in `external-exchange` and `bidirectional-controlled`.
 - **Let Gantry connect only to what you listed.** Block everything else in the firewall: it needs no internet.
 - **Put it on a machine of its own,** with nothing on it that the internet should not reach.

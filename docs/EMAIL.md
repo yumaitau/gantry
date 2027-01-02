@@ -16,16 +16,23 @@ Gantry can stand in front of your mail system. Every message goes through it: at
 ## Set it up
 
 ```bash
-GANTRY_SMTP_BIND=0.0.0.0:2525                 # senders connect here; lead port 25 to it
-GANTRY_SMTP_UPSTREAM=mail.agency.gov.au:25    # where mail goes afterwards
-GANTRY_SMTP_ALLOWED_DOMAINS=agency.gov.au     # yours; Gantry does not start without it
-GANTRY_SMTP_CLASSIFICATION="OFFICIAL: Sensitive"  # the highest marking that your mail system may have
+# Senders connect here; lead port 25 to it
+GANTRY_SMTP_BIND=0.0.0.0:2525
+# Where mail goes afterwards
+GANTRY_SMTP_UPSTREAM=mail.agency.gov.au:25
+# Yours; Gantry does not start without it
+GANTRY_SMTP_ALLOWED_DOMAINS=agency.gov.au
+# The highest marking that your mail system may have
+GANTRY_SMTP_CLASSIFICATION="OFFICIAL: Sensitive"
 
-GANTRY_SMTP_UPSTREAM_TLS=true                 # pass mail on only encrypted
-GANTRY_SMTP_TLS_CERT=/etc/gantry/tls/mail.pem # offer encryption to senders
+# Pass mail on only encrypted
+GANTRY_SMTP_UPSTREAM_TLS=true
+# Offer encryption to senders
+GANTRY_SMTP_TLS_CERT=/etc/gantry/tls/mail.pem
 GANTRY_SMTP_TLS_KEY=/etc/gantry/tls/mail.key
 
-GANTRY_CLASSIFICATION_PRESET=au-pspf-ism      # before the first start
+# Before the first start
+GANTRY_CLASSIFICATION_PRESET=au-pspf-ism
 GANTRY_CLAMD_ADDR=clamav.internal:3310
 GANTRY_CLAMAV_FAIL_CLOSED=true
 ```

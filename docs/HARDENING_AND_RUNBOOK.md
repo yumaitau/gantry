@@ -26,8 +26,8 @@ Apply every control below before connecting Gantry to real agency traffic.
 # Core hardening environment variables (/etc/gantry/gantry.env or Kubernetes Secret)
 GANTRY_CLASSIFICATION_PRESET=au-pspf-ism
 GANTRY_ENCRYPT_AT_REST=true
-GANTRY_MASTER_KEY_FILE=/etc/gantry/gantry.master.key
-GANTRY_SIGNING_KEY_FILE=/etc/gantry/agency_signing_key.pem
+GANTRY_MASTER_KEY_FILE=/etc/gantry/master.key
+GANTRY_SIGNING_KEY_FILE=/etc/gantry/signing.pem
 
 # TLS 1.3 only for console/API (and ICAP/SMTP where enabled)
 GANTRY_TLS_CERT=/etc/gantry/tls.crt
@@ -56,6 +56,8 @@ GANTRY_BACKUP_KEEP=30
 GANTRY_SIEM_AUDIT_EVENTS=true
 ```
 
+The two key files belong to root, with the group `gantry` and the mode `0640`. [Deployment Guide](admin/deployment-guide.md#variant-1-one-server-in-a-dmz), steps 3 to 6, shows how to install them and how to verify that Gantry uses them. On Kubernetes, the chart sets both paths itself.
+
 Additional policy hardening:
 
 - **Remove urgent override in high-assurance policies**: Clone `strict` into an agency policy and leave urgent override disabled so unscanned files cannot be bypassed casually.
@@ -82,8 +84,9 @@ Follow this sequence for every minor or patch release. Install security fixes wi
      "ghcr.io/yumaitau/gantry:$VERSION"
    cosign verify-blob --bundle SHA256SUMS.sigstore.json \
      --certificate-identity "$SIGNER" --certificate-oidc-issuer "$ISSUER" SHA256SUMS
-   sha256sum --check --ignore-missing SHA256SUMS
+   grep -F "  gantry-$VERSION-linux-amd64.tar.gz" SHA256SUMS | sha256sum --check -
    ```
+   Use the name of the file that you downloaded in the last line. It must print that name with `OK`. No output means that the file was not checked.
 3. Run the upgrade first on a non-production test server and execute `scripts/acceptance-test.py`.
 4. Take and verify a fresh production backup immediately before cutover:
    ```bash
@@ -94,7 +97,7 @@ Follow this sequence for every minor or patch release. Install security fixes wi
 
 ### Cutover
 
-- **systemd**: Extract the verified archive and run `sudo ./install.sh` (see [Linux Service and Offline Installation](LINUX_AND_OFFLINE.md#as-a-service-on-linux)). The installer checks that Gantry starts cleanly and reverts if it fails halfway.
+- **systemd**: Extract the verified archive and run `sudo ./install.sh` (see [Linux Service and Offline Installation](LINUX_AND_OFFLINE.md#as-a-service-on-linux)). The installer waits until Gantry is ready. If the update fails halfway, it starts Gantry again and asks you to run it once more. It does not revert to the earlier version.
 - **Docker Compose**: Pin the exact image digest or verified tag in `docker-compose.yml`, then run `docker compose pull && docker compose up -d`.
 - **Kubernetes (Helm)**: Run `helm upgrade gantry ./gantry -n gantry -f gantry-values.yaml --wait --timeout 3m`.
 
@@ -110,8 +113,8 @@ Follow this sequence for every minor or patch release. Install security fixes wi
 
 Database schema migrations are forward-only. If you must revert to an older version:
 
-1. Stop the new Gantry version.
-2. Reinstall the previous Gantry binary/image.
+1. Stop the new Gantry version, and keep it stopped until step 3 is finished. An older `install.sh` starts Gantry again if it finds it running, and the older program would then open the newer database.
+2. Reinstall the previous Gantry binary/image without starting it. [Deployment Guide](admin/deployment-guide.md#update-and-go-back) has the commands for systemd, Docker Compose, and Kubernetes.
 3. Restore the pre-upgrade backup into a fresh empty data directory with `gantry --restore`, reinstall the escrowed keys, verify `--verify-audit-log`, and start the previous version.
 4. Notify users that transfers submitted during the aborted window must be re-submitted.
 
@@ -123,7 +126,7 @@ Detailed backup commands and post-restore account hygiene live in [Backup, Resto
 
 1. **Automated daily local backups**: Enable `GANTRY_BACKUP_DIR=/var/backups/gantry` on a separate disk or mount from `/var/lib/gantry`. Gantry takes a consistent SQLite snapshot and hard-linked blob copy, verifies it automatically, records `backup.make` (including the `sums_sha256` digest) in the audit log, and exports `gantry_backup_last_success_timestamp_seconds` and `gantry_backup_failed`.
 2. **Offsite immutable replication**: Ship each completed backup directory off the server encrypted with an offline key (for example `tar | zstd | age`) to object storage with Object Lock / immutability enabled.
-3. **Separate key escrow**: Never store `gantry.master.key` or `agency_signing_key.pem` alongside backups. Keep them in an HSM, KMS, secrets vault, or dual-custody safe.
+3. **Separate key escrow**: Never store the master key or the signing key alongside backups. Keep them in an HSM, KMS, secrets vault, or dual-custody safe.
 4. **Scheduled restore drills**: Run [`scripts/backup-restore-drill.sh`](../scripts/backup-restore-drill.sh) on a staging host every quarter (and after major upgrades) to measure your actual RTO against your agency's target. Document the date, version, backup size, and measured restore duration.
 
 ---
@@ -144,26 +147,31 @@ Gantry watches certificate files and reloads them without a restart within one m
 2. Install the files atomically with `0640` permissions (`root:gantry` or `65532:65532`).
 3. Watch **System -> Status** and `gantry_certificate_not_after_seconds` to confirm Gantry picked up the new expiry date. If **Status** reports a reload error, fix the files before restarting Gantry.
 
-### AES-256-GCM Master Key (`gantry.master.key`)
+### AES-256-GCM Master Key (`/etc/gantry/master.key`)
 
 Rotating the master key re-encrypts every encrypted database secret and filestore blob in place. Gantry must be stopped while rotating.
 
 1. Take and verify a full backup first, and confirm the **old** master key remains escrowed for as long as backups encrypted under it are retained (`backup.json` records the key identifier needed for each backup).
-2. Generate the new 32-byte hex key on a trusted host:
+2. Generate the new 32-byte hex key. For the re-encryption command, the file must belong to `gantry`, and nobody else may read it:
    ```bash
    umask 077
-   openssl rand -hex 32 > /etc/gantry/gantry.master.key.new
-   chown root:gantry /etc/gantry/gantry.master.key.new
-   chmod 0640 /etc/gantry/gantry.master.key.new
+   openssl rand -hex 32 > /etc/gantry/master.key.new
+   chown gantry:gantry /etc/gantry/master.key.new
    ```
-3. Stop Gantry and run the built-in re-encryption command:
+3. Stop Gantry and run the built-in re-encryption command. It does not read `gantry.env`, so name the present key:
    ```bash
    systemctl stop gantry
-   sudo -u gantry gantry --data-dir /var/lib/gantry --change-master-key /etc/gantry/gantry.master.key.new
+   sudo -u gantry env GANTRY_MASTER_KEY_FILE=/etc/gantry/master.key \
+     gantry --data-dir /var/lib/gantry --change-master-key /etc/gantry/master.key.new
    ```
-4. Replace `/etc/gantry/gantry.master.key` with the new key file, escrow the new key separately, start Gantry, verify `/readyz` and `--verify-audit-log`, and immediately take a fresh backup under the new key.
+4. When it has finished, replace the key file:
+   ```bash
+   install -m 0640 -o root -g gantry /etc/gantry/master.key.new /etc/gantry/master.key
+   rm /etc/gantry/master.key.new
+   ```
+5. Escrow the new key separately, start Gantry, verify `/readyz` and `--verify-audit-log`, and immediately take a fresh backup under the new key.
 
-### Ed25519 Agency Signing Key (`agency_signing_key.pem`)
+### Ed25519 Agency Signing Key (`/etc/gantry/signing.pem`)
 
 The signing key signs release receipts, data-diode manifests, and audit exports.
 
@@ -171,9 +179,9 @@ The signing key signs release receipts, data-diode manifests, and audit exports.
 2. Generate a new Ed25519 private key:
    ```bash
    umask 077
-   openssl genpkey -algorithm ed25519 -out /etc/gantry/agency_signing_key.pem.new
-   chown root:gantry /etc/gantry/agency_signing_key.pem.new
-   chmod 0640 /etc/gantry/agency_signing_key.pem.new
+   openssl genpkey -algorithm ed25519 -out /etc/gantry/signing.pem.new
+   chown root:gantry /etc/gantry/signing.pem.new
+   chmod 0640 /etc/gantry/signing.pem.new
    ```
 3. **If using a data diode**: Carry the new public key to the receiving Gantry instance and pin it as a trusted sender key **before** switching the sender key.
 4. Swap the file, restart Gantry, confirm the new public key appears at `/api/v4/system/audit/verify`, and escrow the new private key.

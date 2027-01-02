@@ -42,7 +42,7 @@ Gantry is always one server. Two of them cannot share their data.
 | A local disk | Not NFS or SMB: the database can be damaged there |
 | A name and a certificate | For the console, and for mail if you use it |
 | An antivirus engine | ClamAV, or one that speaks ICAP. Better two. **Required by default.** Empty files and files cleared by the safelist are exempt. Other files need an antivirus or [explicit acceptance](../guides/02-administrator-setup.md#connect-the-antivirus). Other checks still apply. |
-| Microsoft Entra ID SAML | Or local accounts with passkeys |
+| Microsoft Entra ID SAML | Or local accounts with passkeys or authenticator codes |
 | A place for keys | A safe or a vault that does not depend on this machine |
 | A place for logs and for backups | Not on this machine |
 | Decisions | The marking scheme (it cannot be changed later), the highest marking, who approves, and which kinds of files are allowed |
@@ -54,6 +54,8 @@ umask 077
 openssl rand -hex 32 > master.key
 openssl genpkey -algorithm ed25519 -out signing.pem
 ```
+
+The OpenSSL that comes with macOS (LibreSSL) cannot make the second key. Use a Linux machine, or OpenSSL from Homebrew.
 
 Put a copy of both into the safe. Without the master key, nobody can read the stored files again.
 
@@ -121,12 +123,33 @@ An example: 300 people send 2,000 files of 2 MB on a day, and you keep them for 
 
 1. Set up the machine with nothing else on it, an encrypted disk, automatic updates, and a way for administrators that does not cross the DMZ.
 2. [Check the release](../RELEASES.md#check-what-you-downloaded), and [install the service](../LINUX_AND_OFFLINE.md#as-a-service-on-linux).
-3. Copy the keys to `/etc/gantry`, readable only for root and the group `gantry` (mode `0640`).
-4. Write the settings into `/etc/gantry/gantry.env`. Start with [these](#settings-for-sensitive-networks).
+3. Copy the two keys that you [made first](#before-you-start) to `/etc/gantry`, and delete the copies that you brought them with. They have to belong to root, and the group `gantry` may read them. If the master key belongs to another account, Gantry refuses the mode `0640` and does not start.
+
+   ```bash
+   sudo install -m 0640 -o root -g gantry master.key signing.pem /etc/gantry/
+   ```
+
+4. Write the settings into `/etc/gantry/gantry.env`. Start with [these](#settings-for-sensitive-networks). Three of them make Gantry use your keys:
+
+   ```bash
+   GANTRY_ENCRYPT_AT_REST=true
+   GANTRY_MASTER_KEY_FILE=/etc/gantry/master.key
+   GANTRY_SIGNING_KEY_FILE=/etc/gantry/signing.pem
+   ```
+
+   **Without the two paths, Gantry does not use the keys in `/etc/gantry`, and does not say so.** It makes a signing key of its own in `/var/lib/gantry`. It makes a master key there too if encryption is on, and otherwise encrypts nothing. So set all three before the first start.
 5. Start it: `sudo systemctl enable --now gantry`.
-6. Put a reverse proxy in front, or give Gantry its own certificate. If partners use upload links, let only `/share` and what that page needs through from outside, and everything else only from inside. Try it from outside.
-7. Open the firewall for the lines in the drawing, and close it for everything else, also outwards.
-8. Go on with [Check it](#check-it).
+6. Check that it uses your keys:
+
+   ```bash
+   sudo journalctl -u gantry | grep 'encryption at rest enabled'
+   sudo ls -A /var/lib/gantry
+   ```
+
+   The first has to show a line with a `key_id`. Write that down next to the copy in the safe: Gantry names a missing master key by it. The second must show neither `gantry.master.key` nor `agency_signing_key.pem`, because Gantry makes those only without your paths. To compare the signing key itself, sign in, click **Public key** under **Transfers → Report**, and look whether the file has the same key as `sudo openssl pkey -in /etc/gantry/signing.pem -pubout` shows.
+7. Put a reverse proxy in front, or give Gantry its own certificate. If partners use upload links, let only `/share` and what that page needs through from outside, and everything else only from inside. Try it from outside.
+8. Open the firewall for the lines in the drawing, and close it for everything else, also outwards.
+9. Go on with [Check it](#check-it).
 
 ## Variant 2: container
 
@@ -136,7 +159,7 @@ The same drawing and the same rules as variant 1. Use the image of a release, by
 docker pull ghcr.io/yumaitau/gantry:0.1.5
 ```
 
-[`docker-compose.yml`](../../docker-compose.yml) has the safe defaults: no root, no capabilities, no new rights, and a port that only the machine itself can reach. Add your settings as environment variables, the keys as files, and a volume for backups on another disk. The [administrator guide](../ADMIN_GUIDE.md#option-a-docker-compose-recommended) has each step.
+[`docker-compose.yml`](../../docker-compose.yml) has the safe defaults: no root, no capabilities, no new rights, and a port that only the machine itself can reach. Add your settings as environment variables, the keys as files, and a volume for backups on another disk. In the container, the keys have other paths and belong to the account `65532`: [an example](../reference/CONFIGURATION.md#23-example-minimal-production-configuration). The [administrator guide](../ADMIN_GUIDE.md#option-a-docker-compose-recommended) has each step.
 
 ## Variant 3: Kubernetes
 
@@ -172,7 +195,8 @@ Gantry checks what a proxy such as Squid gives it over ICAP: downloads, and uplo
 
 ```bash
 GANTRY_ICAP_BIND=0.0.0.0:1344
-GANTRY_ICAP_UPLOAD_POLICY=<your policy>    # without it, uploads are not checked for markings or data
+# Without it, uploads are not checked for markings or data
+GANTRY_ICAP_UPLOAD_POLICY=<your policy>
 ```
 
 The [ICAP guide](../ICAP_MFT_INTEROP.md) has the configuration of proxies. Let only the proxy reach the port (restrict with a firewall, loopback, or `networkPolicy.icapFrom`, and try it from another computer). Tell the proxy to block, and not to let through, when Gantry does not answer.
@@ -210,6 +234,8 @@ Then write down the version, the settings, and the results, and who accepted the
 
 **To the version after 0.1.5,** read [who is affected by the new sign-in](../ENTRA_SAML.md#before-upgrading) **before** the update. If people sign in through OpenID Connect, with any provider, the new version does not start until you decide, and changes nothing until then. Check first that a local administrator can sign in, with the second factor too.
 
+If a Gatekeeper profile requires a package check, that version can also hold files that passed before: JAR and WAR files with libraries in them, and ZIP files with a compressed log or a web file such as `app.js.gz`. Send some of yours through the test installation first. [What changes, and what to do](../reference/console/gatekeeper.md#upgrading-inspection-policies).
+
 **To 0.1.5**, check [inspection policies](../reference/console/gatekeeper.md#upgrading-inspection-policies), enable the default sensitive data policy if ICAP requires it, and check that the service can read the filestore. Test a representative archive and mail before resuming deliveries. If upgrading from before 0.1.4, also follow the earlier steps below.
 
 **To 0.1.4,** read [this page](upgrade-to-0.1.4.md) **before** the update: an antivirus is required by default.
@@ -220,9 +246,23 @@ Then write down the version, the settings, and the results, and who accepted the
 2. Try it on the test installation.
 3. Make a backup, and wait until it is complete.
 4. Install the new version. Gantry is away for the time of a restart. Mail servers wait and try again.
-5. Look at `/readyz` and **Status** (including **Connections → Who may connect**), and repeat the first three checks above.
+5. Look at `/readyz` and **Status** (including **Connections → Who may connect**), and repeat three of the checks above: the sandbox, the samples, and the antivirus outage.
 
-**To go back,** install the older version and restore the backup from before. An older version may not start with a database that a newer one has changed. What happened since the backup is lost then: tell people, and send files again.
+**To go back,** you need the older version, the backup from before, and the keys. What happened since the backup is lost then: tell people, and send files again. An older version may not start with a database that a newer one has changed, so keep Gantry stopped until the backup is restored:
+
+1. **Stop Gantry.**
+   - Service: `sudo systemctl stop gantry`. Then `systemctl is-active gantry` has to say `inactive` or `failed`.
+   - Docker Compose: `docker compose stop gantry`.
+   - Kubernetes: run `helm upgrade` with the chart and the values that you use now, and `--set stopped=true`.
+2. **Put the older version in place, and do not start it yet.**
+   - Service: run `install.sh` from the older archive. It does not start a Gantry that is stopped. **If Gantry still runs, or keeps trying to start, `install.sh` starts the older version at once, with the newer database.**
+   - Docker Compose: name the older image in `GANTRY_IMAGE`, and run `docker compose pull gantry`. Without internet, load the image instead. Do not run `docker compose up` yet.
+   - Kubernetes: get the older chart, and write the older image into `kubernetes-restore.yaml`. Do not use `helm rollback`: it starts the older version with the newer database.
+3. **Restore the backup** into an empty data folder or a new volume, and put the keys in place: [the steps](../BACKUP_AND_DR.md#restore), and [those for Kubernetes](../KUBERNETES.md#back-up-and-restore), there only steps 2 and 3, because step 4 would start the newer version again.
+4. **Start the older version** with the restored data. On Kubernetes, run `helm upgrade` with the older chart, `persistence.existingClaim: gantry-data-restored` in your values, and without `stopped`. If the older chart refuses a value because it does not know it, take that out.
+5. Import the [vulnerability data](../reference/console/gatekeeper.md#vulnerability-data) again if you use it, because it is not in a backup. Then check Gantry as after an update.
+
+**You need no restore** if the newer version only refused to start because of OpenID Connect, and you have not set `GANTRY_RETIRE_OIDC_SIGN_IN`. Nothing was changed then. Install the older version again, and it starts with the same data.
 
 **From `0.1.0-rc.1` or `0.1.0-rc.2`:** these versions cannot make a backup. Stop Gantry, copy the whole data folder, and only then install the new version:
 

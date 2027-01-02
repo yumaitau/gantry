@@ -307,7 +307,7 @@ GANTRY_MASTER_KEY_FILE=/run/secrets/gantry_master_key`,
         code: {
           label: 'One-shot examples',
           language: 'bash',
-          content: `gantry --healthcheck
+          content: `gantry --data-dir /data --healthcheck
 gantry --healthcheck https://gantry.example.gov.au:8443/readyz
 gantry --data-dir /data --verify-audit-log
 gantry --data-dir /data --backup /backups
@@ -545,8 +545,8 @@ GANTRY_SERVICE_API_KEY=replace-with-random-hex
 
 # Keys held outside the data directory
 GANTRY_ENCRYPT_AT_REST=true
-GANTRY_MASTER_KEY_FILE=/etc/gantry/keys/master.key
-GANTRY_SIGNING_KEY_FILE=/etc/gantry/keys/agency_signing_key.pem
+GANTRY_MASTER_KEY_FILE=/etc/gantry/master.key
+GANTRY_SIGNING_KEY_FILE=/etc/gantry/signing.pem
 
 # Sandbox (default, stated explicitly)
 GANTRY_CDR_SANDBOX=true
@@ -567,7 +567,7 @@ GANTRY_METADEFENDER_CORE_FAIL_CLOSED=true
 GANTRY_MDE_LOCAL_CMD=/usr/bin/mdatp
 GANTRY_MDE_LOCAL_FAIL_CLOSED=true
 
-# Offline vulnerability data (see the sandbox limitation)
+# Advisories of your own, if you have any. Import those of OSV as ZIP files instead.
 GANTRY_OSV_BUNDLE_PATH=/var/lib/gantry/osv-bundle.json
 
 # Internal SIEM over TLS syslog
