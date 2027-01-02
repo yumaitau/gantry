@@ -172,7 +172,12 @@ GANTRY_BACKUP_KEEP: {{ .Values.backup.keep | int | quote }}
 {{- end -}}
 {{- $own := include "gantry.ownSettings" . | fromYaml -}}
 {{- range $name, $value := .Values.settings -}}
-{{- if or (hasKey $own $name) (has $name (list "GANTRY_ICAP_BIND" "GANTRY_SMTP_BIND" "GANTRY_HTTP_PEER_POLICY" "GANTRY_ICAP_PEER_POLICY" "GANTRY_SMTP_PEER_POLICY")) -}}
+{{- if eq $name "GANTRY_ICAP_BIND" -}}
+{{- fail "settings.GANTRY_ICAP_BIND: the chart sets this itself. Use icap.enabled instead. Gantry then listens on port 1344" -}}
+{{- else if eq $name "GANTRY_SMTP_BIND" -}}
+{{- fail "settings.GANTRY_SMTP_BIND: the chart sets this itself. Use smtp.enabled instead. Gantry then listens on port 2525" -}}
+{{- end -}}
+{{- if or (hasKey $own $name) (has $name (list "GANTRY_HTTP_PEER_POLICY" "GANTRY_ICAP_PEER_POLICY" "GANTRY_SMTP_PEER_POLICY")) -}}
 {{- fail (printf "settings.%s: the chart sets this itself. Use the value of the chart instead" $name) -}}
 {{- end -}}
 {{- if regexMatch "(PASSWORD|SECRET|TOKEN|API_?KEY|MASTER_KEY|KEY_PEM|WEBHOOK_URL)$|^GANTRY_(MFT|OIDC)_" $name -}}

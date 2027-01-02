@@ -7420,7 +7420,7 @@ curl -fsS https://gantry.example/metrics
 | `disk` | object or null | `{ free_bytes, total_bytes, is_low, is_full }`. Null if the host cannot report capacity. |
 | `no_auth` | bool | Administrator-only. `true` if authentication is off (`--no-auth`). |
 | `metrics_public` | bool | Administrator-only. `true` if `/metrics` can be read without signing in (`--metrics-public`). |
-| `network_access` | object | Administrator-only peer-access visibility `{ http, icap, smtp }` (see below). Omitted for non-administrators and API keys without `E`/`C`. |
+| `network_access` | object | Administrator-only peer-access visibility `{ http, icap, smtp }` (see below). `null` if the server does not know how it listens: treat it as unknown, and not as closed. Omitted for non-administrators and API keys without `E`/`C`. |
 | `counts` | object | `SystemCounts`: `submissions, files, results, errors, alerts, workflows, services, heuristics, signatures, badlist, safelist, users, sessions, ontologies` |
 
 *`network_access` (`http`, `icap`, `smtp` — each a `ServiceNetworkAccess` object, effective administrators only):*

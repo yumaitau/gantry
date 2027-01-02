@@ -26,13 +26,18 @@ Who may connect:
   HTTP (console and API): {{ if eq $httpPolicy "policy_disabled" }}open (networkPolicy.enabled is false; no NetworkPolicy is installed){{ else if eq $httpPolicy "open" }}open to every client that can reach the cluster network (networkPolicy.from is empty){{ else if eq $httpPolicy "unrestricted_rule" }}open (networkPolicy.from contains a wildcard peer rule){{ else }}{{ len .Values.networkPolicy.from }} NetworkPolicy peer {{ if eq (len .Values.networkPolicy.from) 1 }}rule{{ else }}rules{{ end }} in networkPolicy.from (requires CNI enforcement){{ end }}
 {{- if .Values.icap.enabled }}
   ICAP (web proxy gateway): {{ if eq $icapPolicy "policy_disabled" }}open (networkPolicy.enabled is false; no NetworkPolicy is installed){{ else if eq $icapPolicy "open" }}open to every client that can reach the cluster network (networkPolicy.icapFrom is empty){{ else if eq $icapPolicy "unrestricted_rule" }}open (networkPolicy.icapFrom contains a wildcard peer rule){{ else }}{{ len .Values.networkPolicy.icapFrom }} NetworkPolicy peer {{ if eq (len .Values.networkPolicy.icapFrom) 1 }}rule{{ else }}rules{{ end }} in networkPolicy.icapFrom (requires CNI enforcement){{ end }}
+{{- else }}
+  ICAP (web proxy gateway): off in this chart. A gateway set in the Secret is not shown here.
 {{- end }}
 {{- if .Values.smtp.enabled }}
   SMTP (mail gateway): {{ if eq $smtpPolicy "policy_disabled" }}open (networkPolicy.enabled is false; no NetworkPolicy is installed){{ else if eq $smtpPolicy "open" }}open to every client that can reach the cluster network (networkPolicy.smtpFrom is empty){{ else if eq $smtpPolicy "unrestricted_rule" }}open (networkPolicy.smtpFrom contains a wildcard peer rule){{ else }}{{ len .Values.networkPolicy.smtpFrom }} NetworkPolicy peer {{ if eq (len .Values.networkPolicy.smtpFrom) 1 }}rule{{ else }}rules{{ end }} in networkPolicy.smtpFrom (requires CNI enforcement){{ end }}
+{{- else }}
+  SMTP (mail gateway): off in this chart. A gateway set in the Secret is not shown here.
 {{- end }}
 {{- if $hasRestricted }}
   Enforcement requires a cluster network plugin that enforces NetworkPolicy (such as Calico or
-  Cilium); the chart cannot verify enforcement.
+  Cilium); the chart cannot verify enforcement. It also does not check how wide the rules are, so
+  read through any large address range or namespaceSelector yourself.
 {{- end }}
 {{- if .Values.ingress.enabled }}
   Ingress is enabled: networkPolicy.from restricts which cluster pods reach port 8080, not end

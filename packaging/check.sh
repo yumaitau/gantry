@@ -52,8 +52,8 @@ refuses 'put it into the Secret' --set existingSecret=s --set settings.GANTRY_NO
 refuses 'use keys.existingSecret' --set existingSecret=s --set settings.GANTRY_ENCRYPT_AT_REST=true
 refuses 'has a password in it' --set existingSecret=s --set settings.GANTRY_OUTBOUND_PROXY=http://me:pw@proxy:8080
 refuses 'the chart sets this itself' --set existingSecret=s --set settings.GANTRY_DATA_DIR=/elsewhere
-refuses 'the chart sets this itself' --set existingSecret=s --set settings.GANTRY_ICAP_BIND=0.0.0.0:1344
-refuses 'the chart sets this itself' --set existingSecret=s --set settings.GANTRY_SMTP_BIND=0.0.0.0:2525
+refuses 'Use icap.enabled instead. Gantry then listens on port 1344' --set existingSecret=s --set settings.GANTRY_ICAP_BIND=0.0.0.0:1344
+refuses 'Use smtp.enabled instead. Gantry then listens on port 2525' --set existingSecret=s --set settings.GANTRY_SMTP_BIND=0.0.0.0:2525
 refuses 'the chart sets this itself' --set existingSecret=s --set settings.GANTRY_HTTP_PEER_POLICY=network_policy
 refuses 'the chart sets this itself' --set existingSecret=s --set settings.GANTRY_ICAP_PEER_POLICY=network_policy
 refuses 'the chart sets this itself' --set existingSecret=s --set icap.enabled=true --set settings.GANTRY_ICAP_PEER_POLICY=network_policy
@@ -73,9 +73,11 @@ default_notes=$(notes --set existingSecret=s)
 default_np=$(chart --set existingSecret=s --show-only templates/networkpolicy.yaml)
 assert_contains "default NOTES" "$default_notes" "Every client that can reach the HTTP port can connect to the console and API"
 assert_contains "default NOTES" "$default_notes" "networkPolicy.from"
-assert_not_contains "default NOTES" "$default_notes" "ICAP"
+assert_contains "default NOTES" "$default_notes" "ICAP (web proxy gateway): off in this chart. A gateway set in the Secret is not shown here."
+assert_contains "default NOTES" "$default_notes" "SMTP (mail gateway): off in this chart. A gateway set in the Secret is not shown here."
+assert_not_contains "default NOTES" "$default_notes" "ICAP port"
 assert_not_contains "default NOTES" "$default_notes" "icapFrom"
-assert_not_contains "default NOTES" "$default_notes" "SMTP"
+assert_not_contains "default NOTES" "$default_notes" "SMTP port"
 assert_not_contains "default NOTES" "$default_notes" "smtpFrom"
 has_env "$default_manifest" GANTRY_HTTP_PEER_POLICY open
 has_env "$default_manifest" GANTRY_ICAP_PEER_POLICY ""
@@ -145,6 +147,8 @@ assert_contains "restricted NOTES" "$restricted_notes" "1 NetworkPolicy peer rul
 assert_contains "restricted NOTES" "$restricted_notes" "1 NetworkPolicy peer rule in networkPolicy.icapFrom"
 assert_contains "restricted NOTES" "$restricted_notes" "2 NetworkPolicy peer rules in networkPolicy.smtpFrom"
 assert_contains "restricted NOTES" "$restricted_notes" "Calico or"
+assert_contains "restricted NOTES" "$restricted_notes" "does not check how wide the rules are"
+assert_not_contains "restricted NOTES" "$restricted_notes" "off in this chart"
 assert_not_contains "restricted NOTES" "$restricted_notes" "Every client that can reach"
 assert_not_contains "restricted NOTES" "$restricted_notes" "wildcard peer rule"
 assert_not_contains "restricted NOTES" "$restricted_notes" "networkPolicy.enabled is false"

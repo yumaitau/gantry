@@ -382,6 +382,18 @@ test('an answer that lacks or does not know a policy is unknown, and never off',
     const alert = page.getByRole('alert').filter({ hasText: 'did not say who may connect' });
     await expect(alert).toContainText('the mail gateway (SMTP)');
     await expect(alert).toContainText('--no-auth');
+
+    // The same if the server itself does not know.
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.route(/\/api\/v4\/system\/status\/?$/, async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.api_response.network_access = null;
+      await route.fulfill({ response, json });
+    });
+    await page.reload();
+    await expect(section.getByText('Unknown', { exact: true })).toHaveCount(3);
+    await expect(alert).toContainText('the console and API (HTTP)');
   } finally {
     await page.unrouteAll({ behavior: 'ignoreErrors' });
   }

@@ -78,7 +78,7 @@ For administrators. Lists **Web and API (HTTP)**, **Web gateway (ICAP)**, and **
 | `policy_disabled` | **Every client that can reach the service (NetworkPolicy is off)** | Yes | Set `networkPolicy.enabled` to `true` and add allowed clients to the peer list for each enabled service. |
 | `unrestricted_rule` | **Every client that can reach the service (wildcard peer rule)** | Yes | Replace wildcard rules (such as `0.0.0.0/0` or an empty `namespaceSelector`) in the peer list. |
 | `network_policy` | **Configured in NetworkPolicy (cluster enforcement not checked)** (or with rule count when supplied) | Only for HTTP with `--no-auth` or `GANTRY_METRICS_PUBLIC=true` | Gantry cannot check how wide the rules are, whether another `NetworkPolicy` allows more, or whether the cluster network plugin enforces them. |
-| missing, or not known to the console | **Unknown** | Yes | Reload the page, and check that the console and the server have the same version. |
+| missing, `null`, or not known to the console | **Unknown** | Yes | Reload the page, and check that the console and the server have the same version. |
 
 If the status cannot be read at all, **Overview** and **Status** say so and offer **Try again**. No alert about a problem then means nothing.
 

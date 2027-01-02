@@ -1308,8 +1308,11 @@ fn system_and_cdr_paths() -> Value {
                                                     "description": "Administrator-only: true when Prometheus /metrics is readable without signing in (--metrics-public)."
                                                 },
                                                 "network_access": {
-                                                    "$ref": "#/components/schemas/NetworkAccessStatus",
-                                                    "description": "Administrator-only peer-access visibility for HTTP, ICAP, and SMTP listeners. Omitted for non-administrators."
+                                                    "oneOf": [
+                                                        { "$ref": "#/components/schemas/NetworkAccessStatus" },
+                                                        { "type": "null" }
+                                                    ],
+                                                    "description": "Administrator-only peer-access visibility for HTTP, ICAP, and SMTP listeners. Null means unknown, and not that nobody can connect. Omitted for non-administrators."
                                                 }
                                             }
                                         }

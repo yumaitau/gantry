@@ -53,7 +53,7 @@ function capitalize(text: string): string {
 }
 
 function networkAccessAlert(
-  given: Partial<NetworkAccessStatus> | undefined,
+  given: Partial<NetworkAccessStatus> | null | undefined,
   noAuth: boolean | undefined,
   metricsPublic: boolean | undefined
 ): ReactNode {

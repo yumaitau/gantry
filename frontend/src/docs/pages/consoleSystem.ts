@@ -1003,7 +1003,7 @@ export const PAGES: DocPage[] = [
             },
             {
               cells: [
-                'Missing, or not known to the console',
+                'Missing, `null`, or not known to the console',
                 '**Unknown**',
                 'Yes',
                 'Reload the page, and check that the console and the server have the same version.',

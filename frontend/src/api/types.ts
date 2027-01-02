@@ -635,8 +635,8 @@ export interface SystemStatusResponse {
   uptime_secs: number;
   sandbox_mode?: string;
   seccomp_supported?: boolean;
-  /** Who may connect to HTTP, ICAP, and SMTP. Administrators only. */
-  network_access?: Partial<NetworkAccessStatus>;
+  /** Who may connect to HTTP, ICAP, and SMTP. Administrators only. Null if the server does not know. */
+  network_access?: Partial<NetworkAccessStatus> | null;
   /** True when authentication is disabled (--no-auth). Administrators only. */
   no_auth?: boolean;
   /** True when /metrics is publicly readable (--metrics-public). Administrators only. */

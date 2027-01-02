@@ -240,16 +240,6 @@ pub struct NetworkAccessStatus {
     pub smtp: ServiceNetworkAccess,
 }
 
-impl Default for NetworkAccessStatus {
-    fn default() -> Self {
-        Self {
-            http: ServiceNetworkAccess::for_service(ServiceKind::Http, Some("127.0.0.1:0"), None),
-            icap: ServiceNetworkAccess::for_service(ServiceKind::Icap, None, None),
-            smtp: ServiceNetworkAccess::for_service(ServiceKind::Smtp, None, None),
-        }
-    }
-}
-
 impl NetworkAccessStatus {
     /// Build a [`NetworkAccessStatus`] from the resolved listener bind addresses and parsed
     /// external peer-policy settings.
@@ -338,7 +328,7 @@ impl NetworkAccessStatus {
                         peer_rules = count,
                         enforced_by_gantry = access.enforced_by_gantry,
                         enforcement_verified = access.enforcement_verified,
-                        "{service} listener on {bind} reports external network policy with {count} peer rule(s); enforcement is not verified by Gantry and depends on the cluster's network plugin"
+                        "{service} listener on {bind} reports external network policy with {count} peer rule(s); Gantry does not check how wide the rules are, or whether the cluster's network plugin enforces them"
                     ),
                     None => info!(
                         service,
@@ -346,7 +336,7 @@ impl NetworkAccessStatus {
                         policy = access.policy,
                         enforced_by_gantry = access.enforced_by_gantry,
                         enforcement_verified = access.enforcement_verified,
-                        "{service} listener on {bind} reports external network policy; enforcement is not verified by Gantry and depends on the cluster's network plugin"
+                        "{service} listener on {bind} reports external network policy; Gantry does not check how wide the rules are, or whether the cluster's network plugin enforces them"
                     ),
                 }
             }
@@ -592,22 +582,5 @@ mod tests {
         assert_eq!(zero_rules.peer_rules, None);
         assert!(zero_rules.open_to_reachable_clients);
         assert!(!zero_rules.enforcement_verified);
-    }
-
-    #[test]
-    fn default_status_is_loopback_http_with_gateways_disabled() {
-        let status = NetworkAccessStatus::default();
-        assert!(status.http.enabled);
-        assert_eq!(status.http.bind.as_deref(), Some("127.0.0.1:0"));
-        assert!(status.http.loopback_only);
-        assert_eq!(status.http.policy, "loopback");
-        assert!(status.http.enforced_by_gantry);
-        assert!(status.http.enforcement_verified);
-        assert!(!status.http.open_to_reachable_clients);
-
-        assert!(!status.icap.enabled);
-        assert_eq!(status.icap.policy, "disabled");
-        assert!(!status.smtp.enabled);
-        assert_eq!(status.smtp.policy, "disabled");
     }
 }

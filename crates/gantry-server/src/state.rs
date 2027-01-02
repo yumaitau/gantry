@@ -142,8 +142,9 @@ pub struct AppState {
     pub changes: Arc<Changes>,
     /// Backups that Gantry makes by itself.
     pub backups: Option<Arc<Backups>>,
-    /// Peer-access visibility for HTTP, ICAP, and SMTP listeners.
-    pub network_access: NetworkAccessStatus,
+    /// Peer-access visibility for HTTP, ICAP, and SMTP listeners. `None` means unknown: whoever starts
+    /// the listeners has to say, because a guess could claim that nobody else can connect.
+    pub network_access: Option<NetworkAccessStatus>,
 }
 
 fn data_dir_of(engine: &GantryEngine) -> PathBuf {
@@ -215,7 +216,7 @@ impl AppState {
             two_administrators: false,
             changes: Arc::default(),
             backups: None,
-            network_access: NetworkAccessStatus::default(),
+            network_access: None,
         }
     }
 
@@ -302,7 +303,7 @@ impl AppState {
     }
 
     pub fn with_network_access(mut self, network_access: NetworkAccessStatus) -> Self {
-        self.network_access = network_access;
+        self.network_access = Some(network_access);
         self
     }
 

@@ -63,8 +63,9 @@ async fn get_status(app: &axum::Router, cookie: &str) -> (u16, Value) {
     (code, body)
 }
 
+/// A server whose start did not say how it listens must not claim that only this machine can connect.
 #[tokio::test]
-async fn admin_status_reports_default_loopback_with_gateways_disabled() {
+async fn admin_status_is_unknown_until_the_start_says_how_it_listens() {
     let server = Server::new();
     let admin = server.person("admin_user", true);
     let (code, body) = server
@@ -72,49 +73,10 @@ async fn admin_status_reports_default_loopback_with_gateways_disabled() {
         .await;
     assert_eq!(code, 200, "{body}");
     let reply: Value = serde_json::from_str(&body).unwrap();
-    let na = &reply["api_response"]["network_access"];
-
     assert_eq!(
-        na["http"],
-        json!({
-            "enabled": true,
-            "bind": "127.0.0.1:0",
-            "loopback_only": true,
-            "policy": "loopback",
-            "peer_rules": null,
-            "enforced_by_gantry": true,
-            "enforcement_verified": true,
-            "open_to_reachable_clients": false,
-            "setting_hint": null,
-        })
-    );
-    assert_eq!(
-        na["icap"],
-        json!({
-            "enabled": false,
-            "bind": null,
-            "loopback_only": false,
-            "policy": "disabled",
-            "peer_rules": null,
-            "enforced_by_gantry": false,
-            "enforcement_verified": false,
-            "open_to_reachable_clients": false,
-            "setting_hint": null,
-        })
-    );
-    assert_eq!(
-        na["smtp"],
-        json!({
-            "enabled": false,
-            "bind": null,
-            "loopback_only": false,
-            "policy": "disabled",
-            "peer_rules": null,
-            "enforced_by_gantry": false,
-            "enforcement_verified": false,
-            "open_to_reachable_clients": false,
-            "setting_hint": null,
-        })
+        reply["api_response"].get("network_access"),
+        Some(&Value::Null),
+        "{body}"
     );
 }
 
@@ -408,7 +370,7 @@ async fn openapi_documents_network_access_on_system_status() {
     let status_get = &spec["paths"]["/api/v4/system/status"]["get"];
     assert_eq!(
         status_get["responses"]["200"]["content"]["application/json"]["schema"]["properties"]
-            ["api_response"]["properties"]["network_access"]["$ref"],
+            ["api_response"]["properties"]["network_access"]["oneOf"][0]["$ref"],
         "#/components/schemas/NetworkAccessStatus"
     );
     assert!(spec["components"]["schemas"]["NetworkAccessStatus"].is_object());
@@ -581,6 +543,9 @@ async fn live_binary_resolves_ephemeral_binds_and_emits_warn_not_error() {
                 && entry["fields"]["service"] == "ICAP"
                 && entry["fields"]["policy"] == "network_policy"
                 && entry["fields"]["peer_rules"] == 2
+                && entry["fields"]["message"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("does not check how wide the rules are"))
         }),
         "expected INFO log for ICAP policy=network_policy; logs: {startup_lines:?}"
     );

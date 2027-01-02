@@ -117,7 +117,7 @@ A non-empty peer list still leaves a service open if any entry is a wildcard:
 - An empty `namespaceSelector: {}` (including `{ matchLabels: {} }` or `{ matchExpressions: [] }`), even when paired with a `podSelector`, because any namespace in the cluster can self-label pods to match it.
 - A tautological `namespaceSelector` matching `kubernetes.io/metadata.name` with `operator: Exists`, which matches every namespace in Kubernetes 1.21+.
 
-The chart detects those wildcard rules and no others. Rules that are merely wide, such as four `/2` ranges or a `namespaceSelector` with only `NotIn` or `DoesNotExist`, count as configured rules, so read them through yourself. For a wildcard it warns in Helm notes, and reports `unrestricted_rule` instead of `network_policy`. One narrower selector is treated as a configured rule (`network_policy`) but still warrants care:
+The chart detects those wildcard rules and no others. Rules that are merely wide, such as four `/2` ranges or a `namespaceSelector` with only `NotIn` or `DoesNotExist`, count as configured rules, so read them through yourself. The Helm notes, the start-up log and the console all say that the width is not checked. For a wildcard it warns in Helm notes, and reports `unrestricted_rule` instead of `network_policy`. One narrower selector is treated as a configured rule (`network_policy`) but still warrants care:
 
 - `podSelector: {}` alone (with no `namespaceSelector`) matches **every pod in Gantry's own namespace**, not other namespaces or external IPs. That is fine when Gantry runs in a dedicated `gantry` namespace, or can be narrowed with `podSelector.matchLabels` if other workloads share the namespace.
 
@@ -134,8 +134,8 @@ Upgrading to this chart does **not** drop traffic automatically. Existing instal
 
 Two cases need a look before the upgrade:
 
-- If `settings` has `GANTRY_ICAP_BIND` or `GANTRY_SMTP_BIND`, `helm upgrade` now refuses with `the chart sets this itself` and changes nothing. Remove the setting and turn on `icap.enabled` or `smtp.enabled`, which also adds the Service and the peer rules. **Gantry then listens on port 1344 for ICAP and 2525 for mail.** If you used another port, such as 11344, change your own Service and the proxies or mail servers behind it at the same time.
-- If one of them is in `existingSecret`, which the chart cannot read, the gateway goes on working. The Helm notes do not mention it, and the console shows it as open to every client that can reach it, whatever `networkPolicy` says. Move it to `icap.enabled` or `smtp.enabled` too.
+- If `settings` has `GANTRY_ICAP_BIND` or `GANTRY_SMTP_BIND`, `helm upgrade` now refuses, names `icap.enabled` or `smtp.enabled` and the port, and changes nothing. Remove the setting and turn on `icap.enabled` or `smtp.enabled`, which also adds the Service and the peer rules. **Gantry then listens on port 1344 for ICAP and 2525 for mail.** If you used another port, such as 11344, change your own Service and the proxies or mail servers behind it at the same time.
+- If one of them is in `existingSecret`, which the chart cannot read, the gateway goes on working. The Helm notes say `off in this chart. A gateway set in the Secret is not shown here`, and the console shows it as open to every client that can reach it, whatever `networkPolicy` says. Move it to `icap.enabled` or `smtp.enabled` too.
 
 ### Restrict each service
 
