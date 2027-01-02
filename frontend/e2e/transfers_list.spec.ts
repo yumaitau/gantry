@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 
 const ADMIN_USER = process.env.GANTRY_E2E_USER || 'admin';
 const ADMIN_PASS = process.env.GANTRY_E2E_PASS || 'e2e-test-password-123';
@@ -160,7 +160,8 @@ test('short searches, status-scoped server search, and 500-row caps are surfaced
       }
       return true;
     });
-    const pageLimit = q ? 2 : limit;
+    // A next page starts with the last match of the page before.
+    const pageLimit = q ? (offset > 0 ? 3 : 2) : limit;
     const items = matched.slice(offset, offset + pageLimit);
     const has_more = offset + items.length < matched.length;
     await route.fulfill({ json: { api_status_code: 200, api_response: { items, has_more } } });
@@ -212,7 +213,7 @@ test('short searches, status-scoped server search, and 500-row caps are surfaced
   await expect(page.getByText('older-page-3.txt')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Load more matches' })).toBeVisible();
   await page.getByRole('button', { name: 'Load more matches' }).click();
-  await expect.poll(() => seenQueries.includes('pending_review:older-page-:2')).toBe(true);
+  await expect.poll(() => seenQueries.includes('pending_review:older-page-:1')).toBe(true);
   await expect(page.getByText('older-page-3.txt').first()).toBeVisible();
   await expect(page.getByText('Searched all pending transfers you may see.')).toBeVisible();
 
@@ -230,4 +231,99 @@ test('short searches, status-scoped server search, and 500-row caps are surfaced
   await filter.fill('older-page-');
   expect(await page.getByText('Searched all pending transfers you may see.').count()).toBe(0);
   await expect(page.getByRole('button', { name: 'Load more matches' })).toBeVisible();
+});
+
+/** Pending transfers whose names have `match` in them, of which the server gives two at a time. */
+async function stubMatches(page: Page, names: () => string[], before: (path: URL) => Promise<void> = async () => {}) {
+  const row = (name: string) => ({
+    id: `tx-${name}`,
+    filename: `${name}.txt`,
+    status: 'pending_review',
+    submitter: 'somebody',
+    classification: 'TLP:CLEAR',
+    target_classification: 'TLP:CLEAR',
+    created_at: new Date(Date.UTC(2026, 0, 1)).toISOString(),
+  });
+  await page.route('**/api/v4/transfer/quarantine?*', async (route) => {
+    const url = new URL(route.request().url());
+    await before(url);
+    const offset = Number(url.searchParams.get('offset') ?? 0);
+    const all = url.searchParams.get('q') ? names() : ['newest'];
+    const items = all.slice(offset, offset + 2).map(row);
+    const has_more = !url.searchParams.get('q') || offset + items.length < all.length;
+    await route.fulfill({ json: { api_status_code: 200, api_response: { items, has_more } } });
+  });
+}
+
+async function openTransfers(page: Page) {
+  await page.goto('/login');
+  await page.locator('#login-username').fill(ADMIN_USER);
+  await page.locator('#login-password').fill(ADMIN_PASS);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page).not.toHaveURL(/\/login$/);
+  await page.goto('/transfers');
+}
+
+test('a match is not left out when another one leaves the list between two pages', async ({ page }) => {
+  let names = ['match-0', 'match-1', 'match-2', 'match-3'];
+  await stubMatches(page, () => names);
+  await openTransfers(page);
+  await page.getByRole('button', { name: /^Pending review/ }).click();
+  await page.getByLabel('Filter transfers').fill('match');
+  await expect(page.getByText('match-1.txt').first()).toBeVisible();
+  await expect(page.getByText('match-2.txt')).toHaveCount(0);
+
+  // A colleague releases the first one, so all others move up by one.
+  names = names.slice(1);
+  await page.getByRole('button', { name: 'Load more matches' }).click();
+  await expect(page.getByText('match-2.txt').first()).toBeVisible();
+  await expect(page.getByText('match-3.txt').first()).toBeVisible();
+  await expect(page.getByText('Searched all pending transfers you may see.')).toBeVisible();
+
+  // The same when a refresh loads the pages again.
+  let isFirst = true;
+  await page.unrouteAll({ behavior: 'wait' });
+  names = ['match-0', 'match-1', 'match-2', 'match-3', 'match-4'];
+  await stubMatches(page, () => names, async (url) => {
+    if (!url.searchParams.get('q') || url.searchParams.get('offset') === null || !isFirst) return;
+    isFirst = false;
+    names = names.slice(1);
+  });
+  const refresh = page.getByRole('button', { name: 'Refresh' });
+  await refresh.click();
+  await expect.poll(() => isFirst).toBe(false);
+  await expect(refresh).toBeEnabled();
+  for (const n of [1, 2, 3]) await expect(page.getByText(`match-${n}.txt`).first()).toBeVisible();
+});
+
+test('slow answers are shown although the page asks again every 20 seconds', async ({ page }) => {
+  await page.clock.install();
+  let isSlow = false;
+  let asked = 0;
+  let answer = () => {};
+  const names = ['match-0'];
+  await stubMatches(page, () => names, async (url) => {
+    if (!isSlow || url.searchParams.get('status') !== 'undelivered') return;
+    asked += 1;
+    await new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+  });
+  await openTransfers(page);
+  const refresh = page.getByRole('button', { name: 'Refresh' });
+  await expect(refresh).toBeEnabled();
+
+  isSlow = true;
+  await refresh.click();
+  await expect.poll(() => asked).toBe(1);
+  // Longer than the page waits between two refreshes.
+  await page.clock.runFor(45_000);
+  expect(asked).toBe(1);
+  answer();
+  await expect(refresh).toBeEnabled();
+  await page.clock.runFor(20_000);
+  await expect.poll(() => asked).toBe(2);
+  isSlow = false;
+  answer();
+  await page.unrouteAll({ behavior: 'wait' });
 });

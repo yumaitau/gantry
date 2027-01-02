@@ -181,17 +181,16 @@ fn import_of(state: &AppState, caller: &CallerAuth, id: &str) -> ApiResult<Drive
             if !allowed_owner {
                 return Err(missing());
             }
-            let is_cleared = match (classification.as_deref(), target_classification.as_deref()) {
-                (Some(c), Some(t)) => {
-                    state.ensure_accessible(&caller.user, c).is_ok()
-                        && state.ensure_accessible(&caller.user, t).is_ok()
-                }
-                // Markings could not be read: only callers cleared for the highest level can be
-                // proven authorized; everyone else gets the uniform 404.
-                _ => state
-                    .ensure_accessible(&caller.user, state.markings().restricted())
-                    .is_ok(),
-            };
+            // Nobody is known to be cleared for a marking that cannot be read, not even for the highest
+            // level: a caveat or a group can be needed on top of it. The log above names the row.
+            let is_cleared = !state.markings().enforce()
+                || [&classification, &target_classification]
+                    .iter()
+                    .all(|marking| {
+                        marking.as_deref().is_some_and(|marking| {
+                            state.ensure_accessible(&caller.user, marking).is_ok()
+                        })
+                    });
             if !is_cleared {
                 return Err(missing());
             }
@@ -261,7 +260,8 @@ pub struct ImportPage {
     pub has_more: bool,
     /// True when at least one in-scope stored record could not be read and was skipped.
     pub incomplete: bool,
-    /// Count of unreadable records skipped; populated only for roles cleared to see all records.
+    /// How many records were skipped. Only for those who see the imports of everybody, and only if
+    /// they are cleared for each of these records.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unreadable: Option<usize>,
 }
@@ -305,11 +305,7 @@ fn find_visible_imports(
     let clearance = state
         .markings()
         .prepare_clearance(&caller.user.classification);
-    let can_count_unreadable = sees_all
-        && (!state.markings().enforce()
-            || clearance
-                .is_accessible(state.markings().restricted())
-                .unwrap_or(false));
+    let is_enforced = state.markings().enforce();
     let mut marking_cache: HashMap<String, Result<bool, String>> = HashMap::new();
     let mut check_marking = |marking: &str| -> Result<bool, String> {
         if let Some(cached) = marking_cache.get(marking) {
@@ -319,23 +315,35 @@ fn find_visible_imports(
         marking_cache.insert(marking.to_string(), outcome.clone());
         outcome
     };
-    let mut check_pair = |class: &str, target_class: &str| -> Result<bool, String> {
-        match (check_marking(class), check_marking(target_class)) {
-            (Ok(false), _) | (_, Ok(false)) => Ok(false),
-            (Ok(true), Ok(true)) => Ok(true),
-            (Err(err), _) | (_, Err(err)) => Err(err),
-        }
+    let mut check = |marking: Option<&str>| match marking {
+        Some(marking) => check_marking(marking),
+        None if !is_enforced => Ok(true),
+        None => Err("the marking could not be read".to_string()),
     };
+    // One marking above the clearance is enough to hide a row, even if the other is unknown.
+    let mut check_pair =
+        |class: Option<&str>, target_class: Option<&str>| -> Result<bool, String> {
+            match (check(class), check(target_class)) {
+                (Ok(false), _) | (_, Ok(false)) => Ok(false),
+                (Ok(true), Ok(true)) => Ok(true),
+                (Err(err), _) | (_, Err(err)) => Err(err),
+            }
+        };
 
     let mut searched = 0usize;
     let mut total = 0usize;
     let mut page = Vec::new();
     let mut incomplete = false;
     let mut unreadable_count = 0usize;
+    // A row whose marking is unknown may be above the clearance of anybody, so its number is not given away.
+    let mut has_unknown_marking = false;
 
     if let Some(station) = station {
         if let Some(visit) = stations::visit_now(state, &station)? {
-            match check_pair(&visit.classification, &visit.target_classification) {
+            match check_pair(
+                Some(&visit.classification),
+                Some(&visit.target_classification),
+            ) {
                 Ok(true) => {
                     searched = 1;
                     if matches_words(&visit, words) {
@@ -353,7 +361,7 @@ fn find_visible_imports(
                         "Unreadable classification marking on drive_imports row; hiding row"
                     );
                     incomplete = true;
-                    unreadable_count += 1;
+                    has_unknown_marking = true;
                 }
             }
         }
@@ -372,7 +380,10 @@ fn find_visible_imports(
                         if !allowed_owner {
                             continue;
                         }
-                        match check_pair(&import.classification, &import.target_classification) {
+                        match check_pair(
+                            Some(&import.classification),
+                            Some(&import.target_classification),
+                        ) {
                             Ok(true) => {
                                 searched += 1;
                                 if matches_words(&import, words) {
@@ -390,7 +401,7 @@ fn find_visible_imports(
                                     "Unreadable classification marking on drive_imports row; hiding row"
                                 );
                                 incomplete = true;
-                                unreadable_count += 1;
+                                has_unknown_marking = true;
                                 continue;
                             }
                         }
@@ -414,17 +425,16 @@ fn find_visible_imports(
                         if !allowed_owner {
                             continue;
                         }
-                        // If the JSON payload was readable and only `copied_at` was damaged, check
-                        // both markings so callers without clearance never learn of hidden rows.
-                        if let (Some(class), Some(target_class)) =
-                            (classification.as_deref(), target_classification.as_deref())
-                        {
-                            if matches!(check_pair(class, target_class), Ok(false)) {
-                                continue;
-                            }
+                        // Whoever is not cleared for what can be read of the markings never learns of the row.
+                        match check_pair(
+                            classification.as_deref(),
+                            target_classification.as_deref(),
+                        ) {
+                            Ok(false) => continue,
+                            Ok(true) => unreadable_count += 1,
+                            Err(_) => has_unknown_marking = true,
                         }
                         incomplete = true;
-                        unreadable_count += 1;
                     }
                 }
             }
@@ -453,7 +463,7 @@ fn find_visible_imports(
         limit,
         has_more,
         incomplete,
-        unreadable: (incomplete && can_count_unreadable).then_some(unreadable_count),
+        unreadable: (incomplete && sees_all && !has_unknown_marking).then_some(unreadable_count),
     })
 }
 
@@ -950,7 +960,8 @@ mod tests {
         });
 
         assert!(page.incomplete);
-        assert_eq!(page.unreadable, Some(2));
+        // Neither marking can be read, so nobody is told how many such rows there are.
+        assert_eq!(page.unreadable, None);
         assert_eq!(page.items.len(), 1);
         assert_eq!(page.items[0].import.id, healthy_id);
 

@@ -836,11 +836,47 @@ async fn older_imports_beyond_200_are_found_with_visibility_applied_before_count
     .await;
     assert_eq!(status, 404);
 
+    // 1c) Another field of the JSON is of the wrong type: the TLP:RED markings beside it still hide
+    //     the row, and whoever is cleared for them is told of the damage.
+    conn.execute(
+        "UPDATE drive_imports SET copied_at = NULL, data = json_set(data, '$.label', 42) WHERE id = ?1",
+        [red_row_id],
+    )
+    .unwrap();
+    // 1d) What the list is sorted by cannot be read either. The pages after that row still come.
+    conn.execute(
+        "UPDATE drive_imports SET started_at = CAST(X'FFFE' AS TEXT) WHERE id = ?1",
+        [red_bad_user_id],
+    )
+    .unwrap();
+    let clear_page = done(
+        &server,
+        &clear_approver,
+        "get",
+        "drive?q=Older+Receipt",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(clear_page["incomplete"], false);
+    assert_eq!(clear_page["items"][0]["id"], oldest_id);
+    let clear_list = done(&server, &clear_approver, "get", "drive", Value::Null).await;
+    assert_eq!(clear_list.as_array().unwrap().len(), 8);
+    for (who, expected) in [(&clear_approver, 404), (&boss, 500)] {
+        let path = format!("drive/{red_row_id}");
+        let (status, _) = call(&server, who, "get", &path, Value::Null).await;
+        assert_eq!(status, expected);
+    }
+    // Boss is cleared for both damaged rows, and is told how many there are.
+    let boss_two_damaged = done(&server, &boss, "get", "drive?q=Recent", Value::Null).await;
+    assert_eq!(boss_two_damaged["incomplete"], true);
+    assert_eq!(boss_two_damaged["unreadable"], 2);
+
     // 2) Corrupt `data` JSON on oldest_id (owned by ada):
     //    - Regular user `cy` only scans own rows, so `cy` is completely unaffected (`incomplete: false`).
     //    - TLP:CLEAR approver cannot prove the unreadable row was above clearance, so gets readable
     //      rows with neutral `incomplete: true` and NO `unreadable` count.
-    //    - Admin gets readable rows with `incomplete: true` and `unreadable: 3`.
+    //    - Boss has the highest level, which does not prove that they are cleared for a marking that
+    //      nobody can read. They get `incomplete: true` without a count as well.
     conn.execute(
         "UPDATE drive_imports SET data = '{not-json' WHERE id = ?1",
         [oldest_id],
@@ -869,7 +905,7 @@ async fn older_imports_beyond_200_are_found_with_visibility_applied_before_count
 
     let boss_three_damaged = done(&server, &boss, "get", "drive?q=Recent", Value::Null).await;
     assert_eq!(boss_three_damaged["incomplete"], true);
-    assert_eq!(boss_three_damaged["unreadable"], 3);
+    assert!(boss_three_damaged.get("unreadable").is_none());
     assert_eq!(boss_three_damaged["total"], 6);
     assert_eq!(boss_three_damaged["searched"], 212);
 
@@ -899,13 +935,12 @@ async fn older_imports_beyond_200_are_found_with_visibility_applied_before_count
     .unwrap();
     let boss_five_damaged = done(&server, &boss, "get", "drive?q=Recent", Value::Null).await;
     assert_eq!(boss_five_damaged["incomplete"], true);
-    assert_eq!(boss_five_damaged["unreadable"], 5);
+    assert!(boss_five_damaged.get("unreadable").is_none());
     assert_eq!(boss_five_damaged["total"], 6);
     assert_eq!(boss_five_damaged["searched"], 210);
 
     // Direct fetch of the corrupt JSON row:
-    // - Non-owner `cy` and uncleared `clear_approver` cannot establish visibility -> uniform 404.
-    // - Full-clearance `boss` gets explicit 500 damage error.
+    // nobody can show that they are cleared for it, not even `boss`, so all get the same 404.
     let (status, _) = call(
         &server,
         &cy,
@@ -932,7 +967,7 @@ async fn older_imports_beyond_200_are_found_with_visibility_applied_before_count
         Value::Null,
     )
     .await;
-    assert_eq!(status, 500);
+    assert_eq!(status, 404);
 }
 
 #[tokio::test]

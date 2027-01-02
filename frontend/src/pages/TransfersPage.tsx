@@ -778,7 +778,7 @@ function QuarantineQueueTab({
   hasMoreUndelivered: boolean;
   firstFilter: QuarantineFilter;
   /** Look for text across transfers on the server, optionally scoped to `status` and paged via `offset`. */
-  onSearch: (text: string, status: QuarantineFilter, offset?: number) => Promise<{ hasMore: boolean; fetched: number }>;
+  onSearch: (text: string, status: QuarantineFilter, offset?: number) => Promise<{ hasMore: boolean; loaded: number }>;
   /** Updated paging metadata from a background/manual refresh of retained search pages. */
   refreshedSearch: {
     text: string;
@@ -828,9 +828,9 @@ function QuarantineQueueTab({
         setLoadingMoreMatches(true);
       }
       onSearch(text, status, offset).then(
-        ({ hasMore, fetched }) => {
+        ({ hasMore, loaded }) => {
           if (run !== searchRun.current) return;
-          setSearchOffset(offset + fetched);
+          setSearchOffset(loaded);
           setSearch(hasMore ? 'more' : 'done');
         },
         () => {
@@ -3573,6 +3573,42 @@ const searchPath = (text: string, status: QuarantineFilter = 'all', offset = 0) 
   return `/api/v4/transfer/quarantine?${params.toString()}`;
 };
 
+/** How far a search got: how many matches are loaded, and which is the last of them. */
+interface SearchPlace {
+  loaded: number;
+  last: string | null;
+}
+
+const SEARCH_START: SearchPlace = { loaded: 0, last: null };
+
+/**
+ * Load matches until at least `wanted` are there, or all of them.
+ *
+ * Each page after the first starts with the last match of the page before. If another one is there, transfers have
+ * left the list in the meantime, and the rest moved up. The next page would leave some out, so it starts again.
+ */
+async function loadSearch(text: string, status: QuarantineFilter, wanted: number, from = SEARCH_START) {
+  let place = from;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const pages: unknown[] = [];
+    for (;;) {
+      const raw = await apiRequest<unknown>(searchPath(text, status, Math.max(0, place.loaded - 1)));
+      const rows = extractRawList(raw).map((row) => asString(asRecord(row).id, ''));
+      if (place.loaded > 0 && rows[0] !== place.last) break;
+      const added = place.loaded > 0 ? rows.length - 1 : rows.length;
+      pages.push(raw);
+      place = { loaded: place.loaded + added, last: rows[rows.length - 1] ?? null };
+      const hasMore = asBoolean(asRecord(raw).has_more, false);
+      if (!hasMore || added === 0 || place.loaded >= wanted) return { pages, place, hasMore };
+    }
+    place = SEARCH_START;
+  }
+  throw new Error('The list of transfers changed again and again during the search. Try again.');
+}
+
+/** A load that takes longer than this has most likely lost its connection. */
+const LONGEST_LOAD_MS = 120_000;
+
 export function TransfersPage() {
   const { user } = useAuth();
   const isAdmin = Boolean(user?.is_admin);
@@ -3619,13 +3655,15 @@ export function TransfersPage() {
   );
 
   /** What a search and an opened report line are about. They are not among the newest, so each refresh asks for them again. */
-  const searchedFor = useRef<{ text: string; status: QuarantineFilter; offsets: number[] }>({
+  const searchedFor = useRef<{ text: string; status: QuarantineFilter; place: SearchPlace }>({
     text: '',
     status: 'all',
-    offsets: [],
+    place: SEARCH_START,
   });
   const searchSeq = useRef(0);
   const loadSeq = useRef(0);
+  /** When the newest load began, while it is still going on. */
+  const loadingSince = useRef<number | null>(null);
   const opened = useRef<string | null>(null);
   const displayedQuarantineId = useRef<string | null>(null);
   const [missingId, setMissingId] = useState<string | null>(null);
@@ -3643,53 +3681,41 @@ export function TransfersPage() {
   const loadQuarantine = useCallback(async (reviewed?: unknown) => {
     const myLoadSeq = ++loadSeq.current;
     const startedSearchSeq = searchSeq.current;
+    loadingSince.current = Date.now();
     setLoadingQuarantine(true);
     // It counts, even if the list cannot be loaded now.
     if (reviewed) setQuarantineItems((items) => mergeQuarantineItems([[reviewed]], items));
     try {
       // As many as were shown, so that a refresh does not take older ones away.
       const limit = Math.min(500, newestShown.current);
-      const activeSearch = { ...searchedFor.current, offsets: [...searchedFor.current.offsets] };
-      const searchOffsets = activeSearch.offsets.length > 0 ? activeSearch.offsets : [0];
-      const fetchSearchPages = async () => {
-        if (!activeSearch.text) return [] as unknown[];
-        return Promise.all(
-          searchOffsets.map((offset) => apiRequest<unknown>(searchPath(activeSearch.text, activeSearch.status, offset)))
-        );
-      };
+      const activeSearch = { ...searchedFor.current };
       const displayedId = displayedQuarantineId.current;
       const shouldRefreshDisplayed =
         Boolean(displayedId) && displayedId !== linkedId && displayedId !== opened.current;
       // Everything still waiting is loaded, however long ago it arrived (up to 500 per request; overflow is flagged).
-      const [waiting, undelivered, recent, linked, foundPages, open, displayed] = await Promise.all([
+      const [waiting, undelivered, recent, linked, found, open, displayed] = await Promise.all([
         apiRequest<unknown>('/api/v4/transfer/quarantine?status=pending_review&limit=500'),
         apiRequest<unknown>('/api/v4/transfer/quarantine?status=undelivered&limit=500'),
         apiRequest<unknown>(`/api/v4/transfer/quarantine?limit=${limit}`),
         linkedId ? loadLinkedTransfer(linkedId) : [],
-        fetchSearchPages(),
+        activeSearch.text ? loadSearch(activeSearch.text, activeSearch.status, activeSearch.place.loaded) : null,
         opened.current ? loadLinkedTransfer(opened.current) : [],
         shouldRefreshDisplayed && displayedId ? loadLinkedTransfer(displayedId) : [],
       ]);
       if (myLoadSeq !== loadSeq.current) return;
-      const fresh = [...foundPages, open, displayed, waiting, undelivered, recent, linked, reviewed ? [reviewed] : []];
+      const fresh = [...(found?.pages ?? []), open, displayed, waiting, undelivered, recent, linked, reviewed ? [reviewed] : []];
       // If a newer search completed while this refresh was in flight, preserve those search hits rather than wiping them.
       if (searchSeq.current !== startedSearchSeq) {
         setQuarantineItems((prev) => mergeQuarantineItems(fresh, prev));
       } else {
         setQuarantineItems(mergeQuarantineItems(fresh));
-        if (
-          activeSearch.text &&
-          foundPages.length > 0 &&
-          searchedFor.current.text === activeSearch.text &&
-          searchedFor.current.status === activeSearch.status
-        ) {
-          const lastOffset = searchOffsets[searchOffsets.length - 1] ?? 0;
-          const lastRaw = foundPages[foundPages.length - 1];
+        if (found) {
+          searchedFor.current = { ...activeSearch, place: found.place };
           setRefreshedSearch({
             text: activeSearch.text,
             status: activeSearch.status,
-            hasMore: asBoolean(asRecord(lastRaw).has_more, false),
-            nextOffset: lastOffset + extractRawList(lastRaw).length,
+            hasMore: found.hasMore,
+            nextOffset: found.place.loaded,
             seq: myLoadSeq,
           });
         }
@@ -3705,30 +3731,28 @@ export function TransfersPage() {
       if (myLoadSeq !== loadSeq.current) return;
       setLoadError(err instanceof Error ? err.message : 'Failed loading quarantine queue');
     } finally {
-      if (myLoadSeq === loadSeq.current) setLoadingQuarantine(false);
+      if (myLoadSeq === loadSeq.current) {
+        loadingSince.current = null;
+        setLoadingQuarantine(false);
+      }
     }
   }, [linkedId]);
 
   const searchQuarantine = useCallback(async (text: string, status: QuarantineFilter, offset = 0) => {
     const seq = ++searchSeq.current;
     if (!text) {
-      searchedFor.current = { text: '', status, offsets: [] };
-      return { hasMore: false, fetched: 0 };
+      searchedFor.current = { text: '', status, place: SEARCH_START };
+      return { hasMore: false, loaded: 0 };
     }
-    const prevOffsets =
-      offset > 0 && searchedFor.current.text === text && searchedFor.current.status === status
-        ? searchedFor.current.offsets
-        : [];
-    searchedFor.current = {
-      text,
-      status,
-      offsets: prevOffsets.includes(offset) ? prevOffsets : [...prevOffsets, offset],
-    };
-    const raw = await apiRequest<unknown>(searchPath(text, status, offset));
-    if (seq !== searchSeq.current) return { hasMore: false, fetched: 0 };
-    const page = extractRawList(raw);
-    setQuarantineItems((items) => mergeQuarantineItems([raw], items));
-    return { hasMore: asBoolean(asRecord(raw).has_more, false), fetched: page.length };
+    const before = searchedFor.current;
+    const isNext = offset > 0 && before.text === text && before.status === status;
+    const from = isNext ? before.place : SEARCH_START;
+    searchedFor.current = { text, status, place: from };
+    const { pages, place, hasMore } = await loadSearch(text, status, from.loaded + 1, from);
+    if (seq !== searchSeq.current) return { hasMore: false, loaded: 0 };
+    searchedFor.current = { text, status, place };
+    setQuarantineItems((items) => mergeQuarantineItems(pages, items));
+    return { hasMore, loaded: place.loaded };
   }, []);
 
   // A report or a list of links can open one that is too old for the list.
@@ -3846,7 +3870,10 @@ export function TransfersPage() {
   useEffect(() => {
     if (wantedTab !== 'quarantine') return;
     const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void loadQuarantine();
+      if (document.visibilityState !== 'visible') return;
+      // A second load makes the first one worthless, so slow answers would never be shown.
+      const since = loadingSince.current;
+      if (since === null || Date.now() - since > LONGEST_LOAD_MS) void loadQuarantine();
     }, 20_000);
     return () => window.clearInterval(timer);
   }, [loadQuarantine, wantedTab]);

@@ -1386,7 +1386,7 @@ export interface DriveImportPage {
   has_more: boolean;
   /** True when at least one in-scope stored record could not be read. */
   incomplete: boolean;
-  /** Count of unreadable records; present only for roles cleared to see all records. */
+  /** Number of records that could not be read. Absent if the caller is not known to be cleared for each of them. */
   unreadable?: number;
 }
 

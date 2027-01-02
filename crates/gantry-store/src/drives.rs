@@ -4,7 +4,8 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use gantry_models::{DriveCounts, DriveFile, DriveFileState, DriveImport};
-use rusqlite::{params, types::ValueRef, OptionalExtension, Row};
+use rusqlite::types::{ToSql, ToSqlOutput, ValueRef};
+use rusqlite::{params, OptionalExtension, Row};
 
 use crate::datastore::{fmt_dt, parse_dt, Datastore};
 use crate::error::{StoreError, StoreResult};
@@ -12,12 +13,49 @@ use crate::error::{StoreError, StoreResult};
 /// Position of a drive import in descending `(started_at, id)` order for keyset pagination.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DriveImportPosition {
-    pub started_at: String,
-    pub id: String,
+    started_at: RawKey,
+    id: RawKey,
 }
 
-/// One row read while scanning `drive_imports`: either a valid import or a damaged row whose
-/// JSON payload or `copied_at` timestamp could not be parsed.
+/// A value to sort by, with the bytes that SQLite has. A damaged one still says where the next page
+/// starts, so it cannot stop the list for everybody.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RawKey {
+    bytes: Vec<u8>,
+    is_text: bool,
+}
+
+impl RawKey {
+    fn read(row: &Row, col: &str) -> rusqlite::Result<Self> {
+        match row.get_ref(col)? {
+            ValueRef::Text(bytes) => Ok(Self {
+                bytes: bytes.to_vec(),
+                is_text: true,
+            }),
+            other => Ok(Self {
+                bytes: other.as_blob()?.to_vec(),
+                is_text: false,
+            }),
+        }
+    }
+
+    fn damage(&self, col: &str) -> Option<String> {
+        let err = std::str::from_utf8(&self.bytes).err()?;
+        Some(format!("{col} is not valid UTF-8: {err}"))
+    }
+}
+
+impl ToSql for RawKey {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(ToSqlOutput::Borrowed(match self.is_text {
+            true => ValueRef::Text(&self.bytes),
+            false => ValueRef::Blob(&self.bytes),
+        }))
+    }
+}
+
+/// One row read while scanning `drive_imports`: either a valid import or a damaged row, of which
+/// one column or more could not be read.
 // Almost every scanned row is `Ok`; keep `DriveImport` inline in chunk vectors to avoid per-row boxing.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,8 +65,8 @@ pub enum DriveImportEntry {
         id: String,
         /// `None` if the stored `username` column itself could not be decoded as UTF-8 text.
         username: Option<String>,
-        /// Populated when the JSON payload itself was readable and only `copied_at` was invalid,
-        /// allowing callers to enforce classification checks before treating the row as in-scope.
+        /// Each marking that could be read, whatever else is damaged, so that callers can hide the
+        /// row from those who are not cleared for it. `None` means unknown, and never unmarked.
         classification: Option<String>,
         target_classification: Option<String>,
         reason: String,
@@ -146,87 +184,60 @@ fn opt_raw_cell_to_string(col: &str, cell: RawCell) -> Result<Option<String>, St
     }
 }
 
+/// The markings in a payload of which another part is damaged.
+fn markings_of(data: &str) -> (Option<String>, Option<String>) {
+    let payload: serde_json::Value = serde_json::from_str(data).unwrap_or_default();
+    let marking = |name: &str| payload[name].as_str().map(str::to_string);
+    (marking("classification"), marking("target_classification"))
+}
+
 fn parse_import_entry(
-    id: String,
+    id: &RawKey,
+    started_at: Option<&RawKey>,
     username_cell: RawCell,
     data_cell: RawCell,
     copied_at_cell: RawCell,
 ) -> DriveImportEntry {
     let username = raw_cell_to_string("username", username_cell);
     let data = raw_cell_to_string("data", data_cell);
-    let parsed_import: Result<DriveImport, String> = match data {
-        Ok(raw) => serde_json::from_str::<DriveImport>(&raw)
-            .map_err(|err| format!("invalid drive import JSON: {err}")),
-        Err(reason) => Err(reason),
-    };
-
-    let username = match username {
-        Ok(u) => u,
-        Err(reason) => {
-            // Preserve readable markings from the JSON payload even when `username` is damaged,
-            // so callers without clearance never learn of an above-clearance row.
-            let (classification, target_classification) = match parsed_import {
-                Ok(import) => (
-                    Some(import.classification),
-                    Some(import.target_classification),
-                ),
-                Err(_) => (None, None),
-            };
-            return DriveImportEntry::Damaged {
-                id,
-                username: None,
-                classification,
-                target_classification,
-                reason,
-            };
+    let copied_at = opt_raw_cell_to_string("copied_at", copied_at_cell).and_then(|at| {
+        let at = at.as_deref().map(parse_dt).transpose();
+        at.map_err(|_| "unreadable drive import copied_at timestamp".to_string())
+    });
+    let key_damage = id
+        .damage("id")
+        .or_else(|| started_at.and_then(|at| at.damage("started_at")));
+    let import = data.as_deref().map_err(String::clone).and_then(|data| {
+        serde_json::from_str::<DriveImport>(data)
+            .map_err(|err| format!("invalid drive import JSON: {err}"))
+    });
+    let (username, reason) = match (key_damage, username, import, copied_at) {
+        (None, Ok(_), Ok(mut import), Ok(copied_at)) => {
+            import.copied_at = copied_at;
+            return DriveImportEntry::Ok(import);
+        }
+        (Some(reason), username, _, _) => (username.ok(), reason),
+        (_, Err(reason), _, _) => (None, reason),
+        (_, Ok(username), Err(reason), _) | (_, Ok(username), _, Err(reason)) => {
+            (Some(username), reason)
         }
     };
-
-    let mut import = match parsed_import {
-        Ok(import) => import,
-        Err(reason) => {
-            return DriveImportEntry::Damaged {
-                id,
-                username: Some(username),
-                classification: None,
-                target_classification: None,
-                reason,
-            };
-        }
-    };
-
-    let copied_at = match opt_raw_cell_to_string("copied_at", copied_at_cell) {
-        Ok(v) => v,
-        Err(reason) => {
-            return DriveImportEntry::Damaged {
-                id,
-                username: Some(username),
-                classification: Some(import.classification),
-                target_classification: Some(import.target_classification),
-                reason,
-            };
-        }
-    };
-    match copied_at.as_deref().map(parse_dt).transpose() {
-        Ok(parsed) => {
-            import.copied_at = parsed;
-            DriveImportEntry::Ok(import)
-        }
-        Err(_) => DriveImportEntry::Damaged {
-            id,
-            username: Some(username),
-            classification: Some(import.classification),
-            target_classification: Some(import.target_classification),
-            reason: "unreadable drive import copied_at timestamp".to_string(),
-        },
+    let (classification, target_classification) =
+        data.as_deref().map(markings_of).unwrap_or_default();
+    DriveImportEntry::Damaged {
+        id: String::from_utf8_lossy(&id.bytes).into_owned(),
+        username,
+        classification,
+        target_classification,
+        reason,
     }
 }
 
 fn scan_row(row: &Row) -> rusqlite::Result<(DriveImportPosition, RawCell, RawCell, RawCell)> {
     Ok((
         DriveImportPosition {
-            started_at: row.get("started_at")?,
-            id: row.get("id")?,
+            started_at: RawKey::read(row, "started_at")?,
+            id: RawKey::read(row, "id")?,
         },
         raw_cell(row, "username")?,
         raw_cell(row, "data")?,
@@ -263,14 +274,14 @@ impl Datastore {
         let found = conn
             .query_row(sql, [id], |row| {
                 Ok((
-                    row.get::<_, String>("id")?,
+                    RawKey::read(row, "id")?,
                     raw_cell(row, "username")?,
                     raw_cell(row, "data")?,
                     raw_cell(row, "copied_at")?,
                 ))
             })
             .optional()?;
-        Ok(found.map(|(row_id, u, d, c)| parse_import_entry(row_id, u, d, c)))
+        Ok(found.map(|(row_id, u, d, c)| parse_import_entry(&row_id, None, u, d, c)))
     }
 
     /// The import whose list of files has this transfer.
@@ -337,8 +348,13 @@ impl Datastore {
         let mut entries = Vec::with_capacity(raw_rows.len());
         let mut last = None;
         for (pos, row_username, data, copied_at) in raw_rows {
-            let id = pos.id.clone();
-            entries.push(parse_import_entry(id, row_username, data, copied_at));
+            entries.push(parse_import_entry(
+                &pos.id,
+                Some(&pos.started_at),
+                row_username,
+                data,
+                copied_at,
+            ));
             last = Some(pos);
         }
         let next = last.filter(|_| entries.len() == limit);
@@ -717,5 +733,98 @@ mod tests {
                 ..
             } if u == "boss" && c == "TLP:RED" && tc == "TLP:RED"
         ));
+    }
+
+    #[test]
+    fn a_damaged_sort_key_neither_stops_the_pages_nor_hides_the_rows_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Datastore::open(dir.path().join("gantry.db")).unwrap();
+        for n in 1..=5 {
+            let import = serde_json::from_value::<DriveImport>(serde_json::json!({
+                "id": format!("di-{n}"), "label": "Drive", "reason": "Check", "username": "ada",
+                "policy_name": "external-exchange", "profile_name": "default",
+                "source_domain": "Camera", "target_domain": "Office",
+                "classification": "TLP:RED", "target_classification": "TLP:AMBER",
+                "started_at": Utc::now() + Duration::seconds(n),
+            }));
+            db.add_drive_import(&import.unwrap()).unwrap();
+        }
+        {
+            let conn = db.conn().unwrap();
+            for change in [
+                "started_at = CAST(X'FFFE' AS TEXT) WHERE id = 'di-2'",
+                "started_at = X'FFFE' WHERE id = 'di-3'",
+                "id = CAST(X'64692DFF' AS TEXT) WHERE id = 'di-4'",
+            ] {
+                let sql = format!("UPDATE drive_imports SET {change}");
+                assert_eq!(conn.execute(&sql, []).unwrap(), 1);
+            }
+        }
+        for username in [None, Some("ada")] {
+            let (mut healthy, mut damaged, mut position) = (Vec::new(), Vec::new(), None);
+            // One row for each page, so that every key has to say where the next one starts.
+            for _ in 0..10 {
+                let (page, next) = db
+                    .drive_imports_page(username, position.as_ref(), 1)
+                    .unwrap();
+                for entry in page {
+                    match entry {
+                        DriveImportEntry::Ok(import) => healthy.push(import.id),
+                        DriveImportEntry::Damaged {
+                            id,
+                            classification,
+                            target_classification,
+                            ..
+                        } => {
+                            assert_eq!(classification.as_deref(), Some("TLP:RED"));
+                            assert_eq!(target_classification.as_deref(), Some("TLP:AMBER"));
+                            damaged.push(id);
+                        }
+                    }
+                }
+                position = next;
+                if position.is_none() {
+                    break;
+                }
+            }
+            assert_eq!(healthy, ["di-5", "di-1"]);
+            damaged.sort();
+            assert_eq!(damaged, ["di-2", "di-3", "di-\u{FFFD}"]);
+        }
+    }
+
+    #[test]
+    fn markings_are_read_even_if_another_field_is_damaged() {
+        let data = |text: &str| RawCell::Bytes(text.as_bytes().to_vec());
+        let key = RawKey {
+            bytes: b"di-1".to_vec(),
+            is_text: true,
+        };
+        for (json, expected) in [
+            (
+                r#"{"label":42,"classification":"TLP:RED","target_classification":"TLP:GREEN"}"#,
+                (Some("TLP:RED"), Some("TLP:GREEN")),
+            ),
+            (
+                r#"{"classification":"TLP:RED","target_classification":7}"#,
+                (Some("TLP:RED"), None),
+            ),
+            (r#"["TLP:RED"]"#, (None, None)),
+            ("{not-json", (None, None)),
+        ] {
+            let entry = parse_import_entry(&key, None, data("ada"), data(json), RawCell::Null);
+            let DriveImportEntry::Damaged {
+                classification,
+                target_classification,
+                ..
+            } = entry
+            else {
+                panic!("{json} was read as a whole import");
+            };
+            assert_eq!(
+                (classification.as_deref(), target_classification.as_deref()),
+                expected
+            );
+        }
     }
 }
