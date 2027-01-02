@@ -4445,6 +4445,7 @@ impl Datastore {
         let Some((d, ph, kh)) = row else {
             return Ok(None);
         };
+        let orig_password = ph.clone();
         let mut user = hydrate_user(&d, ph, &kh)?;
         overlay_api_key_last_used(&tx, &mut user)?;
         let orig_keys = user.api_keys.clone();
@@ -4480,6 +4481,14 @@ impl Datastore {
         )?;
         if changed == 0 {
             return Ok(None);
+        }
+        // Whoever gets a password signs in with an account of Gantry from now on. A link to a connection that
+        // is gone must not keep the account among those that nobody can sign in with.
+        if user.password_hash != orig_password {
+            tx.execute(
+                "DELETE FROM oidc_identities WHERE username = ?1 AND protocol = 'oidc'",
+                [username],
+            )?;
         }
 
         if user.api_keys != orig_keys {

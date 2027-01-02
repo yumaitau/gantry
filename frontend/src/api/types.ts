@@ -158,6 +158,8 @@ export interface User {
   passkeys?: number;
   /** Only in the list of users: whether they sign in through an identity provider. */
   single_sign_on?: boolean;
+  /** Only in the list of users: their connection went away with an upgrade, so they cannot sign in now. */
+  retired_sign_in?: boolean;
   /** Only in the list of users: when they lose their roles unless another administrator confirms them. */
   roles_end_at?: string | null;
 }

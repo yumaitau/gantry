@@ -79,6 +79,7 @@ pub async fn list_users(
     AdminUser(_admin): AdminUser,
 ) -> ApiResult<ApiJson<Value>> {
     let db = state.db();
+    let retired = db.retired_sign_ons()?;
     let mut items = Vec::new();
     for user in db.list_users()? {
         let mut item = serde_json::to_value(&user)?;
@@ -86,6 +87,7 @@ pub async fn list_users(
         item["mfa_enabled"] = json!(mfa.is_some_and(|m| m.enabled));
         item["passkeys"] = json!(db.passkeys(&user.username)?.len());
         item["single_sign_on"] = json!(db.has_oidc_identity(&user.username)?);
+        item["retired_sign_in"] = json!(retired.iter().any(|(name, _)| name == &user.username));
         item["roles_end_at"] = json!(roles_end_at(&state, &user)?);
         items.push(item);
     }
@@ -389,6 +391,12 @@ pub async fn save_user(
                     state.db().end_passkey_code(uname)?;
                 }
                 let by = (!is_own).then_some(caller.user.username.as_str());
+                // An upgrade took away the connection that they signed in with.
+                let was_retired = state
+                    .db()
+                    .retired_sign_ons()?
+                    .iter()
+                    .any(|(name, _)| name == &existing_snapshot.username);
                 let updated_opt = state
                     .db()
                     .update_account_atomic(uname, password_changed.then_some(by), |u| {
@@ -450,6 +458,7 @@ pub async fn save_user(
                 let Some(updated_user) = updated_opt else {
                     return Err(ApiError::NotFound(format!("User '{uname}' not found")));
                 };
+                let ended_old_sign_in = was_retired && password_changed;
 
                 if updated_user.is_active && !existing_snapshot.is_active {
                     state.db().note_account_enabled(&updated_user.username)?;
@@ -523,6 +532,7 @@ pub async fn save_user(
                 "api_keys_revoked": revoked_credentials,
                 "shares_and_workflows_revoked": revoked_shares_and_workflows,
                 "must_change_password": state.db().is_password_change_due(&updated_user.username)?,
+                "old_sign_in_ended": ended_old_sign_in,
             }), Some(&existing_snapshot), &updated_user),
         );
                 // A new password says nothing about the rest. Whoever has an old form open has to hear of that.

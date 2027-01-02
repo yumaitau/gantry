@@ -852,7 +852,7 @@ The password hash is never serialised.
 #### `GET /api/v4/user/list`
 **Auth:** `AdminUser`.
 **Purpose:** List all users.
-**Response:** `{ items: User[], total }`, sorted by username ascending. Each item also has `mfa_enabled`, `single_sign_on`, and `roles_end_at`: when the person loses their roles unless another administrator confirms them, or `null` if they do not end.
+**Response:** `{ items: User[], total }`, sorted by username ascending. Each item also has `mfa_enabled`, `single_sign_on`, `retired_sign_in` (the connection went away with an upgrade from 0.1.5 or older, so the person cannot sign in until the account is linked or gets a password), and `roles_end_at`: when the person loses their roles unless another administrator confirms them, or `null` if they do not end.
 **Errors:** Standard `AdminUser` errors. 408 after 15 s.
 
 #### `GET /api/v4/user/{username}`

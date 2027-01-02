@@ -33,7 +33,7 @@ const NOT_IN_THE_ADDRESS: [&str; 4] = ["password", "file_password", "content", "
 
 /// What Gantry fills in itself, or takes from the address. Programs read something, change it, and
 /// send all of it back.
-const SET_BY_GANTRY: [&str; 32] = [
+const SET_BY_GANTRY: [&str; 33] = [
     "added",
     "api_keys",
     "builtin",
@@ -61,6 +61,7 @@ const SET_BY_GANTRY: [&str; 32] = [
     "name",
     "roles_end_at",
     "single_sign_on",
+    "retired_sign_in",
     "stats",
     "updated",
     "updated_at",

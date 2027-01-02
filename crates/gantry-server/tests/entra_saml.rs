@@ -378,6 +378,12 @@ signed_case!(refuses_expired_assertions, "expired", "time");
 signed_case!(refuses_sha1_signatures, "sha1", "signature");
 signed_case!(refuses_wrapped_assertions, "wrapped", "structure");
 
+fn last_detail(db: &gantry_store::Datastore, action: &str) -> Value {
+    let (entries, ..) = db.list_audit_logs(100, 0, None).unwrap();
+    let last = entries.into_iter().find(|item| item.action == action);
+    last.unwrap().detail
+}
+
 fn last_reason(db: &gantry_store::Datastore, action: &str) -> Value {
     db.list_audit_logs(100, 0, None)
         .unwrap()
@@ -597,6 +603,63 @@ async fn retired_connections_are_hidden_but_a_local_admin_can_remove_them() {
         .unwrap();
     assert_eq!(send(&app, remove).await.0, StatusCode::OK);
     assert!(db.get_sso_provider("agency").unwrap().is_none());
+}
+
+/// People whose provider has no connection any more go on with the same account and a password.
+#[tokio::test]
+async fn a_password_turns_a_retired_account_into_a_local_one() {
+    let (dir, app, admin) = setup_gantry_app().await;
+    let path = dir.path().join("gantry.db");
+    let db = gantry_store::Datastore::open(&path).unwrap();
+    let mut user = db.get_user("admin").unwrap().unwrap();
+    for name in ["okta-jo", "okta-sam"] {
+        user.username = name.into();
+        user.password_hash = "nobody-knows".into();
+        db.put_user(&user).unwrap();
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute(
+            "INSERT INTO oidc_identities (provider_id, issuer, subject, username, created_at)
+             VALUES ('okta', 'https://okta.example', ?1, ?1, '2026-01-01T00:00:00Z')",
+            [name],
+        )
+        .unwrap();
+    }
+    let names = || db.retired_sign_ons().unwrap();
+    assert_eq!(names().len(), 2);
+
+    let list = send(&app, get_as_browser("/api/v4/user/list", &admin))
+        .await
+        .2;
+    for user in list["api_response"]["items"].as_array().unwrap() {
+        let is_retired = user["username"].as_str().unwrap().starts_with("okta-");
+        assert_eq!(user["retired_sign_in"], is_retired, "{user}");
+    }
+
+    // Anything else leaves the link as it is.
+    let change = |body: Value| post_json("/api/v4/user/okta-jo", &admin, &body);
+    let (status, _, reply) = send(&app, change(json!({ "name": "Jo" }))).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(names().len(), 2);
+
+    let password = "a-first-password-2027";
+    let body = json!({ "password": password, "must_change_password": true });
+    let (status, _, reply) = send(&app, change(body)).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(names(), [("okta-sam".to_string(), true)]);
+    assert!(!db.has_oidc_identity("okta-jo").unwrap());
+    let detail = last_detail(&db, "user.password_change");
+    assert_eq!(detail["old_sign_in_ended"], true, "{detail}");
+
+    let login = json!({ "username": "okta-jo", "password": password });
+    let (status, _, reply) = send(&app, post_json("/api/v4/auth/login", "", &login)).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert!(db.is_password_change_due("okta-jo").unwrap());
+    let jo = db.get_user("okta-jo").unwrap().unwrap();
+    assert!(jo.is_admin && jo.name == "Jo", "the account is the same");
+    assert!(
+        !db.is_last_active_admin("admin").unwrap(),
+        "jo counts again"
+    );
 }
 
 #[tokio::test]

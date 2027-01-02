@@ -238,3 +238,43 @@ test('an administrator confirms the existing account and the Entra object togeth
   await expect.poll(() => linked).toEqual({ username: 'alex', tenant_id: tenant, object_id: object });
   await expect(page.getByText('alex · Needs review')).toHaveCount(0);
 });
+
+test('an account without its provider can get a password', async ({ page }) => {
+  await signIn(page);
+  await page.route(/\/api\/v4\/user\/list\/?(\?.*)?$/, async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const admin = json.api_response.items[0];
+    json.api_response.items = [
+      admin,
+      { ...admin, username: 'okta-jo', name: 'Jo', is_admin: false, single_sign_on: true, retired_sign_in: true },
+      { ...admin, username: 'entra-sam', name: 'Sam', is_admin: false, single_sign_on: true, retired_sign_in: false },
+    ];
+    await route.fulfill({ response, json });
+  });
+  let sent: Record<string, unknown> | undefined;
+  await page.route(/\/api\/v4\/user\/okta-jo\/?$/, (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    sent = route.request().postDataJSON();
+    return route.fulfill(envelope({ success: true }));
+  });
+  await page.goto('/admin/users');
+  const row = page.getByRole('row', { name: /okta-jo/ });
+  await expect(row).toContainText('Cannot sign in');
+  await expect(page.getByRole('row', { name: /entra-sam/ })).toContainText('Single sign-on');
+
+  // Whoever has a provider gets no password here.
+  await page.getByRole('button', { name: 'Edit entra-sam' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Signs in through single sign-on');
+  await expect(dialog.getByLabel('New password (optional)')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'Edit okta-jo' }).click();
+  await expect(dialog).toContainText('This person cannot sign in now');
+  await dialog.getByLabel('New password (optional)').fill('a-first-password-2027');
+  await expect(dialog.getByLabel('Ask for a new password at the next sign-in')).toBeChecked();
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: 'Save and sign out' }).click();
+  await expect.poll(() => sent).toMatchObject({ password: 'a-first-password-2027', must_change_password: true });
+});

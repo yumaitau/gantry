@@ -378,7 +378,8 @@ export function SingleSignOn() {
         <form onSubmit={linkAccount} className="g-card space-y-3 p-4">
           <h3 className="font-semibold">Accounts from retired sign-in connections</h3>
           <p className="text-sm">
-            Link each active account or disable it in Users. Until then, new accounts cannot be created at sign-in.
+            Link each active account, give it a password in Users, or disable it there. Until then, new accounts cannot be
+            created at sign-in.
             Verify each object ID in Entra before linking. Disabled accounts stay disabled.
           </p>
           <ul className="text-xs">

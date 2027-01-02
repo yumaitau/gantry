@@ -200,7 +200,9 @@ export function UsersPage() {
                     <ClassificationBadge classification={u.classification} size="xs" />
                   </td>
                   <td className="px-4 py-2.5 align-middle text-[var(--color-ink-2)] whitespace-nowrap">
-                    {u.single_sign_on
+                    {u.retired_sign_in
+                      ? 'Cannot sign in'
+                      : u.single_sign_on
                       ? 'Single sign-on'
                       : u.passkeys
                         ? 'Password and passkey'

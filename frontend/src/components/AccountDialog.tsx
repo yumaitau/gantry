@@ -115,6 +115,7 @@ export function AccountDialog({
   };
 
   // Where passkeys are a must, they need one to add their first passkey, or another after they lost theirs.
+  const hasProvider = Boolean(account?.single_sign_on && !account.retired_sign_in);
   const canHaveCode = me?.passkey_required && !isOwn && !account?.single_sign_on;
   const makeCode = async () => {
     if (!account) return;
@@ -200,7 +201,14 @@ export function AccountDialog({
             </Field>
           </div>
 
-          {account?.single_sign_on && (
+          {account?.retired_sign_in && (
+            <p role="status" className="text-[11px] text-[var(--verdict-suspicious)]">
+              This person cannot sign in now, because their single sign-on connection is no longer there. Link the
+              account under Single sign-on, or set a password here. With a password it becomes an account of Gantry
+              itself.
+            </p>
+          )}
+          {hasProvider && (
             <p className="text-[11px] text-[var(--color-muted)]">
               Signs in through single sign-on. If the provider has group mappings, they set the roles and
               clearance again at each sign-in.
@@ -260,7 +268,7 @@ export function AccountDialog({
                 ))}
               </fieldset>
 
-              {!account?.single_sign_on && (
+              {!hasProvider && (
                 <div className="space-y-2">
                   <Field
                     label={account ? 'New password (optional)' : 'First password'}

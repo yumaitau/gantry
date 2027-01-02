@@ -12,7 +12,7 @@ Gantry accepts SAML 2.0 from a Microsoft Entra ID public-cloud tenant. Start on 
 | --- | --- |
 | Only accounts of Gantry, with a password, a passkey or an authenticator code | Nothing. Nobody notices a change. |
 | Microsoft Entra ID through OpenID Connect | Follow the steps below and set up the connection again, by SAML. |
-| Another provider | There is no connection to it in this version. Stay on 0.1.5, or give these people accounts of Gantry with a second factor. |
+| Another provider | There is no connection to it in this version. Stay on 0.1.5, or [let these people sign in with accounts of Gantry](#without-entra-id) and a second factor. |
 
 **Gantry does not take a sign-in away by itself.** If such a connection is in use, the new version refuses to start, names the connections, says how many people sign in with them and which local administrators there are, with their last sign-in, and changes nothing. **If it says that fewer of them than needed ever signed in, make sure first that somebody knows their passwords.** One is needed, and two if two administrators must agree. The version from before still starts with the same data, without restoring a backup.
 
@@ -61,13 +61,25 @@ The console selects **People can sign in with this provider** for a new connecti
 
 1. As a Gantry administrator, open **System → Users → Single sign-on**. Check **Accounts from retired sign-in connections**. Only administrators see this list. Removing an old connection does not remove the account or complete this step.
 2. For each person, verify their existing account against your identity records. In the correct Entra tenant open **Users**, select the person and copy their **Object ID**. Check the tenant and object with a second person. Do not use the application ID, email or group ID.
-3. Choose the **Existing account** and the enabled **Entra connection**. Paste the **User object ID**, choose **Link account** and check the confirmation. Local accounts, disabled accounts and already linked accounts are ineligible. If a user has left, disable them in **Users** instead.
+3. Choose the **Existing account** and the enabled **Entra connection**. Paste the **User object ID**, choose **Link account** and check the confirmation. Local accounts, disabled accounts and already linked accounts are ineligible. If a user has left, disable them in **Users** instead. If somebody is to sign in without Entra ID, [give the account a password](#without-entra-id).
 4. If two administrators must agree, have the other administrator review the username, tenant and object ID under **Changes**. They see the change only if their clearance covers the clearance of the account. If nobody else has such a clearance, Gantry says `Another administrator has to approve this, and none has the clearance to see it`. Then raise the clearance of one of them first. With `GANTRY_REQUIRE_MFA`, both must have signed in with a second factor. Wait for approval. Verify the entry under **sso.link** in the audit log. Linking ends sessions and revokes any keys issued since upgrade. A conflict means the account or connection changed, or the object is already linked. Reload and verify ownership before retrying.
 5. Test in a private browser profile. Check the original username, roles, clearance and history. Replace affected automation keys and update their consumers. Repeat for each active account. Gantry pauses first-time account creation until the last active retired account is linked or disabled. Linked people can sign in throughout.
 
 ![Selecting a retired account and its Entra object in Gantry](assets/screenshots/27-entra-migration.png)
 
 If you linked the wrong person, disable the account in Gantry immediately, review the audit log and restore the verified backup or contact support. A second link cannot overwrite an active binding. Use the pre-upgrade backup when rolling back.
+
+## Without Entra ID
+
+People whose provider has no connection any more can keep their account, with its name, roles, clearance and history, and sign in with a password:
+
+1. As a local administrator, open **System → Users**. These people have **Cannot sign in** in the list. Choose the person, and check that the account is theirs.
+2. Enter a **New password**, and leave **Ask for a new password at the next sign-in** on. Save, and confirm with **Save and sign out**. If two administrators must agree, the other one has to approve it.
+3. Hand the password over in person or over a way that you trust, and not by the same mail that says what it is for.
+4. The person signs in, chooses a password of their own, and sets up a passkey or an authenticator code under **Account**. With `GANTRY_REQUIRE_MFA=true`, they can only look until they have done so.
+5. Make new API keys where scripts need them. The old ones ended.
+
+With the new password, the old link of the account ends. It leaves the list under **Single sign-on**, and an administrator counts among the local ones again. The audit log has `old_sign_in_ended` in the entry `user.password_change`.
 
 ## Recovery and staff departures
 
