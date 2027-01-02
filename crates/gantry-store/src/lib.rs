@@ -44,7 +44,7 @@ pub use datastore::{
     BADLIST_SCHEMA, DEFAULT_REJECTED_DAYS, ERRORS_SCHEMA, FILES_SCHEMA, HEURISTICS_SCHEMA,
     RESULTS_SCHEMA, SAFELIST_SCHEMA, SIGNATURES_SCHEMA, SUBMISSIONS_SCHEMA, WORKFLOWS_SCHEMA,
 };
-pub use drives::DriveImportPosition;
+pub use drives::{DriveImportEntry, DriveImportPosition};
 pub use error::{StoreError, StoreResult};
 pub use events::EventHub;
 pub use filestore::{BlobStore, LocalFileStore};

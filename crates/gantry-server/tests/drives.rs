@@ -726,40 +726,190 @@ async fn older_imports_beyond_200_are_found_with_visibility_applied_before_count
     .await;
     assert_eq!(status, 403);
 
-    // A corrupt stored timestamp must also fail with 500 (never 400 or silently None).
+    // Damaged rows must not block readable listings, must never be omitted silently, and must not
+    // tell callers without clearance that a hidden row exists.
     let conn = rusqlite::Connection::open(server.database()).unwrap();
+    let red_row_id = "di-0000000000000004";
+
+    // 1) Corrupt `copied_at` on a TLP:RED row owned by boss: JSON is still readable, so its
+    //    TLP:RED markings are known. A TLP:CLEAR approver must NOT see `incomplete: true` or any leak.
     conn.execute(
         "UPDATE drive_imports SET copied_at = 'not-a-timestamp' WHERE id = ?1",
-        [cy_old_id],
+        [red_row_id],
     )
     .unwrap();
-    let (status, _) = call(&server, &cy, "get", "drive?q=Cy", Value::Null).await;
+    let clear_unaffected = done(
+        &server,
+        &clear_approver,
+        "get",
+        "drive?q=Older+Receipt",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(clear_unaffected["incomplete"], false);
+    assert!(clear_unaffected.get("unreadable").is_none());
+    assert_eq!(clear_unaffected["items"][0]["id"], oldest_id);
+    // Legacy unpaged array for clear_approver also succeeds because no in-scope row is unreadable.
+    let clear_legacy = done(&server, &clear_approver, "get", "drive", Value::Null).await;
+    assert_eq!(clear_legacy.as_array().unwrap().len(), 8);
+
+    // Full-clearance admin sees the readable rows plus `incomplete: true` and `unreadable: 1`.
+    let boss_partial = done(&server, &boss, "get", "drive?limit=50", Value::Null).await;
+    assert_eq!(boss_partial["incomplete"], true);
+    assert_eq!(boss_partial["unreadable"], 1);
+    assert_eq!(boss_partial["searched"], 214);
+    assert_eq!(boss_partial["items"].as_array().unwrap().len(), 50);
+    // Legacy unpaged array cannot carry an `incomplete` mark, so it fails closed with 500.
+    let (status, _) = call(&server, &boss, "get", "drive", Value::Null).await;
     assert_eq!(
         status, 500,
-        "unreadable copied_at timestamp must fail with 500"
+        "legacy array cannot carry an incomplete mark and must fail closed"
     );
-    conn.execute(
-        "UPDATE drive_imports SET copied_at = NULL WHERE id = ?1",
-        [cy_old_id],
+    // Direct fetch of the damaged row still fails with 500.
+    let (status, _) = call(
+        &server,
+        &boss,
+        "get",
+        &format!("drive/{red_row_id}"),
+        Value::Null,
     )
-    .unwrap();
+    .await;
+    assert_eq!(status, 500);
 
-    // A corrupt stored import row must fail explicitly instead of silently returning 0 matches.
+    // 2) Corrupt `data` JSON on oldest_id (owned by ada):
+    //    - Regular user `cy` only scans own rows, so `cy` is completely unaffected (`incomplete: false`).
+    //    - TLP:CLEAR approver cannot prove the unreadable row was above clearance, so gets readable
+    //      rows with neutral `incomplete: true` and NO `unreadable` count.
+    //    - Admin gets readable rows with `incomplete: true` and `unreadable: 2`.
     conn.execute(
         "UPDATE drive_imports SET data = '{not-json' WHERE id = ?1",
         [oldest_id],
     )
     .unwrap();
+    let cy_clean = done(&server, &cy, "get", "drive?q=Cy", Value::Null).await;
+    assert_eq!(cy_clean["incomplete"], false);
+    assert!(cy_clean.get("unreadable").is_none());
+    assert_eq!(cy_clean["searched"], 4);
+
+    let clear_partial = done(
+        &server,
+        &clear_approver,
+        "get",
+        "drive?q=Recent",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(clear_partial["incomplete"], true);
+    assert!(
+        clear_partial.get("unreadable").is_none(),
+        "roles without full clearance must not receive an unreadable count"
+    );
+    assert_eq!(clear_partial["total"], 6);
+    assert_eq!(clear_partial["searched"], 7);
+
+    let boss_two_damaged = done(&server, &boss, "get", "drive?q=Recent", Value::Null).await;
+    assert_eq!(boss_two_damaged["incomplete"], true);
+    assert_eq!(boss_two_damaged["unreadable"], 2);
+    assert_eq!(boss_two_damaged["total"], 6);
+    assert_eq!(boss_two_damaged["searched"], 213);
+
+    // Direct fetch of the corrupt JSON row still returns 500.
     let (status, _) = call(
         &server,
         &clear_approver,
         "get",
-        "drive?q=Older+Camera",
+        &format!("drive/{oldest_id}"),
         Value::Null,
     )
     .await;
+    assert_eq!(status, 500);
+}
+
+#[tokio::test]
+async fn multi_chunk_scan_beyond_500_rows_preserves_equal_timestamps_across_chunk_boundary() {
+    use chrono::{Duration, Utc};
+    use gantry_models::DriveImport;
+
+    let server = Server::new();
+    let boss = server.person("boss", true);
+    let db = server.engine.db();
+
+    let base = Utc::now() - Duration::hours(48);
+    let total_rows = 1050i64;
+    for n in 0..total_rows {
+        // Force identical timestamps straddling both SCAN_CHUNK (500) boundaries (495..505 and 995..1005).
+        let ts_bucket = if (495..505).contains(&n) {
+            500
+        } else if (995..1005).contains(&n) {
+            1000
+        } else {
+            n
+        };
+        let import = DriveImport {
+            id: format!("di-{n:016x}"),
+            label: if n == 0 {
+                "Deep Chunk Receipt Zero".to_string()
+            } else {
+                format!("Batch Drive {n}")
+            },
+            reason: "Multi-chunk test".to_string(),
+            username: "boss".to_string(),
+            policy_name: "external-exchange".to_string(),
+            profile_name: "default".to_string(),
+            source_domain: "Camera".to_string(),
+            target_domain: "Office".to_string(),
+            classification: "TLP:CLEAR".to_string(),
+            target_classification: "TLP:CLEAR".to_string(),
+            started_at: base + Duration::seconds(ts_bucket),
+            copied_at: None,
+            visitor: None,
+        };
+        db.add_drive_import(&import).unwrap();
+    }
+
+    // Search finds row 0 across three 500-row chunks.
+    let found = done(
+        &server,
+        &boss,
+        "get",
+        "drive?q=Deep+Chunk+Receipt+Zero",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(found["total"], 1);
+    assert_eq!(found["searched"], 1050);
+    assert_eq!(found["incomplete"], false);
+    assert_eq!(found["items"][0]["id"], "di-0000000000000000");
+
+    // Walk all 1,050 rows in 200-row pages and confirm zero duplicates and zero drops across boundaries.
+    let mut seen = Vec::with_capacity(total_rows as usize);
+    let mut offset = 0usize;
+    loop {
+        let page = done(
+            &server,
+            &boss,
+            "get",
+            &format!("drive?limit=200&offset={offset}"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(page["total"], 1050);
+        assert_eq!(page["searched"], 1050);
+        assert_eq!(page["incomplete"], false);
+        let items = page["items"].as_array().unwrap();
+        for item in items {
+            seen.push(item["id"].as_str().unwrap().to_string());
+        }
+        if !page["has_more"].as_bool().unwrap() {
+            break;
+        }
+        offset += items.len();
+    }
+    assert_eq!(seen.len(), 1050);
     assert_eq!(
-        status, 500,
-        "unreadable import row must fail, never look empty"
+        seen.iter().collect::<std::collections::HashSet<_>>().len(),
+        1050,
+        "every row across equal-timestamp chunk boundaries must appear exactly once"
     );
+    assert_eq!(seen.last().map(String::as_str), Some("di-0000000000000000"));
 }

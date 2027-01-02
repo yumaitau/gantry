@@ -138,9 +138,11 @@ test('short searches, status-scoped server search, and 500-row caps are surfaced
   await filter.fill('sponsor-dana');
   await expect(page.getByText('z-older-held.txt').first()).toBeVisible();
 
-  // Failed search surfaces a Try again button and recovers.
+  // Failed search never says "No transfer matches." — it states that the search is incomplete and offers Try again.
   await filter.fill('flaky');
   await expect(page.getByText('Older transfers could not be looked through')).toBeVisible();
+  await expect(page.getByText('Search is incomplete.')).toBeVisible();
+  await expect(page.getByText('No transfer matches.')).toHaveCount(0);
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(page.getByText('Searched all pending transfers you may see.')).toBeVisible();
 

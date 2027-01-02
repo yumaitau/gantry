@@ -284,7 +284,7 @@ fn gatekeeper_and_transfer_paths() -> Value {
                     { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 50, "minimum": 1, "maximum": 200 }, "description": "Page size (clamped to 1..=200)" },
                     { "name": "offset", "in": "query", "schema": { "type": "integer", "default": 0, "minimum": 0 }, "description": "Visible matching imports to skip" }
                 ],
-                "responses": { "200": { "description": "With no query parameters, up to 200 visible imports as an array. With q, limit, or offset, a paged object { items, total, searched, offset, limit, has_more }." } }
+                "responses": { "200": { "description": "With no query parameters, up to 200 visible imports as an array (fails closed with 500 if any in-scope record is unreadable). With q, limit, or offset, a paged object { items, total, searched, offset, limit, has_more, incomplete, unreadable? }." } }
             },
             "post": {
                 "tags": ["Cross-Domain Transfers & Shares"],

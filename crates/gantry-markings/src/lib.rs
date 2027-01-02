@@ -13,7 +13,7 @@ pub use config::{
 };
 pub use engine::{
     is_valid_level_number, parts_dominates, parts_is_accessible, parts_restricted_for_egress,
-    AccessControlParts, ClassificationEngine, ClassificationParts, EMPTY_GROUP,
+    AccessControlParts, ClassificationEngine, ClassificationParts, PreparedClearance, EMPTY_GROUP,
     INVALID_CLASSIFICATION, INVALID_LVL, INVALID_SHORT_CLASSIFICATION, MAX_LVL, MIN_LVL, NULL_LVL,
 };
 pub use error::MarkingsError;

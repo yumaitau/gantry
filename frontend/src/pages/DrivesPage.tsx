@@ -582,10 +582,20 @@ function Files({ drive }: { drive: DriveImportAndFiles }) {
   );
 }
 
+const MAX_SERVER_PAGE = 200;
+
 function normalizeImportPage(raw: unknown): DriveImportPage {
   if (Array.isArray(raw)) {
     const items = raw as DriveImport[];
-    return { items, total: items.length, searched: items.length, offset: 0, limit: items.length, has_more: false };
+    return {
+      items,
+      total: items.length,
+      searched: items.length,
+      offset: 0,
+      limit: items.length,
+      has_more: false,
+      incomplete: false,
+    };
   }
   if (typeof raw !== 'object' || raw === null || !Array.isArray((raw as Partial<DriveImportPage>).items)) {
     throw new Error('The server returned an unexpected response for drive imports');
@@ -597,7 +607,67 @@ function normalizeImportPage(raw: unknown): DriveImportPage {
   const offset = typeof page.offset === 'number' ? page.offset : 0;
   const limit = typeof page.limit === 'number' ? page.limit : IMPORTS_PAGE_SIZE;
   const has_more = typeof page.has_more === 'boolean' ? page.has_more : offset + items.length < total;
-  return { items, total, searched, offset, limit, has_more };
+  const incomplete = Boolean(page.incomplete);
+  const unreadable = typeof page.unreadable === 'number' ? page.unreadable : undefined;
+  return { items, total, searched, offset, limit, has_more, incomplete, unreadable };
+}
+
+async function requestDrivePage(
+  q: string,
+  offset: number,
+  limit: number,
+  signal: AbortSignal
+): Promise<DriveImportPage> {
+  const params = new URLSearchParams({
+    limit: String(Math.min(MAX_SERVER_PAGE, Math.max(1, limit))),
+    offset: String(offset),
+  });
+  if (q) params.set('q', q);
+  const raw = await apiRequest<DriveImportPage | DriveImport[]>(`/api/v4/drive?${params.toString()}`, { signal });
+  return normalizeImportPage(raw);
+}
+
+/** Load from offset 0 across as many 200-row server pages as needed to reach `targetCount`. */
+async function loadRangeFromStart(
+  q: string,
+  targetCount: number,
+  signal: AbortSignal
+): Promise<{
+  items: DriveImport[];
+  nextOffset: number;
+  total: number;
+  searched: number;
+  hasMore: boolean;
+  incomplete: boolean;
+  unreadable: number | undefined;
+}> {
+  const wanted = Math.max(IMPORTS_PAGE_SIZE, targetCount);
+  const collected: DriveImport[] = [];
+  const seen = new Set<string>();
+  let offset = 0;
+  let last: DriveImportPage | null = null;
+  for (;;) {
+    const remaining = Math.max(1, wanted - collected.length);
+    const page = await requestDrivePage(q, offset, Math.min(MAX_SERVER_PAGE, remaining), signal);
+    last = page;
+    for (const row of page.items) {
+      if (!seen.has(row.id)) {
+        seen.add(row.id);
+        collected.push(row);
+      }
+    }
+    offset = page.offset + page.items.length;
+    if (!page.has_more || collected.length >= wanted || page.items.length === 0) break;
+  }
+  return {
+    items: collected,
+    nextOffset: offset,
+    total: last?.total ?? collected.length,
+    searched: last?.searched ?? collected.length,
+    hasMore: last?.has_more ?? false,
+    incomplete: last?.incomplete ?? false,
+    unreadable: last?.unreadable,
+  };
 }
 
 function Earlier({
@@ -617,6 +687,8 @@ function Earlier({
   const [total, setTotal] = useState(0);
   const [searched, setSearched] = useState(0);
   const [hasMore, setHasMore] = useState(false);
+  const [incomplete, setIncomplete] = useState(false);
+  const [unreadable, setUnreadable] = useState<number | undefined>(undefined);
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -624,15 +696,15 @@ function Earlier({
   const [olderError, setOlderError] = useState<string | null>(null);
   const requestSeq = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
-  const shownCountRef = useRef(IMPORTS_PAGE_SIZE);
-  shownCountRef.current = Math.max(IMPORTS_PAGE_SIZE, items.length);
+  const itemsRef = useRef<DriveImport[]>(items);
+  itemsRef.current = items;
 
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(typed.trim()), TYPING_MS);
     return () => window.clearTimeout(timer);
   }, [typed]);
 
-  const fetchPage = useCallback(async (q: string, offset: number, append: boolean, pageLimit = IMPORTS_PAGE_SIZE) => {
+  const fetchPage = useCallback(async (q: string, offset: number, append: boolean, targetCount = IMPORTS_PAGE_SIZE) => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -646,27 +718,53 @@ function Earlier({
       setError(null);
       setOlderError(null);
     }
-    const params = new URLSearchParams({
-      limit: String(Math.min(200, Math.max(1, pageLimit))),
-      offset: String(offset),
-    });
-    if (q) params.set('q', q);
     try {
-      const raw = await apiRequest<DriveImportPage | DriveImport[]>(`/api/v4/drive?${params.toString()}`, {
-        signal: controller.signal,
-      });
+      if (!append) {
+        const result = await loadRangeFromStart(q, targetCount, controller.signal);
+        if (seq !== requestSeq.current) return;
+        setItems(result.items);
+        setNextOffset(result.nextOffset);
+        setTotal(result.total);
+        setSearched(result.searched);
+        setHasMore(result.hasMore);
+        setIncomplete(result.incomplete);
+        setUnreadable(result.unreadable);
+        setLoaded(true);
+        setError(null);
+        return;
+      }
+
+      const page = await requestDrivePage(q, offset, IMPORTS_PAGE_SIZE, controller.signal);
       if (seq !== requestSeq.current) return;
-      const page = normalizeImportPage(raw);
-      setItems((prev) => {
-        if (!append) return page.items;
-        const known = new Set(prev.map((row) => row.id));
-        const added = page.items.filter((row) => !known.has(row.id));
-        return [...prev, ...added];
-      });
+      const prev = itemsRef.current;
+      const known = new Set(prev.map((row) => row.id));
+      const added = page.items.filter((row) => !known.has(row.id));
+      const merged = [...prev, ...added];
+
+      // If a new import arrived between pages, the end of the list has fewer rows than `total`.
+      // Reload from the start so newly arrived imports appear and counts stay truthful.
+      if (!page.has_more && merged.length < page.total) {
+        const reloaded = await loadRangeFromStart(q, Math.max(page.total, merged.length), controller.signal);
+        if (seq !== requestSeq.current) return;
+        setItems(reloaded.items);
+        setNextOffset(reloaded.nextOffset);
+        setTotal(reloaded.total);
+        setSearched(reloaded.searched);
+        setHasMore(reloaded.hasMore);
+        setIncomplete(reloaded.incomplete);
+        setUnreadable(reloaded.unreadable);
+        setLoaded(true);
+        setError(null);
+        return;
+      }
+
+      setItems(merged);
       setNextOffset(page.offset + page.items.length);
       setTotal(page.total);
       setSearched(page.searched);
       setHasMore(page.has_more);
+      setIncomplete(page.incomplete);
+      setUnreadable(page.unreadable);
       setLoaded(true);
       setError(null);
     } catch (err) {
@@ -677,6 +775,8 @@ function Earlier({
         setItems([]);
         setNextOffset(0);
         setHasMore(false);
+        setIncomplete(false);
+        setUnreadable(undefined);
         setError(messageOf(err, 'The imports could not be loaded'));
         setLoaded(true);
       }
@@ -692,8 +792,8 @@ function Earlier({
   useEffect(() => {
     const queryChanged = prevQuery.current !== query;
     prevQuery.current = query;
-    const limit = queryChanged ? IMPORTS_PAGE_SIZE : Math.min(200, shownCountRef.current);
-    void fetchPage(query, 0, false, limit);
+    const targetCount = queryChanged ? IMPORTS_PAGE_SIZE : Math.max(IMPORTS_PAGE_SIZE, itemsRef.current.length);
+    void fetchPage(query, 0, false, targetCount);
   }, [query, refreshTick, fetchPage]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -711,33 +811,40 @@ function Earlier({
       return;
     }
     if (text === query) {
-      void fetchPage(text, 0, false);
+      void fetchPage(text, 0, false, Math.max(IMPORTS_PAGE_SIZE, itemsRef.current.length));
     } else {
       setQuery(text);
     }
   };
 
-  if (loaded && !error && !loading && searched === 0 && !query && !typed.trim()) {
+  if (loaded && !error && !loading && !incomplete && searched === 0 && !query && !typed.trim()) {
     return null;
   }
 
   const importsWord = (n: number) => `${count(n)} ${n === 1 ? 'import' : 'imports'}`;
   const matchesWord = (n: number) => `${count(n)} ${n === 1 ? 'match' : 'matches'}`;
+  const allShown = !incomplete && !hasMore && items.length >= total;
   const scopeSummary = error
     ? null
     : loading
       ? query
         ? 'Searching imports…'
         : 'Loading imports…'
-      : query
-        ? total === 0
-          ? `0 matches across ${importsWord(searched)} you may see`
-          : hasMore
-            ? `Showing ${count(items.length)} of ${matchesWord(total)} across ${importsWord(searched)} you may see`
-            : `${matchesWord(total)} across ${importsWord(searched)} you may see`
-        : hasMore
-          ? `Showing ${count(items.length)} of ${importsWord(total)} you may see`
-          : `All ${importsWord(total)} you may see`;
+      : incomplete
+        ? query
+          ? hasMore || items.length < total
+            ? `Showing ${count(items.length)} of ${matchesWord(total)} across ${importsWord(searched)} read (incomplete)`
+            : `${matchesWord(total)} across ${importsWord(searched)} read (incomplete)`
+          : `Showing ${count(items.length)} of ${importsWord(total)} read (incomplete)`
+        : query
+          ? total === 0
+            ? `0 matches across ${importsWord(searched)} you may see`
+            : allShown
+              ? `${matchesWord(total)} across ${importsWord(searched)} you may see`
+              : `Showing ${count(items.length)} of ${matchesWord(total)} across ${importsWord(searched)} you may see`
+          : allShown
+            ? `All ${importsWord(total)} you may see`
+            : `Showing ${count(items.length)} of ${importsWord(total)} you may see`;
 
   const inShort = ({ counts }: DriveImport) =>
     [
@@ -773,13 +880,30 @@ function Earlier({
           />
         </form>
       </div>
+      {!error && incomplete && (
+        <div
+          role="alert"
+          className="px-4 py-2.5 border-b border-[var(--verdict-suspicious-rule)] bg-[var(--verdict-suspicious-bg)] flex items-start gap-2 text-xs text-[var(--verdict-suspicious)]"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.75} aria-hidden />
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            {typeof unreadable === 'number' && unreadable > 0
+              ? `${count(unreadable)} ${unreadable === 1 ? 'import record' : 'import records'} could not be read, so results and totals may be incomplete. Check the server log for the import ${unreadable === 1 ? 'ID' : 'IDs'}.`
+              : 'Some import records could not be read, so results and totals may be incomplete. Ask an administrator to check the server log.'}
+          </span>
+        </div>
+      )}
       {error && (
         <div
           role="alert"
           className="p-4 flex items-center justify-between gap-3 text-xs text-[var(--verdict-critical)]"
         >
           <span className="min-w-0 [overflow-wrap:anywhere]">{error}</span>
-          <button type="button" onClick={() => void fetchPage(query, 0, false)} className="g-btn-secondary h-8 shrink-0">
+          <button
+            type="button"
+            onClick={() => void fetchPage(query, 0, false, Math.max(IMPORTS_PAGE_SIZE, itemsRef.current.length))}
+            className="g-btn-secondary h-8 shrink-0"
+          >
             Try again
           </button>
         </div>
@@ -792,9 +916,13 @@ function Earlier({
       )}
       {!error && !loading && items.length === 0 && (
         <p role="status" className="p-6 text-center text-xs text-[var(--color-muted)]">
-          {query
-            ? `No import matches "${query}" across ${importsWord(searched)} you may see.`
-            : 'No earlier imports yet.'}
+          {incomplete
+            ? query
+              ? `No readable import matches "${query}" across ${importsWord(searched)} read. Some records could not be read, so a matching import may exist.`
+              : 'No readable imports were returned. Some records could not be read.'
+            : query
+              ? `No import matches "${query}" across ${importsWord(searched)} you may see.`
+              : 'No earlier imports yet.'}
         </p>
       )}
       {items.length > 0 && (
@@ -825,7 +953,7 @@ function Earlier({
           ))}
         </ul>
       )}
-      {!error && !loading && (hasMore || olderError || items.length > IMPORTS_PAGE_SIZE) && (
+      {!error && !loading && (hasMore || olderError || items.length > IMPORTS_PAGE_SIZE || items.length < total) && (
         <div className="p-3 border-t border-[var(--color-rule)] text-center space-y-1.5 text-[11px]">
           {olderError && (
             <p role="alert" className="text-[var(--verdict-critical)]">
@@ -841,6 +969,18 @@ function Earlier({
             >
               {loadingOlder && <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.75} aria-hidden />}
               {loadingOlder ? 'Loading older imports…' : 'Load older imports'}
+            </button>
+          ) : incomplete ? (
+            <p className="text-[var(--color-muted)]">
+              Showing {count(items.length)} readable {query ? 'matching ' : ''}imports (incomplete)
+            </p>
+          ) : items.length < total ? (
+            <button
+              type="button"
+              onClick={() => void fetchPage(query, 0, false, Math.max(total, items.length))}
+              className="g-btn-secondary h-8 px-3 text-xs"
+            >
+              Refresh list ({count(items.length)} of {count(total)} shown)
             </button>
           ) : (
             <p className="text-[var(--color-muted)]">

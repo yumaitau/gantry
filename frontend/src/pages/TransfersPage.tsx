@@ -1383,9 +1383,11 @@ function QuarantineQueueTab({
               <p className="text-xs font-medium text-[var(--color-ink)]">
                 {search === 'looking' || (searchTerm.trim().length > 0 && hasOlder && search === null)
                   ? 'Looking through older transfers…'
-                  : items.length > 0 || search === 'done'
-                    ? 'No transfer matches.'
-                    : 'Transfers show up here. Those that need a decision wait for a reviewer.'}
+                  : search === 'failed'
+                    ? 'Search is incomplete. Older transfers could not be searched, so matching transfers may exist.'
+                    : items.length > 0 || search === 'done'
+                      ? 'No transfer matches.'
+                      : 'Transfers show up here. Those that need a decision wait for a reviewer.'}
               </p>
               {hasApproverRole && (
                 <p className="text-[11px] text-[var(--color-muted)]">

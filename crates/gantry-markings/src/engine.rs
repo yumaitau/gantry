@@ -1026,6 +1026,21 @@ impl ClassificationEngine {
         Ok(parts_is_accessible(&user, &target))
     }
 
+    /// Parse `user_c` once so many target markings can be checked within a single request
+    /// without re-parsing the caller's clearance on every row.
+    pub fn prepare_clearance<'a>(&'a self, user_c: &str) -> PreparedClearance<'a> {
+        if !self.definition.enforce {
+            return PreparedClearance {
+                engine: self,
+                user: None,
+            };
+        }
+        PreparedClearance {
+            engine: self,
+            user: self.parse_parts_inner(user_c, true).ok(),
+        }
+    }
+
     /// Enforce true document-to-document lattice dominance (`dominant >= subordinate`).
     ///
     /// Returns `Ok(true)` iff every user permitted to read `dominant` is also permitted to read
@@ -1654,6 +1669,27 @@ impl ClassificationEngine {
     }
 }
 
+/// Pre-parsed user clearance for repeated access checks within one request.
+pub struct PreparedClearance<'a> {
+    engine: &'a ClassificationEngine,
+    user: Option<ClassificationParts>,
+}
+
+impl PreparedClearance<'_> {
+    /// Determine whether this pre-parsed clearance is permitted to access `target_c`.
+    /// When enforcement is enabled and the caller's clearance failed to parse, fails closed (`Ok(false)`).
+    pub fn is_accessible(&self, target_c: &str) -> Result<bool, MarkingsError> {
+        if !self.engine.definition.enforce {
+            return Ok(true);
+        }
+        let Some(user) = &self.user else {
+            return Ok(false);
+        };
+        let target = self.engine.parse_parts_inner(target_c, false)?;
+        Ok(parts_is_accessible(user, &target))
+    }
+}
+
 fn strip_rel_prefix(token: &str) -> Option<&str> {
     if let Some(rest) = token.strip_prefix("REL TO ") {
         Some(rest.trim())
@@ -1719,6 +1755,19 @@ fn intersect_or_combine_disjunctive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepared_clearance_matches_is_accessible() {
+        let engine = ClassificationEngine::default();
+        for user_c in ["TLP:CLEAR", "TLP:GREEN", "TLP:AMBER", "TLP:RED", "BOGUS"] {
+            let prepared = engine.prepare_clearance(user_c);
+            for target_c in ["TLP:CLEAR", "TLP:GREEN", "TLP:AMBER", "TLP:RED", "BOGUS"] {
+                let expected = engine.is_accessible(user_c, target_c).unwrap_or(false);
+                let actual = prepared.is_accessible(target_c).unwrap_or(false);
+                assert_eq!(actual, expected, "user={user_c} target={target_c}");
+            }
+        }
+    }
 
     const RICH_YAML: &str = r#"
 enforce: true

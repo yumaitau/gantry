@@ -16,6 +16,24 @@ pub struct DriveImportPosition {
     pub id: String,
 }
 
+/// One row read while scanning `drive_imports`: either a valid import or a damaged row whose
+/// JSON payload or `copied_at` timestamp could not be parsed.
+// Almost every scanned row is `Ok`; keep `DriveImport` inline in chunk vectors to avoid per-row boxing.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DriveImportEntry {
+    Ok(DriveImport),
+    Damaged {
+        id: String,
+        username: String,
+        /// Populated when the JSON payload itself was readable and only `copied_at` was invalid,
+        /// allowing callers to enforce classification checks before treating the row as in-scope.
+        classification: Option<String>,
+        target_classification: Option<String>,
+        reason: String,
+    },
+}
+
 pub(crate) const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS drive_imports (
     id TEXT PRIMARY KEY,
@@ -26,6 +44,7 @@ CREATE TABLE IF NOT EXISTS drive_imports (
 );
 CREATE INDEX IF NOT EXISTS idx_drive_imports_started ON drive_imports(started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_drive_imports_started_id ON drive_imports(started_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_drive_imports_user_started_id ON drive_imports(username, started_at DESC, id DESC);
 CREATE TABLE IF NOT EXISTS drive_files (
     import_id TEXT NOT NULL REFERENCES drive_imports(id) ON DELETE CASCADE,
     path TEXT NOT NULL,
@@ -79,6 +98,67 @@ fn parse_import((data, copied_at): (String, Option<String>)) -> StoreResult<Driv
     Ok(import)
 }
 
+const SQL_PAGE_ALL_FIRST: &str =
+    "SELECT started_at, id, username, data, copied_at FROM drive_imports
+    ORDER BY started_at DESC, id DESC LIMIT ?1";
+const SQL_PAGE_ALL_AFTER: &str =
+    "SELECT started_at, id, username, data, copied_at FROM drive_imports
+    WHERE (started_at, id) < (?1, ?2)
+    ORDER BY started_at DESC, id DESC LIMIT ?3";
+const SQL_PAGE_USER_FIRST: &str =
+    "SELECT started_at, id, username, data, copied_at FROM drive_imports
+    WHERE username = ?1
+    ORDER BY started_at DESC, id DESC LIMIT ?2";
+const SQL_PAGE_USER_AFTER: &str =
+    "SELECT started_at, id, username, data, copied_at FROM drive_imports
+    WHERE username = ?1 AND (started_at, id) < (?2, ?3)
+    ORDER BY started_at DESC, id DESC LIMIT ?4";
+
+fn parse_import_entry(
+    id: String,
+    username: String,
+    data: String,
+    copied_at: Option<String>,
+) -> DriveImportEntry {
+    let mut import: DriveImport = match serde_json::from_str(&data) {
+        Ok(import) => import,
+        Err(err) => {
+            return DriveImportEntry::Damaged {
+                id,
+                username,
+                classification: None,
+                target_classification: None,
+                reason: format!("invalid drive import JSON: {err}"),
+            };
+        }
+    };
+    match copied_at.as_deref().map(parse_dt).transpose() {
+        Ok(parsed) => {
+            import.copied_at = parsed;
+            DriveImportEntry::Ok(import)
+        }
+        Err(_) => DriveImportEntry::Damaged {
+            id,
+            username,
+            classification: Some(import.classification),
+            target_classification: Some(import.target_classification),
+            reason: "unreadable drive import copied_at timestamp".to_string(),
+        },
+    }
+}
+
+fn scan_row(row: &Row) -> rusqlite::Result<(DriveImportPosition, String, String, Option<String>)> {
+    Ok((
+        DriveImportPosition {
+            started_at: row.get("started_at")?,
+            id: row.get("id")?,
+        },
+        row.get("username")?,
+        row.get("data")?,
+        row.get("copied_at")?,
+    ))
+}
+
 impl Datastore {
     pub fn add_drive_import(&self, import: &DriveImport) -> StoreResult<()> {
         self.conn()?.execute(
@@ -125,47 +205,51 @@ impl Datastore {
     }
 
     /// One page of imports, newest first by `(started_at, id)`, starting after `position`.
-    /// Also returns the position of the next page, or `None` at the end.
+    /// Uses index-backed keyset queries and yields damaged rows explicitly instead of aborting the scan.
     pub fn drive_imports_page(
         &self,
         username: Option<&str>,
         position: Option<&DriveImportPosition>,
         limit: usize,
-    ) -> StoreResult<(Vec<DriveImport>, Option<DriveImportPosition>)> {
+    ) -> StoreResult<(Vec<DriveImportEntry>, Option<DriveImportPosition>)> {
         let conn = self.conn()?;
         let limit = limit.max(1);
-        let mut statement = conn.prepare(
-            "SELECT started_at, id, data, copied_at FROM drive_imports
-             WHERE (?1 IS NULL OR username = ?1)
-               AND (?2 IS NULL OR (started_at, id) < (?2, ?3))
-             ORDER BY started_at DESC, id DESC LIMIT ?4",
-        )?;
-        let rows = statement.query_map(
-            params![
-                username,
-                position.map(|p| &p.started_at),
-                position.map(|p| &p.id),
-                limit as i64
-            ],
-            |row| {
-                Ok((
-                    DriveImportPosition {
-                        started_at: row.get("started_at")?,
-                        id: row.get("id")?,
-                    },
-                    raw_import(row)?,
-                ))
-            },
-        )?;
-        let mut imports = Vec::new();
+        let limit_i64 = limit as i64;
+        let raw_rows: Vec<(DriveImportPosition, String, String, Option<String>)> =
+            match (username, position) {
+                (None, None) => {
+                    let mut stmt = conn.prepare_cached(SQL_PAGE_ALL_FIRST)?;
+                    let mapped = stmt.query_map(params![limit_i64], scan_row)?;
+                    mapped.collect::<Result<_, _>>()?
+                }
+                (None, Some(pos)) => {
+                    let mut stmt = conn.prepare_cached(SQL_PAGE_ALL_AFTER)?;
+                    let mapped =
+                        stmt.query_map(params![&pos.started_at, &pos.id, limit_i64], scan_row)?;
+                    mapped.collect::<Result<_, _>>()?
+                }
+                (Some(user), None) => {
+                    let mut stmt = conn.prepare_cached(SQL_PAGE_USER_FIRST)?;
+                    let mapped = stmt.query_map(params![user, limit_i64], scan_row)?;
+                    mapped.collect::<Result<_, _>>()?
+                }
+                (Some(user), Some(pos)) => {
+                    let mut stmt = conn.prepare_cached(SQL_PAGE_USER_AFTER)?;
+                    let mapped = stmt
+                        .query_map(params![user, &pos.started_at, &pos.id, limit_i64], scan_row)?;
+                    mapped.collect::<Result<_, _>>()?
+                }
+            };
+
+        let mut entries = Vec::with_capacity(raw_rows.len());
         let mut last = None;
-        for row in rows {
-            let (pos, raw) = row?;
-            imports.push(parse_import(raw)?);
+        for (pos, row_username, data, copied_at) in raw_rows {
+            let id = pos.id.clone();
+            entries.push(parse_import_entry(id, row_username, data, copied_at));
             last = Some(pos);
         }
-        let next = last.filter(|_| imports.len() == limit);
-        Ok((imports, next))
+        let next = last.filter(|_| entries.len() == limit);
+        Ok((entries, next))
     }
 
     /// File state counts for a set of import IDs.
@@ -197,7 +281,18 @@ impl Datastore {
         username: Option<&str>,
         most: usize,
     ) -> StoreResult<Vec<(DriveImport, DriveCounts)>> {
-        let (imports, _) = self.drive_imports_page(username, None, most)?;
+        let (entries, _) = self.drive_imports_page(username, None, most)?;
+        let mut imports = Vec::with_capacity(entries.len());
+        for entry in entries {
+            match entry {
+                DriveImportEntry::Ok(import) => imports.push(import),
+                DriveImportEntry::Damaged { id, reason, .. } => {
+                    return Err(StoreError::Damaged(format!(
+                        "drive import {id} is unreadable: {reason}"
+                    )));
+                }
+            }
+        }
         let ids: Vec<&str> = imports.iter().map(|it| it.id.as_str()).collect();
         let mut counts = self.drive_import_counts(&ids)?;
         Ok(imports
@@ -324,6 +419,7 @@ fn with_number(path: &str, number: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Duration;
 
     #[test]
     fn a_name_gets_a_number_before_its_extension() {
@@ -331,5 +427,124 @@ mod tests {
         assert_eq!(numbered("a/b.c/d.txt"), "a/b.c/d (2).txt");
         assert_eq!(numbered("a.b/c"), "a.b/c (2)");
         assert_eq!(numbered(".profile"), ".profile (2)");
+    }
+
+    #[test]
+    fn drive_imports_page_uses_index_for_keyset_pagination() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Datastore::open(dir.path().join("gantry.db")).unwrap();
+        let conn = db.conn().unwrap();
+
+        let explain = |sql: &str, args: &[&dyn rusqlite::ToSql]| -> String {
+            let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let rows = stmt
+                .query_map(args, |r| r.get::<_, String>(3))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            rows.join(" | ")
+        };
+
+        let all_after = explain(
+            SQL_PAGE_ALL_AFTER,
+            &[&"2026-01-01T00:00:00Z", &"di-1", &500i64],
+        );
+        assert!(
+            all_after.contains("SEARCH drive_imports USING INDEX idx_drive_imports_started_id"),
+            "expected index seek for global keyset page, got: {all_after}"
+        );
+        assert!(
+            !all_after.contains("SCAN drive_imports"),
+            "global keyset page must not fall back to SCAN: {all_after}"
+        );
+
+        let user_after = explain(
+            SQL_PAGE_USER_AFTER,
+            &[&"ada", &"2026-01-01T00:00:00Z", &"di-1", &500i64],
+        );
+        assert!(
+            user_after
+                .contains("SEARCH drive_imports USING INDEX idx_drive_imports_user_started_id"),
+            "expected index seek for per-user keyset page, got: {user_after}"
+        );
+        assert!(
+            !user_after.contains("SCAN drive_imports"),
+            "per-user keyset page must not fall back to SCAN: {user_after}"
+        );
+    }
+
+    #[test]
+    fn drive_imports_page_returns_damaged_entry_without_blocking_other_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Datastore::open(dir.path().join("gantry.db")).unwrap();
+        let base = Utc::now();
+
+        for (i, (id, owner, marking)) in [
+            ("di-0000000000000001", "ada", "TLP:CLEAR"),
+            ("di-0000000000000002", "boss", "TLP:RED"),
+            ("di-0000000000000003", "ada", "TLP:CLEAR"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            db.add_drive_import(&DriveImport {
+                id: id.to_string(),
+                label: format!("Drive {i}"),
+                reason: "Test".to_string(),
+                username: owner.to_string(),
+                policy_name: "external-exchange".to_string(),
+                profile_name: "default".to_string(),
+                source_domain: "Camera".to_string(),
+                target_domain: "Office".to_string(),
+                classification: marking.to_string(),
+                target_classification: marking.to_string(),
+                started_at: base + Duration::seconds(i as i64),
+                copied_at: None,
+                visitor: None,
+            })
+            .unwrap();
+        }
+
+        // Damage JSON on row 1 and copied_at on row 2.
+        {
+            let conn = db.conn().unwrap();
+            conn.execute(
+                "UPDATE drive_imports SET data = '{bad' WHERE id = 'di-0000000000000001'",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "UPDATE drive_imports SET copied_at = 'bad-ts' WHERE id = 'di-0000000000000002'",
+                [],
+            )
+            .unwrap();
+        }
+
+        let (entries, next) = db.drive_imports_page(None, None, 10).unwrap();
+        assert!(next.is_none());
+        assert_eq!(entries.len(), 3);
+        assert!(
+            matches!(&entries[0], DriveImportEntry::Ok(imp) if imp.id == "di-0000000000000003")
+        );
+        assert!(matches!(
+            &entries[1],
+            DriveImportEntry::Damaged {
+                id,
+                username,
+                classification: Some(c),
+                target_classification: Some(tc),
+                ..
+            } if id == "di-0000000000000002" && username == "boss" && c == "TLP:RED" && tc == "TLP:RED"
+        ));
+        assert!(matches!(
+            &entries[2],
+            DriveImportEntry::Damaged {
+                id,
+                username,
+                classification: None,
+                target_classification: None,
+                ..
+            } if id == "di-0000000000000001" && username == "ada"
+        ));
     }
 }

@@ -1,6 +1,8 @@
 //! Import from a drive: the console reads a USB drive, sends each file as a transfer, and writes what
 //! was released to another drive. This keeps the record of it, and signs the list of what was copied.
 
+use std::collections::HashMap;
+
 use axum::extract::{Path, State};
 use chrono::Utc;
 use gantry_core::drive_list::{self, AboutImport, ListedFile, SignedList, LISTS};
@@ -8,6 +10,7 @@ use gantry_models::{
     DriveCounts, DriveFile, DriveFileState, DriveImport, QuarantineStatus, TransferQuarantineItem,
 };
 use gantry_services::safe_name;
+use gantry_store::DriveImportEntry;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
@@ -200,13 +203,18 @@ pub struct ListImportsQuery {
 #[derive(Debug, Serialize)]
 pub struct ImportPage {
     pub items: Vec<ImportInShort>,
-    /// Total visible imports matching `q`.
+    /// Total readable visible imports matching `q`.
     pub total: usize,
-    /// Total visible imports searched (before applying `q`).
+    /// Total readable visible imports searched (before applying `q`).
     pub searched: usize,
     pub offset: usize,
     pub limit: usize,
     pub has_more: bool,
+    /// True when at least one in-scope stored record could not be read and was skipped.
+    pub incomplete: bool,
+    /// Count of unreadable records skipped; populated only for roles cleared to see all records.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unreadable: Option<usize>,
 }
 
 fn matches_words(import: &DriveImport, words: &[String]) -> bool {
@@ -236,12 +244,6 @@ fn matches_words(import: &DriveImport, words: &[String]) -> bool {
         .all(|word| lowered.iter().any(|field| field.contains(word)))
 }
 
-fn is_cleared_for_import(state: &AppState, caller: &CallerAuth, import: &DriveImport) -> bool {
-    [&import.classification, &import.target_classification]
-        .iter()
-        .all(|marking| state.ensure_accessible(&caller.user, marking).is_ok())
-}
-
 fn find_visible_imports(
     state: &AppState,
     caller: &CallerAuth,
@@ -251,13 +253,37 @@ fn find_visible_imports(
 ) -> ApiResult<ImportPage> {
     let station = stations::station_of(state, caller)?;
     let sees_all = caller_can_approve(caller) || caller_can_audit(caller);
+    let clearance = state
+        .markings()
+        .prepare_clearance(&caller.user.classification);
+    let can_count_unreadable = sees_all
+        && (caller.is_effective_admin()
+            || !state.markings().enforce()
+            || clearance
+                .is_accessible(state.markings().restricted())
+                .unwrap_or(false));
+    let mut marking_cache: HashMap<String, bool> = HashMap::new();
+    let mut is_cleared_marking = |marking: &str| -> bool {
+        if let Some(&allowed) = marking_cache.get(marking) {
+            return allowed;
+        }
+        let allowed = clearance.is_accessible(marking).unwrap_or(false);
+        marking_cache.insert(marking.to_string(), allowed);
+        allowed
+    };
+    let mut is_cleared_pair = |class: &str, target_class: &str| -> bool {
+        is_cleared_marking(class) && is_cleared_marking(target_class)
+    };
+
     let mut searched = 0usize;
     let mut total = 0usize;
     let mut page = Vec::new();
+    let mut incomplete = false;
+    let mut unreadable_count = 0usize;
 
     if let Some(station) = station {
         if let Some(visit) = stations::visit_now(state, &station)? {
-            if is_cleared_for_import(state, caller, &visit) {
+            if is_cleared_pair(&visit.classification, &visit.target_classification) {
                 searched = 1;
                 if matches_words(&visit, words) {
                     if offset == 0 && limit > 0 {
@@ -275,17 +301,55 @@ fn find_visible_imports(
                 state
                     .db()
                     .drive_imports_page(username, position.as_ref(), SCAN_CHUNK)?;
-            for import in chunk {
-                let allowed_owner = sees_all || is_own(caller, &import);
-                if !allowed_owner || !is_cleared_for_import(state, caller, &import) {
-                    continue;
-                }
-                searched += 1;
-                if matches_words(&import, words) {
-                    if total >= offset && page.len() < limit {
-                        page.push(import);
+            for entry in chunk {
+                match entry {
+                    DriveImportEntry::Ok(import) => {
+                        let allowed_owner = sees_all || is_own(caller, &import);
+                        if !allowed_owner
+                            || !is_cleared_pair(
+                                &import.classification,
+                                &import.target_classification,
+                            )
+                        {
+                            continue;
+                        }
+                        searched += 1;
+                        if matches_words(&import, words) {
+                            if total >= offset && page.len() < limit {
+                                page.push(import);
+                            }
+                            total += 1;
+                        }
                     }
-                    total += 1;
+                    DriveImportEntry::Damaged {
+                        id,
+                        username: row_owner,
+                        classification,
+                        target_classification,
+                        reason,
+                    } => {
+                        tracing::error!(
+                            import_id = %id,
+                            error = %reason,
+                            "Unreadable drive_imports row skipped while listing drive imports"
+                        );
+                        let allowed_owner =
+                            sees_all || row_owner.eq_ignore_ascii_case(&caller.user.username);
+                        if !allowed_owner {
+                            continue;
+                        }
+                        // If the JSON payload was readable and only `copied_at` was damaged, check
+                        // both markings so callers without clearance never learn of hidden rows.
+                        if let (Some(class), Some(target_class)) =
+                            (classification.as_deref(), target_classification.as_deref())
+                        {
+                            if !is_cleared_pair(class, target_class) {
+                                continue;
+                            }
+                        }
+                        incomplete = true;
+                        unreadable_count += 1;
+                    }
                 }
             }
             if next.is_none() {
@@ -312,14 +376,18 @@ fn find_visible_imports(
         offset,
         limit,
         has_more,
+        incomplete,
+        unreadable: (incomplete && can_count_unreadable).then_some(unreadable_count),
     })
 }
 
 /// `GET /api/v4/drive`: list or search imports the caller may see.
 ///
 /// With no query parameters, returns the legacy JSON array of up to 200 visible imports (with
-/// ownership, clearances and station restrictions applied before the cap). With `q`, `limit`, or
-/// `offset`, returns a paged object `{ items, total, searched, offset, limit, has_more }`.
+/// ownership, clearances and station restrictions applied before the cap). Because a bare JSON
+/// array cannot carry an `incomplete` marker, the legacy form fails closed with HTTP 500 if any
+/// in-scope record is unreadable. With `q`, `limit`, or `offset`, returns a paged object
+/// `{ items, total, searched, offset, limit, has_more, incomplete, unreadable? }`.
 pub async fn list_imports(
     State(state): State<AppState>,
     caller: CallerAuth,
@@ -361,6 +429,12 @@ pub async fn list_imports(
 
     if is_paged {
         ok(serde_json::to_value(found)?)
+    } else if found.incomplete {
+        Err(ApiError::Internal(
+            "Some drive import records could not be read; use the paged API (?limit=50) to \
+             inspect readable entries and ask an administrator to check the server log"
+                .to_string(),
+        ))
     } else {
         ok(serde_json::to_value(found.items)?)
     }
@@ -700,5 +774,109 @@ mod tests {
         for path in ["CON/a.txt", "x\u{202e}y/a.txt", "a\\b/c.txt"] {
             assert!(drive_list::is_safe_path(&place(path, "a.txt")), "{path:?}");
         }
+    }
+
+    #[test]
+    fn damaged_drive_import_logs_exact_import_id_and_returns_readable_rows() {
+        use std::sync::{Arc, Mutex};
+        use tracing_subscriber::fmt::MakeWriter;
+
+        #[derive(Clone, Default)]
+        struct BufWriter(Arc<Mutex<Vec<u8>>>);
+        struct Guard(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Guard {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        impl<'a> MakeWriter<'a> for BufWriter {
+            type Writer = Guard;
+            fn make_writer(&'a self) -> Self::Writer {
+                Guard(self.0.clone())
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let storage = gantry_store::Storage::open(dir.path(), Default::default()).unwrap();
+        let engine = gantry_core::GantryEngine::new(storage, gantry_core::EngineConfig::default());
+        engine.bootstrap().unwrap();
+        let state =
+            AppState::new(engine.clone(), false, None, 500).with_runtime_flags(false, false);
+
+        let admin_user: gantry_models::User = serde_json::from_value(json!({
+            "username": "boss",
+            "name": "boss",
+            "classification": "TLP:RED",
+            "roles": ["user"],
+            "is_admin": true,
+            "is_active": true,
+            "password_hash": "CANARY-password-hash",
+            "email": "boss@example.test",
+            "created": Utc::now(),
+            "settings": { "classification": "TLP:RED" },
+        }))
+        .unwrap();
+        engine.db().put_user(&admin_user).unwrap();
+        let caller = CallerAuth {
+            user: admin_user,
+            api_key_acls: None,
+            is_session_cookie: true,
+            session_second_factor: gantry_models::SecondFactor::None,
+            key_second_factor: None,
+            password_change_due: false,
+        };
+
+        let damaged_id = "di-deadbeef12345678";
+        let healthy_id = "di-0000000000000099";
+        for (id, label) in [(damaged_id, "Broken"), (healthy_id, "Healthy")] {
+            engine
+                .db()
+                .add_drive_import(&DriveImport {
+                    id: id.to_string(),
+                    label: label.to_string(),
+                    reason: "Test".to_string(),
+                    username: "boss".to_string(),
+                    policy_name: "external-exchange".to_string(),
+                    profile_name: "default".to_string(),
+                    source_domain: "Camera".to_string(),
+                    target_domain: "Office".to_string(),
+                    classification: "TLP:CLEAR".to_string(),
+                    target_classification: "TLP:CLEAR".to_string(),
+                    started_at: Utc::now(),
+                    copied_at: None,
+                    visitor: None,
+                })
+                .unwrap();
+        }
+        let conn = rusqlite::Connection::open(dir.path().join("gantry.db")).unwrap();
+        conn.execute(
+            "UPDATE drive_imports SET data = '{corrupt' WHERE id = ?1",
+            [damaged_id],
+        )
+        .unwrap();
+
+        let logs = BufWriter::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(logs.clone())
+            .finish();
+        let page = tracing::subscriber::with_default(subscriber, || {
+            find_visible_imports(&state, &caller, &[], 0, 50).unwrap()
+        });
+
+        assert!(page.incomplete);
+        assert_eq!(page.unreadable, Some(1));
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].import.id, healthy_id);
+
+        let logged = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+        assert!(
+            logged.contains(damaged_id),
+            "server log must name the exact damaged import ID {damaged_id}, got: {logged}"
+        );
     }
 }

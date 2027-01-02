@@ -392,3 +392,103 @@ test('older imports beyond 200 are searched on the server with paging, totals, e
   await find.press('Enter');
   await expect(page.getByRole('heading', { name: 'Older Archive Receipt 249' })).toBeVisible();
 });
+
+test('new arrivals between pages reload accurately, focus keeps >200 rows, and incomplete listings warn clearly', async ({
+  page,
+}) => {
+  const makeImport = (n: number) => ({
+    id: `di-${n.toString(16).padStart(16, '0')}`,
+    label: `Arrival Drive ${n}`,
+    reason: 'Field records',
+    username: ADMIN_USER,
+    policy_name: 'external-exchange',
+    profile_name: 'default',
+    source_domain: 'Camera',
+    target_domain: 'Office',
+    classification: 'TLP:CLEAR',
+    target_classification: 'TLP:CLEAR',
+    started_at: new Date(Date.UTC(2026, 0, 1) + n * 60_000).toISOString(),
+    copied_at: null,
+    counts: { files: 1, released: 1, held: 0, rejected: 0, left_out: 0, not_checked: 0, gone: 0, copied: 1 },
+  });
+
+  // 1) 60 imports initially (newest first: 59..0); 2 new imports (61, 60) arrive before page 2 is loaded.
+  let dataset = Array.from({ length: 60 }, (_, idx) => makeImport(59 - idx));
+  let addedArrivals = false;
+  let incompleteMode: 'none' | 'neutral' | 'counted' = 'none';
+
+  await page.route('**/api/v4/drive?*', async (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    const q = (query.get('q') ?? '').trim().toLowerCase();
+    const limit = Math.min(200, Math.max(1, Number(query.get('limit') ?? 50)));
+    const offset = Number(query.get('offset') ?? 0);
+
+    if (offset > 0 && !addedArrivals && dataset.length === 60) {
+      addedArrivals = true;
+      dataset = [makeImport(61), makeImport(60), ...dataset];
+    }
+
+    const words = q.split(/\s+/).filter(Boolean);
+    const matched = dataset.filter((imp) => {
+      const hay = [imp.id, imp.label, imp.reason, imp.username].join(' ').toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+    const items = matched.slice(offset, offset + limit);
+    await route.fulfill({
+      json: {
+        api_status_code: 200,
+        api_response: {
+          items,
+          total: matched.length,
+          searched: dataset.length,
+          offset,
+          limit,
+          has_more: offset + items.length < matched.length,
+          incomplete: incompleteMode !== 'none',
+          ...(incompleteMode === 'counted' ? { unreadable: 2 } : {}),
+        },
+      },
+    });
+  });
+
+  await page.goto('/login');
+  await page.locator('#login-username').fill(ADMIN_USER);
+  await page.locator('#login-password').fill(ADMIN_PASS);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page).not.toHaveURL(/\/login$/);
+  await page.goto('/drives');
+
+  const earlier = page.locator('section[aria-labelledby="earlier"]');
+  await expect(earlier.getByText('Showing 50 of 60 imports you may see')).toBeVisible();
+  await earlier.getByRole('button', { name: 'Load older imports' }).click();
+
+  // Because 2 new imports arrived between pages, Earlier reloads from the start so all 62 rows are actually shown.
+  await expect(earlier.getByText('All 62 imports are shown')).toBeVisible();
+  await expect(earlier.getByRole('listitem')).toHaveCount(62);
+  await expect(earlier.getByRole('button', { name: /Arrival Drive 61/ })).toBeVisible();
+  await expect(earlier.getByRole('button', { name: /Arrival Drive 0\b/ })).toBeVisible();
+
+  // 2) Window focus must NOT shrink a list with >200 loaded rows back down to 200.
+  dataset = Array.from({ length: 240 }, (_, idx) => makeImport(239 - idx));
+  await page.goto('/drives');
+  for (let i = 0; i < 4; i++) {
+    await earlier.getByRole('button', { name: 'Load older imports' }).click();
+  }
+  await expect(earlier.getByText('All 240 imports are shown')).toBeVisible();
+  await expect(earlier.getByRole('listitem')).toHaveCount(240);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.waitForTimeout(300);
+  await expect(earlier.getByRole('listitem')).toHaveCount(240);
+  await expect(earlier.getByText('All 240 imports are shown')).toBeVisible();
+
+  // 3) Incomplete listings show an explicit warning (both neutral and counted) and never claim "All N imports are shown".
+  incompleteMode = 'neutral';
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(earlier.getByRole('alert')).toContainText('Some import records could not be read');
+  await expect(earlier.getByText('All 240 imports are shown')).toHaveCount(0);
+
+  incompleteMode = 'counted';
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(earlier.getByRole('alert')).toContainText('2 import records could not be read');
+  await expect(earlier.getByText('All 240 imports are shown')).toHaveCount(0);
+});

@@ -1377,13 +1377,17 @@ export interface DriveImportAndFiles extends DriveImport {
 /** One page of drive imports from `GET /api/v4/drive` when searching or paging. */
 export interface DriveImportPage {
   items: DriveImport[];
-  /** Total visible imports matching the query. */
+  /** Total readable visible imports matching the query. */
   total: number;
-  /** Total visible imports searched before applying the query. */
+  /** Total readable visible imports searched before applying the query. */
   searched: number;
   offset: number;
   limit: number;
   has_more: boolean;
+  /** True when at least one in-scope stored record could not be read. */
+  incomplete: boolean;
+  /** Count of unreadable records; present only for roles cleared to see all records. */
+  unreadable?: number;
 }
 
 /** The three files that go into `folder` on the other drive. */
