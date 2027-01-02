@@ -6,7 +6,7 @@ use anyhow::Context;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use gantry_core::{EngineConfig, GantryEngine, MailServer};
-use gantry_markings::Preset;
+use gantry_markings::{ClassificationEngine, Preset};
 use gantry_models::{CdrPolicy, API_SERVER_VERSION};
 use gantry_server::backup_schedule::{BackupSettings, Backups};
 use gantry_server::passwords::{is_from_a_guide, PasswordRules};
@@ -47,10 +47,9 @@ fn bind_addr_is_loopback(bind: &str) -> bool {
 
 /// The classification of where files go, or the lowest one if it is not set.
 fn target_classification(
-    engine: &GantryEngine,
+    markings: &ClassificationEngine,
     setting: &Option<String>,
 ) -> anyhow::Result<String> {
-    let markings = engine.markings();
     match setting.as_deref().map(str::trim) {
         Some(raw) if !raw.is_empty() => Ok(markings.normalize_classification(raw, true)?),
         _ => Ok(markings.unrestricted().to_string()),
@@ -76,6 +75,49 @@ fn smtp_upstream(cfg: &ServerConfig) -> anyhow::Result<MailServer> {
         warn!("mail is passed on to {address} without encryption. Set GANTRY_SMTP_UPSTREAM_TLS=true unless the network in between is protected");
     }
     Ok(MailServer::plain(address))
+}
+
+/// What the mail gateway needs from the settings, checked before the data is touched.
+struct SmtpReady {
+    bind: String,
+    upstream: MailServer,
+    tls: Option<SmtpTls>,
+    classification: String,
+    allowed_recipient_domains: Vec<String>,
+}
+
+fn smtp_ready(
+    cfg: &ServerConfig,
+    markings: &ClassificationEngine,
+) -> anyhow::Result<Option<SmtpReady>> {
+    let bind = cfg.smtp_bind.as_deref().map_or("", str::trim);
+    if bind.is_empty() {
+        return Ok(None);
+    }
+    let upstream = smtp_upstream(cfg)?;
+    let tls = smtp_tls(cfg)?;
+    let classification = target_classification(markings, &cfg.smtp_classification)
+        .context("invalid --smtp-classification")?;
+    let allowed_recipient_domains: Vec<String> = cfg
+        .smtp_allowed_domains
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .map(|d| d.trim().trim_start_matches('@').to_string())
+        .filter(|d| !d.is_empty())
+        .collect();
+    anyhow::ensure!(
+        !allowed_recipient_domains.is_empty() || bind_addr_is_loopback(bind),
+        "GANTRY_SMTP_ALLOWED_DOMAINS is not set, so the mail gateway on {bind} would pass on mail to anybody. \
+         Name your domains, such as agency.gov.au, or set it to * if Gantry has to pass on mail to every domain"
+    );
+    Ok(Some(SmtpReady {
+        bind: bind.to_string(),
+        upstream,
+        tls,
+        classification,
+        allowed_recipient_domains,
+    }))
 }
 
 /// The encryption that the mail gateway offers to senders.
@@ -431,6 +473,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
             "AES-256-GCM application-level encryption at rest enabled for DB secrets and filestore blobs"
         );
     }
+    let administrators = if cfg.two_administrators { 2 } else { 1 };
     // What is wrong in the settings has to stop the start before the data is touched.
     let mut password_rules = PasswordRules::new(cfg.password_min_chars);
     if let Some(file) = &cfg.password_blocklist {
@@ -464,12 +507,103 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
         }
         _ => Default::default(),
     };
+    if cfg.tls_min_version == "1.3" {
+        use_only_tls13();
+    }
+    if let Some(folder) = cfg.ocr_models.as_deref().filter(|f| !f.trim().is_empty()) {
+        let time_per_file = Duration::from_secs(cfg.ocr_seconds);
+        gantry_services::picture_text::enable(folder.as_ref(), time_per_file)
+            .context("--ocr-models is set, but pictures cannot be read")?;
+        info!(folder, "reading the text in pictures and scanned pages");
+    }
+
+    let icap_bind = cfg
+        .icap_bind
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let icap_upload_classification =
+        target_classification(preset.engine(), &cfg.icap_upload_classification)
+            .context("invalid --icap-upload-classification")?;
+    let icap_tls_acceptor = if icap_bind.is_some() {
+        match (cfg.icap_tls_cert.as_ref(), cfg.icap_tls_key.as_ref()) {
+            (Some(cert), Some(key)) => Some(
+                load_icap_tls_acceptor(cert, key)
+                    .context("failed initializing ICAPS TLS acceptor")?,
+            ),
+            (Some(_), None) | (None, Some(_)) => {
+                anyhow::bail!("Both --icap-tls-cert and --icap-tls-key must be provided together");
+            }
+            (None, None) => None,
+        }
+    } else {
+        None
+    };
+    let smtp_ready = smtp_ready(&cfg, preset.engine())?;
+    let http_tls_acceptor = match (cfg.tls_cert.as_ref(), cfg.tls_key.as_ref()) {
+        (Some(cert), Some(key)) => Some(
+            load_http_tls_acceptor(cert, key, cfg.tls_client_ca.as_deref())
+                .context("failed initializing native HTTPS TLS/mTLS acceptor")?,
+        ),
+        (Some(_), None) | (None, Some(_)) => {
+            anyhow::bail!("Both --tls-cert and --tls-key must be provided together");
+        }
+        (None, None) if cfg.tls_client_ca.is_some() => {
+            anyhow::bail!(
+                "--tls-client-ca requires --tls-cert and --tls-key; without them mTLS would be silently off"
+            );
+        }
+        (None, None) => None,
+    };
+    let trusted_proxies = TrustedProxies::parse(cfg.trusted_proxies.as_deref().unwrap_or(""))
+        .context("invalid --trusted-proxies")?;
+
+    let notice = cfg.sign_in_notice.as_deref().unwrap_or_default();
+    anyhow::ensure!(
+        notice.chars().count() <= 2_000,
+        "--sign-in-notice may have at most 2,000 characters"
+    );
+    anyhow::ensure!(
+        !(cfg.two_administrators && cfg.no_auth),
+        "--two-administrators needs people to sign in, so it does not work with --no-auth"
+    );
+    let backups = cfg.backup_dir.clone().map(|folder| {
+        let settings = BackupSettings {
+            folder,
+            every_hours: cfg.backup_every_hours,
+            keep: cfg.backup_keep,
+        };
+        Backups::new(settings, &cfg.data_dir)
+    });
+    let backups = backups.transpose()?;
+
+    // It is loaded again below, where a problem could only end in a panic.
+    gantry_core::AgencySigningKey::load_or_create(&cfg.data_dir)
+        .context("the signing key cannot be used (GANTRY_SIGNING_KEY_PEM, GANTRY_SIGNING_KEY_FILE, or agency_signing_key.pem in the data directory)")?;
     let retired = if cfg.retire_oidc_sign_in {
+        // An address that is taken or does not exist would stop the start as well. Each is opened again below.
+        let smtp_bind = smtp_ready.as_ref().map(|ready| ready.bind.as_str());
+        for address in [Some(cfg.bind.as_str()), icap_bind.as_deref(), smtp_bind]
+            .into_iter()
+            .flatten()
+        {
+            TcpListener::bind(address)
+                .await
+                .with_context(|| format!("failed to bind TCP listener on {address}"))?;
+        }
         let with = StartedWith {
-            administrators: if cfg.two_administrators { 2 } else { 1 },
+            administrators,
             master_key: at_rest_cipher.as_ref().map(|cipher| cipher.key_id()),
             accept_new_master_key: cfg.accept_new_master_key,
             classification_preset: preset.name(),
+            cdr_policy: icap_bind.as_ref().map(|_| cfg.icap_policy.as_str()),
+            transfer_policy: icap_bind
+                .as_ref()
+                .and(cfg.icap_upload_policy.as_deref())
+                .map(str::trim)
+                .filter(|name| !name.is_empty()),
         };
         gantry_store::Datastore::retire_old_sign_in(cfg.data_dir.join("gantry.db"), with)
             .context("refusing to take the old single sign-on out of use")?
@@ -478,7 +612,12 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     };
     let storage = Storage::open_with_cipher(&cfg.data_dir, preset.engine().clone(), at_rest_cipher)
         .map_err(|err| match err {
-            StoreError::OldSignIn(_) => anyhow::Error::new(err).context(OLD_SIGN_IN),
+            StoreError::OldSignIn(ref old) => {
+                let warning = old.missing_sign_ins(administrators);
+                let what_to_do = [Some(OLD_SIGN_IN.to_string()), warning];
+                let what_to_do = what_to_do.into_iter().flatten().collect::<Vec<_>>();
+                anyhow::Error::new(err).context(what_to_do.join(". "))
+            }
             other => anyhow::Error::new(other).context(format!(
                 "failed to open Gantry storage at {:?}",
                 cfg.data_dir
@@ -491,11 +630,8 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
             "the single sign-on of before is out of use, and the sessions and API keys of those who used it ended. \
              Link their accounts under System > Users > Single sign-on, and take GANTRY_RETIRE_OIDC_SIGN_IN out of the settings"
         );
-        if old.nobody_signed_in() {
-            warn!(
-                administrators = ?old.local_administrators.iter().map(|(name, _)| name).collect::<Vec<_>>(),
-                "none of the local administrators ever signed in. Sign in with one of them now. If nobody knows a password, go back to the version from before with the backup"
-            );
+        if let Some(warning) = old.missing_sign_ins(administrators) {
+            warn!("{warning}. Sign in with each of them now. If nobody knows a password, go back to the version from before with the backup");
         }
     }
 
@@ -604,16 +740,6 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
         }
     }
 
-    if let Some(folder) = cfg.ocr_models.as_deref().filter(|f| !f.trim().is_empty()) {
-        let time_per_file = Duration::from_secs(cfg.ocr_seconds);
-        gantry_services::picture_text::enable(folder.as_ref(), time_per_file)
-            .context("--ocr-models is set, but pictures cannot be read")?;
-        info!(folder, "reading the text in pictures and scanned pages");
-    }
-
-    if cfg.tls_min_version == "1.3" {
-        use_only_tls13();
-    }
     gantry_services::picture_text::use_threads();
     gantry_services::cdr::set_largest_file((cfg.max_file_mib as usize) << 20);
     let engine_cfg = EngineConfig {
@@ -677,14 +803,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     let (shutdown_tx, mut http_shutdown_rx) = watch::channel(false);
     let icap_metrics = Arc::new(IcapMetrics::new());
 
-    let icap_bind_trimmed = cfg
-        .icap_bind
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-
-    let (icap_config, icap_handle) = if let Some(bind_addr) = icap_bind_trimmed {
+    let (icap_config, icap_handle) = if let Some(bind_addr) = icap_bind {
         let icap_policy_exists = engine
             .db()
             .get_cdr_policy(&cfg.icap_policy)
@@ -706,27 +825,15 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
                 if engine.db().get_directional_policy(name)?.is_none() {
                     anyhow::bail!("configured --icap-upload-policy '{name}' does not exist");
                 }
-                let target = target_classification(&engine, &cfg.icap_upload_classification)
-                    .context("invalid --icap-upload-classification")?;
                 Some(IcapUploadPolicy {
                     policy: name.to_string(),
-                    target_classification: target,
+                    target_classification: icap_upload_classification.clone(),
                 })
             }
             _ => {
                 warn!("ICAP uploads are not checked for protective markings, caveats, dirty words, or DLP. Set --icap-upload-policy before relying on ICAP to stop files leaving");
                 None
             }
-        };
-        let icap_tls_acceptor = match (cfg.icap_tls_cert.as_ref(), cfg.icap_tls_key.as_ref()) {
-            (Some(cert), Some(key)) => Some(
-                load_icap_tls_acceptor(cert, key)
-                    .context("failed initializing ICAPS TLS acceptor")?,
-            ),
-            (Some(_), None) | (None, Some(_)) => {
-                anyhow::bail!("Both --icap-tls-cert and --icap-tls-key must be provided together");
-            }
-            (None, None) => None,
         };
         let icap_listener = TcpListener::bind(&bind_addr)
             .await
@@ -787,16 +894,14 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
 
     let smtp_metrics = Arc::new(SmtpGatewayMetrics::new());
     let mut smtp_running = None;
-    let smtp_handle = if let Some(smtp_bind) = cfg
-        .smtp_bind
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let smtp_upstream = smtp_upstream(&cfg)?;
-        let smtp_tls = smtp_tls(&cfg)?;
-        let smtp_classification = target_classification(&engine, &cfg.smtp_classification)
-            .context("invalid --smtp-classification")?;
+    let smtp_handle = if let Some(ready) = smtp_ready {
+        let SmtpReady {
+            bind: smtp_bind,
+            upstream: smtp_upstream,
+            tls: smtp_tls,
+            classification: smtp_classification,
+            allowed_recipient_domains,
+        } = ready;
         info!("mail that is marked higher than {smtp_classification} is held; see GANTRY_SMTP_CLASSIFICATION");
         let smtp_policy_exists = engine
             .storage()
@@ -812,20 +917,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
                 "configured --smtp-policy does not exist yet; the SMTP gateway defers all mail (451) until it is created"
             );
         }
-        let allowed_recipient_domains: Vec<String> = cfg
-            .smtp_allowed_domains
-            .as_deref()
-            .unwrap_or("")
-            .split(',')
-            .map(|d| d.trim().trim_start_matches('@').to_string())
-            .filter(|d| !d.is_empty())
-            .collect();
-        anyhow::ensure!(
-            !allowed_recipient_domains.is_empty() || bind_addr_is_loopback(smtp_bind),
-            "GANTRY_SMTP_ALLOWED_DOMAINS is not set, so the mail gateway on {smtp_bind} would pass on mail to anybody. \
-             Name your domains, such as agency.gov.au, or set it to * if Gantry has to pass on mail to every domain"
-        );
-        let smtp_listener = TcpListener::bind(smtp_bind)
+        let smtp_listener = TcpListener::bind(&smtp_bind)
             .await
             .with_context(|| format!("failed to bind SMTP Email Gateway on {smtp_bind}"))?;
         let smtp_local_addr = smtp_listener.local_addr()?;
@@ -883,52 +975,12 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
         .map(str::to_string)
         .collect();
 
-    let http_tls_acceptor = match (cfg.tls_cert.as_ref(), cfg.tls_key.as_ref()) {
-        (Some(cert), Some(key)) => Some(
-            load_http_tls_acceptor(cert, key, cfg.tls_client_ca.as_deref())
-                .context("failed initializing native HTTPS TLS/mTLS acceptor")?,
-        ),
-        (Some(_), None) | (None, Some(_)) => {
-            anyhow::bail!("Both --tls-cert and --tls-key must be provided together");
-        }
-        (None, None) if cfg.tls_client_ca.is_some() => {
-            anyhow::bail!(
-                "--tls-client-ca requires --tls-cert and --tls-key; without them mTLS would be silently off"
-            );
-        }
-        (None, None) => None,
-    };
     let effective_cookie_secure = cfg.cookie_secure || http_tls_acceptor.is_some();
-
-    let trusted_proxies = TrustedProxies::parse(cfg.trusted_proxies.as_deref().unwrap_or(""))
-        .context("invalid --trusted-proxies")?;
 
     for (name, meant) in gantry_server::config::misspelt_settings(std::env::vars_os()) {
         warn!("{name} is not a setting of Gantry, and is ignored. Did you mean {meant}?");
     }
 
-    let notice = cfg.sign_in_notice.as_deref().unwrap_or_default();
-    anyhow::ensure!(
-        notice.chars().count() <= 2_000,
-        "--sign-in-notice may have at most 2,000 characters"
-    );
-    anyhow::ensure!(
-        !(cfg.two_administrators && cfg.no_auth),
-        "--two-administrators needs people to sign in, so it does not work with --no-auth"
-    );
-    let backups = cfg.backup_dir.clone().map(|folder| {
-        let settings = BackupSettings {
-            folder,
-            every_hours: cfg.backup_every_hours,
-            keep: cfg.backup_keep,
-        };
-        Backups::new(settings, &cfg.data_dir)
-    });
-    let backups = backups.transpose()?;
-
-    // It is loaded again below, where a problem could only end in a panic.
-    gantry_core::AgencySigningKey::load_or_create(&cfg.data_dir)
-        .context("the signing key cannot be used (GANTRY_SIGNING_KEY_PEM, GANTRY_SIGNING_KEY_FILE, or agency_signing_key.pem in the data directory)")?;
     if has_public_url {
         let others = engine.db().passkeys_for_other_hosts(passkeys.host())?;
         if others > 0 {

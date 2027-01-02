@@ -126,7 +126,7 @@ fn an_upgrade_stops_before_people_lose_their_sign_in() {
         "Agency Okta",
         "Active accounts that sign in with it: 1",
         "account of Gantry itself: boss (never signed in)",
-        "NONE OF THEM EVER SIGNED IN",
+        "ONLY 0 OF THE 1 ADMINISTRATORS WHO ARE NEEDED EVER SIGNED IN",
         "Nothing was changed",
         "GANTRY_RETIRE_OIDC_SIGN_IN=true",
         "ENTRA_SAML.md#before-upgrading",
@@ -197,8 +197,49 @@ fn a_wrong_setting_ends_no_sign_in() {
     )
     .unwrap();
     let before = content(dir.path());
+    let in_use = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken = in_use.local_addr().unwrap().to_string();
+    let inside = dir.path().join("backups");
+    let icap = ["--icap-bind", "127.0.0.1:0"];
+    let smtp = ["--smtp-bind", "127.0.0.1:0"];
     for (wrong, why) in [
         (&["--public-url", "nonsense"][..], "GANTRY_PUBLIC_URL"),
+        (
+            &[icap[0], icap[1], "--icap-policy", "mistyped"],
+            "--icap-policy 'mistyped'",
+        ),
+        (
+            &[icap[0], icap[1], "--icap-upload-policy", "mistyped"],
+            "--icap-upload-policy 'mistyped'",
+        ),
+        (
+            &[icap[0], icap[1], "--icap-tls-cert", "/nowhere"],
+            "--icap-tls-key",
+        ),
+        (&["--icap-bind", &taken], "failed to bind"),
+        (&smtp, "--smtp-upstream"),
+        (
+            &[
+                smtp[0],
+                smtp[1],
+                "--smtp-upstream",
+                "mail:25",
+                "--smtp-tls-cert",
+                "/nowhere",
+            ],
+            "--smtp-tls-key",
+        ),
+        (
+            &["--tls-cert", "/nowhere", "--tls-key", "/nowhere"],
+            "HTTPS",
+        ),
+        (&["--trusted-proxies", "nonsense"], "--trusted-proxies"),
+        (
+            &["--two-administrators", "--no-auth"],
+            "--two-administrators",
+        ),
+        (&["--backup-dir", inside.to_str().unwrap()], "--backup-dir"),
+        (&["--ocr-models", "/nowhere"], "--ocr-models"),
         (&["--require-passkey"][..], "GANTRY_REQUIRE_PASSKEY"),
         (&["--password-blocklist", "/nowhere"][..], "nowhere"),
         (

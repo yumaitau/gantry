@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
+use gantry_models::{CdrPolicy, DirectionalPolicy};
 use rusqlite::Connection;
 
 use crate::datastore::{check_classification_preset, check_master_key, retire_sign_on, Datastore};
@@ -22,9 +23,23 @@ pub struct OldSignIn {
 }
 
 impl OldSignIn {
-    /// An account can be there without anybody knowing its password.
-    pub fn nobody_signed_in(&self) -> bool {
-        self.local_administrators.iter().all(|(_, at)| at.is_none())
+    /// What to say if fewer administrators than are `needed` have ever signed in. An account can be there without
+    /// anybody knowing its password, and where two have to agree, every change would wait for that one.
+    pub fn missing_sign_ins(&self, needed: usize) -> Option<String> {
+        let (did, never): (Vec<_>, Vec<_>) = self
+            .local_administrators
+            .iter()
+            .partition(|(_, at)| at.is_some());
+        if did.len() >= needed || never.is_empty() {
+            return None;
+        }
+        let names: Vec<_> = never.iter().map(|(name, _)| name.as_str()).collect();
+        Some(format!(
+            "ONLY {} OF THE {needed} ADMINISTRATORS WHO ARE NEEDED EVER SIGNED IN with an account of Gantry itself. \
+             First make sure that somebody knows the password of: {}",
+            did.len(),
+            names.join(", ")
+        ))
     }
 }
 
@@ -37,6 +52,9 @@ pub struct StartedWith<'a> {
     pub master_key: Option<&'a str>,
     pub accept_new_master_key: bool,
     pub classification_preset: &'a str,
+    /// Policies that the web gateway uses, and without which the server does not start.
+    pub cdr_policy: Option<&'a str>,
+    pub transfer_policy: Option<&'a str>,
 }
 
 impl std::fmt::Display for OldSignIn {
@@ -60,9 +78,6 @@ impl std::fmt::Display for OldSignIn {
         }
         match self.local_administrators.is_empty() {
             true => f.write_str("none. ")?,
-            false if self.nobody_signed_in() => f.write_str(
-                ". NONE OF THEM EVER SIGNED IN: first make sure that somebody knows a password. ",
-            )?,
             false => f.write_str(". ")?,
         }
         f.write_str("Nothing was changed, and the version from before still starts with this data")
@@ -153,6 +168,37 @@ impl Datastore {
         // A start that fails afterwards would have ended the sign-in of these people for nothing.
         check_master_key(&conn, with.master_key, with.accept_new_master_key)?;
         check_classification_preset(&conn, with.classification_preset)?;
+        let is_there = |table: &str, name: &str| {
+            let sql = format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE name = ?1)");
+            conn.query_row(&sql, [name], |row| row.get::<_, bool>(0))
+        };
+        // Those that come with Gantry are put back at each start.
+        for (setting, table, name, is_builtin) in [
+            (
+                "--icap-policy",
+                "cdr_policies",
+                with.cdr_policy,
+                CdrPolicy::builtins()
+                    .iter()
+                    .any(|it| Some(it.name.as_str()) == with.cdr_policy),
+            ),
+            (
+                "--icap-upload-policy",
+                "directional_policies",
+                with.transfer_policy,
+                DirectionalPolicy::builtins()
+                    .iter()
+                    .any(|it| Some(it.name.as_str()) == with.transfer_policy),
+            ),
+        ] {
+            if let Some(name) = name.filter(|_| !is_builtin) {
+                if !is_there(table, name)? {
+                    return Err(StoreError::InvalidKey(format!(
+                        "configured {setting} '{name}' does not exist"
+                    )));
+                }
+            }
+        }
         drop(conn);
         if old.local_administrators.len() < with.administrators {
             let need = match with.administrators {
@@ -188,6 +234,8 @@ mod tests {
         master_key: None,
         accept_new_master_key: false,
         classification_preset: "tlp",
+        cdr_policy: None,
+        transfer_policy: None,
     };
 
     /// Data as 0.1.5 left it: `linked` sign in through a connection, and `local` are administrators without one.
@@ -339,6 +387,14 @@ mod tests {
                 classification_preset: "au_pspf_ism",
                 ..right
             },
+            StartedWith {
+                cdr_policy: Some("mistyped"),
+                ..right
+            },
+            StartedWith {
+                transfer_policy: Some("mistyped"),
+                ..right
+            },
         ] {
             let refused = Datastore::retire_old_sign_in(&path, wrong);
             assert!(refused.is_err(), "{wrong:?}");
@@ -360,6 +416,11 @@ mod tests {
         assert_eq!(sessions(&path), ["boss", "jo"]);
         conn.execute_batch("DROP TRIGGER full").unwrap();
 
+        let right = StartedWith {
+            cdr_policy: Some("default"),
+            transfer_policy: Some("external-exchange"),
+            ..right
+        };
         Datastore::retire_old_sign_in(&path, right)
             .unwrap()
             .unwrap();
@@ -375,24 +436,48 @@ mod tests {
     }
 
     #[test]
-    fn an_administrator_whose_password_nobody_may_know_is_pointed_out() {
+    fn administrators_whose_password_nobody_may_know_are_pointed_out() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("gantry.db");
         old_data(&path, Some(true), &["jo"], &["boss", "deputy"]);
-        let said = Datastore::open(&path).err().unwrap().to_string();
+        let look = || match Datastore::open(&path) {
+            Err(StoreError::OldSignIn(old)) => old,
+            _ => panic!("it must not open"),
+        };
+        let signs_in = |name: &str| {
+            let conn = Connection::open(&path).unwrap();
+            let sql = "UPDATE users SET data = json_set(data, '$.last_login', '2026-12-30T08:00:00Z') WHERE username = ?1";
+            conn.execute(sql, [name]).unwrap();
+        };
+        let old = look();
+        let said = old.to_string();
         assert!(
             said.contains("boss (never signed in), deputy (never signed in)"),
             "{said}"
         );
-        assert!(said.contains("NONE OF THEM EVER SIGNED IN"), "{said}");
-        let conn = Connection::open(&path).unwrap();
-        let sql = "UPDATE users SET data = json_set(data, '$.last_login', '2026-12-30T08:00:00Z') WHERE username = 'boss'";
-        conn.execute(sql, []).unwrap();
-        let said = Datastore::open(&path).err().unwrap().to_string();
+        for needed in [1, 2] {
+            let warning = old.missing_sign_ins(needed).unwrap();
+            assert!(
+                warning.contains(&format!("ONLY 0 OF THE {needed}")),
+                "{warning}"
+            );
+            assert!(warning.ends_with("boss, deputy"), "{warning}");
+        }
+
+        // One is enough, unless two have to agree: then every change would wait for the other one.
+        signs_in("boss");
+        let old = look();
+        let said = old.to_string();
         assert!(
             said.contains("boss (last sign-in 2026-12-30), deputy (never signed in)"),
             "{said}"
         );
-        assert!(!said.contains("EVER SIGNED IN"), "{said}");
+        assert_eq!(old.missing_sign_ins(1), None);
+        let warning = old.missing_sign_ins(2).unwrap();
+        assert!(warning.contains("ONLY 1 OF THE 2"), "{warning}");
+        assert!(warning.ends_with("of: deputy"), "{warning}");
+
+        signs_in("deputy");
+        assert_eq!(look().missing_sign_ins(2), None);
     }
 }
