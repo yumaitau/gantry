@@ -4,12 +4,26 @@ Gantry accepts SAML 2.0 from a Microsoft Entra ID public-cloud tenant. Start on 
 
 ## Before upgrading
 
-The first start after 0.1.5 disables previous sign-in connections, ends sessions for their users, discards pending requests and revokes those users’ API keys. Local accounts keep their credentials. Schedule the change with anyone who needs to replace an automation key.
+**Who is affected:** every installation where somebody signs in through **System → Users → Single sign-on** in 0.1.5 or older. Those connections use OpenID Connect and can point to any provider, such as Okta, Keycloak, Google or Entra ID. This version has none of them, also not for Entra ID. Only Microsoft Entra ID by SAML takes their place.
+
+| You use | What to do |
+| --- | --- |
+| Only accounts of Gantry, with a password, a passkey or an authenticator code | Nothing. Nobody notices a change. |
+| Microsoft Entra ID through OpenID Connect | Follow the steps below and set up the connection again, by SAML. |
+| Another provider | There is no connection to it in this version. Stay on 0.1.5, or give these people accounts of Gantry with a second factor. |
+
+**Gantry does not take a sign-in away by itself.** If such a connection is in use, the new version refuses to start, names the connections, says how many people sign in with them and how many local administrators there are, and changes nothing. The version from before still starts with the same data, without restoring a backup.
+
+It goes on only after you set `GANTRY_RETIRE_OIDC_SIGN_IN=true` (or start it with `--retire-oidc-sign-in`). Then the old connections are out of use, the sessions and API keys of the people who used them end, and their accounts stay, to be linked. Local accounts keep everything. Even with the setting, Gantry refuses if no active administrator has an account of Gantry itself, or fewer than two if [two administrators must agree](reference/console/changes.md). Schedule the change with anyone who needs to replace an automation key.
 
 1. Back up Gantry and record the existing group mappings. Verify that you can sign in locally with an administrator account, including its second factor. If two administrators must agree, verify two local accounts.
 2. Before upgrading production, rehearse on an isolated test installation of the new build with its own HTTPS origin and Entra test application. Follow the [setup steps](#configure-the-enterprise-application) below. Keep the local administrator signed in. In a private browser profile, sign in with an assigned test user and verify the expected roles and clearance.
 3. On the test installation, disable the Entra connection. In a fresh browser profile, sign in locally and open **System → Users → Single sign-on**. Re-enable the connection and obtain a second approval if required. If either sign-in fails, [resolve the problem](#troubleshooting) before upgrading production.
-4. After upgrading, sign in locally, configure the production connection and [move existing accounts](#move-existing-accounts). Remove retired connections only after checking the replacement.
+4. Install the new version on production with `GANTRY_RETIRE_OIDC_SIGN_IN=true` in its settings: `/etc/gantry/gantry.env` for the service, `.env` beside `docker-compose.yml`, or `settings` of the Helm chart.
+5. Sign in locally, configure the production connection and [move existing accounts](#move-existing-accounts). Remove retired connections only after checking the replacement.
+6. Take `GANTRY_RETIRE_OIDC_SIGN_IN` out of the settings. It has no effect any more, and the audit log has the entry `sso.retire` with the names of the connections.
+
+**To go back before step 4,** start the version from before. Nothing was changed. **After step 4,** install the version from before and [restore the backup](admin/deployment-guide.md#update-and-go-back) from step 1: the old sessions and keys cannot be brought back in another way.
 
 Gantry identifies people by the connection, tenant issuer and immutable Entra object ID. It never links by email or username. Link each account explicitly to preserve its Gantry username and audit history. If access is lost, use the local administrator and follow the [rollback instructions](admin/deployment-guide.md#update-and-go-back).
 

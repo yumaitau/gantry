@@ -15,6 +15,7 @@ pub mod log_checks;
 pub mod look_back;
 mod looks;
 mod many_files;
+mod old_sign_in;
 mod partner_stops;
 mod passkeys;
 pub mod query;
@@ -51,6 +52,7 @@ pub use filestore::{BlobStore, LocalFileStore};
 pub use gantry_models::SecondFactor;
 pub use hunts::StoredFile;
 pub use look_back::LookBackMatch;
+pub use old_sign_in::OldSignIn;
 pub use passkeys::{AddedBy, AddedPasskey, PasskeyRecord, UsedPasskey, MOST_PASSKEYS};
 pub use query::{
     compile_ast, compile_query, compile_sort, parse_query, CompareOp, CompiledQuery, FieldDef,

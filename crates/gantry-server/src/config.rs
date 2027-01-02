@@ -73,6 +73,12 @@ pub struct ServerConfig {
     #[arg(long, env = "GANTRY_ACCEPT_NEW_MASTER_KEY", default_value_t = false)]
     pub accept_new_master_key: bool,
 
+    /// Take the single sign-on of version 0.1.5 and older out of use, which worked with OpenID Connect and any
+    /// provider. Without this, Gantry does not start while it is set up, and changes nothing. The sessions and
+    /// API keys of those who sign in with it end. There is no way back without a backup.
+    #[arg(long, env = "GANTRY_RETIRE_OIDC_SIGN_IN", default_value_t = false)]
+    pub retire_oidc_sign_in: bool,
+
     /// Require a second factor for reviewing transfers and for changes by administrators.
     #[arg(long, env = "GANTRY_REQUIRE_MFA", default_value_t = false)]
     pub require_mfa: bool,

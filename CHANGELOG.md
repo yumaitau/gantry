@@ -11,9 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Sign-in migration
 
-Microsoft Entra ID SAML replaces all previous SSO connections. Local accounts and their API keys continue to work. Verify local administrator access and read the [migration guide](docs/ENTRA_SAML.md) before upgrading. Old connections cannot sign in and accounts are never linked automatically by name or email.
+**Single sign-on now works with Microsoft Entra ID by SAML only.** Up to 0.1.5 it used OpenID Connect, with any provider. If people sign in through Okta, Keycloak, Google or another provider, stay on 0.1.5 or give them accounts of Gantry. Entra ID has to be set up again, by SAML. Whoever uses only accounts of Gantry is not affected. Read [who is affected and what to do first](docs/ENTRA_SAML.md#before-upgrading). Accounts are never linked automatically by name or email.
 
-- On upgrade, retired OIDC accounts lose their sessions and API keys. Administrators can link each account to its verified Entra object with the usual approval and audit trail. First-time provisioning waits for active accounts to be reviewed. The last local administrator keeps recovery access during inactivity and role checks.
+- **The new version does not start while an OpenID Connect sign-in is in use.** It names the connections, changes nothing, and the version from before still starts with the same data. Set `GANTRY_RETIRE_OIDC_SIGN_IN=true` when you are ready. It refuses even then if no local administrator would be left, or fewer than two where two administrators must agree.
+- An administrator whose sign-in was retired is no longer waited for when another administrator has to approve a change.
+
+- With that setting, retired OIDC accounts lose their sessions and API keys. Administrators can link each account to its verified Entra object with the usual approval and audit trail. First-time provisioning waits for active accounts to be reviewed. The last local administrator keeps recovery access during inactivity and role checks.
 - Entra sign-in requires RSA with SHA-2 on both signatures. The audit log records the refusal category without storing assertion text.
 
 ### Added

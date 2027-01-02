@@ -619,6 +619,7 @@ Source: `crates/gantry-store/src/crypto.rs`, `crates/gantry-store/src/datastore.
 | `--encrypt-at-rest` | `GANTRY_ENCRYPT_AT_REST` | Flag / `true`, `false` | `false` | Create a master key if none is found, enabling AES-256-GCM encryption of selected database secrets and filestore blobs. |
 | (none) | `GANTRY_MASTER_KEY` | 64 hex characters, or standard base64 of 32 bytes | Unset | Master key value. |
 | (none) | `GANTRY_MASTER_KEY_FILE` | Path to a file containing the key in either format | Unset | Master key file. |
+| `--retire-oidc-sign-in` | `GANTRY_RETIRE_OIDC_SIGN_IN` | Flag / `true`, `false` | `false` | Take the single sign-on of 0.1.5 and older, which used OpenID Connect, out of use. Without it, Gantry refuses to start while such a connection is in use, and changes nothing. With it, the sessions and API keys of the people who used the connection end. It still refuses if no local administrator would be left, or fewer than two with `--two-administrators`. Only whoever can change the settings of the server can set it. No effect afterwards. See [Before upgrading](../ENTRA_SAML.md#before-upgrading). |
 | `--accept-new-master-key` | `GANTRY_ACCEPT_NEW_MASTER_KEY` | Flag / `true`, `false` | `false` | Start although the data is encrypted with another master key, or with one that is missing. Only for when that key is lost for good. |
 | (none) | `GANTRY_SIGNING_KEY_PEM` | Ed25519 private key, PKCS#8 PEM text | Unset | Agency signing key value. |
 | (none) | `GANTRY_SIGNING_KEY_FILE` | Path to a PKCS#8 PEM file | Unset | Agency signing key file. |
@@ -1566,6 +1567,7 @@ Counts: 35 server flags (30 with environment variables; 4 hidden internal flags)
 | `GANTRY_ELASTIC_URL`, `GANTRY_ELASTIC_NDJSON_PATH`, `GANTRY_ELASTIC_INDEX`, `GANTRY_ELASTIC_API_KEY` | 15 |
 | `GANTRY_ICAP_AV_ENDPOINTS`, `GANTRY_ICAP_AV_FAIL_CLOSED`, `GANTRY_ICAP_AV_MIN_CONSENSUS` | 12 |
 | `GANTRY_MASTER_KEY`, `GANTRY_MASTER_KEY_FILE`, `GANTRY_ACCEPT_NEW_MASTER_KEY` | 6 |
+| `GANTRY_RETIRE_OIDC_SIGN_IN` | 6 |
 | `GANTRY_MDE_LOCAL_CMD`, `GANTRY_MDE_LOCAL_FAIL_CLOSED`, `GANTRY_MDE_LOCAL_TIMEOUT_SECS` | 12 |
 | `GANTRY_MDE_TENANT_ID`, `GANTRY_MDE_CLIENT_ID`, `GANTRY_MDE_CLIENT_SECRET`, `GANTRY_MDE_API_URL`, `GANTRY_MDE_TOKEN_URL` | 13, 15 |
 | `GANTRY_MDE_INDICATOR_PUSH`, `GANTRY_MDE_INDICATOR_ACTION`, `GANTRY_MDE_INDICATOR_EXPIRATION_DAYS`, `GANTRY_MDE_INDICATOR_MIN_SCORE` | 15 |

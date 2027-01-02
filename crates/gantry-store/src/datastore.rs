@@ -1266,6 +1266,7 @@ impl Datastore {
                 restrict_dir_mode_0700(parent);
             }
         }
+        crate::old_sign_in::ensure_none(path)?;
         // Switch a new database to WAL on one connection first. The change needs an exclusive lock
         // and ignores `busy_timeout`, so pool connections doing it together fail with "locked".
         rusqlite::Connection::open(path)?.pragma_update_and_check(
@@ -9789,7 +9790,7 @@ fn default_access_lvl(c12n: &str) -> i64 {
 
 // A 0.1.5 subject is opaque. Even a string that looks like a new object ID is
 // never proof of an Entra binding. Mark and revoke the old credentials once.
-fn migrate_sign_on(conn: &mut rusqlite::Connection) -> StoreResult<()> {
+pub(crate) fn migrate_sign_on(conn: &mut rusqlite::Connection) -> StoreResult<()> {
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if !tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info('oidc_identities') WHERE name='protocol')",

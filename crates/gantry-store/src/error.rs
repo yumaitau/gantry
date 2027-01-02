@@ -48,6 +48,13 @@ pub enum StoreError {
 
     #[error("stored file is damaged: {0}")]
     Damaged(String),
+
+    /// The data is as an older version left it, and opening it would end the sign-in of these people.
+    #[error("{0}")]
+    OldSignIn(crate::old_sign_in::OldSignIn),
+
+    #[error("{0}. {1}")]
+    NoWayToSignIn(crate::old_sign_in::OldSignIn, String),
 }
 
 pub type StoreResult<T> = Result<T, StoreError>;

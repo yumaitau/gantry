@@ -28,7 +28,7 @@ use gantry_services::{
     BinaryInspectorService, ExtractService, HiddenTextAnalyzerService, ModelInspectorService,
     ProactiveDlpService, QrCodeReaderService, ScriptDocAnalyzerService, VulnSbomService,
 };
-use gantry_store::{DataDirLock, Storage};
+use gantry_store::{DataDirLock, Storage, StoreError};
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
 use rand::Rng;
@@ -332,6 +332,12 @@ fn main() -> anyhow::Result<()> {
     rt.block_on(run_server(cfg))
 }
 
+/// What to do when the data still has the single sign-on of an older version.
+const OLD_SIGN_IN: &str = "Refusing to start, because people would lose their sign-in. Enterprise sign-in now works with \
+     Microsoft Entra ID by SAML only. Read https://github.com/yumaitau/gantry/blob/main/docs/ENTRA_SAML.md#before-upgrading, \
+     make a backup, and sign in with a local administrator in the version from before. Then set \
+     GANTRY_RETIRE_OIDC_SIGN_IN=true";
+
 async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     let env_filter = match EnvFilter::try_from_default_env() {
         Ok(filter) => filter,
@@ -425,8 +431,37 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
             "AES-256-GCM application-level encryption at rest enabled for DB secrets and filestore blobs"
         );
     }
+    let retired = if cfg.retire_oidc_sign_in {
+        let administrators = if cfg.two_administrators { 2 } else { 1 };
+        let database = cfg.data_dir.join("gantry.db");
+        gantry_store::Datastore::retire_old_sign_in(database, administrators)
+            .context("refusing to take the old single sign-on out of use")?
+    } else {
+        None
+    };
     let storage = Storage::open_with_cipher(&cfg.data_dir, preset.engine().clone(), at_rest_cipher)
-        .with_context(|| format!("failed to open Gantry storage at {:?}", cfg.data_dir))?;
+        .map_err(|err| match err {
+            StoreError::OldSignIn(_) => anyhow::Error::new(err).context(OLD_SIGN_IN),
+            other => anyhow::Error::new(other).context(format!(
+                "failed to open Gantry storage at {:?}",
+                cfg.data_dir
+            )),
+        })?;
+    if let Some(old) = retired {
+        warn!(
+            connections = ?old.connections,
+            people = old.people,
+            "the single sign-on of before is out of use, and the sessions and API keys of those who used it ended. \
+             Link their accounts under System > Users > Single sign-on, and take GANTRY_RETIRE_OIDC_SIGN_IN out of the settings"
+        );
+        storage.db.append_audit_log(
+            "server",
+            "sso.retire",
+            "oidc",
+            "success",
+            serde_json::json!({ "connections": old.connections, "people": old.people }),
+        )?;
+    }
 
     storage
         .db

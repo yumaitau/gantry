@@ -48,6 +48,8 @@ services:
       GANTRY_LOG_FORMAT: "${GANTRY_LOG_FORMAT:-pretty}"
       # Set to "true" to expose Prometheus /metrics without admin auth (internal scrape networks only)
       GANTRY_METRICS_PUBLIC: "${GANTRY_METRICS_PUBLIC:-false}"
+      # Once, when upgrading from 0.1.5 or older with OpenID Connect sign-in. Read docs/ENTRA_SAML.md first.
+      GANTRY_RETIRE_OIDC_SIGN_IN: "${GANTRY_RETIRE_OIDC_SIGN_IN:-false}"
       RUST_LOG: "${RUST_LOG:-info,gantry=info}"
     # The image runs as UID 65532. A volume created by an older image (UID 10001) needs one
     # ownership change first:

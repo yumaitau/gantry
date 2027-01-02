@@ -208,6 +208,8 @@ Then write down the version, the settings, and the results, and who accepted the
 
 ## Update, and go back
 
+**To the version after 0.1.5,** read [who is affected by the new sign-in](../ENTRA_SAML.md#before-upgrading) **before** the update. If people sign in through OpenID Connect, with any provider, the new version does not start until you decide, and changes nothing until then. Check first that a local administrator can sign in, with the second factor too.
+
 **To 0.1.5**, check [inspection policies](../reference/console/gatekeeper.md#upgrading-inspection-policies), enable the default sensitive data policy if ICAP requires it, and check that the service can read the filestore. Test a representative archive and mail before resuming deliveries. If upgrading from before 0.1.4, also follow the earlier steps below.
 
 **To 0.1.4,** read [this page](upgrade-to-0.1.4.md) **before** the update: an antivirus is required by default.

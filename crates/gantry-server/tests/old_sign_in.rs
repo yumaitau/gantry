@@ -1,0 +1,170 @@
+//! An upgrade from 0.1.5, where people sign in through OpenID Connect, which this version no longer has. The
+//! program itself has to stop before anything is changed, and say what to do.
+
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+
+use gantry_store::Datastore;
+
+/// Data as 0.1.5 left it. `jo` signs in through Okta and has an API key, and `locals` are administrators.
+fn old_data(folder: &Path, locals: &[&str]) {
+    let path = folder.join("gantry.db");
+    let db = Datastore::open(&path).unwrap();
+    db.seed_default_admin("a-long-password-2026", "TLP:RED")
+        .unwrap();
+    let admin = db.get_user("admin").unwrap().unwrap();
+    for name in locals.iter().chain(&["jo"]) {
+        let username = name.to_string();
+        db.put_user(&gantry_models::User {
+            username,
+            ..admin.clone()
+        })
+        .unwrap();
+        db.create_session(name, 3600).unwrap();
+        let key = serde_json::json!({
+            "key_hash": gantry_store::hash_api_key(name), "name": "script", "acl": ["R"],
+            "created": "2026-01-01T00:00:00Z",
+        });
+        db.add_user_api_key(name, "script", serde_json::from_value(key).unwrap())
+            .unwrap();
+    }
+    db.delete_user("admin").unwrap();
+    drop(db);
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE oidc_identities DROP COLUMN protocol;
+         INSERT INTO oidc_identities VALUES ('okta', 'https://idp.example', '1', 'jo', '2026-01-01T00:00:00Z');
+         INSERT INTO sso_providers VALUES ('okta', 'Agency Okta', 1, '2026-01-01T00:00:00Z', '{}');",
+    )
+    .unwrap();
+}
+
+/// Everything in the database that an upgrade could change.
+fn content(folder: &Path) -> Vec<String> {
+    let conn = rusqlite::Connection::open(folder.join("gantry.db")).unwrap();
+    let mut all = Vec::new();
+    for sql in [
+        "SELECT type || name || COALESCE(sql, '') FROM sqlite_master ORDER BY 1",
+        "SELECT username || token FROM sessions ORDER BY 1",
+        "SELECT username || key_hash FROM api_keys ORDER BY 1",
+        "SELECT username || data FROM users ORDER BY 1",
+        "SELECT id || enabled || data FROM sso_providers ORDER BY 1",
+        "SELECT COUNT(*) || '' FROM audit_log",
+    ] {
+        let mut rows = conn.prepare(sql).unwrap();
+        let rows = rows.query_map([], |row| row.get::<_, String>(0)).unwrap();
+        all.extend(rows.map(Result::unwrap));
+    }
+    all
+}
+
+fn gantry(folder: &Path, options: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gantry"));
+    for (name, _) in std::env::vars().filter(|(name, _)| name.starts_with("GANTRY_")) {
+        command.env_remove(name);
+    }
+    command.args([
+        "--bind",
+        "127.0.0.1:0",
+        "--log-format",
+        "json",
+        "--data-dir",
+    ]);
+    command.arg(folder).args(options);
+    command
+}
+
+/// It has to stop by itself. What it says comes back.
+fn refused(folder: &Path, options: &[&str]) -> String {
+    let Output { status, stderr, .. } = gantry(folder, options).output().unwrap();
+    let said = String::from_utf8_lossy(&stderr).into_owned();
+    assert!(!status.success(), "{said}");
+    said
+}
+
+/// Start it, wait until it is ready, and stop it again.
+fn starts(folder: &Path, options: &[&str]) {
+    let mut server = gantry(folder, options)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let said = BufReader::new(server.stdout.take().unwrap());
+    let is_ready = said
+        .lines()
+        .map_while(Result::ok)
+        .any(|line| line.contains("Gantry server started and ready"));
+    let _ = server.kill();
+    let output = server.wait_with_output().unwrap();
+    assert!(is_ready, "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+#[test]
+fn an_upgrade_stops_before_people_lose_their_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    old_data(dir.path(), &["boss"]);
+    let before = content(dir.path());
+
+    let said = refused(dir.path(), &[]);
+    for part in [
+        "Agency Okta",
+        "Active accounts that sign in with it: 1",
+        "account of Gantry itself: 1",
+        "Nothing was changed",
+        "GANTRY_RETIRE_OIDC_SIGN_IN=true",
+        "ENTRA_SAML.md#before-upgrading",
+    ] {
+        assert!(said.contains(part), "{part} is missing: {said}");
+    }
+    // Commands that open the data do not slip past it either.
+    let zip = dir.path().join("none.zip");
+    let said = refused(dir.path(), &["--import-advisories", zip.to_str().unwrap()]);
+    assert!(said.contains("Nothing was changed"), "{said}");
+    assert!(
+        before == content(dir.path()),
+        "the version from before has to start with this data"
+    );
+
+    starts(dir.path(), &["--retire-oidc-sign-in"]);
+    let db = Datastore::open(dir.path().join("gantry.db")).unwrap();
+    assert!(db.find_user_by_api_key("jo").unwrap().is_none());
+    assert!(db.find_user_by_api_key("boss").unwrap().is_some());
+    assert!(
+        db.get_user("jo").unwrap().unwrap().is_active,
+        "the account stays, to be linked"
+    );
+    drop(db);
+    let log = content(dir.path());
+    assert_eq!(
+        log.iter().filter(|it| it.starts_with("jo")).count(),
+        1,
+        "only the account is left"
+    );
+    // The setting is no longer needed, and does no harm.
+    starts(dir.path(), &[]);
+    starts(dir.path(), &["--retire-oidc-sign-in"]);
+}
+
+#[test]
+fn an_upgrade_leaves_somebody_who_can_sign_in() {
+    for (locals, options, why) in [
+        (
+            &[][..],
+            &["--retire-oidc-sign-in"][..],
+            "Nobody could sign in as an administrator",
+        ),
+        (
+            &["boss"][..],
+            &["--retire-oidc-sign-in", "--two-administrators"][..],
+            "2 of them need an account of Gantry itself",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        old_data(dir.path(), locals);
+        let before = content(dir.path());
+        let said = refused(dir.path(), options);
+        assert!(said.contains(why), "{said}");
+        assert!(before == content(dir.path()));
+    }
+}

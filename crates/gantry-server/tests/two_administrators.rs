@@ -564,6 +564,30 @@ async fn who_can_decide_and_what_one_can_do_alone() {
     assert_eq!(two.last("change.alone")["target"], "strict");
 }
 
+/// Whose sign-in went away with an upgrade cannot approve anything, so nobody waits for them.
+#[tokio::test]
+async fn an_administrator_who_lost_their_sign_in_is_not_waited_for() {
+    let two = Two::new();
+    let path = "/api/v4/gatekeeper/profile/strict";
+    let (_, profile) = two.call(&two.ada, "get", path, &json!({})).await;
+    let mut change = profile["api_response"].clone();
+    change["description"] = json!("Changed by one of two");
+    let (status, reply) = two.call(&two.ada, "put", path, &change).await;
+    assert_eq!(status, 202, "eve can approve it: {reply}");
+
+    rusqlite::Connection::open(two.server.database())
+        .unwrap()
+        .execute(
+            "INSERT INTO oidc_identities (provider_id,issuer,subject,username,created_at)
+         VALUES ('okta','previous','subject','eve','2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+    let (status, reply) = two.call(&two.ada, "put", path, &change).await;
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(two.last("change.alone")["actor"], "ada");
+}
+
 /// What somebody who wants to get around the second administrator would try.
 #[tokio::test]
 async fn what_is_shown_is_what_is_done() {

@@ -1298,7 +1298,7 @@ export const PAGES: DocPage[] = [
         id: 'single-sign-on',
         heading: 'Single sign-on',
         paragraphs: [
-          'Microsoft Entra ID SAML is the only SSO option. Local accounts retain their keys. On upgrade, retired OIDC accounts lose their sessions and API keys.',
+          'Microsoft Entra ID SAML is the only SSO option. Local accounts retain their keys. Gantry does not start after an upgrade while an OpenID Connect sign-in of 0.1.5 or older is in use, until `GANTRY_RETIRE_OIDC_SIGN_IN=true` is set. Then retired OIDC accounts lose their sessions and API keys.',
         ],
       },
       {

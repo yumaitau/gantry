@@ -222,6 +222,9 @@ where
     let detail = json!({ "action": change.action, "target": change.target });
     let mut others = state.db().list_users()?;
     others.retain(|it| it.is_admin && it.is_active && it.username != admin.username);
+    // Those whose connection is gone cannot sign in, so waiting for them would never end.
+    let retired = state.db().retired_sign_ons()?;
+    others.retain(|it| retired.iter().all(|(name, _)| *name != it.username));
     if others.is_empty() {
         // Nobody could approve it, not even the account of a second administrator.
         log(

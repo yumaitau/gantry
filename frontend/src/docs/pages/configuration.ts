@@ -198,6 +198,7 @@ gantry`,
         heading: 'Encryption at rest and signing keys',
         table: t(FLAG_HEADERS, [
           ['`--encrypt-at-rest`', '`GANTRY_ENCRYPT_AT_REST`', 'Flag / `true`, `false`', '`false`', 'Create a master key if none is found, enabling AES-256-GCM encryption of selected database secrets and filestore blobs.'],
+          ['`--retire-oidc-sign-in`', '`GANTRY_RETIRE_OIDC_SIGN_IN`', 'Flag / `true`, `false`', '`false`', 'Take the single sign-on of 0.1.5 and older, which used OpenID Connect, out of use. Without it, Gantry refuses to start while such a connection is in use, and changes nothing. With it, the sessions and API keys of the people who used it end. It refuses if no local administrator would be left.'],
           ['`--accept-new-master-key`', '`GANTRY_ACCEPT_NEW_MASTER_KEY`', 'Flag / `true`, `false`', '`false`', 'Start although the data is encrypted with another master key, or with one that is missing. Only for when that key is lost for good.'],
           ['(none)', '`GANTRY_MASTER_KEY`', '64 hex characters, or standard base64 of 32 bytes', 'Unset', 'Master key value.'],
           ['(none)', '`GANTRY_MASTER_KEY_FILE`', 'Path to a file containing the key in either format', 'Unset', 'Master key file.'],
