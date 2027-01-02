@@ -225,7 +225,11 @@ test('short searches, status-scoped server search, and 500-row caps are surfaced
   await expect(page.getByText('older-page-5.txt').first()).toBeVisible();
 
   // The same words typed again are a new search: what the last refresh found says nothing about it yet.
+  // The refresh has to be over, because it may still report about these words until then.
+  const reloaded = page.waitForResponse((it) => it.url().includes('q=older-page-') && it.url().includes('offset=1'));
   await page.getByRole('button', { name: 'Refresh' }).click();
+  await reloaded;
+  await expect(page.getByRole('button', { name: 'Refresh' })).toBeEnabled();
   await expect(page.getByText('Searched all pending transfers you may see.')).toBeVisible();
   await filter.fill('something else');
   await filter.fill('older-page-');
