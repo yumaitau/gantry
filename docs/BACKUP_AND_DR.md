@@ -25,7 +25,7 @@ The installer does not make the folder for backups. Make it once, as root, and b
 
 ```bash
 install -d -m 0700 -o gantry -g gantry /var/backups/gantry
-sudo -u gantry gantry --data-dir /var/lib/gantry --backup /var/backups/gantry
+sudo -u gantry /usr/local/bin/gantry --data-dir /var/lib/gantry --backup /var/backups/gantry
 ```
 
 Gantry can keep running. The command makes a new directory, for example `/var/backups/gantry/gantry-20261225T030000Z`, and prints what is in it as JSON. It exits with `0` when the backup is complete. A backup that fails is removed and never gets its final name.
@@ -219,7 +219,7 @@ This single local run measures a scripted recovery with pre-staged data. It give
 ### Check a backup
 
 ```bash
-sudo -u gantry gantry --verify-backup /var/backups/gantry/gantry-20261225T030000Z
+sudo -u gantry /usr/local/bin/gantry --verify-backup /var/backups/gantry/gantry-20261225T030000Z
 ```
 
 This reads every file and compares it with its digest, checks the database, and checks the hash chain of the audit log. It needs no key and changes nothing. It exits with `0` if the backup can be restored and with `1` if not, and says what is wrong. Run it on the copy that you would restore from.
@@ -237,18 +237,18 @@ mv /var/lib/gantry /var/lib/gantry.old
 install -d -m 0700 -o gantry -g gantry /var/lib/gantry
 
 # 2. Check and restore. The data directory must be empty; nothing is overwritten.
-sudo -u gantry gantry --data-dir /var/lib/gantry --restore /var/backups/gantry/gantry-20261225T030000Z
+sudo -u gantry /usr/local/bin/gantry --data-dir /var/lib/gantry --restore /var/backups/gantry/gantry-20261225T030000Z
 
 # 3. Put the keys back from where you keep them, if they were in the data folder. Otherwise see below.
 install -m 0600 -o gantry -g gantry /escrow/gantry.master.key /var/lib/gantry/gantry.master.key
 install -m 0600 -o gantry -g gantry /escrow/agency_signing_key.pem /var/lib/gantry/agency_signing_key.pem
 
 # 4. Check, and start
-sudo -u gantry gantry --data-dir /var/lib/gantry --verify-audit-log
+sudo -u gantry /usr/local/bin/gantry --data-dir /var/lib/gantry --verify-audit-log
 systemctl start gantry
 
 # 5. After a few seconds: this ends without an error when Gantry is ready
-sudo -u gantry gantry --data-dir /var/lib/gantry --healthcheck
+sudo -u gantry /usr/local/bin/gantry --data-dir /var/lib/gantry --healthcheck
 ```
 
 **If `/etc/gantry/gantry.env` has `GANTRY_MASTER_KEY_FILE` and `GANTRY_SIGNING_KEY_FILE`,** Gantry takes the keys from there and not from the data folder. Leave out step 3 if they are still in place. On a new machine, put them there instead, under the names in your settings:

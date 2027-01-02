@@ -660,7 +660,7 @@ When a key is active, new writes of these values are encrypted:
 
 ```bash
 systemctl stop gantry
-sudo -u gantry gantry --data-dir /var/lib/gantry --change-master-key /secure/new-master.key
+sudo -u gantry /usr/local/bin/gantry --data-dir /var/lib/gantry --change-master-key /secure/new-master.key
 systemctl start gantry
 ```
 
@@ -668,7 +668,7 @@ systemctl start gantry
 - **Everything in the table above is encrypted again.** What was not encrypted before is encrypted as well. To encrypt older data with the key that you have, name that key: `--change-master-key /var/lib/gantry/gantry.master.key`.
 - **Gantry has to be stopped,** and the command checks that. Every stored file is read and written once, so the time depends on the disk.
 - **An interruption does no harm.** Run the same command again, and it goes on where it stopped. Until it has finished, Gantry does not start.
-- If the key is in the data directory, Gantry uses the new one from then on. The previous one is kept next to it as `gantry.master.key.<id>`. If you give the key with `GANTRY_MASTER_KEY` or `GANTRY_MASTER_KEY_FILE`, change that before you start Gantry. The command needs the setting with the previous key as well, and does not read `gantry.env`: for the service, put `env GANTRY_MASTER_KEY_FILE=/etc/gantry/master.key` between `sudo -u gantry` and `gantry`.
+- If the key is in the data directory, Gantry uses the new one from then on. The previous one is kept next to it as `gantry.master.key.<id>`. If you give the key with `GANTRY_MASTER_KEY` or `GANTRY_MASTER_KEY_FILE`, change that before you start Gantry. The command needs the setting with the previous key as well, and does not read `gantry.env`: for the service, put `env GANTRY_MASTER_KEY_FILE=/etc/gantry/master.key` between `sudo -u gantry` and `/usr/local/bin/gantry`.
 - **Keep the previous key as long as you keep backups from its time,** but not on this machine.
 - Files that cannot be read with the previous key either are listed and left as they are.
 - The audit log records the change (`storage.master_key.change`).

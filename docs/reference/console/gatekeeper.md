@@ -198,7 +198,7 @@ If data is damaged, profiles that do not allow vulnerabilities hold files with s
 
 The data also has packages that were made to do harm. They count as critical. Several advisories about one vulnerability become one line, with its CVE number if there is one, and with the version that fixes it according to all of them.
 
-If a proxy in front of Gantry limits uploads, allow 300 MB, or use the command on the server: `sudo -u gantry gantry --data-dir /var/lib/gantry --import-advisories npm.zip pypi.zip`. OSV does not sign its files, so check where they come from. The audit log has the SHA-256 of each one.
+If a proxy in front of Gantry limits uploads, allow 300 MB, or use the command on the server: `sudo -u gantry /usr/local/bin/gantry --data-dir /var/lib/gantry --import-advisories npm.zip pypi.zip`. OSV does not sign its files, so check where they come from. The audit log has the SHA-256 of each one.
 
 ### Import a threat feed
 

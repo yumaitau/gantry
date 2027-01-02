@@ -257,9 +257,9 @@ If a Gatekeeper profile requires a package check, that version can also hold fil
 2. **Put the older version in place, and do not start it yet.**
    - Service: run `install.sh` from the older archive. It does not start a Gantry that is stopped. **If Gantry still runs, or keeps trying to start, `install.sh` starts the older version at once, with the newer database.**
    - Docker Compose: name the older image in `GANTRY_IMAGE`, and run `docker compose pull gantry`. Without internet, load the image instead. Do not run `docker compose up` yet.
-   - Kubernetes: get the older chart, and write the older image into `kubernetes-restore.yaml`. Do not use `helm rollback`: it starts the older version with the newer database.
+   - Kubernetes: get the older chart, and write the older image into `kubernetes-restore.yaml`, with a new name for the volume. Do not use `helm rollback`: it starts the older version with the newer database.
 3. **Restore the backup** into an empty data folder or a new volume, and put the keys in place: [the steps](../BACKUP_AND_DR.md#restore), and [those for Kubernetes](../KUBERNETES.md#back-up-and-restore), there only steps 2 and 3, because step 4 would start the newer version again.
-4. **Start the older version** with the restored data. On Kubernetes, run `helm upgrade` with the older chart, `persistence.existingClaim: gantry-data-restored` in your values, and without `stopped`. If the older chart refuses a value because it does not know it, take that out.
+4. **Start the older version** with the restored data. On Kubernetes, run `helm upgrade` with the older chart, the new name of the volume as `persistence.existingClaim` in your values, and without `stopped`. If the older chart refuses a value because it does not know it, take that out.
 5. Import the [vulnerability data](../reference/console/gatekeeper.md#vulnerability-data) again if you use it, because it is not in a backup. Then check Gantry as after an update.
 
 **You need no restore** if the newer version only refused to start because of OpenID Connect, and you have not set `GANTRY_RETIRE_OIDC_SIGN_IN`. Nothing was changed then. Install the older version again, and it starts with the same data.

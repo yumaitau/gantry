@@ -210,7 +210,7 @@ That volume is in the same cluster. Copy the backups, or snapshots of the volume
 **To restore one, use a new volume.** Then the old one stays as it is, in case you still need something from it.
 
 1. Stop Gantry: run `helm upgrade` as before, with `--set stopped=true`.
-2. In [`kubernetes-restore.yaml`](../packaging/kubernetes-restore.yaml), fill in the name of the backup, the image, and the size of the volume. The names of the backups are in the log of Gantry. Then run it, and read what it says:
+2. In [`kubernetes-restore.yaml`](../packaging/kubernetes-restore.yaml), fill in the name of the backup, the image, the size of the volume, and **a new name for the volume, in two places.** Take one that `kubectl -n gantry get pvc` does not show, such as `gantry-data-20270102`, each time you restore. As long as it says `gantry-data-NEW`, Kubernetes refuses the volume, and nothing is restored. The names of the backups are in the log of Gantry. Then run it, and read what it says:
 
    ```bash
    kubectl apply -f kubernetes-restore.yaml
@@ -218,10 +218,13 @@ That volume is in the same cluster. Copy the backups, or snapshots of the volume
    kubectl -n gantry logs gantry-restore
    ```
 
-   **Go on only if it says `Succeeded`.** Otherwise Gantry would start without any data. To try again, delete the pod and the claim `gantry-data-restored` first.
+   **Go on only if it says `Succeeded`.** Otherwise Gantry would start without any data. To try again, delete the pod, and take another new name for the volume.
+
+   **Do not delete a claim to make room for a restore.** After an earlier restore, Gantry lives on the claim that `persistence.existingClaim` names in your values, and that can be the only place with the present data.
 
 3. Delete the pod: `kubectl -n gantry delete pod gantry-restore`
-4. In your values, set `persistence.existingClaim: gantry-data-restored`, and run `helm upgrade` without `stopped`. Keep that value from now on: without it, Gantry goes back to the old volume.
+4. In your values, set `persistence.existingClaim` to the new name, and run `helm upgrade` without `stopped`. Keep that value from now on: without it, Gantry goes back to its first volume, `gantry-data`.
+5. Keep the volume from before until you are sure that nothing is missing. If you delete its claim then, look first that `kubectl -n gantry get pod gantry-0 -o jsonpath='{.spec.volumes[*].persistentVolumeClaim.claimName}'` does not name it.
 
 If you did not use `keys.existingSecret`, the signing key is on the old volume, and Gantry makes a new one. [Whoever checks its signatures](reference/CONFIGURATION.md#6-encryption-at-rest-and-signing-keys) then needs the new public key.
 

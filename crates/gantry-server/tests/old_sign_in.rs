@@ -3,7 +3,8 @@
 
 use std::io::{BufRead, BufReader};
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use gantry_store::Datastore;
 
@@ -75,11 +76,25 @@ fn gantry(folder: &Path, options: &[&str]) -> Command {
     command
 }
 
-/// It has to stop by itself. What it says comes back.
+/// It has to stop by itself, and soon. What it says comes back.
 fn refused(folder: &Path, options: &[&str]) -> String {
-    let Output { status, stderr, .. } = gantry(folder, options).output().unwrap();
-    let said = String::from_utf8_lossy(&stderr).into_owned();
-    assert!(!status.success(), "{said}");
+    let mut server = gantry(folder, options)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(60);
+    while server.try_wait().unwrap().is_none() {
+        if Instant::now() > end {
+            let _ = server.kill();
+            let _ = server.wait();
+            panic!("it started although it has to refuse: {options:?}");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let output = server.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(!output.status.success(), "{said}");
     said
 }
 

@@ -199,16 +199,38 @@ if k logs gantry-0 | grep '"level":"ERROR"' | grep -v "no antivirus is set up"; 
 backup=$(k exec gantry-0 -- /usr/local/bin/gantry --backup /backups/gantry 2>&1 | sed -n 's|^Backed up to /backups/gantry/||p')
 [ -n "$backup" ]
 
+restore_to() { # restore_to <new claim>: as docs/KUBERNETES.md says
+  sed -e "s|/NAME |/$backup |" -e "s|image: [^ ]*|image: $image|" -e 's|storage: 50Gi|storage: 1Gi|' \
+    -e "s|gantry-data-NEW|$1|" \
+    -e 's|# storageClassName: *<-.*|storageClassName: disk|' "$here/../kubernetes-restore.yaml" | k apply -f -
+  for _ in $(seq 60); do k get pod gantry-restore -o jsonpath='{.status.phase}' | grep -E 'Succeeded|Failed' && break; sleep 2; done
+  k logs gantry-restore
+  k get pod gantry-restore -o jsonpath='{.status.phase}' | grep -x Succeeded
+  k delete pod gantry-restore
+}
+uses_claim() { k get pod gantry-0 -o jsonpath='{.spec.volumes[*].persistentVolumeClaim.claimName}' | tr ' ' '\n' | grep -qx "$1"; }
+
 echo "--- a backup, restored next to the old volume"
 upgrade --set stopped=true
 k wait pod/gantry-0 --for=delete --timeout=90s
-sed -e "s|/NAME |/$backup |" -e "s|image: [^ ]*|image: $image|" -e 's|storage: 50Gi|storage: 1Gi|' \
-  -e 's|# storageClassName: *<-.*|storageClassName: disk|' "$here/../kubernetes-restore.yaml" | k apply -f -
-for _ in $(seq 60); do k get pod gantry-restore -o jsonpath='{.status.phase}' | grep -E 'Succeeded|Failed' && break; sleep 2; done
-k logs gantry-restore
-k get pod gantry-restore -o jsonpath='{.status.phase}' | grep -x Succeeded
-k delete pod gantry-restore
-upgrade --set persistence.existingClaim=gantry-data-restored
+# Whoever forgets to choose a name gets no volume, and not one that is in use.
+if k apply --dry-run=server -f "$here/../kubernetes-restore.yaml" > /dev/null 2>&1; then
+  echo "the restore went on without a name for its volume" >&2
+  exit 1
+fi
+restore_to gantry-data-first
+upgrade --set persistence.existingClaim=gantry-data-first
 use https --cacert "$work/tls.crt"
-k get pvc gantry-data gantry-data-restored gantry-backups
+uses_claim gantry-data-first
+
+echo "--- restored once more: the volume that Gantry lives on now stays"
+live=$(k get pvc gantry-data-first -o jsonpath='{.metadata.uid}')
+upgrade --set persistence.existingClaim=gantry-data-first --set stopped=true
+k wait pod/gantry-0 --for=delete --timeout=90s
+restore_to gantry-data-second
+upgrade --set persistence.existingClaim=gantry-data-second
+use https --cacert "$work/tls.crt"
+uses_claim gantry-data-second
+[ "$(k get pvc gantry-data-first -o jsonpath='{.metadata.uid}')" = "$live" ]
+k get pvc gantry-data gantry-data-first gantry-data-second gantry-backups
 echo "The chart works"

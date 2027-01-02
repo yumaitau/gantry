@@ -90,8 +90,8 @@ Follow this sequence for every minor or patch release. Install security fixes wi
 3. Run the upgrade first on a non-production test server and execute `scripts/acceptance-test.py`.
 4. Take and verify a fresh production backup immediately before cutover:
    ```bash
-   sudo -u gantry gantry --data-dir /var/lib/gantry --backup /var/backups/gantry
-   sudo -u gantry gantry --verify-backup /var/backups/gantry/<backup-name>
+   sudo -u gantry /usr/local/bin/gantry --data-dir /var/lib/gantry --backup /var/backups/gantry
+   sudo -u gantry /usr/local/bin/gantry --verify-backup /var/backups/gantry/<backup-name>
    ```
    Copy that verified backup to offsite storage before touching the running binary or container.
 
@@ -162,7 +162,7 @@ Rotating the master key re-encrypts every encrypted database secret and filestor
    ```bash
    systemctl stop gantry
    sudo -u gantry env GANTRY_MASTER_KEY_FILE=/etc/gantry/master.key \
-     gantry --data-dir /var/lib/gantry --change-master-key /etc/gantry/master.key.new
+     /usr/local/bin/gantry --data-dir /var/lib/gantry --change-master-key /etc/gantry/master.key.new
    ```
 4. When it has finished, replace the key file:
    ```bash

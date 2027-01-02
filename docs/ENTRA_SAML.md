@@ -21,7 +21,18 @@ It goes on only after you set `GANTRY_RETIRE_OIDC_SIGN_IN=true` (or start it wit
 1. Back up Gantry and record the existing group mappings. Verify that you can sign in locally with an administrator account, including its second factor. If two administrators must agree, verify two local accounts.
 2. Before upgrading production, rehearse on an isolated test installation of the new build with its own HTTPS origin and Entra test application. Follow the [setup steps](#configure-the-enterprise-application) below. Keep the local administrator signed in. In a private browser profile, sign in with an assigned test user and verify the expected roles and clearance.
 3. On the test installation, disable the Entra connection. In a fresh browser profile, sign in locally and open **System → Users → Single sign-on**. Re-enable the connection. If two administrators must agree, the second one has to approve both: disabling it and enabling it again. If either sign-in fails, [resolve the problem](#troubleshooting) before upgrading production.
-4. Install the new version on production with `GANTRY_RETIRE_OIDC_SIGN_IN=true` in its settings: `/etc/gantry/gantry.env` for the service, `.env` beside `docker-compose.yml`, or `settings` of the Helm chart.
+4. Install the new version on production with `GANTRY_RETIRE_OIDC_SIGN_IN=true` in its settings:
+   - Service: in `/etc/gantry/gantry.env`.
+   - Docker Compose: under `environment` of the service, in `docker-compose.override.yml`. In `.env` alone it does nothing if your `docker-compose.yml` is from 0.1.5 or older, because that file does not pass it on:
+
+     ```yaml
+     services:
+       gantry:
+         environment:
+           GANTRY_RETIRE_OIDC_SIGN_IN: "true"
+     ```
+
+   - Kubernetes: `settings: { GANTRY_RETIRE_OIDC_SIGN_IN: "true" }` in the values of the chart.
 5. Sign in locally, configure the production connection and [move existing accounts](#move-existing-accounts). Remove retired connections only after checking the replacement.
 6. Take `GANTRY_RETIRE_OIDC_SIGN_IN` out of the settings. It has no effect any more, and the audit log has the entry `sso.retire` with the names of the connections.
 
