@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use gantry_models::{DriveCounts, DriveFile, DriveFileState, DriveImport};
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{params, types::Value, OptionalExtension, Row};
 
 use crate::datastore::{fmt_dt, parse_dt, Datastore};
 use crate::error::{StoreError, StoreResult};
@@ -25,7 +25,8 @@ pub enum DriveImportEntry {
     Ok(DriveImport),
     Damaged {
         id: String,
-        username: String,
+        /// `None` if the stored `username` column itself could not be decoded as UTF-8 text.
+        username: Option<String>,
         /// Populated when the JSON payload itself was readable and only `copied_at` was invalid,
         /// allowing callers to enforce classification checks before treating the row as in-scope.
         classification: Option<String>,
@@ -114,21 +115,75 @@ const SQL_PAGE_USER_AFTER: &str =
     WHERE username = ?1 AND (started_at, id) < (?2, ?3)
     ORDER BY started_at DESC, id DESC LIMIT ?4";
 
+fn value_to_string(col: &str, value: Value) -> Result<String, String> {
+    match value {
+        Value::Text(s) => Ok(s),
+        Value::Blob(bytes) => {
+            String::from_utf8(bytes).map_err(|err| format!("{col} is not valid UTF-8: {err}"))
+        }
+        Value::Null => Err(format!("{col} is unexpectedly NULL")),
+        Value::Integer(_) | Value::Real(_) => Err(format!("{col} has unexpected SQL type")),
+    }
+}
+
+fn opt_value_to_string(col: &str, value: Value) -> Result<Option<String>, String> {
+    match value {
+        Value::Null => Ok(None),
+        other => value_to_string(col, other).map(Some),
+    }
+}
+
 fn parse_import_entry(
     id: String,
-    username: String,
-    data: String,
-    copied_at: Option<String>,
+    username_val: Value,
+    data_val: Value,
+    copied_at_val: Value,
 ) -> DriveImportEntry {
+    let username = match value_to_string("username", username_val) {
+        Ok(u) => u,
+        Err(reason) => {
+            return DriveImportEntry::Damaged {
+                id,
+                username: None,
+                classification: None,
+                target_classification: None,
+                reason,
+            };
+        }
+    };
+    let data = match value_to_string("data", data_val) {
+        Ok(d) => d,
+        Err(reason) => {
+            return DriveImportEntry::Damaged {
+                id,
+                username: Some(username),
+                classification: None,
+                target_classification: None,
+                reason,
+            };
+        }
+    };
     let mut import: DriveImport = match serde_json::from_str(&data) {
         Ok(import) => import,
         Err(err) => {
             return DriveImportEntry::Damaged {
                 id,
-                username,
+                username: Some(username),
                 classification: None,
                 target_classification: None,
                 reason: format!("invalid drive import JSON: {err}"),
+            };
+        }
+    };
+    let copied_at = match opt_value_to_string("copied_at", copied_at_val) {
+        Ok(v) => v,
+        Err(reason) => {
+            return DriveImportEntry::Damaged {
+                id,
+                username: Some(username),
+                classification: Some(import.classification),
+                target_classification: Some(import.target_classification),
+                reason,
             };
         }
     };
@@ -139,7 +194,7 @@ fn parse_import_entry(
         }
         Err(_) => DriveImportEntry::Damaged {
             id,
-            username,
+            username: Some(username),
             classification: Some(import.classification),
             target_classification: Some(import.target_classification),
             reason: "unreadable drive import copied_at timestamp".to_string(),
@@ -147,7 +202,7 @@ fn parse_import_entry(
     }
 }
 
-fn scan_row(row: &Row) -> rusqlite::Result<(DriveImportPosition, String, String, Option<String>)> {
+fn scan_row(row: &Row) -> rusqlite::Result<(DriveImportPosition, Value, Value, Value)> {
     Ok((
         DriveImportPosition {
             started_at: row.get("started_at")?,
@@ -215,31 +270,30 @@ impl Datastore {
         let conn = self.conn()?;
         let limit = limit.max(1);
         let limit_i64 = limit as i64;
-        let raw_rows: Vec<(DriveImportPosition, String, String, Option<String>)> =
-            match (username, position) {
-                (None, None) => {
-                    let mut stmt = conn.prepare_cached(SQL_PAGE_ALL_FIRST)?;
-                    let mapped = stmt.query_map(params![limit_i64], scan_row)?;
-                    mapped.collect::<Result<_, _>>()?
-                }
-                (None, Some(pos)) => {
-                    let mut stmt = conn.prepare_cached(SQL_PAGE_ALL_AFTER)?;
-                    let mapped =
-                        stmt.query_map(params![&pos.started_at, &pos.id, limit_i64], scan_row)?;
-                    mapped.collect::<Result<_, _>>()?
-                }
-                (Some(user), None) => {
-                    let mut stmt = conn.prepare_cached(SQL_PAGE_USER_FIRST)?;
-                    let mapped = stmt.query_map(params![user, limit_i64], scan_row)?;
-                    mapped.collect::<Result<_, _>>()?
-                }
-                (Some(user), Some(pos)) => {
-                    let mut stmt = conn.prepare_cached(SQL_PAGE_USER_AFTER)?;
-                    let mapped = stmt
-                        .query_map(params![user, &pos.started_at, &pos.id, limit_i64], scan_row)?;
-                    mapped.collect::<Result<_, _>>()?
-                }
-            };
+        let raw_rows: Vec<(DriveImportPosition, Value, Value, Value)> = match (username, position) {
+            (None, None) => {
+                let mut stmt = conn.prepare_cached(SQL_PAGE_ALL_FIRST)?;
+                let mapped = stmt.query_map(params![limit_i64], scan_row)?;
+                mapped.collect::<Result<_, _>>()?
+            }
+            (None, Some(pos)) => {
+                let mut stmt = conn.prepare_cached(SQL_PAGE_ALL_AFTER)?;
+                let mapped =
+                    stmt.query_map(params![&pos.started_at, &pos.id, limit_i64], scan_row)?;
+                mapped.collect::<Result<_, _>>()?
+            }
+            (Some(user), None) => {
+                let mut stmt = conn.prepare_cached(SQL_PAGE_USER_FIRST)?;
+                let mapped = stmt.query_map(params![user, limit_i64], scan_row)?;
+                mapped.collect::<Result<_, _>>()?
+            }
+            (Some(user), Some(pos)) => {
+                let mut stmt = conn.prepare_cached(SQL_PAGE_USER_AFTER)?;
+                let mapped =
+                    stmt.query_map(params![user, &pos.started_at, &pos.id, limit_i64], scan_row)?;
+                mapped.collect::<Result<_, _>>()?
+            }
+        };
 
         let mut entries = Vec::with_capacity(raw_rows.len());
         let mut last = None;
@@ -483,6 +537,8 @@ mod tests {
             ("di-0000000000000001", "ada", "TLP:CLEAR"),
             ("di-0000000000000002", "boss", "TLP:RED"),
             ("di-0000000000000003", "ada", "TLP:CLEAR"),
+            ("di-0000000000000004", "ada", "TLP:CLEAR"),
+            ("di-0000000000000005", "ada", "TLP:CLEAR"),
         ]
         .into_iter()
         .enumerate()
@@ -505,7 +561,7 @@ mod tests {
             .unwrap();
         }
 
-        // Damage JSON on row 1 and copied_at on row 2.
+        // Damage JSON on row 1, copied_at on row 2, non-UTF-8 data on row 3, non-UTF-8 username on row 4.
         {
             let conn = db.conn().unwrap();
             conn.execute(
@@ -518,33 +574,59 @@ mod tests {
                 [],
             )
             .unwrap();
+            conn.execute(
+                "UPDATE drive_imports SET data = X'FFFE' WHERE id = 'di-0000000000000003'",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "UPDATE drive_imports SET username = X'FFFE' WHERE id = 'di-0000000000000004'",
+                [],
+            )
+            .unwrap();
         }
 
         let (entries, next) = db.drive_imports_page(None, None, 10).unwrap();
         assert!(next.is_none());
-        assert_eq!(entries.len(), 3);
+        assert_eq!(entries.len(), 5);
         assert!(
-            matches!(&entries[0], DriveImportEntry::Ok(imp) if imp.id == "di-0000000000000003")
+            matches!(&entries[0], DriveImportEntry::Ok(imp) if imp.id == "di-0000000000000005")
         );
         assert!(matches!(
             &entries[1],
             DriveImportEntry::Damaged {
                 id,
-                username,
-                classification: Some(c),
-                target_classification: Some(tc),
+                classification: None,
+                target_classification: None,
                 ..
-            } if id == "di-0000000000000002" && username == "boss" && c == "TLP:RED" && tc == "TLP:RED"
+            } if id == "di-0000000000000004"
         ));
         assert!(matches!(
             &entries[2],
             DriveImportEntry::Damaged {
                 id,
-                username,
                 classification: None,
                 target_classification: None,
                 ..
-            } if id == "di-0000000000000001" && username == "ada"
+            } if id == "di-0000000000000003"
+        ));
+        assert!(matches!(
+            &entries[3],
+            DriveImportEntry::Damaged {
+                id,
+                classification: Some(c),
+                target_classification: Some(tc),
+                ..
+            } if id == "di-0000000000000002" && c == "TLP:RED" && tc == "TLP:RED"
+        ));
+        assert!(matches!(
+            &entries[4],
+            DriveImportEntry::Damaged {
+                id,
+                classification: None,
+                target_classification: None,
+                ..
+            } if id == "di-0000000000000001"
         ));
     }
 }

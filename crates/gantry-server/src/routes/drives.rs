@@ -257,22 +257,25 @@ fn find_visible_imports(
         .markings()
         .prepare_clearance(&caller.user.classification);
     let can_count_unreadable = sees_all
-        && (caller.is_effective_admin()
-            || !state.markings().enforce()
+        && (!state.markings().enforce()
             || clearance
                 .is_accessible(state.markings().restricted())
                 .unwrap_or(false));
-    let mut marking_cache: HashMap<String, bool> = HashMap::new();
-    let mut is_cleared_marking = |marking: &str| -> bool {
-        if let Some(&allowed) = marking_cache.get(marking) {
-            return allowed;
+    let mut marking_cache: HashMap<String, Result<bool, String>> = HashMap::new();
+    let mut check_marking = |marking: &str| -> Result<bool, String> {
+        if let Some(cached) = marking_cache.get(marking) {
+            return cached.clone();
         }
-        let allowed = clearance.is_accessible(marking).unwrap_or(false);
-        marking_cache.insert(marking.to_string(), allowed);
-        allowed
+        let outcome = clearance.is_accessible(marking).map_err(|e| e.to_string());
+        marking_cache.insert(marking.to_string(), outcome.clone());
+        outcome
     };
-    let mut is_cleared_pair = |class: &str, target_class: &str| -> bool {
-        is_cleared_marking(class) && is_cleared_marking(target_class)
+    let mut check_pair = |class: &str, target_class: &str| -> Result<bool, String> {
+        match (check_marking(class), check_marking(target_class)) {
+            (Ok(false), _) | (_, Ok(false)) => Ok(false),
+            (Ok(true), Ok(true)) => Ok(true),
+            (Err(err), _) | (_, Err(err)) => Err(err),
+        }
     };
 
     let mut searched = 0usize;
@@ -283,13 +286,25 @@ fn find_visible_imports(
 
     if let Some(station) = station {
         if let Some(visit) = stations::visit_now(state, &station)? {
-            if is_cleared_pair(&visit.classification, &visit.target_classification) {
-                searched = 1;
-                if matches_words(&visit, words) {
-                    if offset == 0 && limit > 0 {
-                        page.push(visit);
+            match check_pair(&visit.classification, &visit.target_classification) {
+                Ok(true) => {
+                    searched = 1;
+                    if matches_words(&visit, words) {
+                        if offset == 0 && limit > 0 {
+                            page.push(visit);
+                        }
+                        total = 1;
                     }
-                    total = 1;
+                }
+                Ok(false) => {}
+                Err(err) => {
+                    tracing::error!(
+                        import_id = %visit.id,
+                        error = %err,
+                        "Unreadable classification marking on drive_imports row; hiding row"
+                    );
+                    incomplete = true;
+                    unreadable_count += 1;
                 }
             }
         }
@@ -305,20 +320,30 @@ fn find_visible_imports(
                 match entry {
                     DriveImportEntry::Ok(import) => {
                         let allowed_owner = sees_all || is_own(caller, &import);
-                        if !allowed_owner
-                            || !is_cleared_pair(
-                                &import.classification,
-                                &import.target_classification,
-                            )
-                        {
+                        if !allowed_owner {
                             continue;
                         }
-                        searched += 1;
-                        if matches_words(&import, words) {
-                            if total >= offset && page.len() < limit {
-                                page.push(import);
+                        match check_pair(&import.classification, &import.target_classification) {
+                            Ok(true) => {
+                                searched += 1;
+                                if matches_words(&import, words) {
+                                    if total >= offset && page.len() < limit {
+                                        page.push(import);
+                                    }
+                                    total += 1;
+                                }
                             }
-                            total += 1;
+                            Ok(false) => continue,
+                            Err(err) => {
+                                tracing::error!(
+                                    import_id = %import.id,
+                                    error = %err,
+                                    "Unreadable classification marking on drive_imports row; hiding row"
+                                );
+                                incomplete = true;
+                                unreadable_count += 1;
+                                continue;
+                            }
                         }
                     }
                     DriveImportEntry::Damaged {
@@ -333,8 +358,10 @@ fn find_visible_imports(
                             error = %reason,
                             "Unreadable drive_imports row skipped while listing drive imports"
                         );
-                        let allowed_owner =
-                            sees_all || row_owner.eq_ignore_ascii_case(&caller.user.username);
+                        let allowed_owner = sees_all
+                            || row_owner
+                                .as_deref()
+                                .is_some_and(|u| u.eq_ignore_ascii_case(&caller.user.username));
                         if !allowed_owner {
                             continue;
                         }
@@ -343,7 +370,7 @@ fn find_visible_imports(
                         if let (Some(class), Some(target_class)) =
                             (classification.as_deref(), target_classification.as_deref())
                         {
-                            if !is_cleared_pair(class, target_class) {
+                            if matches!(check_pair(class, target_class), Ok(false)) {
                                 continue;
                             }
                         }
@@ -831,8 +858,13 @@ mod tests {
         };
 
         let damaged_id = "di-deadbeef12345678";
+        let bad_marking_id = "di-baadf00d12345678";
         let healthy_id = "di-0000000000000099";
-        for (id, label) in [(damaged_id, "Broken"), (healthy_id, "Healthy")] {
+        for (id, label, marking) in [
+            (damaged_id, "Broken", "TLP:CLEAR"),
+            (bad_marking_id, "Bad Marking", "NOT_A_MARKING"),
+            (healthy_id, "Healthy", "TLP:CLEAR"),
+        ] {
             engine
                 .db()
                 .add_drive_import(&DriveImport {
@@ -844,7 +876,7 @@ mod tests {
                     profile_name: "default".to_string(),
                     source_domain: "Camera".to_string(),
                     target_domain: "Office".to_string(),
-                    classification: "TLP:CLEAR".to_string(),
+                    classification: marking.to_string(),
                     target_classification: "TLP:CLEAR".to_string(),
                     started_at: Utc::now(),
                     copied_at: None,
@@ -869,7 +901,7 @@ mod tests {
         });
 
         assert!(page.incomplete);
-        assert_eq!(page.unreadable, Some(1));
+        assert_eq!(page.unreadable, Some(2));
         assert_eq!(page.items.len(), 1);
         assert_eq!(page.items[0].import.id, healthy_id);
 
@@ -877,6 +909,10 @@ mod tests {
         assert!(
             logged.contains(damaged_id),
             "server log must name the exact damaged import ID {damaged_id}, got: {logged}"
+        );
+        assert!(
+            logged.contains(bad_marking_id),
+            "server log must name the exact unreadable-marking import ID {bad_marking_id}, got: {logged}"
         );
     }
 }

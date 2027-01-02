@@ -332,12 +332,22 @@ async fn one_refused_copy_does_not_keep_the_others_from_their_list() {
 }
 
 fn person_with(server: &Server, name: &str, roles: &[&str], clearance: &str) -> String {
+    person_with_admin(server, name, roles, clearance, false)
+}
+
+fn person_with_admin(
+    server: &Server,
+    name: &str,
+    roles: &[&str],
+    clearance: &str,
+    is_admin: bool,
+) -> String {
     let user: gantry_models::User = serde_json::from_value(json!({
         "username": name,
         "name": name,
         "classification": clearance,
         "roles": roles,
-        "is_admin": false,
+        "is_admin": is_admin,
         "is_active": true,
         "password_hash": "CANARY-password-hash",
         "email": format!("{name}@example.test"),
@@ -813,6 +823,29 @@ async fn older_imports_beyond_200_are_found_with_visibility_applied_before_count
     assert_eq!(boss_two_damaged["total"], 6);
     assert_eq!(boss_two_damaged["searched"], 213);
 
+    // An administrator without full clearance must NOT receive the exact unreadable count.
+    let clear_admin = person_with_admin(&server, "low-admin", &["user"], "TLP:CLEAR", true);
+    let clear_admin_partial =
+        done(&server, &clear_admin, "get", "drive?q=Recent", Value::Null).await;
+    assert_eq!(clear_admin_partial["incomplete"], true);
+    assert!(
+        clear_admin_partial.get("unreadable").is_none(),
+        "administrator without full clearance must not receive an unreadable count"
+    );
+
+    // 3) A non-UTF-8 byte in `data` must also yield a damaged row rather than a 500 for everyone.
+    let bad_utf8_id = "di-0000000000000005";
+    conn.execute(
+        "UPDATE drive_imports SET data = X'FFFE' WHERE id = ?1",
+        [bad_utf8_id],
+    )
+    .unwrap();
+    let boss_three_damaged = done(&server, &boss, "get", "drive?q=Recent", Value::Null).await;
+    assert_eq!(boss_three_damaged["incomplete"], true);
+    assert_eq!(boss_three_damaged["unreadable"], 3);
+    assert_eq!(boss_three_damaged["total"], 6);
+    assert_eq!(boss_three_damaged["searched"], 212);
+
     // Direct fetch of the corrupt JSON row still returns 500.
     let (status, _) = call(
         &server,
@@ -837,11 +870,12 @@ async fn multi_chunk_scan_beyond_500_rows_preserves_equal_timestamps_across_chun
     let base = Utc::now() - Duration::hours(48);
     let total_rows = 1050i64;
     for n in 0..total_rows {
-        // Force identical timestamps straddling both SCAN_CHUNK (500) boundaries (495..505 and 995..1005).
-        let ts_bucket = if (495..505).contains(&n) {
-            500
-        } else if (995..1005).contains(&n) {
-            1000
+        // Ordered newest first (n = 1049..0), SCAN_CHUNK = 500 splits between rows 550/549 and 50/49.
+        // Force identical timestamps right across both chunk boundaries (545..555 and 45..55).
+        let ts_bucket = if (545..555).contains(&n) {
+            550
+        } else if (45..55).contains(&n) {
+            50
         } else {
             n
         };
