@@ -229,6 +229,9 @@ has_env "$edge_null_labels" GANTRY_HTTP_PEER_POLICY unrestricted_rule
 edge_null=$(chart --set existingSecret=s \
   --set-json 'networkPolicy.from=[{"ipBlock":{"cidr":"10.20.0.0/20","except":null},"podSelector":null}]')
 has_env "$edge_null" GANTRY_HTTP_PEER_POLICY network_policy
+edge_null_block=$(chart --set existingSecret=s \
+  --set-json 'networkPolicy.from=[{"ipBlock":null,"podSelector":{}}]')
+has_env "$edge_null_block" GANTRY_HTTP_PEER_POLICY network_policy
 edge_same_ns=$(chart --set existingSecret=s \
   --set-json 'networkPolicy.from=[{"podSelector":{}}]')
 has_env "$edge_same_ns" GANTRY_HTTP_PEER_POLICY network_policy

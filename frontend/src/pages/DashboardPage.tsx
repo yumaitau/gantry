@@ -26,6 +26,8 @@ export function DashboardPage() {
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [status, setStatus] = useState<SystemStatusResponse | null>(null);
   const [hasStatusFailed, setHasStatusFailed] = useState(false);
+  /** Requests can overlap. An answer to an older one must not replace what a newer one said. */
+  const statusRequests = useRef({ sent: 0, shown: 0 });
   const isAdmin = Boolean(user?.is_admin);
   const [dragOver, setDragOver] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -53,12 +55,21 @@ export function DashboardPage() {
   // A full disk or an old certificate is no alert about a file, and nobody opens Status every morning.
   const lookAtStatus = useCallback(() => {
     if (!isAdmin) return;
+    const request = ++statusRequests.current.sent;
+    const isOld = () => {
+      if (request < statusRequests.current.shown) return true;
+      statusRequests.current.shown = request;
+      return false;
+    };
     systemApi.status().then(
       (found) => {
+        if (isOld()) return;
         setStatus(found);
         setHasStatusFailed(false);
       },
-      () => setHasStatusFailed(true)
+      () => {
+        if (!isOld()) setHasStatusFailed(true);
+      }
     );
   }, [isAdmin]);
   useEffect(() => {

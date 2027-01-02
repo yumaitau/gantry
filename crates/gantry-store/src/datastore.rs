@@ -1559,6 +1559,25 @@ impl Datastore {
             .with_init(|conn| {
                 conn.execute_batch("PRAGMA busy_timeout = 5000; PRAGMA query_only = ON;")
             });
+        Self::without_migrations(manager)
+    }
+
+    /// Open the database as an older version left it, to change it before it is brought up to date.
+    pub(crate) fn open_as_it_is(path: &Path) -> StoreResult<Self> {
+        let flags =
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let manager = SqliteConnectionManager::file(path)
+            .with_flags(flags)
+            .with_init(|conn| {
+                conn.execute_batch(
+                    "PRAGMA busy_timeout = 5000; PRAGMA synchronous = FULL; PRAGMA secure_delete = ON;
+                     PRAGMA foreign_keys = ON;",
+                )
+            });
+        Self::without_migrations(manager)
+    }
+
+    fn without_migrations(manager: SqliteConnectionManager) -> StoreResult<Self> {
         let pool = Pool::builder()
             .max_size(4)
             .connection_timeout(std::time::Duration::from_secs(10))
@@ -1637,28 +1656,9 @@ impl Datastore {
     ///
     /// `accept_new_key` is for when the old key is lost for good.
     pub fn verify_or_store_master_key(&self, accept_new_key: bool) -> StoreResult<()> {
-        if let Some(new) = self.meta(crate::rekey::UNFINISHED)? {
-            return Err(StoreError::Crypto(format!(
-                "the change to master key '{new}' was interrupted. Run `gantry --change-master-key` \
-                 again, with the file that has the new key"
-            )));
-        }
         let conn = self.conn()?;
-        let used = master_key_used(&conn)?;
         let active = self.encryption_key_id();
-        match (used.as_deref(), active) {
-            (Some(used), Some(active)) if used == active => {}
-            (Some(used), active) if !accept_new_key => {
-                let given = match active {
-                    Some(active) => format!("the key given now is '{active}'"),
-                    None => "no key is given now".to_string(),
-                };
-                return Err(StoreError::Crypto(format!(
-                    "this data is encrypted with master key '{used}', and {given}. {RESTORE_MASTER_KEY}"
-                )));
-            }
-            _ => {}
-        }
+        let used = check_master_key(&conn, active, accept_new_key)?;
         if used.as_deref() != active {
             Self::write_meta(&conn, "master_key_id", Some(active.unwrap_or("")))?;
         }
@@ -1669,66 +1669,18 @@ impl Datastore {
     /// Persist the active classification preset in `system_meta` on first initialization and
     /// refuse opening an existing datastore under a mismatched preset when classified rows exist.
     pub fn verify_or_store_classification_preset(&self, preset: &str) -> StoreResult<()> {
-        // The same scheme can be written in several ways.
-        let canonical = |name: &str| match Preset::from_name(name) {
-            Some(preset) => preset.name().to_string(),
-            None => name.trim().to_ascii_lowercase(),
-        };
-        let normalized = canonical(preset);
-        if normalized.is_empty() {
-            return Err(StoreError::InvalidKey(
-                "classification preset name must not be empty".to_string(),
-            ));
-        }
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let existing: Option<String> = tx
-            .query_row(
-                "SELECT value FROM system_meta WHERE key = 'classification_preset'",
-                [],
-                |r| r.get(0),
-            )
-            .optional()?;
-
+        let (normalized, existing) = check_classification_preset(&tx, preset)?;
         if let Some(stored) = existing {
-            if canonical(&stored) == normalized {
-                tx.commit()?;
-                return Ok(());
+            if canonical_preset(&stored) != normalized {
+                tx.execute(
+                    "UPDATE system_meta SET value = ?1, updated_at = ?2 WHERE key = 'classification_preset'",
+                    params![&normalized, fmt_dt(Utc::now())],
+                )?;
             }
-            if has_any_classified_rows(&tx)? {
-                return Err(StoreError::InvalidKey(format!(
-                    "classification preset mismatch: datastore was initialized under '{stored}' and contains classified rows; refusing to open under '{normalized}'"
-                )));
-            }
-            tx.execute(
-                "UPDATE system_meta SET value = ?1, updated_at = ?2 WHERE key = 'classification_preset'",
-                params![&normalized, fmt_dt(Utc::now())],
-            )?;
             tx.commit()?;
             return Ok(());
-        }
-
-        // First initialization (or pre-metadata upgrade): if classified rows already exist
-        // under a built-in preset, verify existing markings are valid under the requested preset.
-        if matches!(normalized.as_str(), "tlp" | "au_pspf_ism") && has_any_classified_rows(&tx)? {
-            let validator: &ClassificationEngine = if normalized == "au_pspf_ism" {
-                Preset::AuPspfIsm.engine()
-            } else {
-                Preset::Tlp.engine()
-            };
-            for &table in CLASSIFIED_TABLES {
-                let mut stmt =
-                    tx.prepare(&format!("SELECT DISTINCT classification FROM {table}"))?;
-                let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-                for c in rows {
-                    let c12n = c?;
-                    if !validator.is_valid(&c12n) {
-                        return Err(StoreError::InvalidKey(format!(
-                            "classification preset mismatch: table '{table}' contains marking '{c12n}' incompatible with preset '{normalized}'"
-                        )));
-                    }
-                }
-            }
         }
 
         tx.execute(
@@ -7662,7 +7614,7 @@ impl Datastore {
 
     /// Write an entry together with the change that it is about: both, or neither. No entry is written if `change`
     /// returns `false`.
-    fn write_with_entry(
+    pub(crate) fn write_with_entry(
         &self,
         actor: &str,
         action: &str,
@@ -9419,6 +9371,41 @@ pub(crate) fn master_key_used_in(path: &Path) -> StoreResult<Option<String>> {
     master_key_used(&*Datastore::open_read_only(path)?.conn()?)
 }
 
+/// Whether the data can be used with this master key. Changes nothing, and returns the key used so far.
+pub(crate) fn check_master_key(
+    conn: &rusqlite::Connection,
+    active: Option<&str>,
+    accept_new_key: bool,
+) -> StoreResult<Option<String>> {
+    if conn.table_exists(None, "system_meta")? {
+        let sql = "SELECT value FROM system_meta WHERE key = ?1";
+        let unfinished: Option<String> = conn
+            .query_row(sql, [crate::rekey::UNFINISHED], |r| r.get(0))
+            .optional()?;
+        if let Some(new) = unfinished {
+            return Err(StoreError::Crypto(format!(
+                "the change to master key '{new}' was interrupted. Run `gantry --change-master-key` \
+                 again, with the file that has the new key"
+            )));
+        }
+    }
+    let used = master_key_used(conn)?;
+    match (used.as_deref(), active) {
+        (Some(used), Some(active)) if used == active => {}
+        (Some(used), active) if !accept_new_key => {
+            let given = match active {
+                Some(active) => format!("the key given now is '{active}'"),
+                None => "no key is given now".to_string(),
+            };
+            return Err(StoreError::Crypto(format!(
+                "this data is encrypted with master key '{used}', and {given}. {RESTORE_MASTER_KEY}"
+            )));
+        }
+        _ => {}
+    }
+    Ok(used)
+}
+
 fn master_key_used(conn: &rusqlite::Connection) -> StoreResult<Option<String>> {
     if conn.table_exists(None, "system_meta")? {
         let recorded: Option<String> = conn
@@ -9761,11 +9748,80 @@ fn restrict_sqlite_files_0600(db_path: &Path) {
 #[cfg(not(unix))]
 fn restrict_sqlite_files_0600(_db_path: &Path) {}
 
+/// The same scheme can be written in several ways.
+fn canonical_preset(name: &str) -> String {
+    match Preset::from_name(name) {
+        Some(preset) => preset.name().to_string(),
+        None => name.trim().to_ascii_lowercase(),
+    }
+}
+
+/// Whether the data can be used with this marking scheme. Changes nothing, and returns the name of the scheme
+/// and the one that was stored.
+pub(crate) fn check_classification_preset(
+    conn: &rusqlite::Connection,
+    preset: &str,
+) -> StoreResult<(String, Option<String>)> {
+    let normalized = canonical_preset(preset);
+    if normalized.is_empty() {
+        return Err(StoreError::InvalidKey(
+            "classification preset name must not be empty".to_string(),
+        ));
+    }
+    let existing: Option<String> = match conn.table_exists(None, "system_meta")? {
+        true => conn
+            .query_row(
+                "SELECT value FROM system_meta WHERE key = 'classification_preset'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?,
+        false => None,
+    };
+    if let Some(stored) = &existing {
+        if canonical_preset(stored) != normalized && has_any_classified_rows(conn)? {
+            return Err(StoreError::InvalidKey(format!(
+                "classification preset mismatch: datastore was initialized under '{stored}' and contains classified rows; refusing to open under '{normalized}'"
+            )));
+        }
+        return Ok((normalized, existing));
+    }
+    // First initialization (or pre-metadata upgrade): if classified rows already exist
+    // under a built-in preset, verify existing markings are valid under the requested preset.
+    if matches!(normalized.as_str(), "tlp" | "au_pspf_ism") && has_any_classified_rows(conn)? {
+        let validator: &ClassificationEngine = if normalized == "au_pspf_ism" {
+            Preset::AuPspfIsm.engine()
+        } else {
+            Preset::Tlp.engine()
+        };
+        for &table in CLASSIFIED_TABLES {
+            if !conn.table_exists(None, table)? {
+                continue;
+            }
+            let mut stmt = conn.prepare(&format!("SELECT DISTINCT classification FROM {table}"))?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            for c in rows {
+                let c12n = c?;
+                if !validator.is_valid(&c12n) {
+                    return Err(StoreError::InvalidKey(format!(
+                        "classification preset mismatch: table '{table}' contains marking '{c12n}' incompatible with preset '{normalized}'"
+                    )));
+                }
+            }
+        }
+    }
+    Ok((normalized, existing))
+}
+
 fn has_any_classified_rows(conn: &rusqlite::Connection) -> StoreResult<bool> {
     for &table in CLASSIFIED_TABLES
         .iter()
         .chain(["transfer_quarantine", "external_shares", "ontologies"].iter())
     {
+        // An older version may not have had it.
+        if !conn.table_exists(None, table)? {
+            continue;
+        }
         let exists: i64 = conn.query_row(
             &format!("SELECT EXISTS(SELECT 1 FROM {table} LIMIT 1)"),
             [],
@@ -9790,28 +9846,35 @@ fn default_access_lvl(c12n: &str) -> i64 {
 
 // A 0.1.5 subject is opaque. Even a string that looks like a new object ID is
 // never proof of an Entra binding. Mark and revoke the old credentials once.
-pub(crate) fn migrate_sign_on(conn: &mut rusqlite::Connection) -> StoreResult<()> {
+fn migrate_sign_on(conn: &mut rusqlite::Connection) -> StoreResult<()> {
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    if !tx.query_row(
+    retire_sign_on(&tx)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Does nothing if it was done before.
+pub(crate) fn retire_sign_on(tx: &rusqlite::Transaction<'_>) -> StoreResult<()> {
+    if tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info('oidc_identities') WHERE name='protocol')",
         [],
         |r| r.get::<_, bool>(0),
     )? {
-        tx.execute_batch(
-            "ALTER TABLE oidc_identities ADD COLUMN protocol TEXT NOT NULL DEFAULT 'oidc';
-            DELETE FROM oidc_states;
-            DELETE FROM sessions WHERE username IN (SELECT username FROM oidc_identities);",
-        )?;
-        let accounts = {
-            let mut stmt = tx.prepare("SELECT DISTINCT username FROM oidc_identities")?;
-            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-            rows.collect::<Result<Vec<_>, _>>()?
-        };
-        for name in accounts {
-            clear_api_keys(&tx, &name)?;
-        }
+        return Ok(());
     }
-    tx.commit()?;
+    tx.execute_batch(
+        "ALTER TABLE oidc_identities ADD COLUMN protocol TEXT NOT NULL DEFAULT 'oidc';
+        DELETE FROM oidc_states;
+        DELETE FROM sessions WHERE username IN (SELECT username FROM oidc_identities);",
+    )?;
+    let accounts = {
+        let mut stmt = tx.prepare("SELECT DISTINCT username FROM oidc_identities")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    for name in accounts {
+        clear_api_keys(tx, &name)?;
+    }
     Ok(())
 }
 

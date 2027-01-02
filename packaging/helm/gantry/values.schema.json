@@ -406,7 +406,7 @@
       "minProperties": 1,
       "properties": {
         "ipBlock": {
-          "type": "object",
+          "type": ["object", "null"],
           "additionalProperties": false,
           "required": ["cidr"],
           "properties": {

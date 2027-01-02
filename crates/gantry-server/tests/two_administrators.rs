@@ -977,6 +977,52 @@ async fn whoever_approves_sees_who_else_can_use_the_account() {
     assert_eq!(status, 200);
 }
 
+/// Somebody whose sign-in went away is no second administrator. If they counted as one, the last other who
+/// can sign in would be turned off, and the next change would need nobody.
+#[tokio::test]
+async fn those_who_lost_their_sign_in_are_not_among_the_two_who_stay() {
+    let two = Two::new();
+    two.server.person("zoe", true);
+    let state = two
+        .server
+        .state
+        .clone()
+        .with_confirmed_roles(365)
+        .with_unused_days(45);
+    take_unconfirmed_roles(&state).await.unwrap();
+    let conn = rusqlite::Connection::open(two.server.database()).unwrap();
+    conn.execute_batch(
+        "INSERT INTO oidc_identities (provider_id,issuer,subject,username,created_at)
+         VALUES ('okta','previous','subject','zoe','2026-01-01T00:00:00Z');
+         UPDATE roles_confirmed SET at = '2020-01-01T00:00:00Z' WHERE username = 'eve';
+         DELETE FROM sessions WHERE username = 'eve';",
+    )
+    .unwrap();
+    let db = two.server.engine.db();
+    let idle = chrono::Utc::now() - chrono::Duration::days(46);
+    db.update_existing_user_atomic("eve", |user| {
+        user.created = idle;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(turn_off_unused(&state).await.unwrap(), 0, "eve has to stay");
+    assert_eq!(take_unconfirmed_roles(&state).await.unwrap(), 0);
+    let eve = db.get_user("eve").unwrap().unwrap();
+    assert!(eve.is_active && eve.is_admin);
+
+    // Zoe can go at any time, because nobody can sign in with that account.
+    conn.execute_batch("DELETE FROM sessions WHERE username = 'zoe'")
+        .unwrap();
+    db.update_existing_user_atomic("zoe", |user| {
+        user.created = idle;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(turn_off_unused(&state).await.unwrap(), 1);
+    assert!(!db.get_user("zoe").unwrap().unwrap().is_active);
+    assert!(db.get_user("eve").unwrap().unwrap().is_active);
+}
+
 /// With one administrator left, that one would need nobody.
 #[tokio::test]
 async fn gantry_leaves_two_administrators_by_itself() {

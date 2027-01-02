@@ -3664,6 +3664,8 @@ export function TransfersPage() {
   const loadSeq = useRef(0);
   /** When the newest load began, while it is still going on. */
   const loadingSince = useRef<number | null>(null);
+  /** What searches found since the newest load began, which it does not have. */
+  const foundMeanwhile = useRef<unknown[]>([]);
   const opened = useRef<string | null>(null);
   const displayedQuarantineId = useRef<string | null>(null);
   const [missingId, setMissingId] = useState<string | null>(null);
@@ -3681,6 +3683,7 @@ export function TransfersPage() {
   const loadQuarantine = useCallback(async (reviewed?: unknown) => {
     const myLoadSeq = ++loadSeq.current;
     const startedSearchSeq = searchSeq.current;
+    foundMeanwhile.current = [];
     loadingSince.current = Date.now();
     setLoadingQuarantine(true);
     // It counts, even if the list cannot be loaded now.
@@ -3705,11 +3708,10 @@ export function TransfersPage() {
       if (myLoadSeq !== loadSeq.current) return;
       const fresh = [...(found?.pages ?? []), open, displayed, waiting, undelivered, recent, linked, reviewed ? [reviewed] : []];
       // A newer search, or more matches of the same one, may have come while this refresh was under way. They stay.
+      // Anything else that this refresh did not bring is gone, or decided by somebody in the meantime.
+      setQuarantineItems(mergeQuarantineItems([...foundMeanwhile.current, ...fresh]));
       const hasMoved = searchedFor.current.place !== activeSearch.place;
-      if (searchSeq.current !== startedSearchSeq || hasMoved) {
-        setQuarantineItems((prev) => mergeQuarantineItems(fresh, prev));
-      } else {
-        setQuarantineItems(mergeQuarantineItems(fresh));
+      if (searchSeq.current === startedSearchSeq && !hasMoved) {
         if (found) {
           searchedFor.current = { ...activeSearch, place: found.place };
           setRefreshedSearch({
@@ -3752,6 +3754,7 @@ export function TransfersPage() {
     const { pages, place, hasMore } = await loadSearch(text, status, from.loaded + 1, from);
     if (seq !== searchSeq.current) return { hasMore: false, loaded: 0 };
     searchedFor.current = { text, status, place };
+    foundMeanwhile.current.push(...pages);
     setQuarantineItems((items) => mergeQuarantineItems(pages, items));
     return { hasMore, loaded: place.loaded };
   }, []);

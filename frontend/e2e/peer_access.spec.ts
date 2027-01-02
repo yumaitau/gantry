@@ -422,3 +422,37 @@ test('a status that could not be read is not the same as no problem', async ({ p
     await page.unrouteAll({ behavior: 'ignoreErrors' });
   }
 });
+
+for (const [name, path, seconds] of [['Status', '/status', 10], ['Overview', '/', 60]] as const) {
+  test(`an old answer does not take away the warning of a newer request on ${name}`, async ({ page }) => {
+    await signIn(page, ADMIN_USER, ADMIN_PASS);
+    // Nothing of the page before may ask in between.
+    await page.goto('about:blank');
+    await page.clock.install();
+    let asked = 0;
+    let answerFirst = () => {};
+    await page.route(/\/api\/v4\/system\/status\/?$/, async (route) => {
+      asked += 1;
+      if (asked > 1) {
+        await route.fulfill({ status: 500, json: { api_error_message: 'broken', api_status_code: 500 } });
+        return;
+      }
+      await new Promise<void>((resolve) => {
+        answerFirst = resolve;
+      });
+      await route.continue();
+    });
+    await page.goto(path);
+    await expect.poll(() => asked).toBeGreaterThan(0);
+    // The page asks again by itself.
+    await page.clock.runFor(seconds * 1000);
+    const warning = page.getByRole('alert').filter({ hasText: 'could not be checked' });
+    await expect(warning).toBeVisible();
+    const answered = page.waitForResponse((it) => /system\/status\/?$/.test(it.url()) && it.status() === 200);
+    answerFirst();
+    await (await answered).finished();
+    await page.waitForTimeout(300);
+    await expect(warning).toBeVisible();
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
+}

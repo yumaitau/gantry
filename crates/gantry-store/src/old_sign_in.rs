@@ -4,9 +4,10 @@
 
 use std::path::Path;
 
+use chrono::{DateTime, Utc};
 use rusqlite::Connection;
 
-use crate::datastore::{migrate_sign_on, Datastore};
+use crate::datastore::{check_classification_preset, check_master_key, retire_sign_on, Datastore};
 use crate::error::{StoreError, StoreResult};
 
 /// What an older version left: connections that are in use, and who signs in with them.
@@ -16,8 +17,26 @@ pub struct OldSignIn {
     pub connections: Vec<String>,
     /// Active accounts that sign in through a connection.
     pub people: usize,
-    /// Active administrators who sign in with an account of Gantry itself.
-    pub local_administrators: usize,
+    /// Active administrators who sign in with an account of Gantry itself, and when they did so last.
+    pub local_administrators: Vec<(String, Option<DateTime<Utc>>)>,
+}
+
+impl OldSignIn {
+    /// An account can be there without anybody knowing its password.
+    pub fn nobody_signed_in(&self) -> bool {
+        self.local_administrators.iter().all(|(_, at)| at.is_none())
+    }
+}
+
+/// What the server was started with. Each has to fit the data before anything is taken out of use.
+#[derive(Debug, Clone, Copy)]
+pub struct StartedWith<'a> {
+    /// How many administrators have to be able to sign in afterwards.
+    pub administrators: usize,
+    /// The identifier of the master key, if there is one.
+    pub master_key: Option<&'a str>,
+    pub accept_new_master_key: bool,
+    pub classification_preset: &'a str,
 }
 
 impl std::fmt::Display for OldSignIn {
@@ -29,10 +48,24 @@ impl std::fmt::Display for OldSignIn {
         write!(
             f,
             "this version no longer has the single sign-on that is set up here with OpenID Connect ({names}). \
-             Active accounts that sign in with it: {}. Active administrators with an account of Gantry itself: {}. \
-             Nothing was changed, and the version from before still starts with this data",
-            self.people, self.local_administrators
-        )
+             Active accounts that sign in with it: {}. Active administrators with an account of Gantry itself: ",
+            self.people
+        )?;
+        for (n, (name, at)) in self.local_administrators.iter().enumerate() {
+            let comma = if n == 0 { "" } else { ", " };
+            match at {
+                Some(at) => write!(f, "{comma}{name} (last sign-in {})", at.format("%Y-%m-%d"))?,
+                None => write!(f, "{comma}{name} (never signed in)")?,
+            }
+        }
+        match self.local_administrators.is_empty() {
+            true => f.write_str("none. ")?,
+            false if self.nobody_signed_in() => f.write_str(
+                ". NONE OF THEM EVER SIGNED IN: first make sure that somebody knows a password. ",
+            )?,
+            false => f.write_str(". ")?,
+        }
+        f.write_str("Nothing was changed, and the version from before still starts with this data")
     }
 }
 
@@ -65,14 +98,26 @@ fn look(conn: &Connection) -> StoreResult<Option<OldSignIn>> {
     if connections.is_empty() && people == 0 {
         return Ok(None);
     }
-    let local_administrators = count(
-        "SELECT COUNT(*) FROM users u WHERE u.is_active = 1 AND u.is_admin = 1 AND u.password_hash <> ''
-         AND NOT EXISTS (SELECT 1 FROM oidc_identities i WHERE i.username = u.username)",
+    let mut locals = conn.prepare(
+        "SELECT u.username, u.data FROM users u
+         WHERE u.is_active = 1 AND u.is_admin = 1 AND u.password_hash <> ''
+         AND NOT EXISTS (SELECT 1 FROM oidc_identities i WHERE i.username = u.username)
+         ORDER BY u.username",
     )?;
+    let locals = locals.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut local_administrators = Vec::new();
+    for row in locals {
+        let (name, data) = row?;
+        let data: serde_json::Value = serde_json::from_str(&data)?;
+        let at = data["last_login"].as_str().and_then(|at| at.parse().ok());
+        local_administrators.push((name, at));
+    }
     Ok(Some(OldSignIn {
         connections,
         people: people.max(0) as usize,
-        local_administrators: local_administrators.max(0) as usize,
+        local_administrators,
     }))
 }
 
@@ -89,36 +134,47 @@ pub(crate) fn ensure_none(path: &Path) -> StoreResult<()> {
 
 impl Datastore {
     /// Takes the sign-in of older versions out of use, if there is any: the sessions and API keys of those
-    /// who used it end, and their accounts stay. Refuses if fewer than `administrators` could sign in then.
+    /// who used it end, and their accounts stay. The audit log has it in the same step. Refuses, and changes
+    /// nothing, if the data does not fit what the server was started with, or if too few administrators
+    /// could sign in afterwards.
     pub fn retire_old_sign_in(
         path: impl AsRef<Path>,
-        administrators: usize,
+        with: StartedWith<'_>,
     ) -> StoreResult<Option<OldSignIn>> {
         let path = path.as_ref();
         if !path.is_file() {
             return Ok(None);
         }
-        let mut conn = Connection::open(path)?;
-        conn.execute_batch(
-            "PRAGMA busy_timeout = 5000; PRAGMA synchronous = FULL; PRAGMA secure_delete = ON;
-             PRAGMA foreign_keys = ON;",
-        )?;
+        let db = Self::open_as_it_is(path)?;
+        let conn = db.conn()?;
         let Some(old) = look(&conn)? else {
             return Ok(None);
         };
-        if old.local_administrators < administrators {
-            let need = match administrators {
+        // A start that fails afterwards would have ended the sign-in of these people for nothing.
+        check_master_key(&conn, with.master_key, with.accept_new_master_key)?;
+        check_classification_preset(&conn, with.classification_preset)?;
+        drop(conn);
+        if old.local_administrators.len() < with.administrators {
+            let need = match with.administrators {
                 1 => "Nobody could sign in as an administrator afterwards. Start the version from before, make an \
                       administrator with a password of Gantry itself, and sign in with it once"
                     .to_string(),
-                _ => format!(
-                    "Changes need the approval of another administrator here, so {administrators} of them need an \
+                many => format!(
+                    "Changes need the approval of another administrator here, so {many} of them need an \
                      account of Gantry itself. Start the version from before, make them, and sign in with each once"
                 ),
             };
             return Err(StoreError::NoWayToSignIn(old, need));
         }
-        migrate_sign_on(&mut conn)?;
+        let detail = serde_json::json!({
+            "connections": old.connections,
+            "people": old.people,
+            "local_administrators": old.local_administrators.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+        });
+        db.write_with_entry("server", "sso.retire", "oidc", "success", detail, |tx| {
+            retire_sign_on(tx)?;
+            Ok(true)
+        })?;
         Ok(Some(old))
     }
 }
@@ -126,6 +182,13 @@ impl Datastore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const WITH: StartedWith<'static> = StartedWith {
+        administrators: 1,
+        master_key: None,
+        accept_new_master_key: false,
+        classification_preset: "tlp",
+    };
 
     /// Data as 0.1.5 left it: `linked` sign in through a connection, and `local` are administrators without one.
     fn old_data(path: &Path, connection: Option<bool>, linked: &[&str], local: &[&str]) {
@@ -178,20 +241,22 @@ mod tests {
                 panic!("{err}");
             };
             assert_eq!(old.connections, ["Okta"]);
-            assert_eq!((old.people, old.local_administrators), (2, 1));
+            assert_eq!(old.people, 2);
+            assert_eq!(old.local_administrators, [("boss".to_string(), None)]);
             assert!(err.to_string().contains("Nothing was changed"), "{err}");
         }
         assert_eq!(sessions(&path), ["boss", "jo", "sam"]);
 
         // Somebody asks for it: only those who used the connection lose their sessions.
-        let old = Datastore::retire_old_sign_in(&path, 1).unwrap().unwrap();
+        let old = Datastore::retire_old_sign_in(&path, WITH).unwrap().unwrap();
         assert_eq!(old.people, 2);
         assert_eq!(sessions(&path), ["boss"]);
         let db = Datastore::open(&path).unwrap();
         assert_eq!(db.retired_sign_ons().unwrap().len(), 2);
+        assert!(db.verify_audit_chain().unwrap().valid);
         drop(db);
         // Asked again, or left in the settings, it does nothing.
-        assert_eq!(Datastore::retire_old_sign_in(&path, 1).unwrap(), None);
+        assert_eq!(Datastore::retire_old_sign_in(&path, WITH).unwrap(), None);
     }
 
     #[test]
@@ -207,7 +272,13 @@ mod tests {
             // An administrator who signs in through the connection does not count.
             old_data(&path, Some(true), &["jo"], local);
             let before = sessions(&path);
-            let done = Datastore::retire_old_sign_in(&path, administrators);
+            let done = Datastore::retire_old_sign_in(
+                &path,
+                StartedWith {
+                    administrators,
+                    ..WITH
+                },
+            );
             assert_eq!(
                 done.is_ok(),
                 is_enough,
@@ -240,5 +311,88 @@ mod tests {
         ));
         // A new installation has nothing to stop for.
         Datastore::open(dir.path().join("new.db")).unwrap();
+    }
+
+    #[test]
+    fn a_start_that_fails_anyway_ends_no_sign_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gantry.db");
+        old_data(&path, Some(true), &["jo"], &["boss"]);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "INSERT OR REPLACE INTO system_meta VALUES ('master_key_id', 'right', '2026-01-01T00:00:00Z');
+             INSERT OR REPLACE INTO system_meta VALUES ('classification_preset', 'tlp', '2026-01-01T00:00:00Z');
+             INSERT INTO ontologies VALUES ('k', 's', 'h', 'n', 'TLP:CLEAR', '{}');",
+        )
+        .unwrap();
+        let right = StartedWith {
+            master_key: Some("right"),
+            ..WITH
+        };
+        for wrong in [
+            StartedWith {
+                master_key: Some("wrong"),
+                ..WITH
+            },
+            WITH,
+            StartedWith {
+                classification_preset: "au_pspf_ism",
+                ..right
+            },
+        ] {
+            let refused = Datastore::retire_old_sign_in(&path, wrong);
+            assert!(refused.is_err(), "{wrong:?}");
+            assert_eq!(sessions(&path), ["boss", "jo"]);
+            assert!(matches!(
+                Datastore::open(&path),
+                Err(StoreError::OldSignIn(_))
+            ));
+        }
+        let before: i64 = conn
+            .query_row("SELECT COUNT(*) FROM audit_log", [], |row| row.get(0))
+            .unwrap();
+        // If the log cannot be written, nothing is taken out of use either.
+        conn.execute_batch(
+            "CREATE TRIGGER full BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT, 'full'); END;",
+        )
+        .unwrap();
+        assert!(Datastore::retire_old_sign_in(&path, right).is_err());
+        assert_eq!(sessions(&path), ["boss", "jo"]);
+        conn.execute_batch("DROP TRIGGER full").unwrap();
+
+        Datastore::retire_old_sign_in(&path, right)
+            .unwrap()
+            .unwrap();
+        assert_eq!(sessions(&path), ["boss"]);
+        let (count, action): (i64, String) = conn
+            .query_row(
+                "SELECT COUNT(*), MAX(CASE action WHEN 'sso.retire' THEN action END) FROM audit_log",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((count, action.as_str()), (before + 1, "sso.retire"));
+    }
+
+    #[test]
+    fn an_administrator_whose_password_nobody_may_know_is_pointed_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gantry.db");
+        old_data(&path, Some(true), &["jo"], &["boss", "deputy"]);
+        let said = Datastore::open(&path).err().unwrap().to_string();
+        assert!(
+            said.contains("boss (never signed in), deputy (never signed in)"),
+            "{said}"
+        );
+        assert!(said.contains("NONE OF THEM EVER SIGNED IN"), "{said}");
+        let conn = Connection::open(&path).unwrap();
+        let sql = "UPDATE users SET data = json_set(data, '$.last_login', '2026-12-30T08:00:00Z') WHERE username = 'boss'";
+        conn.execute(sql, []).unwrap();
+        let said = Datastore::open(&path).err().unwrap().to_string();
+        assert!(
+            said.contains("boss (last sign-in 2026-12-30), deputy (never signed in)"),
+            "{said}"
+        );
+        assert!(!said.contains("EVER SIGNED IN"), "{said}");
     }
 }

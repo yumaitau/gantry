@@ -125,7 +125,8 @@ fn an_upgrade_stops_before_people_lose_their_sign_in() {
     for part in [
         "Agency Okta",
         "Active accounts that sign in with it: 1",
-        "account of Gantry itself: 1",
+        "account of Gantry itself: boss (never signed in)",
+        "NONE OF THEM EVER SIGNED IN",
         "Nothing was changed",
         "GANTRY_RETIRE_OIDC_SIGN_IN=true",
         "ENTRA_SAML.md#before-upgrading",
@@ -182,4 +183,40 @@ fn an_upgrade_leaves_somebody_who_can_sign_in() {
         assert!(said.contains(why), "{said}");
         assert!(before == content(dir.path()));
     }
+}
+
+/// A start that fails for another reason must not have ended anybody's sign-in before.
+#[test]
+fn a_wrong_setting_ends_no_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    old_data(dir.path(), &["boss"]);
+    let conn = rusqlite::Connection::open(dir.path().join("gantry.db")).unwrap();
+    conn.execute_batch(
+        "INSERT OR REPLACE INTO system_meta VALUES ('classification_preset', 'tlp', '2026-01-01T00:00:00Z');
+         INSERT INTO ontologies VALUES ('k', 's', 'h', 'n', 'TLP:CLEAR', '{}');",
+    )
+    .unwrap();
+    let before = content(dir.path());
+    for (wrong, why) in [
+        (&["--public-url", "nonsense"][..], "GANTRY_PUBLIC_URL"),
+        (&["--require-passkey"][..], "GANTRY_REQUIRE_PASSKEY"),
+        (&["--password-blocklist", "/nowhere"][..], "nowhere"),
+        (
+            &["--classification-preset", "au_pspf_ism"][..],
+            "classification preset mismatch",
+        ),
+    ] {
+        let options = [&["--retire-oidc-sign-in"], wrong].concat();
+        let said = refused(dir.path(), &options);
+        assert!(said.contains(why), "{said}");
+        assert!(before == content(dir.path()), "{wrong:?}");
+    }
+    conn.execute_batch(
+        "INSERT OR REPLACE INTO system_meta VALUES ('master_key_id', 'another', '2026-01-01T00:00:00Z')",
+    )
+    .unwrap();
+    let before = content(dir.path());
+    let said = refused(dir.path(), &["--retire-oidc-sign-in"]);
+    assert!(said.contains("master key 'another'"), "{said}");
+    assert!(before == content(dir.path()));
 }

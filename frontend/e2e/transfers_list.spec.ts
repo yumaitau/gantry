@@ -238,7 +238,12 @@ test('short searches, status-scoped server search, and 500-row caps are surfaced
 });
 
 /** Pending transfers whose names have `match` in them, of which the server gives two at a time. */
-async function stubMatches(page: Page, names: () => string[], before: (path: URL) => Promise<void> = async () => {}) {
+async function stubMatches(
+  page: Page,
+  names: () => string[],
+  before: (path: URL) => Promise<void> = async () => {},
+  others: () => string[] = () => ['newest']
+) {
   const row = (name: string) => ({
     id: `tx-${name}`,
     filename: `${name}.txt`,
@@ -252,7 +257,7 @@ async function stubMatches(page: Page, names: () => string[], before: (path: URL
     const url = new URL(route.request().url());
     await before(url);
     const offset = Number(url.searchParams.get('offset') ?? 0);
-    const all = url.searchParams.get('q') ? names() : ['newest'];
+    const all = url.searchParams.get('q') ? names() : others();
     const items = all.slice(offset, offset + 2).map(row);
     const has_more = !url.searchParams.get('q') || offset + items.length < all.length;
     await route.fulfill({ json: { api_status_code: 200, api_response: { items, has_more } } });
@@ -371,4 +376,48 @@ test('a refresh that ends after the next matches came does not take them away', 
   await more.click();
   await expect(page.getByText('match-4.txt').first()).toBeVisible();
   await expect(page.getByText('Searched all pending transfers you may see.')).toBeVisible();
+});
+
+test('a refresh during a search takes away what somebody else decided', async ({ page }) => {
+  const names = ['match-0', 'match-1', 'match-2', 'match-3'];
+  let others = ['newest', 'released-meanwhile'];
+  const held: Record<'refresh' | 'more', (() => void) | null> = { refresh: null, more: null };
+  let isHeld = false;
+  await stubMatches(
+    page,
+    () => names,
+    async (url) => {
+      if (!isHeld) return;
+      const isMore = url.searchParams.get('q') && url.searchParams.get('offset') === '1';
+      const which = isMore ? 'more' : url.searchParams.get('status') === 'undelivered' ? 'refresh' : null;
+      if (!which || held[which]) return;
+      await new Promise<void>((resolve) => {
+        held[which] = resolve;
+      });
+    },
+    () => others
+  );
+  await openTransfers(page);
+  const gone = page.getByText('released-meanwhile.txt');
+  await expect(gone.first()).toBeVisible();
+  const filter = page.getByLabel('Filter transfers');
+  await filter.fill('match');
+  const more = page.getByRole('button', { name: 'Load more matches' });
+  await expect(more).toBeVisible();
+
+  isHeld = true;
+  await more.click();
+  await expect.poll(() => held.more).not.toBeNull();
+  others = ['newest'];
+  const refresh = page.getByRole('button', { name: 'Refresh' });
+  await refresh.click();
+  await expect.poll(() => held.refresh).not.toBeNull();
+  held.more?.();
+  await expect(page.getByText('match-2.txt').first()).toBeVisible();
+  held.refresh?.();
+  await expect(refresh).toBeEnabled();
+  await expect(page.getByText('match-2.txt').first()).toBeVisible();
+  await filter.fill('');
+  await expect(page.getByText('newest.txt').first()).toBeVisible();
+  await expect(gone).toHaveCount(0);
 });

@@ -57,6 +57,13 @@ fn fewest_administrators(state: &AppState) -> usize {
     1 + usize::from(state.two_administrators)
 }
 
+/// Administrators whose sign-in went away with an upgrade. Nobody can sign in with their accounts, so they
+/// do not count among those who are left, and may always be turned off.
+fn retired(state: &AppState) -> StoreResult<HashSet<String>> {
+    let accounts = state.db().retired_sign_ons()?;
+    Ok(accounts.into_iter().map(|(name, _)| name).collect())
+}
+
 // A federated administrator cannot restore access when the directory is unavailable.
 fn local_admins(state: &AppState, users: &[User]) -> StoreResult<HashSet<String>> {
     let mut names = HashSet::new();
@@ -79,14 +86,16 @@ pub async fn turn_off_unused(state: &AppState) -> StoreResult<usize> {
     let before = Utc::now() - chrono::Duration::days(i64::from(state.unused_days));
     let users = state.db().list_users()?;
     let mut local = local_admins(state, &users)?;
-    let mut admins = users.iter().filter(|u| u.is_active && u.is_admin).count();
+    let retired = retired(state)?;
+    let counts = |user: &User| user.is_admin && !retired.contains(&user.username);
+    let mut admins = users.iter().filter(|u| u.is_active && counts(u)).count();
     let mut count = 0;
     for user in users.iter().filter(|user| user.is_active) {
         let last_used = state.db().account_last_used(user)?;
         if last_used >= before {
             continue;
         }
-        if user.is_admin
+        if counts(user)
             && (admins <= fewest_administrators(state)
                 || (local.len() == 1 && local.contains(&user.username)))
         {
@@ -104,7 +113,7 @@ pub async fn turn_off_unused(state: &AppState) -> StoreResult<usize> {
             continue;
         }
         local.remove(&user.username);
-        admins -= usize::from(user.is_admin);
+        admins -= usize::from(counts(user));
         count += 1;
         revoke_what_they_set_up(state, &user.username, None);
         state.db().append_audit_log(
@@ -192,7 +201,9 @@ pub async fn take_unconfirmed_roles(state: &AppState) -> StoreResult<usize> {
     let _guard = ADMIN_CHANGE_LOCK.lock().await;
     let users = state.db().list_users()?;
     let mut local = local_admins(state, &users)?;
-    let mut admins = users.iter().filter(|u| u.is_active && u.is_admin).count();
+    let retired = retired(state)?;
+    let counts = |user: &User| user.is_admin && !retired.contains(&user.username);
+    let mut admins = users.iter().filter(|u| u.is_active && counts(u)).count();
     let mut count = 0;
     for user in &users {
         let Some(end) = roles_end_at(state, user)? else {
@@ -205,7 +216,7 @@ pub async fn take_unconfirmed_roles(state: &AppState) -> StoreResult<usize> {
         if end > Utc::now() {
             continue;
         }
-        if user.is_admin
+        if counts(user)
             && (admins <= fewest_administrators(state)
                 || (local.len() == 1 && local.contains(&user.username)))
         {
@@ -225,7 +236,7 @@ pub async fn take_unconfirmed_roles(state: &AppState) -> StoreResult<usize> {
             continue;
         }
         local.remove(&user.username);
-        admins -= usize::from(user.is_admin);
+        admins -= usize::from(counts(user));
         count += 1;
         revoke_what_they_set_up(state, &user.username, None);
         state.db().append_audit_log(

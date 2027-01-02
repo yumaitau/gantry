@@ -130,12 +130,16 @@ The chart detects those wildcard rules and no others. Rules that are merely wide
 
 ### Impact on existing installations
 
-Upgrading to this chart does **not** drop traffic automatically. Existing installations with `networkPolicy.enabled: false` or empty `from`, `icapFrom`, or `smtpFrom` continue allowing reachable clients after upgrade while making that openness visible in Helm notes and Gantry status. Once a service has non-empty non-wildcard peer rules (`network_policy`), adding or removing individual peers updates only the `NetworkPolicy` object without restarting the pod. **The first rule for a service, and clearing its list again, restart Gantry once,** because the pod is told whether there are rules.
+Upgrading to this chart does **not** drop traffic automatically. Existing installations with `networkPolicy.enabled: false` or empty `from`, `icapFrom`, or `smtpFrom` continue allowing reachable clients after upgrade while making that openness visible in Helm notes and Gantry status. Once a service has non-empty non-wildcard peer rules (`network_policy`), adding or removing individual peers updates only the `NetworkPolicy` object without restarting the pod. **Gantry restarts once when the answer to "who may connect" changes for a service,** because the pod is told: with the first rule, when you clear the list, when you replace a wildcard rule with exact peers or add one, and when you switch `networkPolicy.enabled`.
 
 Two cases need a look before the upgrade:
 
-- If `settings` has `GANTRY_ICAP_BIND` or `GANTRY_SMTP_BIND`, `helm upgrade` now refuses, names `icap.enabled` or `smtp.enabled` and the port, and changes nothing. Remove the setting and turn on `icap.enabled` or `smtp.enabled`, which also adds the Service and the peer rules. **Gantry then listens on port 1344 for ICAP and 2525 for mail.** If you used another port, such as 11344, change your own Service and the proxies or mail servers behind it at the same time.
+- If `settings` has `GANTRY_ICAP_BIND` or `GANTRY_SMTP_BIND`, `helm upgrade` now refuses, names `icap.enabled` or `smtp.enabled` and the port, and changes nothing. Remove the setting and turn on `icap.enabled` or `smtp.enabled`, which also adds the Service. **Gantry then listens on port 1344 for ICAP and 2525 for mail.** If you used another port, such as 11344, change your own Service and the proxies or mail servers behind it at the same time.
 - If one of them is in `existingSecret`, which the chart cannot read, the gateway goes on working. The Helm notes say `off in this chart. A gateway set in the Secret is not shown here`, and the console shows it as open to every client that can reach it, whatever `networkPolicy` says. Move it to `icap.enabled` or `smtp.enabled` too.
+
+**In both cases, fill in `networkPolicy.icapFrom` or `networkPolicy.smtpFrom` in the same upgrade.** Turning the gateway on in the chart opens its port in the `NetworkPolicy`, and with an empty list for everybody who reaches it, without signing in. A gateway that listened only inside of the pod, on `127.0.0.1`, listens on the network then. Afterwards, try the port from a pod that should not reach it.
+
+For mail, the chart also needs `GANTRY_SMTP_UPSTREAM` and `GANTRY_SMTP_ALLOWED_DOMAINS` under `settings`, and refuses the upgrade if they are only in the Secret. Copy these two over first. They are no secrets.
 
 ### Restrict each service
 
@@ -160,7 +164,7 @@ Two cases need a look before the upgrade:
        - ipBlock: { cidr: 10.50.0.20/32 }   # inbound mail relay
    ```
 
-4. Apply the change. Gantry restarts if a service gets its first rule, so choose a quiet time:
+4. Apply the change. Gantry restarts if a service gets its first rule or loses a wildcard rule, so choose a quiet time:
 
    ```bash
    helm upgrade gantry packaging/helm/gantry --namespace gantry --values gantry-values.yaml --wait

@@ -1,5 +1,5 @@
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   Loader2,
@@ -302,6 +302,8 @@ export function StatusPage() {
   const toast = useToast();
   const [status, setStatus] = useState<SystemStatusResponse | null>(null);
   const [hasStatusFailed, setHasStatusFailed] = useState(false);
+  /** Requests can overlap. An answer to an older one must not replace what a newer one said. */
+  const statusRequests = useRef({ sent: 0, shown: 0 });
   const [icap, setIcap] = useState<IcapStatus | null>(null);
   const [smtp, setSmtp] = useState<SmtpStatus | null>(null);
   const [avHealth, setAvHealth] = useState<AvHealthResponse | null>(null);
@@ -354,12 +356,17 @@ export function StatusPage() {
   }, [isAdmin]);
 
   const load = useCallback(async () => {
+    const request = ++statusRequests.current.sent;
     setLoading(true);
     try {
       const res = await systemApi.status();
+      if (request < statusRequests.current.shown) return;
+      statusRequests.current.shown = request;
       setStatus(res);
       setHasStatusFailed(false);
     } catch (err) {
+      if (request < statusRequests.current.shown) return;
+      statusRequests.current.shown = request;
       setStatus(null);
       setHasStatusFailed(true);
       toast.error(err instanceof Error ? err.message : 'Failed to fetch system status');

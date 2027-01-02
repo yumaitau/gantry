@@ -28,7 +28,7 @@ use gantry_services::{
     BinaryInspectorService, ExtractService, HiddenTextAnalyzerService, ModelInspectorService,
     ProactiveDlpService, QrCodeReaderService, ScriptDocAnalyzerService, VulnSbomService,
 };
-use gantry_store::{DataDirLock, Storage, StoreError};
+use gantry_store::{DataDirLock, StartedWith, Storage, StoreError};
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
 use rand::Rng;
@@ -431,47 +431,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
             "AES-256-GCM application-level encryption at rest enabled for DB secrets and filestore blobs"
         );
     }
-    let retired = if cfg.retire_oidc_sign_in {
-        let administrators = if cfg.two_administrators { 2 } else { 1 };
-        let database = cfg.data_dir.join("gantry.db");
-        gantry_store::Datastore::retire_old_sign_in(database, administrators)
-            .context("refusing to take the old single sign-on out of use")?
-    } else {
-        None
-    };
-    let storage = Storage::open_with_cipher(&cfg.data_dir, preset.engine().clone(), at_rest_cipher)
-        .map_err(|err| match err {
-            StoreError::OldSignIn(_) => anyhow::Error::new(err).context(OLD_SIGN_IN),
-            other => anyhow::Error::new(other).context(format!(
-                "failed to open Gantry storage at {:?}",
-                cfg.data_dir
-            )),
-        })?;
-    if let Some(old) = retired {
-        warn!(
-            connections = ?old.connections,
-            people = old.people,
-            "the single sign-on of before is out of use, and the sessions and API keys of those who used it ended. \
-             Link their accounts under System > Users > Single sign-on, and take GANTRY_RETIRE_OIDC_SIGN_IN out of the settings"
-        );
-        storage.db.append_audit_log(
-            "server",
-            "sso.retire",
-            "oidc",
-            "success",
-            serde_json::json!({ "connections": old.connections, "people": old.people }),
-        )?;
-    }
-
-    storage
-        .db
-        .verify_or_store_master_key(cfg.accept_new_master_key)
-        .context("refusing to start with a different master key")?;
-    storage
-        .db
-        .verify_or_store_classification_preset(preset.name())
-        .context("failed to verify classification preset compatibility with datastore")?;
-
+    // What is wrong in the settings has to stop the start before the data is touched.
     let mut password_rules = PasswordRules::new(cfg.password_min_chars);
     if let Some(file) = &cfg.password_blocklist {
         let count = password_rules.refuse_those_in(file)?;
@@ -494,6 +454,60 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
          away, use --bind 127.0.0.1:8080, or set GANTRY_NO_AUTH_ON_NETWORK=true if nobody else can reach this address",
         cfg.bind
     );
+    let public_url = cfg.public_url.as_deref().map(str::trim);
+    let has_public_url = public_url.is_some_and(|address| !address.is_empty());
+    let passkeys = match public_url {
+        Some(address) if has_public_url => gantry_server::passkeys::Passkeys::at(address)
+            .map_err(|why| anyhow::anyhow!("GANTRY_PUBLIC_URL is wrong: {why}"))?,
+        _ if cfg.require_passkey => {
+            anyhow::bail!("GANTRY_REQUIRE_PASSKEY needs GANTRY_PUBLIC_URL")
+        }
+        _ => Default::default(),
+    };
+    let retired = if cfg.retire_oidc_sign_in {
+        let with = StartedWith {
+            administrators: if cfg.two_administrators { 2 } else { 1 },
+            master_key: at_rest_cipher.as_ref().map(|cipher| cipher.key_id()),
+            accept_new_master_key: cfg.accept_new_master_key,
+            classification_preset: preset.name(),
+        };
+        gantry_store::Datastore::retire_old_sign_in(cfg.data_dir.join("gantry.db"), with)
+            .context("refusing to take the old single sign-on out of use")?
+    } else {
+        None
+    };
+    let storage = Storage::open_with_cipher(&cfg.data_dir, preset.engine().clone(), at_rest_cipher)
+        .map_err(|err| match err {
+            StoreError::OldSignIn(_) => anyhow::Error::new(err).context(OLD_SIGN_IN),
+            other => anyhow::Error::new(other).context(format!(
+                "failed to open Gantry storage at {:?}",
+                cfg.data_dir
+            )),
+        })?;
+    if let Some(old) = retired {
+        warn!(
+            connections = ?old.connections,
+            people = old.people,
+            "the single sign-on of before is out of use, and the sessions and API keys of those who used it ended. \
+             Link their accounts under System > Users > Single sign-on, and take GANTRY_RETIRE_OIDC_SIGN_IN out of the settings"
+        );
+        if old.nobody_signed_in() {
+            warn!(
+                administrators = ?old.local_administrators.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+                "none of the local administrators ever signed in. Sign in with one of them now. If nobody knows a password, go back to the version from before with the backup"
+            );
+        }
+    }
+
+    storage
+        .db
+        .verify_or_store_master_key(cfg.accept_new_master_key)
+        .context("refusing to start with a different master key")?;
+    storage
+        .db
+        .verify_or_store_classification_preset(preset.name())
+        .context("failed to verify classification preset compatibility with datastore")?;
+
     let admin_missing = storage
         .db
         .get_user("admin")
@@ -650,6 +664,10 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     engine
         .bootstrap()
         .context("failed to bootstrap Gantry services, heuristics, and signatures")?;
+    // Before the first clean-up, or that one would go by what is usual and not by the settings.
+    engine.db().keep_rejected_for(cfg.rejected_days);
+    engine.db().keep_transfers_for(cfg.transfer_days);
+    engine.db().keep_shares_for(cfg.look_back_days);
     engine.start_housekeeping();
     // Must happen before any listener opens: afterwards, unfinished submissions may be new ones.
     engine
@@ -911,24 +929,14 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     // It is loaded again below, where a problem could only end in a panic.
     gantry_core::AgencySigningKey::load_or_create(&cfg.data_dir)
         .context("the signing key cannot be used (GANTRY_SIGNING_KEY_PEM, GANTRY_SIGNING_KEY_FILE, or agency_signing_key.pem in the data directory)")?;
-    let passkeys = match cfg.public_url.as_deref().map(str::trim) {
-        Some(address) if !address.is_empty() => {
-            let passkeys = gantry_server::passkeys::Passkeys::at(address);
-            let passkeys =
-                passkeys.map_err(|why| anyhow::anyhow!("GANTRY_PUBLIC_URL is wrong: {why}"))?;
-            let others = engine.db().passkeys_for_other_hosts(passkeys.host())?;
-            if others > 0 {
-                warn!(
-                    "{others} passkeys were made for another address than GANTRY_PUBLIC_URL and do not work. Their owners need a recovery code to sign in, or an administrator who resets them"
-                );
-            }
-            passkeys
+    if has_public_url {
+        let others = engine.db().passkeys_for_other_hosts(passkeys.host())?;
+        if others > 0 {
+            warn!(
+                "{others} passkeys were made for another address than GANTRY_PUBLIC_URL and do not work. Their owners need a recovery code to sign in, or an administrator who resets them"
+            );
         }
-        _ if cfg.require_passkey => {
-            anyhow::bail!("GANTRY_REQUIRE_PASSKEY needs GANTRY_PUBLIC_URL")
-        }
-        _ => Default::default(),
-    };
+    }
     let mut state = AppState::new(
         engine.clone(),
         cfg.no_auth,
@@ -998,9 +1006,6 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     if let Some((bind, config)) = smtp_running {
         state = state.with_smtp_gateway(bind, config, smtp_metrics);
     }
-    state.db().keep_rejected_for(cfg.rejected_days);
-    state.db().keep_transfers_for(cfg.transfer_days);
-    state.db().keep_shares_for(cfg.look_back_days);
     let app = build_router(state.clone());
 
     network_access.log_startup_summary();
