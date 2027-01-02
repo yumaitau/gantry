@@ -430,29 +430,36 @@ for (const [name, path, seconds] of [['Status', '/status', 10], ['Overview', '/'
     await page.goto('about:blank');
     await page.clock.install();
     let asked = 0;
-    let answerFirst = () => {};
+    let isBroken = false;
+    const old: Array<() => void> = [];
     await page.route(/\/api\/v4\/system\/status\/?$/, async (route) => {
       asked += 1;
-      if (asked > 1) {
+      if (isBroken) {
         await route.fulfill({ status: 500, json: { api_error_message: 'broken', api_status_code: 500 } });
         return;
       }
-      await new Promise<void>((resolve) => {
-        answerFirst = resolve;
-      });
+      await new Promise<void>((resolve) => old.push(resolve));
       await route.continue();
     });
     await page.goto(path);
-    await expect.poll(() => asked).toBeGreaterThan(0);
-    // The page asks again by itself.
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect.poll(() => old.length).toBeGreaterThan(0);
+    await page.waitForTimeout(500);
+    // The page asks again by itself, and this time it fails. All answers from before are still on their way.
+    isBroken = true;
     await page.clock.runFor(seconds * 1000);
     const warning = page.getByRole('alert').filter({ hasText: 'could not be checked' });
     await expect(warning).toBeVisible();
+    // A failure is no reason to ask again at once.
+    const until = asked;
+    await page.waitForTimeout(1500);
+    expect(asked).toBe(until);
     const answered = page.waitForResponse((it) => /system\/status\/?$/.test(it.url()) && it.status() === 200);
-    answerFirst();
+    old.forEach((answer) => answer());
     await (await answered).finished();
-    await page.waitForTimeout(300);
-    await expect(warning).toBeVisible();
+    await page.waitForTimeout(500);
+    // At once, because the next request would bring it back.
+    expect(await warning.isVisible()).toBe(true);
     await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
 }

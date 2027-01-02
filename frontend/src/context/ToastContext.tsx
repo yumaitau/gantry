@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 
 export type ToastKind = 'success' | 'error' | 'info';
@@ -40,6 +40,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const success = useCallback((msg: string) => push('success', msg), [push]);
   const error = useCallback((msg: string) => push('error', msg), [push]);
   const info = useCallback((msg: string) => push('info', msg), [push]);
+  // The same object each time. With a new one for each message, pages that depend on it would load again, and a
+  // failure that shows a message would repeat itself without a pause.
+  const value = useMemo(() => ({ push, success, error, info }), [push, success, error, info]);
 
   const indicatorClass = (kind: ToastKind) =>
     kind === 'success'
@@ -49,7 +52,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         : 'bg-[var(--verdict-info)]';
 
   return (
-    <ToastContext.Provider value={{ push, success, error, info }}>
+    <ToastContext.Provider value={value}>
       {children}
       <div
         aria-live="polite"
