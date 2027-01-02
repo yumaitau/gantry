@@ -749,6 +749,7 @@ function QuarantineQueueTab({
   loading,
   selectedId,
   onSelectId,
+  onDisplayedIdChange,
   onRefresh,
   onShare,
   onLoadOlder,
@@ -756,6 +757,7 @@ function QuarantineQueueTab({
   hasMoreUndelivered,
   firstFilter,
   onSearch,
+  refreshedSearch,
   isMissing,
 }: {
   items: TransferQuarantineItem[];
@@ -763,6 +765,8 @@ function QuarantineQueueTab({
   loading: boolean;
   selectedId: string | null;
   onSelectId: (id: string | null) => void;
+  /** Called whenever the displayed transfer ID changes, including automatic selection. */
+  onDisplayedIdChange: (id: string | null) => void;
   /** `reviewed` is a transfer whose new state must be shown even if it is an old one. */
   onRefresh: (reviewed?: unknown) => Promise<void>;
   onShare: (file: FileToShare) => void;
@@ -775,6 +779,14 @@ function QuarantineQueueTab({
   firstFilter: QuarantineFilter;
   /** Look for text across transfers on the server, optionally scoped to `status` and paged via `offset`. */
   onSearch: (text: string, status: QuarantineFilter, offset?: number) => Promise<{ hasMore: boolean; fetched: number }>;
+  /** Updated paging metadata from a background/manual refresh of retained search pages. */
+  refreshedSearch: {
+    text: string;
+    status: QuarantineFilter;
+    hasMore: boolean;
+    nextOffset: number;
+    seq: number;
+  } | null;
   /** The chosen transfer is not there, or this person may not see it. */
   isMissing: boolean;
 }) {
@@ -852,6 +864,27 @@ function QuarantineQueueTab({
       window.clearTimeout(timer);
     };
   }, [searchTerm, statusFilter, hasOlder, onSearch, runServerSearch]);
+
+  /** Each refresh counts once. The same words typed again later are a new search, which has found nothing yet. */
+  const appliedRefresh = useRef(0);
+  useEffect(() => {
+    if (!refreshedSearch || refreshedSearch.seq === appliedRefresh.current) return;
+    appliedRefresh.current = refreshedSearch.seq;
+    if (
+      refreshedSearch.text !== searchTerm.trim() ||
+      refreshedSearch.status !== statusFilter
+    ) {
+      return;
+    }
+    setSearchOffset(refreshedSearch.nextOffset);
+    setSearch((prev) =>
+      prev === 'looking' || prev === 'failed'
+        ? prev
+        : refreshedSearch.hasMore
+          ? 'more'
+          : 'done'
+    );
+  }, [refreshedSearch, searchTerm, statusFilter]);
 
   const handleLoadMoreMatches = () => {
     const text = searchTerm.trim();
@@ -936,7 +969,8 @@ function QuarantineQueueTab({
   useEffect(() => {
     lastSelected.current = selectedItem;
     if (selectedItem) setShownFor({ id: selectedItem.id, view });
-  }, [selectedItem, view]);
+    onDisplayedIdChange(selectedItem?.id ?? null);
+  }, [selectedItem, view, onDisplayedIdChange]);
 
   useEffect(() => {
     setUrgentOverride(false);
@@ -3593,7 +3627,18 @@ export function TransfersPage() {
   const searchSeq = useRef(0);
   const loadSeq = useRef(0);
   const opened = useRef<string | null>(null);
+  const displayedQuarantineId = useRef<string | null>(null);
   const [missingId, setMissingId] = useState<string | null>(null);
+  const [refreshedSearch, setRefreshedSearch] = useState<{
+    text: string;
+    status: QuarantineFilter;
+    hasMore: boolean;
+    nextOffset: number;
+    seq: number;
+  } | null>(null);
+  const handleDisplayedIdChange = useCallback((id: string | null) => {
+    displayedQuarantineId.current = id;
+  }, []);
 
   const loadQuarantine = useCallback(async (reviewed?: unknown) => {
     const myLoadSeq = ++loadSeq.current;
@@ -3605,29 +3650,49 @@ export function TransfersPage() {
       // As many as were shown, so that a refresh does not take older ones away.
       const limit = Math.min(500, newestShown.current);
       const activeSearch = { ...searchedFor.current, offsets: [...searchedFor.current.offsets] };
+      const searchOffsets = activeSearch.offsets.length > 0 ? activeSearch.offsets : [0];
       const fetchSearchPages = async () => {
         if (!activeSearch.text) return [] as unknown[];
-        const offsets = activeSearch.offsets.length > 0 ? activeSearch.offsets : [0];
         return Promise.all(
-          offsets.map((offset) => apiRequest<unknown>(searchPath(activeSearch.text, activeSearch.status, offset)))
+          searchOffsets.map((offset) => apiRequest<unknown>(searchPath(activeSearch.text, activeSearch.status, offset)))
         );
       };
+      const displayedId = displayedQuarantineId.current;
+      const shouldRefreshDisplayed =
+        Boolean(displayedId) && displayedId !== linkedId && displayedId !== opened.current;
       // Everything still waiting is loaded, however long ago it arrived (up to 500 per request; overflow is flagged).
-      const [waiting, undelivered, recent, linked, foundPages, open] = await Promise.all([
+      const [waiting, undelivered, recent, linked, foundPages, open, displayed] = await Promise.all([
         apiRequest<unknown>('/api/v4/transfer/quarantine?status=pending_review&limit=500'),
         apiRequest<unknown>('/api/v4/transfer/quarantine?status=undelivered&limit=500'),
         apiRequest<unknown>(`/api/v4/transfer/quarantine?limit=${limit}`),
         linkedId ? loadLinkedTransfer(linkedId) : [],
         fetchSearchPages(),
         opened.current ? loadLinkedTransfer(opened.current) : [],
+        shouldRefreshDisplayed && displayedId ? loadLinkedTransfer(displayedId) : [],
       ]);
       if (myLoadSeq !== loadSeq.current) return;
-      const fresh = [...foundPages, open, waiting, undelivered, recent, linked, reviewed ? [reviewed] : []];
+      const fresh = [...foundPages, open, displayed, waiting, undelivered, recent, linked, reviewed ? [reviewed] : []];
       // If a newer search completed while this refresh was in flight, preserve those search hits rather than wiping them.
       if (searchSeq.current !== startedSearchSeq) {
         setQuarantineItems((prev) => mergeQuarantineItems(fresh, prev));
       } else {
         setQuarantineItems(mergeQuarantineItems(fresh));
+        if (
+          activeSearch.text &&
+          foundPages.length > 0 &&
+          searchedFor.current.text === activeSearch.text &&
+          searchedFor.current.status === activeSearch.status
+        ) {
+          const lastOffset = searchOffsets[searchOffsets.length - 1] ?? 0;
+          const lastRaw = foundPages[foundPages.length - 1];
+          setRefreshedSearch({
+            text: activeSearch.text,
+            status: activeSearch.status,
+            hasMore: asBoolean(asRecord(lastRaw).has_more, false),
+            nextOffset: lastOffset + extractRawList(lastRaw).length,
+            seq: myLoadSeq,
+          });
+        }
       }
       setHasMoreWaiting(asBoolean(asRecord(waiting).has_more, false));
       setHasMoreUndelivered(asBoolean(asRecord(undelivered).has_more, false));
@@ -3881,12 +3946,14 @@ export function TransfersPage() {
               loading={loadingQuarantine}
               selectedId={selectedQuarantineId}
               onSelectId={setSelectedQuarantineId}
+              onDisplayedIdChange={handleDisplayedIdChange}
               firstFilter={shownFirst}
               onRefresh={loadQuarantine}
               onLoadOlder={olderFrom === null ? undefined : loadOlderQuarantine}
               hasMoreWaiting={waitingCapped}
               hasMoreUndelivered={undeliveredCapped}
               onSearch={searchQuarantine}
+              refreshedSearch={refreshedSearch}
               isMissing={missingId === selectedQuarantineId}
               onShare={(file) => {
                 setFileToShare(file);

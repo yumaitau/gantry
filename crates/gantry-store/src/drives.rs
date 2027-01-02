@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use gantry_models::{DriveCounts, DriveFile, DriveFileState, DriveImport};
-use rusqlite::{params, types::Value, OptionalExtension, Row};
+use rusqlite::{params, types::ValueRef, OptionalExtension, Row};
 
 use crate::datastore::{fmt_dt, parse_dt, Datastore};
 use crate::error::{StoreError, StoreResult};
@@ -115,44 +115,75 @@ const SQL_PAGE_USER_AFTER: &str =
     WHERE username = ?1 AND (started_at, id) < (?2, ?3)
     ORDER BY started_at DESC, id DESC LIMIT ?4";
 
-fn value_to_string(col: &str, value: Value) -> Result<String, String> {
-    match value {
-        Value::Text(s) => Ok(s),
-        Value::Blob(bytes) => {
-            String::from_utf8(bytes).map_err(|err| format!("{col} is not valid UTF-8: {err}"))
-        }
-        Value::Null => Err(format!("{col} is unexpectedly NULL")),
-        Value::Integer(_) | Value::Real(_) => Err(format!("{col} has unexpected SQL type")),
+enum RawCell {
+    Null,
+    Bytes(Vec<u8>),
+    OtherType,
+}
+
+fn raw_cell(row: &Row, col: &str) -> rusqlite::Result<RawCell> {
+    match row.get_ref(col)? {
+        ValueRef::Null => Ok(RawCell::Null),
+        ValueRef::Text(bytes) | ValueRef::Blob(bytes) => Ok(RawCell::Bytes(bytes.to_vec())),
+        ValueRef::Integer(_) | ValueRef::Real(_) => Ok(RawCell::OtherType),
     }
 }
 
-fn opt_value_to_string(col: &str, value: Value) -> Result<Option<String>, String> {
-    match value {
-        Value::Null => Ok(None),
-        other => value_to_string(col, other).map(Some),
+fn raw_cell_to_string(col: &str, cell: RawCell) -> Result<String, String> {
+    match cell {
+        RawCell::Bytes(bytes) => {
+            String::from_utf8(bytes).map_err(|err| format!("{col} is not valid UTF-8: {err}"))
+        }
+        RawCell::Null => Err(format!("{col} is unexpectedly NULL")),
+        RawCell::OtherType => Err(format!("{col} has unexpected SQL type")),
+    }
+}
+
+fn opt_raw_cell_to_string(col: &str, cell: RawCell) -> Result<Option<String>, String> {
+    match cell {
+        RawCell::Null => Ok(None),
+        other => raw_cell_to_string(col, other).map(Some),
     }
 }
 
 fn parse_import_entry(
     id: String,
-    username_val: Value,
-    data_val: Value,
-    copied_at_val: Value,
+    username_cell: RawCell,
+    data_cell: RawCell,
+    copied_at_cell: RawCell,
 ) -> DriveImportEntry {
-    let username = match value_to_string("username", username_val) {
+    let username = raw_cell_to_string("username", username_cell);
+    let data = raw_cell_to_string("data", data_cell);
+    let parsed_import: Result<DriveImport, String> = match data {
+        Ok(raw) => serde_json::from_str::<DriveImport>(&raw)
+            .map_err(|err| format!("invalid drive import JSON: {err}")),
+        Err(reason) => Err(reason),
+    };
+
+    let username = match username {
         Ok(u) => u,
         Err(reason) => {
+            // Preserve readable markings from the JSON payload even when `username` is damaged,
+            // so callers without clearance never learn of an above-clearance row.
+            let (classification, target_classification) = match parsed_import {
+                Ok(import) => (
+                    Some(import.classification),
+                    Some(import.target_classification),
+                ),
+                Err(_) => (None, None),
+            };
             return DriveImportEntry::Damaged {
                 id,
                 username: None,
-                classification: None,
-                target_classification: None,
+                classification,
+                target_classification,
                 reason,
             };
         }
     };
-    let data = match value_to_string("data", data_val) {
-        Ok(d) => d,
+
+    let mut import = match parsed_import {
+        Ok(import) => import,
         Err(reason) => {
             return DriveImportEntry::Damaged {
                 id,
@@ -163,19 +194,8 @@ fn parse_import_entry(
             };
         }
     };
-    let mut import: DriveImport = match serde_json::from_str(&data) {
-        Ok(import) => import,
-        Err(err) => {
-            return DriveImportEntry::Damaged {
-                id,
-                username: Some(username),
-                classification: None,
-                target_classification: None,
-                reason: format!("invalid drive import JSON: {err}"),
-            };
-        }
-    };
-    let copied_at = match opt_value_to_string("copied_at", copied_at_val) {
+
+    let copied_at = match opt_raw_cell_to_string("copied_at", copied_at_cell) {
         Ok(v) => v,
         Err(reason) => {
             return DriveImportEntry::Damaged {
@@ -202,15 +222,15 @@ fn parse_import_entry(
     }
 }
 
-fn scan_row(row: &Row) -> rusqlite::Result<(DriveImportPosition, Value, Value, Value)> {
+fn scan_row(row: &Row) -> rusqlite::Result<(DriveImportPosition, RawCell, RawCell, RawCell)> {
     Ok((
         DriveImportPosition {
             started_at: row.get("started_at")?,
             id: row.get("id")?,
         },
-        row.get("username")?,
-        row.get("data")?,
-        row.get("copied_at")?,
+        raw_cell(row, "username")?,
+        raw_cell(row, "data")?,
+        raw_cell(row, "copied_at")?,
     ))
 }
 
@@ -233,6 +253,24 @@ impl Datastore {
         let sql = "SELECT data, copied_at FROM drive_imports WHERE id = ?1";
         let found = conn.query_row(sql, [id], raw_import).optional()?;
         found.map(parse_import).transpose()
+    }
+
+    /// Fetch a single drive import row without aborting before ownership and clearance checks when
+    /// a column contains damaged UTF-8, invalid JSON, or an unreadable timestamp.
+    pub fn get_drive_import_entry(&self, id: &str) -> StoreResult<Option<DriveImportEntry>> {
+        let conn = self.conn()?;
+        let sql = "SELECT id, username, data, copied_at FROM drive_imports WHERE id = ?1";
+        let found = conn
+            .query_row(sql, [id], |row| {
+                Ok((
+                    row.get::<_, String>("id")?,
+                    raw_cell(row, "username")?,
+                    raw_cell(row, "data")?,
+                    raw_cell(row, "copied_at")?,
+                ))
+            })
+            .optional()?;
+        Ok(found.map(|(row_id, u, d, c)| parse_import_entry(row_id, u, d, c)))
     }
 
     /// The import whose list of files has this transfer.
@@ -270,30 +308,31 @@ impl Datastore {
         let conn = self.conn()?;
         let limit = limit.max(1);
         let limit_i64 = limit as i64;
-        let raw_rows: Vec<(DriveImportPosition, Value, Value, Value)> = match (username, position) {
-            (None, None) => {
-                let mut stmt = conn.prepare_cached(SQL_PAGE_ALL_FIRST)?;
-                let mapped = stmt.query_map(params![limit_i64], scan_row)?;
-                mapped.collect::<Result<_, _>>()?
-            }
-            (None, Some(pos)) => {
-                let mut stmt = conn.prepare_cached(SQL_PAGE_ALL_AFTER)?;
-                let mapped =
-                    stmt.query_map(params![&pos.started_at, &pos.id, limit_i64], scan_row)?;
-                mapped.collect::<Result<_, _>>()?
-            }
-            (Some(user), None) => {
-                let mut stmt = conn.prepare_cached(SQL_PAGE_USER_FIRST)?;
-                let mapped = stmt.query_map(params![user, limit_i64], scan_row)?;
-                mapped.collect::<Result<_, _>>()?
-            }
-            (Some(user), Some(pos)) => {
-                let mut stmt = conn.prepare_cached(SQL_PAGE_USER_AFTER)?;
-                let mapped =
-                    stmt.query_map(params![user, &pos.started_at, &pos.id, limit_i64], scan_row)?;
-                mapped.collect::<Result<_, _>>()?
-            }
-        };
+        let raw_rows: Vec<(DriveImportPosition, RawCell, RawCell, RawCell)> =
+            match (username, position) {
+                (None, None) => {
+                    let mut stmt = conn.prepare_cached(SQL_PAGE_ALL_FIRST)?;
+                    let mapped = stmt.query_map(params![limit_i64], scan_row)?;
+                    mapped.collect::<Result<_, _>>()?
+                }
+                (None, Some(pos)) => {
+                    let mut stmt = conn.prepare_cached(SQL_PAGE_ALL_AFTER)?;
+                    let mapped =
+                        stmt.query_map(params![&pos.started_at, &pos.id, limit_i64], scan_row)?;
+                    mapped.collect::<Result<_, _>>()?
+                }
+                (Some(user), None) => {
+                    let mut stmt = conn.prepare_cached(SQL_PAGE_USER_FIRST)?;
+                    let mapped = stmt.query_map(params![user, limit_i64], scan_row)?;
+                    mapped.collect::<Result<_, _>>()?
+                }
+                (Some(user), Some(pos)) => {
+                    let mut stmt = conn.prepare_cached(SQL_PAGE_USER_AFTER)?;
+                    let mapped = stmt
+                        .query_map(params![user, &pos.started_at, &pos.id, limit_i64], scan_row)?;
+                    mapped.collect::<Result<_, _>>()?
+                }
+            };
 
         let mut entries = Vec::with_capacity(raw_rows.len());
         let mut last = None;
@@ -537,7 +576,7 @@ mod tests {
             ("di-0000000000000001", "ada", "TLP:CLEAR"),
             ("di-0000000000000002", "boss", "TLP:RED"),
             ("di-0000000000000003", "ada", "TLP:CLEAR"),
-            ("di-0000000000000004", "ada", "TLP:CLEAR"),
+            ("di-0000000000000004", "boss", "TLP:RED"),
             ("di-0000000000000005", "ada", "TLP:CLEAR"),
         ]
         .into_iter()
@@ -561,7 +600,26 @@ mod tests {
             .unwrap();
         }
 
-        // Damage JSON on row 1, copied_at on row 2, non-UTF-8 data on row 3, non-UTF-8 username on row 4.
+        // Damage JSON on row 1, copied_at on row 2, invalid UTF-8 TEXT data on row 3,
+        // invalid UTF-8 TEXT username on row 4 (with valid TLP:RED JSON), invalid UTF-8 BLOB data on
+        // row 5. Row 6 stays healthy.
+        db.add_drive_import(&DriveImport {
+            id: "di-0000000000000006".to_string(),
+            label: "Drive 6".to_string(),
+            reason: "Check".to_string(),
+            username: "ada".to_string(),
+            policy_name: "external-exchange".to_string(),
+            profile_name: "default".to_string(),
+            source_domain: "Camera".to_string(),
+            target_domain: "Office".to_string(),
+            classification: "TLP:CLEAR".to_string(),
+            target_classification: "TLP:CLEAR".to_string(),
+            started_at: base + Duration::seconds(6),
+            copied_at: None,
+            visitor: None,
+        })
+        .unwrap();
+
         {
             let conn = db.conn().unwrap();
             conn.execute(
@@ -575,12 +633,17 @@ mod tests {
             )
             .unwrap();
             conn.execute(
-                "UPDATE drive_imports SET data = X'FFFE' WHERE id = 'di-0000000000000003'",
+                "UPDATE drive_imports SET data = CAST(X'FFFE' AS TEXT) WHERE id = 'di-0000000000000003'",
                 [],
             )
             .unwrap();
             conn.execute(
-                "UPDATE drive_imports SET username = X'FFFE' WHERE id = 'di-0000000000000004'",
+                "UPDATE drive_imports SET username = CAST(X'FFFE' AS TEXT) WHERE id = 'di-0000000000000004'",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "UPDATE drive_imports SET data = X'FFFE' WHERE id = 'di-0000000000000005'",
                 [],
             )
             .unwrap();
@@ -588,9 +651,9 @@ mod tests {
 
         let (entries, next) = db.drive_imports_page(None, None, 10).unwrap();
         assert!(next.is_none());
-        assert_eq!(entries.len(), 5);
+        assert_eq!(entries.len(), 6);
         assert!(
-            matches!(&entries[0], DriveImportEntry::Ok(imp) if imp.id == "di-0000000000000005")
+            matches!(&entries[0], DriveImportEntry::Ok(imp) if imp.id == "di-0000000000000006")
         );
         assert!(matches!(
             &entries[1],
@@ -599,10 +662,21 @@ mod tests {
                 classification: None,
                 target_classification: None,
                 ..
-            } if id == "di-0000000000000004"
+            } if id == "di-0000000000000005"
         ));
+        // Damaged username with valid TLP:RED JSON preserves both markings while leaving username None.
         assert!(matches!(
             &entries[2],
+            DriveImportEntry::Damaged {
+                id,
+                username: None,
+                classification: Some(c),
+                target_classification: Some(tc),
+                ..
+            } if id == "di-0000000000000004" && c == "TLP:RED" && tc == "TLP:RED"
+        ));
+        assert!(matches!(
+            &entries[3],
             DriveImportEntry::Damaged {
                 id,
                 classification: None,
@@ -611,7 +685,7 @@ mod tests {
             } if id == "di-0000000000000003"
         ));
         assert!(matches!(
-            &entries[3],
+            &entries[4],
             DriveImportEntry::Damaged {
                 id,
                 classification: Some(c),
@@ -620,13 +694,28 @@ mod tests {
             } if id == "di-0000000000000002" && c == "TLP:RED" && tc == "TLP:RED"
         ));
         assert!(matches!(
-            &entries[4],
+            &entries[5],
             DriveImportEntry::Damaged {
                 id,
                 classification: None,
                 target_classification: None,
                 ..
             } if id == "di-0000000000000001"
+        ));
+
+        // Direct lookup via get_drive_import_entry preserves readable markings on damaged rows too.
+        let single = db
+            .get_drive_import_entry("di-0000000000000002")
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            single,
+            DriveImportEntry::Damaged {
+                username: Some(u),
+                classification: Some(c),
+                target_classification: Some(tc),
+                ..
+            } if u == "boss" && c == "TLP:RED" && tc == "TLP:RED"
         ));
     }
 }

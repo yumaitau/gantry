@@ -141,15 +141,64 @@ pub async fn start_import(
 }
 
 /// The import, if the caller may see it: their own, or any for those who review and audit transfers.
+/// For a damaged row, ownership, station scope, and clearance are checked first so unauthorized
+/// callers receive the same 404 as for a missing import, while authorized callers get an explicit error.
 fn import_of(state: &AppState, caller: &CallerAuth, id: &str) -> ApiResult<DriveImport> {
-    let missing = || ApiError::NotFound(format!("Import '{}' not found", id.trim()));
-    let import = state
-        .db()
-        .get_drive_import(id.trim())?
-        .ok_or_else(missing)?;
-    match can_see(state, caller, &import) {
-        true => Ok(import),
-        false => Err(missing()),
+    let trimmed = id.trim();
+    let missing = || ApiError::NotFound(format!("Import '{trimmed}' not found"));
+    match state.db().get_drive_import_entry(trimmed)? {
+        None => Err(missing()),
+        Some(DriveImportEntry::Ok(import)) => match can_see(state, caller, &import) {
+            true => Ok(import),
+            false => Err(missing()),
+        },
+        Some(DriveImportEntry::Damaged {
+            id: row_id,
+            username,
+            classification,
+            target_classification,
+            reason,
+        }) => {
+            tracing::error!(
+                import_id = %row_id,
+                error = %reason,
+                "Unreadable drive_imports row requested by ID"
+            );
+            let is_present = match stations::station_of(state, caller) {
+                Ok(None) => true,
+                Ok(Some(station)) => stations::visit_now(state, &station)
+                    .is_ok_and(|visit| visit.is_some_and(|visit| visit.id == row_id)),
+                Err(_) => false,
+            };
+            if !is_present {
+                return Err(missing());
+            }
+            let sees_all = caller_can_approve(caller) || caller_can_audit(caller);
+            let allowed_owner = sees_all
+                || username
+                    .as_deref()
+                    .is_some_and(|u| u.eq_ignore_ascii_case(&caller.user.username));
+            if !allowed_owner {
+                return Err(missing());
+            }
+            let is_cleared = match (classification.as_deref(), target_classification.as_deref()) {
+                (Some(c), Some(t)) => {
+                    state.ensure_accessible(&caller.user, c).is_ok()
+                        && state.ensure_accessible(&caller.user, t).is_ok()
+                }
+                // Markings could not be read: only callers cleared for the highest level can be
+                // proven authorized; everyone else gets the uniform 404.
+                _ => state
+                    .ensure_accessible(&caller.user, state.markings().restricted())
+                    .is_ok(),
+            };
+            if !is_cleared {
+                return Err(missing());
+            }
+            Err(ApiError::Internal(format!(
+                "Drive import '{row_id}' could not be read: {reason}"
+            )))
+        }
     }
 }
 

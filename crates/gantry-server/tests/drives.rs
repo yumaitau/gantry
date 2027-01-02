@@ -775,7 +775,27 @@ async fn older_imports_beyond_200_are_found_with_visibility_applied_before_count
         status, 500,
         "legacy array cannot carry an incomplete mark and must fail closed"
     );
-    // Direct fetch of the damaged row still fails with 500.
+    // Direct fetch of the damaged TLP:RED row:
+    // - Unauthorized non-owner `cy` and uncleared `clear_approver` receive 404 (no existence leak).
+    // - Authorized full-clearance `boss` receives an explicit 500 damage error.
+    let (status, _) = call(
+        &server,
+        &cy,
+        "get",
+        &format!("drive/{red_row_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, 404);
+    let (status, _) = call(
+        &server,
+        &clear_approver,
+        "get",
+        &format!("drive/{red_row_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, 404);
     let (status, _) = call(
         &server,
         &boss,
@@ -786,11 +806,41 @@ async fn older_imports_beyond_200_are_found_with_visibility_applied_before_count
     .await;
     assert_eq!(status, 500);
 
+    // 1b) Corrupt `username` as invalid UTF-8 TEXT on another TLP:RED row while leaving its JSON
+    //     valid: readable above-clearance markings must still hide it from TLP:CLEAR approvers.
+    let red_bad_user_id = "di-0000000000000005";
+    conn.execute(
+        "UPDATE drive_imports SET username = CAST(X'FFFE' AS TEXT) WHERE id = ?1",
+        [red_bad_user_id],
+    )
+    .unwrap();
+    let clear_still_unaffected = done(
+        &server,
+        &clear_approver,
+        "get",
+        "drive?q=Older+Receipt",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(clear_still_unaffected["incomplete"], false);
+    assert!(clear_still_unaffected.get("unreadable").is_none());
+    let clear_legacy_again = done(&server, &clear_approver, "get", "drive", Value::Null).await;
+    assert_eq!(clear_legacy_again.as_array().unwrap().len(), 8);
+    let (status, _) = call(
+        &server,
+        &clear_approver,
+        "get",
+        &format!("drive/{red_bad_user_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, 404);
+
     // 2) Corrupt `data` JSON on oldest_id (owned by ada):
     //    - Regular user `cy` only scans own rows, so `cy` is completely unaffected (`incomplete: false`).
     //    - TLP:CLEAR approver cannot prove the unreadable row was above clearance, so gets readable
     //      rows with neutral `incomplete: true` and NO `unreadable` count.
-    //    - Admin gets readable rows with `incomplete: true` and `unreadable: 2`.
+    //    - Admin gets readable rows with `incomplete: true` and `unreadable: 3`.
     conn.execute(
         "UPDATE drive_imports SET data = '{not-json' WHERE id = ?1",
         [oldest_id],
@@ -817,11 +867,11 @@ async fn older_imports_beyond_200_are_found_with_visibility_applied_before_count
     assert_eq!(clear_partial["total"], 6);
     assert_eq!(clear_partial["searched"], 7);
 
-    let boss_two_damaged = done(&server, &boss, "get", "drive?q=Recent", Value::Null).await;
-    assert_eq!(boss_two_damaged["incomplete"], true);
-    assert_eq!(boss_two_damaged["unreadable"], 2);
-    assert_eq!(boss_two_damaged["total"], 6);
-    assert_eq!(boss_two_damaged["searched"], 213);
+    let boss_three_damaged = done(&server, &boss, "get", "drive?q=Recent", Value::Null).await;
+    assert_eq!(boss_three_damaged["incomplete"], true);
+    assert_eq!(boss_three_damaged["unreadable"], 3);
+    assert_eq!(boss_three_damaged["total"], 6);
+    assert_eq!(boss_three_damaged["searched"], 212);
 
     // An administrator without full clearance must NOT receive the exact unreadable count.
     let clear_admin = person_with_admin(&server, "low-admin", &["user"], "TLP:CLEAR", true);
@@ -833,23 +883,50 @@ async fn older_imports_beyond_200_are_found_with_visibility_applied_before_count
         "administrator without full clearance must not receive an unreadable count"
     );
 
-    // 3) A non-UTF-8 byte in `data` must also yield a damaged row rather than a 500 for everyone.
-    let bad_utf8_id = "di-0000000000000005";
+    // 3) Invalid UTF-8 bytes stored as SQLite TEXT (`CAST(X'FFFE' AS TEXT)`) as well as BLOB (`X'FFFE'`)
+    //    must both yield damaged rows rather than aborting the scan with HTTP 500.
+    let bad_utf8_text_id = "di-0000000000000006";
+    let bad_utf8_blob_id = "di-0000000000000007";
     conn.execute(
-        "UPDATE drive_imports SET data = X'FFFE' WHERE id = ?1",
-        [bad_utf8_id],
+        "UPDATE drive_imports SET data = CAST(X'FFFE' AS TEXT) WHERE id = ?1",
+        [bad_utf8_text_id],
     )
     .unwrap();
-    let boss_three_damaged = done(&server, &boss, "get", "drive?q=Recent", Value::Null).await;
-    assert_eq!(boss_three_damaged["incomplete"], true);
-    assert_eq!(boss_three_damaged["unreadable"], 3);
-    assert_eq!(boss_three_damaged["total"], 6);
-    assert_eq!(boss_three_damaged["searched"], 212);
+    conn.execute(
+        "UPDATE drive_imports SET data = X'FFFE' WHERE id = ?1",
+        [bad_utf8_blob_id],
+    )
+    .unwrap();
+    let boss_five_damaged = done(&server, &boss, "get", "drive?q=Recent", Value::Null).await;
+    assert_eq!(boss_five_damaged["incomplete"], true);
+    assert_eq!(boss_five_damaged["unreadable"], 5);
+    assert_eq!(boss_five_damaged["total"], 6);
+    assert_eq!(boss_five_damaged["searched"], 210);
 
-    // Direct fetch of the corrupt JSON row still returns 500.
+    // Direct fetch of the corrupt JSON row:
+    // - Non-owner `cy` and uncleared `clear_approver` cannot establish visibility -> uniform 404.
+    // - Full-clearance `boss` gets explicit 500 damage error.
+    let (status, _) = call(
+        &server,
+        &cy,
+        "get",
+        &format!("drive/{oldest_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, 404);
     let (status, _) = call(
         &server,
         &clear_approver,
+        "get",
+        &format!("drive/{oldest_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, 404);
+    let (status, _) = call(
+        &server,
+        &boss,
         "get",
         &format!("drive/{oldest_id}"),
         Value::Null,

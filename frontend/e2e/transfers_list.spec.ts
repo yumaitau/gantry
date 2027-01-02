@@ -68,16 +68,45 @@ test('reviewers can reject a transfer that nobody can approve', async ({ page })
 test('short searches, status-scoped server search, and 500-row caps are surfaced accurately', async ({ page }) => {
   const seenQueries: string[] = [];
   let failOnce = true;
-  const pending502 = Array.from({ length: 502 }, (_, n) => ({
-    id: `tx-p-${n}`,
-    filename: n === 501 ? 'z-older-held.txt' : `held-${n}.txt`,
-    status: 'pending_review',
-    submitter: 'somebody',
-    sponsor: n === 501 ? 'sponsor-dana' : null,
-    classification: 'TLP:CLEAR',
-    target_classification: 'TLP:CLEAR',
-    created_at: new Date(Date.UTC(2026, 0, 1) - n * 60_000).toISOString(),
-  }));
+  let sponsorReleased = false;
+  let extraOlderPageItem = false;
+
+  const pendingItems = Array.from({ length: 507 }, (_, n) => {
+    let filename = `held-${n}.txt`;
+    let sponsor: string | null = null;
+    if (n === 501) filename = 'z-older-held.txt';
+    if (n === 502) {
+      filename = 'sponsor-only-match.txt';
+      sponsor = 'sponsor-dana';
+    }
+    if (n === 503) filename = 'older-page-1.txt';
+    if (n === 504) filename = 'older-page-2.txt';
+    if (n === 505) filename = 'older-page-3.txt';
+    if (n === 506) filename = 'older-page-4.txt';
+    return {
+      id: `tx-p-${n}`,
+      filename,
+      status: 'pending_review',
+      submitter: 'somebody',
+      sponsor,
+      classification: 'TLP:CLEAR',
+      target_classification: 'TLP:CLEAR',
+      created_at: new Date(Date.UTC(2026, 0, 1) - n * 60_000).toISOString(),
+    };
+  });
+
+  await page.route('**/api/v4/transfer/quarantine/tx-p-502', async (route) => {
+    await route.fulfill({
+      json: {
+        api_status_code: 200,
+        api_response: {
+          ...pendingItems[502],
+          status: sponsorReleased ? 'approved_released' : 'pending_review',
+          reviewed_by: sponsorReleased ? 'colleague' : null,
+        },
+      },
+    });
+  });
 
   await page.route('**/api/v4/transfer/quarantine?*', async (route) => {
     const url = new URL(route.request().url());
@@ -97,7 +126,29 @@ test('short searches, status-scoped server search, and 500-row caps are surfaced
       return;
     }
 
-    const matched = pending502.filter((item) => {
+    const currentItems = [
+      ...pendingItems.map((item) =>
+        item.id === 'tx-p-502' && sponsorReleased
+          ? { ...item, status: 'approved_released', reviewed_by: 'colleague' }
+          : item
+      ),
+      ...(extraOlderPageItem
+        ? [
+            {
+              id: 'tx-p-507',
+              filename: 'older-page-5.txt',
+              status: 'pending_review',
+              submitter: 'somebody',
+              sponsor: null,
+              classification: 'TLP:CLEAR',
+              target_classification: 'TLP:CLEAR',
+              created_at: new Date(Date.UTC(2026, 0, 1) - 507 * 60_000).toISOString(),
+            },
+          ]
+        : []),
+    ];
+
+    const matched = currentItems.filter((item) => {
       if (status === 'undelivered') return false;
       if (status && status !== 'all' && item.status !== status) return false;
       if (
@@ -127,16 +178,24 @@ test('short searches, status-scoped server search, and 500-row caps are surfaced
   await expect(page.getByRole('button', { name: 'Pending review 500+' })).toBeVisible();
   await expect(page.getByText('More than 500 transfers wait for review')).toBeVisible();
 
-  // Scope to Pending review and enter a 1-character search ('z') for item #501.
+  // Scope to Pending review and enter a 1-character search ('z') for unloaded item #501.
   await page.getByRole('button', { name: 'Pending review 500+' }).click();
   const filter = page.getByLabel('Filter transfers');
   await filter.fill('z');
   await expect(page.getByText('z-older-held.txt').first()).toBeVisible();
   expect(seenQueries).toContain('pending_review:z:0');
 
-  // Sponsor search matches in both server and client filters.
+  // Sponsor search loads a completely distinct unloaded fixture via a status-scoped server request.
+  await expect(page.getByText('sponsor-only-match.txt')).toHaveCount(0);
   await filter.fill('sponsor-dana');
-  await expect(page.getByText('z-older-held.txt').first()).toBeVisible();
+  await expect.poll(() => seenQueries.includes('pending_review:sponsor-dana:0')).toBe(true);
+  await expect(page.getByText('sponsor-only-match.txt').first()).toBeVisible();
+
+  // If another reviewer releases that auto-selected transfer, Refresh updates the detail panel.
+  sponsorReleased = true;
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect(page.getByText('colleague decided about this file while you had it open.')).toBeVisible();
+  await expect(page.getByText('Released by colleague')).toBeVisible();
 
   // Failed search never says "No transfer matches." — it states that the search is incomplete and offers Try again.
   await filter.fill('flaky');
@@ -146,9 +205,29 @@ test('short searches, status-scoped server search, and 500-row caps are surfaced
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(page.getByText('Searched all pending transfers you may see.')).toBeVisible();
 
-  // Multi-page search results offer Load more matches.
-  await filter.fill('held');
+  // Multi-page search results load previously unseen rows, and a refresh updates `has_more` when new matches arrive.
+  await expect(page.getByText('older-page-3.txt')).toHaveCount(0);
+  await filter.fill('older-page-');
+  await expect(page.getByText('older-page-1.txt').first()).toBeVisible();
+  await expect(page.getByText('older-page-3.txt')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Load more matches' })).toBeVisible();
   await page.getByRole('button', { name: 'Load more matches' }).click();
-  await expect.poll(() => seenQueries.includes('pending_review:held:2')).toBe(true);
+  await expect.poll(() => seenQueries.includes('pending_review:older-page-:2')).toBe(true);
+  await expect(page.getByText('older-page-3.txt').first()).toBeVisible();
+  await expect(page.getByText('Searched all pending transfers you may see.')).toBeVisible();
+
+  // A new matching transfer pushes another page onto the server; Refresh re-enables Load more matches.
+  extraOlderPageItem = true;
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect(page.getByRole('button', { name: 'Load more matches' })).toBeVisible();
+  await page.getByRole('button', { name: 'Load more matches' }).click();
+  await expect(page.getByText('older-page-5.txt').first()).toBeVisible();
+
+  // The same words typed again are a new search: what the last refresh found says nothing about it yet.
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect(page.getByText('Searched all pending transfers you may see.')).toBeVisible();
+  await filter.fill('something else');
+  await filter.fill('older-page-');
+  expect(await page.getByText('Searched all pending transfers you may see.').count()).toBe(0);
+  await expect(page.getByRole('button', { name: 'Load more matches' })).toBeVisible();
 });

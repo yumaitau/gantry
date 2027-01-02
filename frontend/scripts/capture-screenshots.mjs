@@ -772,7 +772,7 @@ async function main() {
             searched: 248,
             offset: 0,
             limit: 50,
-            has_more: !q,
+            has_more: false,
           },
         },
       });
