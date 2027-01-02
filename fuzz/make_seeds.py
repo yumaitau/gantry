@@ -207,9 +207,8 @@ add("cad", "dxf", b"\x030\nTEXT\n8\n0\n10\n1.0\n20\n1.0\n40\n2.5\n1\nPROTECTED")
 for name, data in tests(SERVICES / "scans", "jb2"):
     add("scans", name, bytes([1, 75, 105, 0]) + data)
 letters = (SERVICES / "scans/letters.sym").read_bytes(), (SERVICES / "scans/letters.jb2").read_bytes()
-# The third byte after the kind says at which 256th the shared part ends, so that part is filled up to there.
-share = -(-len(letters[0]) * 256 // sum(map(len, letters)))
-add("scans", "shared", bytes([2, 75, 105, share]) + b"".join(letters))
+# Two bytes say how long the shared part is.
+add("scans", "shared", bytes([2, 75, 105, 0]) + len(letters[0]).to_bytes(2, "big") + b"".join(letters))
 for name, data in tests(SERVICES / "scans", "j2k", "jp2"):
     add("scans", name, bytes([3, 4, 4, 0]) + data)
 add("scans", "fax", bytes([0, 1, 1, 0]) + b"\x00\x10\x01\x00\x10\x01")

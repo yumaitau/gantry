@@ -65,6 +65,8 @@ fn gantry(folder: &Path, options: &[&str]) -> Command {
     for (name, _) in std::env::vars().filter(|(name, _)| name.starts_with("GANTRY_")) {
         command.env_remove(name);
     }
+    // It would hide the line that says that Gantry is ready.
+    command.env_remove("RUST_LOG");
     command.args([
         "--bind",
         "127.0.0.1:0",
@@ -106,10 +108,12 @@ fn starts(folder: &Path, options: &[&str]) {
         .spawn()
         .unwrap();
     let said = BufReader::new(server.stdout.take().unwrap());
-    let is_ready = said
-        .lines()
-        .map_while(Result::ok)
-        .any(|line| line.contains("Gantry server started and ready"));
+    let (tell, ready) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut lines = said.lines().map_while(Result::ok);
+        let _ = tell.send(lines.any(|line| line.contains("Gantry server started and ready")));
+    });
+    let is_ready = ready.recv_timeout(Duration::from_secs(60)).unwrap_or(false);
     let _ = server.kill();
     let output = server.wait_with_output().unwrap();
     assert!(is_ready, "{}", String::from_utf8_lossy(&output.stderr));
@@ -186,6 +190,21 @@ fn a_setting_without_effect_stops_nothing() {
     starts(dir.path(), &[left_over, icap].concat());
     let said = refused(dir.path(), &[left_over, icap, policy].concat());
     assert!(said.contains("--icap-upload-classification"), "{said}");
+}
+
+/// Somebody can have tried it once, and everybody signs in with a password.
+#[test]
+fn a_connection_without_people_stops_an_upgrade_only_while_it_is_on() {
+    let dir = tempfile::tempdir().unwrap();
+    old_data(dir.path(), &["boss"]);
+    let conn = rusqlite::Connection::open(dir.path().join("gantry.db")).unwrap();
+    conn.execute_batch("DELETE FROM oidc_identities").unwrap();
+    let said = refused(dir.path(), &[]);
+    assert!(said.contains("Agency Okta"), "{said}");
+    assert!(said.contains("sign in with it: 0"), "{said}");
+    conn.execute_batch("UPDATE sso_providers SET enabled = 0")
+        .unwrap();
+    starts(dir.path(), &[]);
 }
 
 #[test]

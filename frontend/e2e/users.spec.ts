@@ -197,3 +197,25 @@ test('a form that is still open does not turn an account on again that a colleag
   await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText(`${colleague} has changed this after you opened it`)).toBeVisible();
 });
+
+test('accounts that could not be loaded are not shown as none', async ({ page }) => {
+  await signIn(page, ADMIN_USER, ADMIN_PASS);
+  await expect(page).not.toHaveURL(/\/login$/);
+  let fails = true;
+  await page.route(/\/api\/v4\/user\/list\/?(\?.*)?$/, (route) =>
+    fails
+      ? route.fulfill({
+          status: 500,
+          json: { api_status_code: 500, api_error_message: 'The database is busy', api_response: null },
+        })
+      : route.continue()
+  );
+  await page.goto('/admin/users');
+  const problem = page.getByRole('alert').filter({ hasText: 'The database is busy' });
+  await expect(problem).toBeVisible();
+  await expect(page.getByText('There are no accounts.')).toHaveCount(0);
+  fails = false;
+  await problem.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByRole('button', { name: `Edit ${ADMIN_USER}`, exact: true })).toBeVisible();
+  await expect(problem).toHaveCount(0);
+});

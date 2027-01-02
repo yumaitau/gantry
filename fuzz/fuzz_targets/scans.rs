@@ -28,7 +28,12 @@ fuzz_target!(|data: &[u8]| {
         }
         1 => "JBIG2Decode",
         2 => {
-            let (shared, page) = data.split_at(data.len() * usize::from(*params) / 256);
+            // First how long the shared part is.
+            let [high, low, rest @ ..] = data else {
+                return;
+            };
+            let length = usize::from(u16::from_be_bytes([*high, *low]));
+            let (shared, page) = rest.split_at(length.min(rest.len()));
             let shared = doc.add_object(Stream::new(dictionary! {}, shared.to_vec()));
             dict.set("DecodeParms", dictionary! { "JBIG2Globals" => shared });
             content = page;

@@ -10,7 +10,8 @@ Gantry accepts SAML 2.0 from a Microsoft Entra ID public-cloud tenant. Start on 
 
 | You use | What to do |
 | --- | --- |
-| Only accounts of Gantry, with a password, a passkey or an authenticator code | Nothing. Nobody notices a change. |
+| Only accounts of Gantry, with a password, a passkey or an authenticator code | Look at **System → Users → Single sign-on** in the version from before. If no connection is there, or all are off, there is nothing to do, and nobody notices a change. |
+| A connection that is on, but that nobody uses | Turn it off or delete it before the upgrade. The new version does not start while it is on. |
 | Microsoft Entra ID through OpenID Connect | Follow the steps below and set up the connection again, by SAML. |
 | Another provider | There is no connection to it in this version. Stay on 0.1.5, or [let these people sign in with accounts of Gantry](#without-entra-id) and a second factor. |
 

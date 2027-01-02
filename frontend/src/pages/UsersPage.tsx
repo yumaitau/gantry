@@ -29,6 +29,7 @@ export function UsersPage() {
 
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   // The account being edited, or `null` for a new one.
   const [editing, setEditing] = useState<{ account: User | null } | null>(null);
@@ -44,12 +45,13 @@ export function UsersPage() {
     try {
       const res = await userApi.list();
       setUsers(res.items ?? []);
+      setError(null);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to load users');
+      setError(err instanceof Error ? err.message : 'The accounts could not be loaded');
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -142,6 +144,17 @@ export function UsersPage() {
           {endingSoon.length > MOST_NAMES && `, and ${endingSoon.length - MOST_NAMES} more`}. Confirm those who still
           need them. Nobody can confirm their own.
         </p>
+      )}
+      {error && (
+        <div
+          role="alert"
+          className="g-surface p-4 flex items-center justify-between gap-3 text-xs text-[var(--verdict-critical)]"
+        >
+          <span>{users.length > 0 ? `This list may be out of date: ${error}` : error}</span>
+          <button type="button" disabled={loading} onClick={() => void load()} className="g-btn-secondary h-8">
+            Try again
+          </button>
+        </div>
       )}
       <div className="g-surface overflow-hidden">
         <div className="overflow-x-auto">
@@ -237,7 +250,7 @@ export function UsersPage() {
                   </td>
                 </tr>
               ))}
-              {!loading && users.length === 0 && (
+              {!loading && !error && users.length === 0 && (
                 <tr>
                   <td colSpan={7} className="px-4 py-12 text-center text-[var(--color-muted)]">
                     There are no accounts.

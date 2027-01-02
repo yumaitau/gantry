@@ -77,6 +77,30 @@ fn smtp_upstream(cfg: &ServerConfig) -> anyhow::Result<MailServer> {
     Ok(MailServer::plain(address))
 }
 
+/// A name can stand for any address, so the one that it turned out to be counts.
+fn ensure_no_auth_at(cfg: &ServerConfig, address: SocketAddr) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !cfg.no_auth || cfg.no_auth_on_network || address.ip().is_loopback(),
+        "Refusing to start: --no-auth, and {} is {address}, which others can reach",
+        cfg.bind
+    );
+    Ok(())
+}
+
+/// The same for the mail gateway, which must not pass on mail for everybody.
+fn ensure_mail_domains_at(
+    domains: &[String],
+    bind: &str,
+    address: SocketAddr,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !domains.is_empty() || address.ip().to_canonical().is_loopback(),
+        "GANTRY_SMTP_ALLOWED_DOMAINS is not set, and {bind} resolved to {address}, which others can reach. \
+         Name your domains, such as agency.gov.au, or set it to * if Gantry has to pass on mail to every domain"
+    );
+    Ok(())
+}
+
 /// What the mail gateway needs from the settings, checked before the data is touched.
 struct SmtpReady {
     bind: String,
@@ -601,6 +625,11 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
                 .with_context(|| format!("failed to bind TCP listener on {address}"))?;
             open.push(listener);
         }
+        ensure_no_auth_at(&cfg, open[0].local_addr()?)?;
+        if let (Some(ready), Some(listener)) = (&smtp_ready, open.last()) {
+            let domains = &ready.allowed_recipient_domains;
+            ensure_mail_domains_at(domains, &ready.bind, listener.local_addr()?)?;
+        }
         drop(open);
         let with = StartedWith {
             administrators,
@@ -928,11 +957,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
             .await
             .with_context(|| format!("failed to bind SMTP Email Gateway on {smtp_bind}"))?;
         let smtp_local_addr = smtp_listener.local_addr()?;
-        anyhow::ensure!(
-            !allowed_recipient_domains.is_empty() || smtp_local_addr.ip().to_canonical().is_loopback(),
-            "GANTRY_SMTP_ALLOWED_DOMAINS is not set, and {smtp_bind} resolved to {smtp_local_addr}, which others can reach. \
-             Name your domains, such as agency.gov.au, or set it to * if Gantry has to pass on mail to every domain"
-        );
+        ensure_mail_domains_at(&allowed_recipient_domains, &smtp_bind, smtp_local_addr)?;
         let smtp_local = smtp_local_addr.to_string();
         let mut smtp_shutdown_rx = shutdown_tx.subscribe();
         let smtp_metrics = smtp_metrics.clone();
@@ -1039,13 +1064,8 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
         .with_context(|| format!("failed to bind TCP listener on {}", cfg.bind))?;
     let local_addr = listener.local_addr()?;
 
+    ensure_no_auth_at(&cfg, local_addr)?;
     if cfg.no_auth && !local_addr.ip().is_loopback() {
-        // A name can stand for any address.
-        anyhow::ensure!(
-            cfg.no_auth_on_network,
-            "Refusing to start: --no-auth, and {} is {local_addr}, which others can reach",
-            cfg.bind
-        );
         warn!(
             bind = %local_addr,
             "SECURITY WARNING: --no-auth is enabled on a non-loopback address; all network callers have full administrator privileges!"

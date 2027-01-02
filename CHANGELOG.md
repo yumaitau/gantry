@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Sign-in migration
 
-**Single sign-on now works with Microsoft Entra ID by SAML only.** Up to 0.1.5 it used OpenID Connect, with any provider. If people sign in through Okta, Keycloak, Google or another provider, stay on 0.1.5 or give them accounts of Gantry. Entra ID has to be set up again, by SAML. Whoever uses only accounts of Gantry is not affected. Read [who is affected and what to do first](docs/ENTRA_SAML.md#before-upgrading). Accounts are never linked automatically by name or email.
+**Single sign-on now works with Microsoft Entra ID by SAML only.** Up to 0.1.5 it used OpenID Connect, with any provider. If people sign in through Okta, Keycloak, Google or another provider, stay on 0.1.5 or give them accounts of Gantry. Entra ID has to be set up again, by SAML. Whoever uses only accounts of Gantry, and has no connection turned on under **Single sign-on**, is not affected. Turn a connection that nobody uses off before the upgrade. Read [who is affected and what to do first](docs/ENTRA_SAML.md#before-upgrading). Accounts are never linked automatically by name or email.
 
 - **The new version does not start while an OpenID Connect sign-in is in use.** It names the connections, changes nothing, and the version from before still starts with the same data. Set `GANTRY_RETIRE_OIDC_SIGN_IN=true` when you are ready. It refuses even then if no local administrator would be left, or fewer than two where two administrators must agree.
 - Setting a password for an account of a retired sign-in turns it into an account of Gantry itself, with its name, roles and history. [The steps](docs/ENTRA_SAML.md#without-entra-id). It can still be linked to Entra ID later, which ends the password, passkeys and codes. The last active administrator with an account of Gantry itself cannot be linked.
@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Users** says so if the accounts could not be loaded, and has **Try again**. It said that there are no accounts.
 - While the status could not be read, **System → Status** asked the server again without a pause. It now waits ten seconds, as it does otherwise.
 
 ## [0.1.5] - 2027-01-01
