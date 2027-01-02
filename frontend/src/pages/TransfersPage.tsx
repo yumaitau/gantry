@@ -3704,8 +3704,9 @@ export function TransfersPage() {
       ]);
       if (myLoadSeq !== loadSeq.current) return;
       const fresh = [...(found?.pages ?? []), open, displayed, waiting, undelivered, recent, linked, reviewed ? [reviewed] : []];
-      // If a newer search completed while this refresh was in flight, preserve those search hits rather than wiping them.
-      if (searchSeq.current !== startedSearchSeq) {
+      // A newer search, or more matches of the same one, may have come while this refresh was under way. They stay.
+      const hasMoved = searchedFor.current.place !== activeSearch.place;
+      if (searchSeq.current !== startedSearchSeq || hasMoved) {
         setQuarantineItems((prev) => mergeQuarantineItems(fresh, prev));
       } else {
         setQuarantineItems(mergeQuarantineItems(fresh));

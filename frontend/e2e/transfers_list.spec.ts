@@ -331,3 +331,44 @@ test('slow answers are shown although the page asks again every 20 seconds', asy
   answer();
   await page.unrouteAll({ behavior: 'wait' });
 });
+
+test('a refresh that ends after the next matches came does not take them away', async ({ page }) => {
+  const names = ['match-0', 'match-1', 'match-2', 'match-3', 'match-4'];
+  const held: Record<'refresh' | 'more', (() => void) | null> = { refresh: null, more: null };
+  let isHeld = false;
+  await stubMatches(page, () => names, async (url) => {
+    if (!isHeld) return;
+    const isMore = url.searchParams.get('q') && url.searchParams.get('offset') === '1';
+    const which = isMore ? 'more' : url.searchParams.get('status') === 'undelivered' ? 'refresh' : null;
+    if (!which || held[which]) return;
+    await new Promise<void>((resolve) => {
+      held[which] = resolve;
+    });
+  });
+  await openTransfers(page);
+  await page.getByRole('button', { name: /^Pending review/ }).click();
+  await page.getByLabel('Filter transfers').fill('match');
+  const more = page.getByRole('button', { name: 'Load more matches' });
+  await expect(more).toBeVisible();
+
+  // The next matches are asked for first, then a refresh begins. The matches come before the refresh ends.
+  isHeld = true;
+  await more.click();
+  await expect.poll(() => held.more).not.toBeNull();
+  const refresh = page.getByRole('button', { name: 'Refresh' });
+  await refresh.click();
+  await expect.poll(() => held.refresh).not.toBeNull();
+  held.more?.();
+  await expect(page.getByText('match-2.txt').first()).toBeVisible();
+  held.refresh?.();
+  await expect(refresh).toBeEnabled();
+  await expect(page.getByText('match-2.txt').first()).toBeVisible({ timeout: 1000 });
+
+  // The search goes on from there.
+  isHeld = false;
+  await more.click();
+  await expect(page.getByText('match-3.txt').first()).toBeVisible();
+  await more.click();
+  await expect(page.getByText('match-4.txt').first()).toBeVisible();
+  await expect(page.getByText('Searched all pending transfers you may see.')).toBeVisible();
+});
