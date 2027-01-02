@@ -137,21 +137,26 @@ fn parse_import((data, copied_at): (String, Option<String>)) -> StoreResult<Driv
     Ok(import)
 }
 
+// An import without a number cannot be compared with others, so it cannot say where a page starts, and a
+// page that starts at the same time would leave it out. `SQL_WITHOUT_ID` gets these after the last page.
 const SQL_PAGE_ALL_FIRST: &str =
     "SELECT started_at, id, username, data, copied_at FROM drive_imports
+    WHERE id IS NOT NULL
     ORDER BY started_at DESC, id DESC LIMIT ?1";
 const SQL_PAGE_ALL_AFTER: &str =
     "SELECT started_at, id, username, data, copied_at FROM drive_imports
-    WHERE (started_at, id) < (?1, ?2)
+    WHERE (started_at, id) < (?1, ?2) AND id IS NOT NULL
     ORDER BY started_at DESC, id DESC LIMIT ?3";
 const SQL_PAGE_USER_FIRST: &str =
     "SELECT started_at, id, username, data, copied_at FROM drive_imports
-    WHERE username = ?1
+    WHERE username = ?1 AND id IS NOT NULL
     ORDER BY started_at DESC, id DESC LIMIT ?2";
 const SQL_PAGE_USER_AFTER: &str =
     "SELECT started_at, id, username, data, copied_at FROM drive_imports
-    WHERE username = ?1 AND (started_at, id) < (?2, ?3)
+    WHERE username = ?1 AND (started_at, id) < (?2, ?3) AND id IS NOT NULL
     ORDER BY started_at DESC, id DESC LIMIT ?4";
+const SQL_WITHOUT_ID: &str = "SELECT username, data, copied_at FROM drive_imports
+    WHERE id IS NULL AND (?1 IS NULL OR username = ?1)";
 
 enum RawCell {
     Null,
@@ -192,7 +197,7 @@ fn markings_of(data: &str) -> (Option<String>, Option<String>) {
 }
 
 fn parse_import_entry(
-    id: &RawKey,
+    id: Option<&RawKey>,
     started_at: Option<&RawKey>,
     username_cell: RawCell,
     data_cell: RawCell,
@@ -204,9 +209,11 @@ fn parse_import_entry(
         let at = at.as_deref().map(parse_dt).transpose();
         at.map_err(|_| "unreadable drive import copied_at timestamp".to_string())
     });
-    let key_damage = id
-        .damage("id")
-        .or_else(|| started_at.and_then(|at| at.damage("started_at")));
+    let key_damage = match id {
+        Some(id) => id.damage("id"),
+        None => Some("id is missing".to_string()),
+    }
+    .or_else(|| started_at.and_then(|at| at.damage("started_at")));
     let import = data.as_deref().map_err(String::clone).and_then(|data| {
         serde_json::from_str::<DriveImport>(data)
             .map_err(|err| format!("invalid drive import JSON: {err}"))
@@ -225,7 +232,10 @@ fn parse_import_entry(
     let (classification, target_classification) =
         data.as_deref().map(markings_of).unwrap_or_default();
     DriveImportEntry::Damaged {
-        id: String::from_utf8_lossy(&id.bytes).into_owned(),
+        id: id.map_or_else(
+            || "(missing)".to_string(),
+            |id| String::from_utf8_lossy(&id.bytes).into_owned(),
+        ),
         username,
         classification,
         target_classification,
@@ -281,7 +291,7 @@ impl Datastore {
                 ))
             })
             .optional()?;
-        Ok(found.map(|(row_id, u, d, c)| parse_import_entry(&row_id, None, u, d, c)))
+        Ok(found.map(|(row_id, u, d, c)| parse_import_entry(Some(&row_id), None, u, d, c)))
     }
 
     /// The import whose list of files has this transfer.
@@ -349,7 +359,7 @@ impl Datastore {
         let mut last = None;
         for (pos, row_username, data, copied_at) in raw_rows {
             entries.push(parse_import_entry(
-                &pos.id,
+                Some(&pos.id),
                 Some(&pos.started_at),
                 row_username,
                 data,
@@ -358,6 +368,19 @@ impl Datastore {
             last = Some(pos);
         }
         let next = last.filter(|_| entries.len() == limit);
+        if next.is_none() {
+            let mut stmt = conn.prepare_cached(SQL_WITHOUT_ID)?;
+            let mut rows = stmt.query([username])?;
+            while let Some(row) = rows.next()? {
+                entries.push(parse_import_entry(
+                    None,
+                    None,
+                    raw_cell(row, "username")?,
+                    raw_cell(row, "data")?,
+                    raw_cell(row, "copied_at")?,
+                ));
+            }
+        }
         Ok((entries, next))
     }
 
@@ -794,6 +817,60 @@ mod tests {
     }
 
     #[test]
+    fn imports_without_a_number_are_reported_and_leave_the_others_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Datastore::open(dir.path().join("gantry.db")).unwrap();
+        // All began at the same time, so that only the number says which comes next.
+        let at = Utc::now();
+        for n in 1..=5 {
+            let import = serde_json::from_value::<DriveImport>(serde_json::json!({
+                "id": format!("di-{n}"), "label": "Drive", "reason": "Check", "username": "ada",
+                "policy_name": "external-exchange", "profile_name": "default",
+                "source_domain": "Camera", "target_domain": "Office",
+                "classification": "TLP:RED", "target_classification": "TLP:AMBER", "started_at": at,
+            }));
+            db.add_drive_import(&import.unwrap()).unwrap();
+        }
+        let sql = "UPDATE drive_imports SET id = NULL WHERE id IN ('di-2', 'di-4')";
+        assert_eq!(db.conn().unwrap().execute(sql, []).unwrap(), 2);
+
+        for (username, without) in [(None, 2), (Some("ada"), 2), (Some("bob"), 0)] {
+            for limit in [1, 2, 3, 50] {
+                let (mut healthy, mut missing, mut position) = (Vec::new(), 0, None);
+                for _ in 0..10 {
+                    let (page, next) = db
+                        .drive_imports_page(username, position.as_ref(), limit)
+                        .unwrap();
+                    for entry in page {
+                        match entry {
+                            DriveImportEntry::Ok(import) => healthy.push(import.id),
+                            DriveImportEntry::Damaged {
+                                classification,
+                                reason,
+                                ..
+                            } => {
+                                assert_eq!(classification.as_deref(), Some("TLP:RED"));
+                                assert_eq!(reason, "id is missing");
+                                missing += 1;
+                            }
+                        }
+                    }
+                    position = next;
+                    if position.is_none() {
+                        break;
+                    }
+                }
+                let all: &[&str] = match without {
+                    0 => &[],
+                    _ => &["di-5", "di-3", "di-1"],
+                };
+                assert_eq!(healthy, all, "{username:?} {limit}");
+                assert_eq!(missing, without, "{username:?} {limit}");
+            }
+        }
+    }
+
+    #[test]
     fn markings_are_read_even_if_another_field_is_damaged() {
         let data = |text: &str| RawCell::Bytes(text.as_bytes().to_vec());
         let key = RawKey {
@@ -812,7 +889,8 @@ mod tests {
             (r#"["TLP:RED"]"#, (None, None)),
             ("{not-json", (None, None)),
         ] {
-            let entry = parse_import_entry(&key, None, data("ada"), data(json), RawCell::Null);
+            let entry =
+                parse_import_entry(Some(&key), None, data("ada"), data(json), RawCell::Null);
             let DriveImportEntry::Damaged {
                 classification,
                 target_classification,
