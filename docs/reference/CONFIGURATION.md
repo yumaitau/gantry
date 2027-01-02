@@ -590,6 +590,7 @@ Nobody changes the rules alone, and somebody who gets into the account of one ad
 - The audit log has `change.ask`, `change.approve`, `change.refuse`, `change.withdraw`, `change.drop`, and `change.expire`. Entries about a change that somebody approved have `approved_by`.
 - Settings of the server, such as this one, are not covered. Whoever can change them, or the files of Gantry, needs nobody else. Keep that away from the people who administer Gantry in the console.
 - Together with `GANTRY_REQUIRE_MFA`, both need a second factor.
+- If others sign in with Entra ID, keep two administrators who do not. [What to do if only one can sign in](../ENTRA_SAML.md#recovery-and-staff-departures).
 - It does not work with `--no-auth`, and Gantry does not start then.
 - Example: `GANTRY_TWO_ADMINISTRATORS=true`
 
@@ -785,7 +786,7 @@ Source: `crates/gantry-server/src/icap.rs`, `crates/gantry-server/src/main.rs` (
 | `--icap-peer-policy` | `GANTRY_ICAP_PEER_POLICY` | `open`, `policy_disabled`, `unrestricted_rule`, `network_policy`, or `network_policy:<N>` (`N >= 1`) | Unset | External ingress peer policy reported for the ICAP listener (set by Helm or an orchestrator; informational only — see §2). |
 | `--icap-policy` | `GANTRY_ICAP_POLICY` | CDR policy name | `default` | Policy for requests without `?policy=<name>`. |
 | `--icap-upload-policy` | `GANTRY_ICAP_UPLOAD_POLICY` | Transfer policy name | Unset (uploads are not checked) | Policy whose markings, caveats, dirty words, and DLP rules apply to files that leave through ICAP. Without it, uploads are only scanned for malware and rebuilt. |
-| `--icap-upload-classification` | `GANTRY_ICAP_UPLOAD_CLASSIFICATION` | Classification | Lowest level | Classification of where uploads go. Files that are marked higher are blocked. |
+| `--icap-upload-classification` | `GANTRY_ICAP_UPLOAD_CLASSIFICATION` | Classification | Lowest level | Classification of where uploads go. Files that are marked higher are blocked. Without an address and an upload policy it has no effect, and is not checked. |
 | `--icap-tls-cert` | `GANTRY_ICAP_TLS_CERT` | Path to PEM | Unset | Certificate chain for ICAPS (ICAP over TLS). |
 | `--icap-tls-key` | `GANTRY_ICAP_TLS_KEY` | Path to PEM | Unset | Private key for ICAPS. |
 

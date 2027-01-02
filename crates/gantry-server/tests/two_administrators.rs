@@ -232,6 +232,11 @@ async fn changes(two: &Two) -> Vec<(&'static str, String, Value)> {
                 "username":"old-account", "tenant_id":entra::TENANT, "object_id":"7315dbe6-5118-43c8-a166-9cc67670ae56"
             }),
         ),
+        (
+            "delete",
+            "/api/v4/user/old-account/sign-on".into(),
+            json!({}),
+        ),
         ("delete", "/api/v4/auth/sso/providers/sso".into(), json!({})),
         ("post", "/api/v4/intel/tip".into(), platform),
         ("delete", "/api/v4/intel/tip/ti".into(), json!({})),
@@ -1193,6 +1198,124 @@ async fn a_change_is_not_made_after_somebody_else_chose_the_password() {
         status == 409 && why.contains("in the meantime"),
         "{status} {why}"
     );
+}
+
+/// One who cannot sign in because Entra ID fails would still be waited for, and nobody could put it right.
+#[tokio::test]
+async fn two_who_need_no_entra_id_have_to_remain() {
+    let two = Two::new();
+    for name in ["bob", "kim"] {
+        two.server.person(name, true);
+    }
+    let conn = rusqlite::Connection::open(two.server.database()).unwrap();
+    conn.execute_batch(
+        "INSERT INTO former_sign_ons VALUES ('bob', '2026-01-01T00:00:00Z'),
+                                            ('kim', '2026-01-01T00:00:00Z')",
+    )
+    .unwrap();
+    for (method, path, body) in changes(&two).await {
+        if path.ends_with("/providers/sso") && method == "put" {
+            let id = two.ask(method, &path, &body).await;
+            assert_eq!(two.decide(&two.eve, &id, true).await.0, 200);
+        }
+    }
+    let link = async |name: &str, object: &str| {
+        let body = json!({ "username": name, "tenant_id": entra::TENANT, "object_id": object });
+        let path = "/api/v4/auth/sso/providers/sso/link";
+        let id = two.ask("post", path, &body).await;
+        two.decide(&two.eve, &id, true).await
+    };
+    let (status, why) = link("bob", "7315dbe6-5118-43c8-a166-9cc67670ae56").await;
+    assert_eq!(status, 200, "ada, eve and kim remain: {why}");
+    // Without kim, ada and eve are the two. Without one of them, only one would remain.
+    let id = two.ask("delete", "/api/v4/user/kim", &json!({})).await;
+    assert_eq!(two.decide(&two.eve, &id, true).await.0, 200);
+    conn.execute_batch("INSERT INTO former_sign_ons VALUES ('eve', '2026-01-01T00:00:00Z')")
+        .unwrap();
+    let (status, why) = link("eve", entra::TENANT).await;
+    assert!(
+        status == 409 && why.contains("Two administrators"),
+        "{status} {why}"
+    );
+    for (method, body) in [
+        ("post", json!({ "is_active": false })),
+        ("post", json!({ "is_admin": false })),
+        ("delete", json!({})),
+    ] {
+        let id = two.ask(method, "/api/v4/user/eve", &body).await;
+        let (status, why) = two.decide(&two.eve, &id, true).await;
+        assert!(
+            status == 409 && why.contains("Two administrators"),
+            "{method} {body}: {status} {why}"
+        );
+    }
+    let eve = two.server.engine.db().get_user("eve").unwrap().unwrap();
+    assert!(eve.is_active && eve.is_admin);
+}
+
+/// Somebody else can have asked with the password that the link ends.
+#[tokio::test]
+async fn linking_drops_what_was_asked_for_with_the_password() {
+    let two = Two::new();
+    let bob = two.server.person("bob", true);
+    let conn = rusqlite::Connection::open(two.server.database()).unwrap();
+    conn.execute_batch("INSERT INTO former_sign_ons VALUES ('bob', '2026-01-01T00:00:00Z')")
+        .unwrap();
+    for (method, path, body) in changes(&two).await {
+        if path.ends_with("/providers/sso") && method == "put" {
+            let id = two.ask(method, &path, &body).await;
+            assert_eq!(two.decide(&two.eve, &id, true).await.0, 200);
+        }
+    }
+    let policy = json!({ "description": "From a thief" });
+    let path = "/api/v4/cdr/policy/strict";
+    let asked = two.ask_as(&bob, "put", path, &policy).await;
+    let link = json!({
+        "username": "bob", "tenant_id": entra::TENANT,
+        "object_id": "7315dbe6-5118-43c8-a166-9cc67670ae56",
+    });
+    let path = "/api/v4/auth/sso/providers/sso/link";
+    let id = two.ask("post", path, &link).await;
+    let (status, why) = two.decide(&two.eve, &id, true).await;
+    assert_eq!(status, 200, "{why}");
+    assert_eq!(two.waiting().await, json!([]));
+    assert_eq!(two.decide(&two.eve, &asked, true).await.0, 404);
+}
+
+/// The password for somebody whose sign-in went away with an upgrade also needs two.
+#[tokio::test]
+async fn two_agree_on_the_password_of_a_retired_account() {
+    let two = Two::new();
+    let db = two.server.engine.db();
+    let conn = rusqlite::Connection::open(two.server.database()).unwrap();
+    for name in ["sam", "kim"] {
+        two.server.person(name, false);
+        conn.execute(
+            "INSERT INTO oidc_identities (provider_id,issuer,subject,username,created_at)
+             VALUES ('okta','previous',?1,?1,'2026-01-01T00:00:00Z')",
+            [name],
+        )
+        .unwrap();
+    }
+    let password = json!({ "password": "three quiet otters" });
+    let sam = two.ask("post", "/api/v4/user/sam", &password).await;
+    let kim = two.ask("post", "/api/v4/user/kim", &password).await;
+    assert_eq!(db.retired_sign_ons().unwrap().len(), 2);
+    let (status, why) = two.decide(&two.eve, &sam, true).await;
+    assert_eq!(status, 200, "{why}");
+    assert_eq!(db.retired_sign_ons().unwrap(), [("kim".to_string(), true)]);
+    assert_eq!(db.former_sign_ons().unwrap(), [("sam".to_string(), true)]);
+    let changed = two.last("user.password_change");
+    assert_eq!(changed["detail"]["old_sign_in_ended"], true, "{changed}");
+
+    // Kim was linked while the other change waited.
+    conn.execute_batch("UPDATE oidc_identities SET protocol = 'entra_saml' WHERE username = 'kim'")
+        .unwrap();
+    let before = db.get_user("kim").unwrap().unwrap().password_hash;
+    let (status, why) = two.decide(&two.eve, &kim, true).await;
+    assert_eq!(status, 409, "{why}");
+    let kim = db.get_user("kim").unwrap().unwrap();
+    assert!(kim.password_hash == before);
 }
 
 /// Approving takes a while if another change is in front, and that one can take the role away.

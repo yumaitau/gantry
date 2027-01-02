@@ -65,6 +65,8 @@ fn gantry(folder: &Path, options: &[&str]) -> Command {
     for (name, _) in std::env::vars().filter(|(name, _)| name.starts_with("GANTRY_")) {
         command.env_remove(name);
     }
+    // It would hide the line that says that Gantry is ready.
+    command.env_remove("RUST_LOG");
     command.args([
         "--bind",
         "127.0.0.1:0",
@@ -106,10 +108,12 @@ fn starts(folder: &Path, options: &[&str]) {
         .spawn()
         .unwrap();
     let said = BufReader::new(server.stdout.take().unwrap());
-    let is_ready = said
-        .lines()
-        .map_while(Result::ok)
-        .any(|line| line.contains("Gantry server started and ready"));
+    let (tell, ready) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut lines = said.lines().map_while(Result::ok);
+        let _ = tell.send(lines.any(|line| line.contains("Gantry server started and ready")));
+    });
+    let is_ready = ready.recv_timeout(Duration::from_secs(60)).unwrap_or(false);
     let _ = server.kill();
     let output = server.wait_with_output().unwrap();
     assert!(is_ready, "{}", String::from_utf8_lossy(&output.stderr));
@@ -160,6 +164,73 @@ fn an_upgrade_stops_before_people_lose_their_sign_in() {
     // The setting is no longer needed, and does no harm.
     starts(dir.path(), &[]);
     starts(dir.path(), &["--retire-oidc-sign-in"]);
+
+    // Jo administers as well, but cannot sign in. That must not keep the way back in closed.
+    let db = Datastore::open(dir.path().join("gantry.db")).unwrap();
+    assert!(db.get_user("jo").unwrap().unwrap().is_admin);
+    assert!(db.get_user("admin").unwrap().is_none());
+    db.update_existing_user_atomic("boss", |user| {
+        user.is_active = false;
+        Ok(())
+    })
+    .unwrap();
+    starts(dir.path(), &[]);
+    assert!(db.get_user("admin").unwrap().is_some_and(|it| it.is_admin));
+}
+
+/// 0.1.5 did not look at it either. An upgrade must not stop because of what is left over in a file.
+#[test]
+fn a_setting_without_effect_stops_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let left_over = ["--icap-upload-classification", "nonsense"];
+    starts(dir.path(), &left_over);
+    let policy = ["--icap-upload-policy", "mistyped"];
+    starts(dir.path(), &[left_over, policy].concat());
+    let icap = ["--icap-bind", "127.0.0.1:0"];
+    starts(dir.path(), &[left_over, icap].concat());
+    let said = refused(dir.path(), &[left_over, icap, policy].concat());
+    assert!(said.contains("--icap-upload-classification"), "{said}");
+}
+
+/// Somebody can have tried it once, and everybody signs in with a password.
+#[test]
+fn a_connection_without_people_stops_an_upgrade_only_while_it_is_on() {
+    let dir = tempfile::tempdir().unwrap();
+    old_data(dir.path(), &["boss"]);
+    let conn = rusqlite::Connection::open(dir.path().join("gantry.db")).unwrap();
+    conn.execute_batch("DELETE FROM oidc_identities").unwrap();
+    let said = refused(dir.path(), &[]);
+    assert!(said.contains("Agency Okta"), "{said}");
+    assert!(said.contains("sign in with it: 0"), "{said}");
+    conn.execute_batch("UPDATE sso_providers SET enabled = 0")
+        .unwrap();
+    starts(dir.path(), &[]);
+}
+
+/// An account that came through the connection stays when that is turned off or deleted. In the version from
+/// before, its person could come back with it. The guide says to make the account inactive as well.
+#[test]
+fn an_account_from_a_deleted_connection_stops_an_upgrade_while_it_is_active() {
+    let dir = tempfile::tempdir().unwrap();
+    old_data(dir.path(), &["boss"]);
+    let conn = rusqlite::Connection::open(dir.path().join("gantry.db")).unwrap();
+    for change in [
+        "UPDATE sso_providers SET enabled = 0",
+        "DELETE FROM sso_providers",
+    ] {
+        conn.execute_batch(change).unwrap();
+        let said = refused(dir.path(), &[]);
+        for part in [
+            "off or were deleted",
+            "sign in with it: 1",
+            "make them inactive in the version from before",
+        ] {
+            assert!(said.contains(part), "{part} is missing: {said}");
+        }
+    }
+    conn.execute_batch("UPDATE users SET is_active = 0 WHERE username = 'jo'")
+        .unwrap();
+    starts(dir.path(), &[]);
 }
 
 #[test]
@@ -199,6 +270,9 @@ fn a_wrong_setting_ends_no_sign_in() {
     let before = content(dir.path());
     let in_use = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let taken = in_use.local_addr().unwrap().to_string();
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let twice = free.local_addr().unwrap().to_string();
+    drop(free);
     let inside = dir.path().join("backups");
     let icap = ["--icap-bind", "127.0.0.1:0"];
     let smtp = ["--smtp-bind", "127.0.0.1:0"];
@@ -217,6 +291,17 @@ fn a_wrong_setting_ends_no_sign_in() {
             "--icap-tls-key",
         ),
         (&["--icap-bind", &taken], "failed to bind"),
+        (
+            &[
+                "--icap-bind",
+                &twice,
+                smtp[0],
+                &twice,
+                "--smtp-upstream",
+                "mail:25",
+            ],
+            "failed to bind",
+        ),
         (&smtp, "--smtp-upstream"),
         (
             &[

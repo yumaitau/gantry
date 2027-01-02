@@ -525,6 +525,7 @@ pub fn api_router() -> Router<AppState> {
             get(user::get_user_settings).post(user::save_user_settings),
         )
         .route("/api/v4/user/{username}/mfa", delete(user::reset_user_mfa))
+        .route("/api/v4/user/{username}/sign-on", delete(user::end_sign_on))
         .route(
             "/api/v4/user/{username}/confirm-roles",
             post(user::confirm_roles),

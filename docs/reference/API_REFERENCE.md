@@ -497,6 +497,7 @@ An answer to a `GET` of accounts, transfer policies, connectors, DLP and CDR pol
 | 140 | GET | `/api/v4/user/settings/{username}` | User (self) or effective admin | Users |
 | 141 | POST | `/api/v4/user/settings/{username}` | User (self) or effective admin | Users |
 | 142 | DELETE | `/api/v4/user/{username}/mfa` | Admin | Users |
+| 142a | DELETE | `/api/v4/user/{username}/sign-on` | Admin, approval if configured | Users |
 | 143 | GET | `/api/v4/user/{username}` | User (self) or effective admin | Users |
 | 144 | POST | `/api/v4/user/{username}` | User (self) or effective admin | Users |
 | 145 | DELETE | `/api/v4/user/{username}` | Admin | Users |
@@ -852,7 +853,7 @@ The password hash is never serialised.
 #### `GET /api/v4/user/list`
 **Auth:** `AdminUser`.
 **Purpose:** List all users.
-**Response:** `{ items: User[], total }`, sorted by username ascending. Each item also has `mfa_enabled`, `single_sign_on`, `retired_sign_in` (the connection went away with an upgrade from 0.1.5 or older, so the person cannot sign in until the account is linked or gets a password), and `roles_end_at`: when the person loses their roles unless another administrator confirms them, or `null` if they do not end.
+**Response:** `{ items: User[], total }`, sorted by username ascending. Each item also has `mfa_enabled`, `single_sign_on`, `retired_sign_in` (the connection went away with an upgrade from 0.1.5 or older, or an administrator ended the link, so the person cannot sign in until the account is linked or gets a password), and `roles_end_at`: when the person loses their roles unless another administrator confirms them, or `null` if they do not end.
 **Errors:** Standard `AdminUser` errors. 408 after 15 s.
 
 #### `GET /api/v4/user/{username}`
@@ -884,7 +885,7 @@ The password hash is never serialised.
 |---|---|---|---|---|
 | `name` | string | No | username | |
 | `email` | string | No | null | A blank value sets null. Approvers who are not administrators cannot change their own: 403 |
-| `password` | string | **Yes on create** | — | At most 1024 bytes. An empty string means "no change". |
+| `password` | string | **Yes on create** | — | At most 1024 bytes. An empty string means "no change". For somebody else's account that is linked to Entra ID: 409 `This account signs in with Entra ID, so it gets no password` |
 | `current_password` | string | Required for non-administrator password changes | — | At most 1024 bytes. Verified whenever supplied alongside `password`, including by administrators. |
 | `classification` | string | No | Unrestricted marking | Administrator only. Normalised with auto-select markings suppressed. |
 | `roles` | string[] | No | `["administration"]` if `is_admin`, else `["submission_create","submission_view"]` | Administrator only |
@@ -957,6 +958,7 @@ curl -fsS -X POST https://gantry.example/api/v4/user/jsmith \
 **Behaviour notes:**
 - In one transaction, deletes the user's sessions, API keys, MFA record and related idempotency keys. It also revokes the user's shares and disables workflows they created.
 - Records a tombstone in `deleted_usernames`, so the name cannot be reused.
+- 409 for the last active administrator, and for the last one who does not sign in with Entra ID: `This is the only administrator who can sign in when Entra ID fails. Make another one first, with a password`. Where two administrators must agree and others sign in with Entra ID, two have to remain. `POST /api/v4/user/{username}` answers the same if it would turn one of them off or take the role.
 - Appends audit entry `user.delete`.
 
 #### `DELETE /api/v4/user/{username}/mfa`
@@ -971,6 +973,22 @@ curl -fsS -X POST https://gantry.example/api/v4/user/jsmith \
 **Behaviour notes:**
 - Deletes the MFA record and all of the user's sessions, and revokes all of their API keys.
 - Appends audit entry `user.mfa.reset` with detail `{mfa_removed}`.
+
+#### `DELETE /api/v4/user/{username}/sign-on`
+**Auth:** `AdminUser`. Not for your own account.
+**Purpose:** End the link of an account to Entra ID, for example because the person has another object ID now. See [When a link stops working](../ENTRA_SAML.md#when-a-link-stops-working).
+**Path parameters:** `username` (string, required).
+**Response:** `{ "success": true }`, or 202 while it waits for another administrator.
+**Errors:**
+- 404 `User '{username}' not found`
+- 409 `Another administrator has to end your own link`
+- 409 `This account is not linked to Entra ID`
+- 409 `This is the only active administrator; promote another user first`
+
+**Behaviour notes:**
+- Deletes the sessions and API keys of the user, revokes their shares and disables workflows they created. Changes that they asked for do not wait any more.
+- The account then has `retired_sign_in`: nobody can sign in with it until it is linked again or gets a password. It is in `retired_accounts` of `GET /api/v4/auth/sso/providers`.
+- Appends audit entry `sso.unlink` with detail `{provider_id, issuer, subject}`.
 
 #### `POST /api/v4/user/{username}/confirm-roles`
 **Auth:** `AdminUser`. Not for your own account.
@@ -7211,8 +7229,8 @@ See [configuration, migration and claim names](../ENTRA_SAML.md).
 - `PUT /api/v4/auth/sso/providers/{id}` requires an administrator. Send `id`, `name`, `tenant_id` (directory GUID), `origin` (public HTTPS origin), and `signing_certificate` (one public Base64 X.509 certificate). The only accepted kind is `entra_saml`. The flags `enabled`, `allow_jit_provisioning` and `enforces_mfa` default to false. Optional `role_mappings` and `clearance_mappings` map Entra group object IDs to lists of roles and individual markings. Saving invalidates outstanding requests.
 - `DELETE /api/v4/auth/sso/providers/{id}` removes a connection. Administrator access is required.
 
-- The administrator response to `GET /api/v4/auth/sso/providers` includes `retired_accounts` with `username` and `active` for each pending account. Other callers receive an empty list.
-- `POST /api/v4/auth/sso/providers/{id}/link` requires an administrator. Send the existing `username`, connection `tenant_id` and verified Entra user `object_id`. Returns 200 when linked, 202 while waiting for another administrator, 400 for invalid settings or 409 for an unavailable account or binding. Review the `sso.link` audit entry. [Upgrade procedure](../ENTRA_SAML.md#move-existing-accounts).
+- The administrator response to `GET /api/v4/auth/sso/providers` includes `retired_accounts` with `username` and `active` for each pending account, and `former_accounts` in the same form for accounts whose retired connection was replaced by a password. Both can be linked. Other callers receive empty lists.
+- `POST /api/v4/auth/sso/providers/{id}/link` requires an administrator. Send the existing `username`, connection `tenant_id` and verified Entra user `object_id`. Returns 200 when linked, 202 while waiting for another administrator, 400 for invalid settings or 409 for an unavailable account or binding, and for the last active administrator with an account of Gantry itself, or the last two where two administrators must agree. Linking ends the account's password, passkeys, authenticator codes, sessions and API keys, and changes that it asked for do not wait any more. Review the `sso.link` audit entry. [Upgrade procedure](../ENTRA_SAML.md#move-existing-accounts).
 
 ### Start and finish sign-in
 

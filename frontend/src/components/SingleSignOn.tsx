@@ -201,6 +201,8 @@ export function SingleSignOn() {
   const { confirm, confirmDialog } = useConfirm();
   const [ssoProviders, setSsoProviders] = useState<EntraProviderConfig[]>([]);
   const [retired, setRetired] = useState<{ username: string; active: boolean }[]>([]);
+  /** Those who got a password instead. They can still move to Entra ID. */
+  const [former, setFormer] = useState<{ username: string; active: boolean }[]>([]);
   const [account, setAccount] = useState('');
   const [connection, setConnection] = useState('');
   const [objectId, setObjectId] = useState('');
@@ -221,8 +223,9 @@ export function SingleSignOn() {
     setLoadingSso(true);
     try {
       const raw = await apiRequest<unknown>('/api/v4/auth/sso/providers');
-      const accounts = asRecord(raw).retired_accounts;
-      setRetired(Array.isArray(accounts) ? accounts : []);
+      const { retired_accounts, former_accounts } = asRecord(raw);
+      setRetired(Array.isArray(retired_accounts) ? retired_accounts : []);
+      setFormer(Array.isArray(former_accounts) ? former_accounts : []);
       setSsoProviders(extractRawList(raw).map((it) => asOldAs(it, normalizeEntraProvider(it))));
       setError(null);
     } catch (err) {
@@ -294,7 +297,8 @@ export function SingleSignOn() {
   const linkAccount = async (event: React.FormEvent) => {
     event.preventDefault();
     const provider = ssoProviders.find((p) => p.id === connection && p.enabled && p.kind === 'entra_saml');
-    if (!provider || !retired.some((u) => u.username === account && u.active)) return;
+    if (!provider || ![...retired, ...former].some((u) => u.username === account && u.active)) return;
+    const hasPassword = former.some((u) => u.username === account);
     if (!(await confirm({
       title: 'Link this account to Entra ID?',
       confirmLabel: 'Link account',
@@ -302,6 +306,7 @@ export function SingleSignOn() {
         <span className="break-words">
           Check that object <strong>{objectId.trim()}</strong> in tenant <strong>{provider.tenant_id}</strong>
           {' '}belongs to <strong>{account}</strong>. Linking ends their sessions and revokes their API keys.
+          {hasPassword && ' Their password, passkeys and codes end too, and they can only sign in with Entra ID.'}{' '}
           Their next sign-in applies the current group mappings.
         </span>
       ),
@@ -374,22 +379,31 @@ export function SingleSignOn() {
         </button>
       </div>
 
-      {retired.length > 0 && (
+      {retired.length + former.length > 0 && (
         <form onSubmit={linkAccount} className="g-card space-y-3 p-4">
           <h3 className="font-semibold">Accounts from retired sign-in connections</h3>
-          <p className="text-sm">
-            Link each active account, give it a password in Users, or disable it there. Until then, new accounts cannot be
-            created at sign-in.
-            Verify each object ID in Entra before linking. Disabled accounts stay disabled.
-          </p>
+          {retired.length > 0 && (
+            <p className="text-sm">
+              Link each active account, give it a password in Users, or disable it there. Until then, new accounts cannot
+              be created at sign-in.
+              Verify each object ID in Entra before linking. Disabled accounts stay disabled.
+            </p>
+          )}
+          {former.length > 0 && (
+            <p className="text-sm">
+              People who got a password instead can stay as they are, or move to Entra ID. Linking ends their password,
+              passkeys and codes.
+            </p>
+          )}
           <ul className="text-xs">
             {retired.map((u) => <li key={u.username}>{u.username} · {u.active ? 'Needs review' : 'Disabled'}</li>)}
+            {former.map((u) => <li key={u.username}>{u.username} · {u.active ? 'Has a password' : 'Disabled'}</li>)}
           </ul>
           <div className="grid gap-3 lg:grid-cols-3">
             <Field label="Existing account">
               <select className="g-input" required value={account} onChange={(e) => { setAccount(e.target.value); setObjectId(''); }}>
                 <option value="">Choose an account</option>
-                {retired.filter((u) => u.active).map((u) => <option key={u.username}>{u.username}</option>)}
+                {[...retired, ...former].filter((u) => u.active).map((u) => <option key={u.username}>{u.username}</option>)}
               </select>
             </Field>
             <Field label="Entra connection">

@@ -43,7 +43,7 @@ export function AccountDialog({
   const [roles, setRoles] = useState<string[]>(account?.roles ?? BASE_ROLES);
   const [isActive, setIsActive] = useState(account?.is_active ?? true);
   const [saving, setSaving] = useState(false);
-  const [asking, setAsking] = useState<'reset' | 'save' | null>(null);
+  const [asking, setAsking] = useState<'reset' | 'save' | 'unlink' | null>(null);
   const [secondFactor, setSecondFactor] = useState(
     account?.passkeys ? 'passkey' : account?.mfa_enabled ? 'codes from an app' : null
   );
@@ -130,6 +130,22 @@ export function AccountDialog({
     }
   };
 
+  const endLink = async () => {
+    if (!account) return;
+    setSaving(true);
+    try {
+      await userApi.endSignOn(account.username);
+      toast.success(`Ended the link of ${account.username} to Entra ID`);
+      onSaved();
+      onClose();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'The link could not be ended');
+    } finally {
+      setSaving(false);
+      setAsking(null);
+    }
+  };
+
   const resetSecondFactor = async () => {
     if (!account) return;
     setSaving(true);
@@ -203,16 +219,28 @@ export function AccountDialog({
 
           {account?.retired_sign_in && (
             <p role="status" className="text-[11px] text-[var(--verdict-suspicious)]">
-              This person cannot sign in now, because their single sign-on connection is no longer there. Link the
+              This person cannot sign in now, because their single sign-on ended. Link the
               account under Single sign-on, or set a password here. With a password it becomes an account of Gantry
-              itself.
+              itself, and can still be linked later.
             </p>
           )}
           {hasProvider && (
-            <p className="text-[11px] text-[var(--color-muted)]">
-              Signs in through single sign-on. If the provider has group mappings, they set the roles and
-              clearance again at each sign-in.
-            </p>
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-[11px] text-[var(--color-muted)]">
+                Signs in through single sign-on. If the provider has group mappings, they set the roles and
+                clearance again at each sign-in.
+              </p>
+              {!isOwn && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setAsking('unlink')}
+                  className="g-btn-secondary shrink-0 px-2.5"
+                >
+                  End link
+                </button>
+              )}
+            </div>
           )}
 
           {isOwn ? (
@@ -371,6 +399,24 @@ export function AccountDialog({
               </span>
             )}
             {partners?.length === 0 && <span className="block pt-2">They have no links for partners that still work.</span>}
+          </>
+        }
+      />
+
+      <ConfirmModal
+        open={asking === 'unlink'}
+        onClose={() => setAsking(null)}
+        onConfirm={endLink}
+        busy={saving}
+        title="End the link to Entra ID?"
+        confirmLabel="End link"
+        message={
+          <>
+            Do this if <strong>{account?.username}</strong> has another object ID in Entra ID now, or if the wrong
+            person was linked. They are signed out everywhere, their API keys are deleted, their share links stop
+            working, and workflows that they made are turned off. Nobody can sign in with the account until you link
+            it again under Single sign-on, or give it a password here. Until then, new accounts cannot be created at
+            sign-in.
           </>
         }
       />

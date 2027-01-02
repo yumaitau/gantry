@@ -546,6 +546,10 @@ export const userApi = {
     apiRequest<{ success: boolean }>(`/api/v4/user/${encodeURIComponent(username)}/`, {
       method: 'DELETE',
     }),
+  endSignOn: (username: string) =>
+    apiRequest<{ success: boolean }>(`/api/v4/user/${encodeURIComponent(username)}/sign-on`, {
+      method: 'DELETE',
+    }),
   makePasskeyCode: (username: string) =>
     apiRequest<{ code: string; hours: number }>(`/api/v4/user/${encodeURIComponent(username)}/passkey-code`, {
       method: 'POST',

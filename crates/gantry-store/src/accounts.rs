@@ -18,6 +18,10 @@ CREATE TABLE IF NOT EXISTS roles_confirmed (
     at TEXT NOT NULL,
     reminders INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS former_sign_ons (
+    username TEXT PRIMARY KEY,
+    at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS passwords_given (
     username TEXT PRIMARY KEY,
     by_whom TEXT NOT NULL,

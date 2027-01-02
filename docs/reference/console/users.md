@@ -50,7 +50,7 @@ Click the pencil. **New password (optional)** can stay empty.
 
 If a change takes something away or sets a password, Gantry asks first (**Save and sign out**): they are signed out everywhere, their API keys are deleted, their share links stop working, and workflows that they made are turned off.
 
-The last active administrator cannot lose the role: `This is the only active administrator; promote another user first`.
+The last active administrator cannot lose the role: `This is the only active administrator; promote another user first`. Administrators who **Cannot sign in** do not count. The last one who signs in without Entra ID cannot lose the role either, be turned off or be deleted: `This is the only administrator who can sign in when Entra ID fails`. Make another one first, with a password. Where two administrators must agree, two of them have to remain.
 
 ### Confirm roles
 
@@ -70,6 +70,10 @@ Clearances with caveats or groups, and the groups of a user. Set them through th
 
 Microsoft Entra ID SAML is the only SSO option. Local accounts retain their keys. After an upgrade from 0.1.5 or older, Gantry does not start while an OpenID Connect sign-in is in use, until `GANTRY_RETIRE_OIDC_SIGN_IN=true` is set. That ends the sessions and revokes the API keys of the accounts that used it. [Review and link those accounts](../../ENTRA_SAML.md#move-existing-accounts) before provisioning new users.
 
+In the list of users, these accounts have **Cannot sign in**. Instead of linking one, you can [give it a password](../../ENTRA_SAML.md#without-entra-id). It can still be linked later, and then the password ends.
+
+If somebody has another object ID in Entra ID now, or the wrong person was linked, open the account and choose **End link**. [When a link stops working](../../ENTRA_SAML.md#when-a-link-stops-working).
+
 ### Add a provider
 
 Follow the [Entra ID setup and migration guide](../../ENTRA_SAML.md). The form shows the identifier and reply URL for your enterprise application. Supply its tenant ID and public signing certificate. Use group object IDs for role and clearance mappings.
@@ -78,6 +82,7 @@ Follow the [Entra ID setup and migration guide](../../ENTRA_SAML.md). The form s
 
 - `GET /api/v4/user/list`, `GET`, `POST`, `DELETE /api/v4/user/{username}`: accounts. With `create_only: true`, an existing account is not changed (`409`).
 - `DELETE /api/v4/user/{username}/mfa`: reset the second factor
+- `DELETE /api/v4/user/{username}/sign-on`: end the link to Entra ID
 - `POST /api/v4/user/{username}/confirm-roles`: confirm that somebody still needs their roles
 - `POST /api/v4/user/{username}/passkey-code`: make a code for a passkey
 - `GET /api/v4/auth/sso/providers`, `PUT`, `DELETE /api/v4/auth/sso/providers/{id}`: providers

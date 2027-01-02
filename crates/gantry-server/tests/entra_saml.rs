@@ -662,6 +662,296 @@ async fn a_password_turns_a_retired_account_into_a_local_one() {
     );
 }
 
+/// As an upgrade from 0.1.5 leaves somebody who signed in through Okta.
+fn add_retired(path: &std::path::Path, name: &str, is_admin: bool) {
+    let db = gantry_store::Datastore::open(path).unwrap();
+    let mut user = db.get_user("admin").unwrap().unwrap();
+    user.username = name.into();
+    user.is_admin = is_admin;
+    user.password_hash = "nobody-knows".into();
+    db.put_user(&user).unwrap();
+    let conn = rusqlite::Connection::open(path).unwrap();
+    conn.execute(
+        "INSERT INTO oidc_identities (provider_id, issuer, subject, username, created_at)
+         VALUES ('okta', 'https://okta.example', ?1, ?1, '2026-01-01T00:00:00Z')",
+        [name],
+    )
+    .unwrap();
+}
+
+/// A password is often only for the time until Entra ID is set up. Afterwards it must not stay a second way in.
+#[tokio::test]
+async fn an_account_that_got_a_password_can_still_move_to_entra() {
+    let (dir, app, admin) = setup_gantry_app().await;
+    let path = dir.path().join("gantry.db");
+    let db = gantry_store::Datastore::open(&path).unwrap();
+    add_retired(&path, "okta-jo", false);
+    let password = "a-first-password-2027";
+    let set = |who: &str, password: &str| {
+        let body = json!({ "password": password });
+        post_json(&format!("/api/v4/user/{who}"), &admin, &body)
+    };
+    assert_eq!(send(&app, set("okta-jo", password)).await.0, StatusCode::OK);
+    assert_eq!(
+        send(&app, put_json(CONFIG, &admin, &settings())).await.0,
+        StatusCode::OK
+    );
+    let list = "/api/v4/auth/sso/providers";
+    let (_, _, seen) = send(&app, get_as_browser(list, &admin)).await;
+    assert_eq!(seen["api_response"]["retired_accounts"], json!([]));
+    assert_eq!(
+        seen["api_response"]["former_accounts"],
+        json!([{ "username": "okta-jo", "active": true }])
+    );
+    let (_, _, public) = send(&app, get_as_browser(list, "")).await;
+    assert_eq!(public["api_response"]["former_accounts"], json!([]));
+    let idp = mock();
+    let (status, _, reply) = sign_in(&app, &idp, json!({ "sub": TENANT })).await;
+    assert_eq!(status, StatusCode::OK, "new people need not wait: {reply}");
+
+    let login = json!({ "username": "okta-jo", "password": password });
+    let login = || post_json("/api/v4/auth/login", "", &login);
+    assert_eq!(send(&app, login()).await.0, StatusCode::OK);
+    let session = db.create_session("okta-jo", 3600).unwrap();
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "INSERT INTO password_changes_due (username) VALUES ('okta-jo');
+         INSERT INTO user_mfa (username, secret_b32, enabled, recovery_hashes_json)
+         VALUES ('okta-jo', 'x', 1, '[]');",
+    )
+    .unwrap();
+    let link = |name: &str| {
+        let body = json!({ "username": name, "tenant_id": TENANT, "object_id": OBJECT });
+        post_json(&format!("{CONFIG}/link"), &admin, &body)
+    };
+    assert_eq!(send(&app, link("admin")).await.0, StatusCode::CONFLICT);
+    let (status, _, reply) = send(&app, link("okta-jo")).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert!(db.former_sign_ons().unwrap().is_empty());
+    assert_eq!(send(&app, login()).await.0, StatusCode::UNAUTHORIZED);
+    assert!(db.get_session(&session.token).unwrap().is_none());
+    for table in ["password_changes_due", "user_mfa", "passwords_given"] {
+        let sql = format!("SELECT COUNT(*) FROM {table} WHERE username = 'okta-jo'");
+        let left: i64 = conn.query_row(&sql, [], |row| row.get(0)).unwrap();
+        assert_eq!(left, 0, "{table}");
+    }
+    let (status, _, reply) = sign_in(&app, &idp, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["api_response"]["username"], "okta-jo");
+
+    let is_linked = || -> bool {
+        let sql = "SELECT COUNT(*) FROM oidc_identities
+                   WHERE username = 'okta-jo' AND protocol = 'entra_saml'";
+        conn.query_row(sql, [], |row| row.get(0)).unwrap()
+    };
+
+    // The form can have been open since before.
+    let (status, _, reply) = send(&app, set("okta-jo", "another-password-2027")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+    let why = reply["api_error_message"].as_str().unwrap();
+    assert!(why.contains("signs in with Entra ID"), "{why}");
+    assert!(is_linked());
+
+    // If somebody knows their password from before, changing it must not end the link.
+    let hash = hash_password(password).unwrap();
+    db.update_existing_user_atomic("okta-jo", |user| {
+        user.password_hash = hash;
+        Ok(())
+    })
+    .unwrap();
+    let session = db.create_session("okta-jo", 3600).unwrap();
+    let cookie = format!("gantry_session={}", session.token);
+    let own = json!({ "password": "my-own-password-2027", "current_password": password });
+    let own = post_json("/api/v4/user/okta-jo", &cookie, &own);
+    let (status, _, reply) = send(&app, own).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert!(is_linked());
+    assert!(db.former_sign_ons().unwrap().is_empty());
+}
+
+/// When Microsoft cannot be reached, somebody has to be able to come in.
+#[tokio::test]
+async fn the_last_local_administrator_does_not_move_to_entra() {
+    let (dir, app, admin) = setup_gantry_app().await;
+    let path = dir.path().join("gantry.db");
+    let db = gantry_store::Datastore::open(&path).unwrap();
+    for name in ["okta-jo", "okta-sam"] {
+        add_retired(&path, name, true);
+    }
+    assert_eq!(
+        send(&app, put_json(CONFIG, &admin, &settings())).await.0,
+        StatusCode::OK
+    );
+    // Nobody can sign in as jo or sam, so admin is the last who can, and has to stay.
+    let turn_off = json!({ "is_active": false });
+    let turn_off = || post_json("/api/v4/user/admin", &admin, &turn_off);
+    assert_eq!(send(&app, turn_off()).await.0, StatusCode::CONFLICT);
+    assert!(db.get_user("admin").unwrap().unwrap().is_active);
+
+    let password = json!({ "password": "a-first-password-2027" });
+    let set = post_json("/api/v4/user/okta-jo", &admin, &password);
+    assert_eq!(send(&app, set).await.0, StatusCode::OK);
+    let jo = db.create_session("okta-jo", 3600).unwrap();
+    let jo = format!("gantry_session={}", jo.token);
+    assert_eq!(send(&app, turn_off()).await.0, StatusCode::OK);
+    let link = |name: &str| {
+        let body = json!({ "username": name, "tenant_id": TENANT, "object_id": OBJECT });
+        post_json(&format!("{CONFIG}/link"), &jo, &body)
+    };
+    let (status, _, reply) = send(&app, link("okta-jo")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+    let why = reply["api_error_message"].as_str().unwrap();
+    assert!(why.contains("only administrator"), "{why}");
+    assert_eq!(db.former_sign_ons().unwrap().len(), 1, "nothing changed");
+    let (status, _, reply) = send(&app, link("okta-sam")).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+}
+
+fn delete(uri: &str, cookie: &str) -> Request<axum::body::Body> {
+    Request::delete(uri)
+        .header(header::COOKIE, cookie)
+        .body(axum::body::Body::empty())
+        .unwrap()
+}
+
+fn link(cookie: &str, name: &str, object: &str) -> Request<axum::body::Body> {
+    let body = json!({ "username": name, "tenant_id": TENANT, "object_id": object });
+    post_json(&format!("{CONFIG}/link"), cookie, &body)
+}
+
+/// The same as before, in the other order: first the others move, and then the last one is taken away.
+#[tokio::test]
+async fn whoever_moved_to_entra_cannot_remove_the_last_local_administrator() {
+    let (dir, app, admin) = setup_gantry_app().await;
+    let path = dir.path().join("gantry.db");
+    let db = gantry_store::Datastore::open(&path).unwrap();
+    add_retired(&path, "okta-jo", true);
+    let provider = put_json(CONFIG, &admin, &settings());
+    assert_eq!(send(&app, provider).await.0, StatusCode::OK);
+    let (status, _, reply) = send(&app, link(&admin, "okta-jo", OBJECT)).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let jo = db.create_session("okta-jo", 3600).unwrap();
+    let jo = format!("gantry_session={}", jo.token);
+    let account = "/api/v4/user/admin";
+    let attempts = || {
+        [
+            post_json(account, &jo, &json!({ "is_active": false })),
+            post_json(account, &jo, &json!({ "is_admin": false })),
+            delete(account, &jo),
+        ]
+    };
+    for attempt in attempts() {
+        let what = format!("{} {:?}", attempt.method(), attempt.body());
+        let (status, _, reply) = send(&app, attempt).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{what}: {reply}");
+        let why = reply["api_error_message"].as_str().unwrap();
+        assert!(why.contains("when Entra ID fails"), "{why}");
+        let admin = db.get_user("admin").unwrap().unwrap();
+        assert!(admin.is_active && admin.is_admin, "{what}");
+    }
+    let mut second = db.get_user("admin").unwrap().unwrap();
+    second.username = "second".into();
+    db.put_user(&second).unwrap();
+    for attempt in attempts() {
+        let (status, _, reply) = send(&app, attempt).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+        let back = |user: &mut User| {
+            (user.is_active, user.is_admin) = (true, true);
+            Ok(())
+        };
+        db.update_existing_user_atomic("admin", back).unwrap();
+    }
+    assert!(db.get_user("admin").unwrap().is_none());
+}
+
+/// People get another object ID when they are made again in Entra ID, and somebody can choose the wrong one.
+#[tokio::test]
+async fn a_link_can_be_ended_and_made_again() {
+    let (dir, app, admin) = setup_gantry_app().await;
+    let path = dir.path().join("gantry.db");
+    let db = gantry_store::Datastore::open(&path).unwrap();
+    add_retired(&path, "okta-jo", false);
+    let provider = put_json(CONFIG, &admin, &settings());
+    assert_eq!(send(&app, provider).await.0, StatusCode::OK);
+    let (status, _, reply) = send(&app, link(&admin, "okta-jo", OBJECT)).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let session = db.create_session("okta-jo", 3600).unwrap();
+
+    let end = |name: &str| delete(&format!("/api/v4/user/{name}/sign-on"), &admin);
+    assert_eq!(send(&app, end("nobody")).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(send(&app, end("admin")).await.0, StatusCode::CONFLICT);
+    let (status, _, reply) = send(&app, end("okta-jo")).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let subject = format!("entra-saml:{OBJECT}");
+    assert_eq!(last_detail(&db, "sso.unlink")["subject"], subject);
+    assert!(db.get_session(&session.token).unwrap().is_none());
+    // Nobody can sign in with it now, and it is shown like that.
+    assert_eq!(
+        db.retired_sign_ons().unwrap(),
+        [("okta-jo".to_string(), true)]
+    );
+    let idp = mock();
+    let (status, _, _) = sign_in(&app, &idp, json!({})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(last_reason(&db, "auth.saml.login"), "migration_pending");
+    assert_eq!(send(&app, end("okta-jo")).await.0, StatusCode::CONFLICT);
+
+    // The object ID belongs to somebody else, whose account can have it before this one is settled.
+    add_retired(&path, "okta-sam", false);
+    let (status, _, reply) = send(&app, link(&admin, "okta-sam", OBJECT)).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let (status, _, reply) = send(&app, link(&admin, "okta-jo", TENANT)).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let (status, _, reply) = sign_in(&app, &idp, json!({ "sub": TENANT })).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["api_response"]["username"], "okta-jo");
+    let (status, _, reply) = sign_in(&app, &idp, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["api_response"]["username"], "okta-sam");
+
+    // Jo again, who administers now, and ends nobody's access by ending the own link.
+    let both = |user: &mut User| {
+        user.is_admin = true;
+        Ok(())
+    };
+    db.update_existing_user_atomic("okta-jo", both).unwrap();
+    let jo = db.create_session("okta-jo", 3600).unwrap();
+    let jo = format!("gantry_session={}", jo.token);
+    let own = delete("/api/v4/user/okta-jo/sign-on", &jo);
+    assert_eq!(send(&app, own).await.0, StatusCode::CONFLICT);
+    assert!(db.is_linked_to_entra("okta-jo").unwrap());
+}
+
+/// Somebody who signs in before their account is linked gets a second one.
+#[tokio::test]
+async fn a_deleted_second_account_does_not_block_the_link() {
+    let (dir, app, admin) = setup_gantry_app().await;
+    let path = dir.path().join("gantry.db");
+    add_retired(&path, "okta-jo", false);
+    let password = json!({ "password": "a-first-password-2027" });
+    let password = post_json("/api/v4/user/okta-jo", &admin, &password);
+    assert_eq!(send(&app, password).await.0, StatusCode::OK);
+    let provider = put_json(CONFIG, &admin, &settings());
+    assert_eq!(send(&app, provider).await.0, StatusCode::OK);
+    let idp = mock();
+    let (status, _, reply) = sign_in(&app, &idp, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["api_response"]["username"], "jo");
+
+    let move_jo = || link(&admin, "okta-jo", OBJECT);
+    assert_eq!(send(&app, move_jo()).await.0, StatusCode::CONFLICT);
+    let second = delete("/api/v4/user/jo", &admin);
+    assert_eq!(send(&app, second).await.0, StatusCode::OK);
+    // Without a decision of an administrator, somebody who was deleted does not come back.
+    let (status, _, _) = sign_in(&app, &idp, json!({})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, reply) = send(&app, move_jo()).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let (status, _, reply) = sign_in(&app, &idp, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["api_response"]["username"], "okta-jo");
+}
+
 #[tokio::test]
 async fn browser_post_redirects_home_with_a_working_session_and_clears_the_binding() {
     let (_dir, app, admin) = setup_gantry_app().await;

@@ -77,6 +77,30 @@ fn smtp_upstream(cfg: &ServerConfig) -> anyhow::Result<MailServer> {
     Ok(MailServer::plain(address))
 }
 
+/// A name can stand for any address, so the one that it turned out to be counts.
+fn ensure_no_auth_at(cfg: &ServerConfig, address: SocketAddr) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !cfg.no_auth || cfg.no_auth_on_network || address.ip().is_loopback(),
+        "Refusing to start: --no-auth, and {} is {address}, which others can reach",
+        cfg.bind
+    );
+    Ok(())
+}
+
+/// The same for the mail gateway, which must not pass on mail for everybody.
+fn ensure_mail_domains_at(
+    domains: &[String],
+    bind: &str,
+    address: SocketAddr,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !domains.is_empty() || address.ip().to_canonical().is_loopback(),
+        "GANTRY_SMTP_ALLOWED_DOMAINS is not set, and {bind} resolved to {address}, which others can reach. \
+         Name your domains, such as agency.gov.au, or set it to * if Gantry has to pass on mail to every domain"
+    );
+    Ok(())
+}
+
 /// What the mail gateway needs from the settings, checked before the data is touched.
 struct SmtpReady {
     bind: String,
@@ -524,9 +548,14 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
         .filter(|s| !s.is_empty())
         .map(str::to_string);
 
-    let icap_upload_classification =
-        target_classification(preset.engine(), &cfg.icap_upload_classification)
-            .context("invalid --icap-upload-classification")?;
+    let icap_upload_name = cfg.icap_upload_policy.as_deref().map(str::trim);
+    let icap_upload_name = icap_upload_name.filter(|name| !name.is_empty() && icap_bind.is_some());
+    // Without these two, the setting has no effect, and what is left over in it must not stop anything.
+    let icap_upload_classification = match icap_upload_name {
+        Some(_) => target_classification(preset.engine(), &cfg.icap_upload_classification)
+            .context("invalid --icap-upload-classification")?,
+        None => String::new(),
+    };
     let icap_tls_acceptor = if icap_bind.is_some() {
         match (cfg.icap_tls_cert.as_ref(), cfg.icap_tls_key.as_ref()) {
             (Some(cert), Some(key)) => Some(
@@ -583,27 +612,32 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
     gantry_core::AgencySigningKey::load_or_create(&cfg.data_dir)
         .context("the signing key cannot be used (GANTRY_SIGNING_KEY_PEM, GANTRY_SIGNING_KEY_FILE, or agency_signing_key.pem in the data directory)")?;
     let retired = if cfg.retire_oidc_sign_in {
-        // An address that is taken or does not exist would stop the start as well. Each is opened again below.
+        // An address that is taken or does not exist would stop the start as well, and so would one that two
+        // settings name. So all stay open until each was tried. They are opened again below.
+        let mut open = Vec::new();
         let smtp_bind = smtp_ready.as_ref().map(|ready| ready.bind.as_str());
         for address in [Some(cfg.bind.as_str()), icap_bind.as_deref(), smtp_bind]
             .into_iter()
             .flatten()
         {
-            TcpListener::bind(address)
+            let listener = TcpListener::bind(address)
                 .await
                 .with_context(|| format!("failed to bind TCP listener on {address}"))?;
+            open.push(listener);
         }
+        ensure_no_auth_at(&cfg, open[0].local_addr()?)?;
+        if let (Some(ready), Some(listener)) = (&smtp_ready, open.last()) {
+            let domains = &ready.allowed_recipient_domains;
+            ensure_mail_domains_at(domains, &ready.bind, listener.local_addr()?)?;
+        }
+        drop(open);
         let with = StartedWith {
             administrators,
             master_key: at_rest_cipher.as_ref().map(|cipher| cipher.key_id()),
             accept_new_master_key: cfg.accept_new_master_key,
             classification_preset: preset.name(),
             cdr_policy: icap_bind.as_ref().map(|_| cfg.icap_policy.as_str()),
-            transfer_policy: icap_bind
-                .as_ref()
-                .and(cfg.icap_upload_policy.as_deref())
-                .map(str::trim)
-                .filter(|name| !name.is_empty()),
+            transfer_policy: icap_upload_name,
         };
         gantry_store::Datastore::retire_old_sign_in(cfg.data_dir.join("gantry.db"), with)
             .context("refusing to take the old single sign-on out of use")?
@@ -651,12 +685,14 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
         .is_none();
     // Someone deleted `admin` on purpose if another administrator remains. Recreating it would
     // bring back an account with a known name and the bootstrap password.
+    // Nobody can sign in with the account of one whose single sign-on is gone.
+    let gone = storage.db.retired_sign_ons()?;
     let other_admin_active = storage
         .db
         .list_users()
         .context("failed to list administrator accounts")?
         .iter()
-        .any(|u| u.is_admin && u.is_active);
+        .any(|u| u.is_admin && u.is_active && gone.iter().all(|(name, _)| *name != u.username));
     if admin_missing && !other_admin_active {
         let configured_pw = cfg
             .admin_password
@@ -921,11 +957,7 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
             .await
             .with_context(|| format!("failed to bind SMTP Email Gateway on {smtp_bind}"))?;
         let smtp_local_addr = smtp_listener.local_addr()?;
-        anyhow::ensure!(
-            !allowed_recipient_domains.is_empty() || smtp_local_addr.ip().to_canonical().is_loopback(),
-            "GANTRY_SMTP_ALLOWED_DOMAINS is not set, and {smtp_bind} resolved to {smtp_local_addr}, which others can reach. \
-             Name your domains, such as agency.gov.au, or set it to * if Gantry has to pass on mail to every domain"
-        );
+        ensure_mail_domains_at(&allowed_recipient_domains, &smtp_bind, smtp_local_addr)?;
         let smtp_local = smtp_local_addr.to_string();
         let mut smtp_shutdown_rx = shutdown_tx.subscribe();
         let smtp_metrics = smtp_metrics.clone();
@@ -1032,13 +1064,8 @@ async fn run_server(cfg: ServerConfig) -> anyhow::Result<()> {
         .with_context(|| format!("failed to bind TCP listener on {}", cfg.bind))?;
     let local_addr = listener.local_addr()?;
 
+    ensure_no_auth_at(&cfg, local_addr)?;
     if cfg.no_auth && !local_addr.ip().is_loopback() {
-        // A name can stand for any address.
-        anyhow::ensure!(
-            cfg.no_auth_on_network,
-            "Refusing to start: --no-auth, and {} is {local_addr}, which others can reach",
-            cfg.bind
-        );
         warn!(
             bind = %local_addr,
             "SECURITY WARNING: --no-auth is enabled on a non-loopback address; all network callers have full administrator privileges!"

@@ -73,6 +73,7 @@ use crate::routes::user::{access_was_reduced, revoke_what_they_set_up, ADMIN_CHA
 use crate::smtp_gateway::with_extension_of;
 use crate::state::{AppState, SecondFactorFor};
 use crate::two_administrators::{agreed, forget_those_of, Change};
+use crate::unused_accounts::fewest_administrators;
 
 const IDEMPOTENCY_TTL_SECS: i64 = 86_400;
 const MAX_IDEMPOTENCY_KEY_LEN: usize = 128;
@@ -7786,15 +7787,17 @@ pub async fn list_sso_providers(
     let is_admin = AdminUser::from_request_parts(&mut parts, &state)
         .await
         .is_ok();
-    let retired = if is_admin {
-        state
-            .db()
-            .retired_sign_ons()?
-            .into_iter()
-            .map(|(username, active)| json!({"username":username,"active":active}))
-            .collect::<Vec<_>>()
+    let (retired, former) = if is_admin {
+        (
+            state.db().retired_sign_ons()?,
+            state.db().former_sign_ons()?,
+        )
     } else {
-        Vec::new()
+        Default::default()
+    };
+    let named = |accounts: Vec<(String, bool)>| -> Vec<Value> {
+        let named = |(username, active)| json!({"username":username,"active":active});
+        accounts.into_iter().map(named).collect()
     };
     let providers = state.db().list_sso_providers()?;
     let items: Vec<Value> = providers
@@ -7820,7 +7823,8 @@ pub async fn list_sso_providers(
         "items": items,
         "total": total,
         "sign_in_notice": state.sign_in_notice.as_deref(),
-        "retired_accounts": retired,
+        "retired_accounts": named(retired),
+        "former_accounts": named(former),
     }))
 }
 
@@ -7955,7 +7959,7 @@ pub struct LinkAccount {
     tenant_id: String,
 }
 
-/// Only accounts with an existing retired link are eligible. No matching by
+/// Only accounts with a retired link are eligible, also if a password took its place. No matching by
 /// display name, login suggestion, or email address.
 pub async fn link_account(
     State(state): State<AppState>,
@@ -7978,12 +7982,11 @@ pub async fn link_account(
         .get_user(&username)?
         .filter(|u| u.is_active)
         .ok_or_else(|| ApiError::Conflict("Choose an active account".into()))?;
-    if !state
-        .db()
-        .retired_sign_ons()?
-        .iter()
-        .any(|(name, _)| name == &username)
-    {
+    let had_a_provider = |db: &Datastore| -> gantry_store::StoreResult<(bool, bool)> {
+        let is_in = |list: Vec<(String, bool)>| list.iter().any(|(name, _)| name == &username);
+        Ok((is_in(db.retired_sign_ons()?), is_in(db.former_sign_ons()?)))
+    };
+    if had_a_provider(state.db())? == (false, false) {
         return Err(ApiError::Conflict(
             "Choose a retired sign-on account".into(),
         ));
@@ -8007,16 +8010,31 @@ pub async fn link_account(
                 "classification": user.map(|u| u.classification),
                 "connection_revision": connection.map(|p| p.updated_at),
                 "retired": db.retired_sign_ons()?.iter().any(|(n,_)| n == &name),
+                "has_password_instead": db.former_sign_ons()?.iter().any(|(n,_)| n == &name),
             }))
         }
     };
     let work = {
         let (state, actor) = (state.clone(), admin.username.clone());
         async move {
+            let nobody_knows = {
+                let _argon_permit = state.turn_for_password().await?;
+                let password = enterprise_auth::generate_state_token();
+                tokio::task::spawn_blocking(move || hash_password(&password))
+                    .await
+                    .map_err(|e| ApiError::Internal(format!("password hashing failed: {e}")))??
+            };
             let _guard = ADMIN_CHANGE_LOCK.lock().await;
-            state
-                .db()
-                .move_sign_on(&actor, &username, &provider, &issuer, &subject)?;
+            state.db().move_sign_on(
+                &actor,
+                &username,
+                &provider,
+                (&issuer, &subject),
+                &nobody_knows,
+                fewest_administrators(&state),
+            )?;
+            // Somebody else can have asked for a change with the password that ended.
+            forget_those_of(&state, &username);
             ok(json!({"username":username, "linked":true}))
         }
     };
